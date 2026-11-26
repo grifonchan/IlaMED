@@ -104,6 +104,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 | VGM Editor | Amiga-5 |
 | Sequence & Blocks | Amiga-6 |
 | Mixer | Amiga-7 |
+| Sample Editor | Amiga-8 |
 
 ---
 
@@ -284,7 +285,41 @@ Finestra **Instruments** (Amiga-3 oppure **Instruments...**):
 | **Load...** | Carica un sample WAV (8/16/24 bit), IFF 8SVX o RAW. |
 | **Save...** | Salva il sample come IFF 8SVX. |
 | **Clear** | Svuota lo strumento. |
+| **Edit...** | Apre il Sample Editor sullo strumento corrente. |
 | Forma d'onda | Anteprima del sample, con i marcatori del loop. |
+
+### Sample Editor (Amiga-8)
+
+Modifica il sample dello strumento corrente. Se modifichi uno strumento chip, diventa un normale strumento sample: la patch resta, ma il sample non verrà più rigenerato.
+
+**Selezione e vista**
+
+- **Trascina** nella forma d'onda per selezionare un intervallo; **Shift+clic** estende la selezione.
+- Senza selezione, le operazioni valgono su tutto il sample.
+- **In / Out / All / Range** ingrandiscono, rimpiccioliscono, mostrano tutto o mostrano la selezione. La barra sotto la forma d'onda scorre la vista.
+- La riga informazioni mostra lunghezza, frequenza, bit, selezione e loop.
+- Il loop è indicato da due linee gialle.
+
+**Comandi**
+
+| Bottone | Azione |
+|---|---|
+| **Play / Play rng / Stop** | Ascolta il sample (con il loop) o solo la selezione; Space ferma. |
+| **Cut / Copy / Paste** | Appunti dei sample. Paste inserisce alla selezione, sostituendola se c'è. |
+| **Delete** | Toglie la selezione. |
+| **Crop** | Tiene solo la selezione. |
+| **Reverse** | Inverte. |
+| **Normalize** | Porta il picco al massimo. |
+| **Fade in / Fade out** | Dissolvenza lineare. |
+| **Silence** | Azzera la selezione. |
+| **DC fix** | Toglie l'offset continuo. |
+| **%** + **Gain** | Amplifica o attenua (0–400 %). |
+| **Loop=rng / Loop off** | Imposta il loop sulla selezione / lo toglie. |
+| **Hz** + **Resample** | Cambia la frequenza di campionamento: la lunghezza cambia, l'intonazione resta. |
+| **To 8-bit** | Riduce a 8 bit con dither, per sentire come suonerà in ProTracker. |
+| **Undo / Redo** | Annulla l'ultima operazione; premuto di nuovo la ripete. |
+
+I loop vengono spostati o accorciati automaticamente quando tagli o inserisci.
 
 ---
 

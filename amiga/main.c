@@ -219,7 +219,7 @@ BOOL app_save_song(const char *path)
 /* ------------------------------------------------------------------ */
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
-    M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER,
+    M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE,
     M_EXTCOLS, M_PAULA, M_SAVEPREFS
 };
 
@@ -243,6 +243,7 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"VGM Editor", (STRPTR)"5", 0, 0, (APTR)M_WVGM },
     { NM_ITEM, (STRPTR)"Sequence & Blocks", (STRPTR)"6", 0, 0, (APTR)M_WSEQ },
     { NM_ITEM, (STRPTR)"Mixer", (STRPTR)"7", 0, 0, (APTR)M_WMIXER },
+    { NM_ITEM, (STRPTR)"Sample Editor", (STRPTR)"8", 0, 0, (APTR)M_WSAMPLE },
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
@@ -327,6 +328,7 @@ void app_handle_menu(UWORD code)
         case M_WVGM: winmgr_toggle(&win_vgm); break;
         case M_WSEQ: winmgr_toggle(&win_seq); break;
         case M_WMIXER: winmgr_toggle(&win_mixer); break;
+        case M_WSAMPLE: winmgr_toggle(&win_sample); break;
         case M_EXTCOLS:
             app.prefs.show_ext_cols = (it->Flags & CHECKED) ? 1 : 0;
             if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
@@ -337,7 +339,7 @@ void app_handle_menu(UWORD code)
             req_message("IlaMED", "The audio output changes at the next start.");
             break;
         case M_SAVEPREFS:
-            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer);
+            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer); winmgr_store(&win_sample);
             prefs_save(&app.prefs);
             app_status("Settings saved");
             break;
@@ -380,7 +382,7 @@ static void default_layout(void)
 /* open windows that were open last time (main + editor by default) */
 static void open_windows(void)
 {
-    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_seq, &win_mixer, NULL };
+    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_seq, &win_mixer, &win_sample, NULL };
     int i;
     default_layout();
     for (i = 0; ws[i]; i++) {
