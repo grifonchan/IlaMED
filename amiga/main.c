@@ -132,6 +132,7 @@ static void swap_song(Song *n)
     old = app.song;
     app.song = n;
     player_init(&app.player, app.song, &app.mix);
+    plugins_attach();
     app_unlock();
     song_free(old);
     reset_editor();
@@ -569,6 +570,7 @@ static int real_main(int argc, char **argv)
     app.song = song_new();
     if (!app.song || !mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames)) { rc = 20; goto out; }
     player_init(&app.player, app.song, &app.mix);
+    plugins_attach();
     app.sig_pos = AllocSignal(-1);
     app.port = CreateMsgPort();
     if (app.sig_pos < 0 || !app.port) { rc = 20; goto out; }

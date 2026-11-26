@@ -47,11 +47,7 @@ static void calc_tick_len(Player *p)
 
 void player_init(Player *p, Song *s, Mixer *m)
 {
-    void (*hook)(void *, int, int) = p->tick_hook;
-    void *hook_ud = p->tick_ud;
-    memset(p, 0, sizeof(*p));
-    p->tick_hook = hook;             /* plugins stay attached across songs */
-    p->tick_ud = hook_ud;
+    memset(p, 0, sizeof(*p));        /* tick_hook too: the host re-attaches it */
     p->song = s;
     p->mix = m;
     p->tpl = s->tpl;

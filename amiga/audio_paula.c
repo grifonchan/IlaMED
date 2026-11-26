@@ -136,6 +136,7 @@ BOOL paula_start(void)
     mixer_free(&app.mix);
     mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames);
     player_init(&app.player, app.song, &app.mix);
+    plugins_attach();
     state = 0;
     SetSignal(0, 1UL << sig_ready);
     proc = CreateNewProcTags(NP_Entry, (ULONG)paula_entry, NP_Name, (ULONG)"IlaMED paula",

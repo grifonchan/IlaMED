@@ -68,6 +68,8 @@ static const IlaHost host = {
 };
 
 /* ---------------- tick hook (audio process) ---------------- */
+void plugins_attach(void);
+
 static void tick_hook(void *ud, int tick, int row)
 {
     int i;
@@ -118,12 +120,17 @@ void plugins_load(void)
     if (fib) FreeDosObject(DOS_FIB, fib);
     if (lock) UnLock(lock);
     me->pr_WindowPtr = oldwin;
-    if (npl) {
-        app_lock();
-        app.player.tick_ud = NULL;
-        app.player.tick_hook = tick_hook;
-        app_unlock();
-    }
+    plugins_attach();
+}
+
+/* (re)attach the tick hook: player_init() clears it */
+void plugins_attach(void)
+{
+    if (!npl) return;
+    app_lock();
+    app.player.tick_ud = NULL;
+    app.player.tick_hook = tick_hook;
+    app_unlock();
 }
 
 void plugins_unload(void)

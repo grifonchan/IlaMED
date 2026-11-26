@@ -129,6 +129,7 @@ void mixer_win_vu(void);                     /* gui/win_mixer.c */
 
 /* plugins (plugins.c) */
 void plugins_load(void);
+void plugins_attach(void);                   /* after every player_init() */
 void plugins_unload(void);
 int  plugins_count(void);
 const char *plugins_name(int i);
