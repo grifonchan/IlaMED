@@ -10,6 +10,7 @@
  * License: GPL-2.0-or-later
  */
 #include "ila_amiga.h"
+#include "vgm/vgmplay.h"
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include <proto/exec.h>
@@ -234,6 +235,29 @@ static struct NewMenu newmenu[] = {
     { NM_END, NULL, NULL, 0, 0, NULL }
 };
 
+/* Optional QSound DSP ROM (Capcom, not distributable): MAME's qsound.zip or
+ * dl-1425.bin, in PROGDIR:roms/ or next to the program. */
+static const char *qsound_rom_src;
+static void load_qsound_rom(void)
+{
+    static const char *const paths[] = {
+        "PROGDIR:roms/qsound.zip", "PROGDIR:roms/dl-1425.bin",
+        "PROGDIR:qsound.zip", "PROGDIR:dl-1425.bin", NULL
+    };
+    int i;
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    me->pr_WindowPtr = (APTR)-1;
+    for (i = 0; paths[i]; i++) {
+        BPTR l = Lock((CONST_STRPTR)paths[i], ACCESS_READ);
+        if (!l) continue;
+        UnLock(l);
+        if (vgmplay_load_qsound_rom(paths[i])) { qsound_rom_src = paths[i]; break; }
+    }
+    me->pr_WindowPtr = old;
+    ila_log("QSound DSP ROM: %s", qsound_rom_src ? qsound_rom_src : "not found (approximation)");
+}
+
 static BOOL confirm_discard(void)
 {
     return !app.modified || req_confirm("IlaMED", "The song has been modified.\nDiscard changes?");
@@ -276,8 +300,9 @@ void app_handle_menu(UWORD code)
                         "with arcade sound chip sample creation.\n\n"
                         "FM cores: ymfm (BSD-3, Aaron Giles)\n"
                         "PSG cores: emu2149, emu76489 (MIT, M. Okazaki)\n"
-                        "License: GPL-2.0-or-later\n\nAudio: %s",
-                        ILA_VERSION_STR, app.audio_name);
+                        "License: GPL-2.0-or-later\n\nAudio: %s\nQSound DSP ROM: %s",
+                        ILA_VERSION_STR, app.audio_name,
+                        qsound_rom_src ? qsound_rom_src : "not found - approximated\n(put MAME's qsound.zip in PROGDIR:roms/)");
             break;
         case M_QUIT: if (confirm_discard()) app.quit = TRUE; break;
         case M_WMAIN: winmgr_toggle(&win_main); break;
@@ -498,6 +523,7 @@ static int real_main(int argc, char **argv)
     prefs_load(&app.prefs);
     app.octave = 2; app.step = 1; app.cur_instr = 1;
     strcpy(app.audio_name, "no audio");
+    load_qsound_rom();
     app.song = song_new();
     if (!app.song || !mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames)) { rc = 20; goto out; }
     player_init(&app.player, app.song, &app.mix);

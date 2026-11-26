@@ -3,6 +3,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgmplay.h"
+#include "inflate.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -59,16 +60,75 @@ static void chip_setup(VgmPlayer *p, VgmChip c, int inst)
     if (c == VC_OKIM6295) chip_write(core, 0, 0x0C, p->v->clkflag[c] & 1);
 }
 
+/* Mixing levels, calibrated against libvgm (the vgmrips reference player)
+ * by rendering each chip of real VGMs in isolation with both players:
+ * per-instance gain = base / instances * F, where F is libvgm's overall
+ * volume normalisation (powers of two) estimated from its chip volume and
+ * playback-amount tables. 256 = unity. */
+static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
+    /* SN76489  */ {  82, 0x80,  0x100 },
+    /* YM2413   */ { 256, 0x200, 0x080 },
+    /* YM2612   */ { 186, 0x100, 0x100 },
+    /* YM2151   */ { 253, 0x100, 0x100 },
+    /* SegaPCM  */ { 768, 0x180, 0x100 },
+    /* YM2203   */ { 130, 0x100, 0x100 },
+    /* YM2608   */ { 256, 0x80,  0x100 },
+    /* YM2610   */ { 256, 0x80,  0x100 },
+    /* YM3812   */ { 250, 0x100, 0x200 },
+    /* YM3526   */ { 250, 0x100, 0x200 },
+    /* Y8950    */ { 250, 0x100, 0x200 },
+    /* YMF262   */ { 256, 0x100, 0x200 },
+    /* AY8910   */ { 262, 0x100, 0x200 },
+    /* OKIM6295 */ { 220, 0x100, 0x200 },
+    /* K051649  */ {  63, 0x100, 0x100 },     /* libvgm: 0xA0 * 8/5 */
+    /* QSound   */ { 256, 0x100, 0x100 },
+};
+
+/* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
+static double overall_factor(const VgmFile *v)
+{
+    uint32_t tot = 0;
+    double f = 1.0;
+    int c;
+    for (c = 0; c < VC_COUNT; c++) {
+        uint32_t per;
+        int n;
+        if (!v->clock[c]) continue;
+        n = v->dual[c] ? 2 : 1;
+        per = chip_lvl[c].lv_vol / n;
+        tot += (uint32_t)n * (per * chip_lvl[c].lv_pb / 256);
+        if (c == VC_YM2203) tot += (uint32_t)n * ((per / 2) * chip_lvl[c].lv_pb / 256);   /* linked SSG */
+        if (c == VC_YM2608 || c == VC_YM2610) tot += (uint32_t)n * (per * chip_lvl[c].lv_pb / 256);
+    }
+    /* chips IlaMED does not emulate still count in libvgm's estimate */
+    {
+        static const struct { uint8_t off; uint16_t vol, pb; } other[] = {
+            { 0x40, 0xB0, 0x100 },  /* RF5C68 */   { 0x6C, 0x80, 0x200 },  /* RF5C164 */
+            { 0x70, 0xE0, 0x100 },  /* PWM */      { 0x80, 0xC0, 0x400 },  /* GB DMG */
+            { 0x84, 0x100, 0x200 }, /* NES APU */  { 0x88, 0x40, 0x400 },  /* MultiPCM */
+            { 0x8C, 0x11E, 0x100 }, /* uPD7759 */  { 0x90, 0x1C0, 0x200 }, /* OKIM6258 */
+        };
+        unsigned k;
+        for (k = 0; k < sizeof(other) / sizeof(other[0]); k++)
+            if (other[k].off + 4u <= v->header_len && (rd_le32(v->header + other[k].off) & 0x3fffffff))
+                tot += (uint32_t)other[k].vol * other[k].pb / 256;
+    }
+    if (!tot) return 1.0;
+    if (tot <= 0x180) while (tot <= 0x180) { tot *= 2; f *= 2; }
+    else while (tot > 0x300) { tot /= 2; f /= 2; }
+    return f;
+}
+
 int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
 {
-    int c, i, n = 0;
+    int c, i;
+    double norm = overall_factor(v);
     memset(p, 0, sizeof(*p));
     p->v = v;
     p->out_rate = out_rate;
     p->step = (uint32_t)(((uint64_t)44100 << 16) / out_rate);
     p->loops = -1;
     p->end_idx = v->nev;
-    for (c = 0; c < VC_COUNT; c++) if (v->clock[c]) n += 1 + v->dual[c];
     for (c = 0; c < VC_COUNT; c++) {
         ChipType t;
         if (!v->clock[c]) continue;
@@ -76,12 +136,12 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
         if (t == CHIP_COUNT) { p->missing++; continue; }
         for (i = 0; i <= v->dual[c]; i++) {
             VgmPlayChip *pc = &p->chip[c][i];
-            pc->core = chip_create(t, v->clock[c], out_rate);
+            /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
+            pc->core = chip_create(t, v->clock[c] | (c == VC_OKIM6295 && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
-            /* several chips share the output: keep some headroom */
-            pc->gain = n > 2 ? 128 : n == 2 ? 176 : 224;
+            pc->gain = (int)(chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1) + 0.5);
             chip_setup(p, (VgmChip)c, i);
         }
     }
@@ -278,4 +338,20 @@ void vgmplay_render(VgmPlayer *p, int16_t *out, uint32_t frames)
         out += n * 2;
         frames -= n;
     }
+}
+
+int vgmplay_load_qsound_rom(const char *path)
+{
+    uint32_t n, rn = 0;
+    uint8_t *d = ila_load_file(path, &n), *rom;
+    int ok;
+    if (!d) return 0;
+    if (n >= 4 && rd_le32(d) == 0x04034b50) {
+        rom = ila_zip_extract(d, n, "dl-1425.bin", &rn);
+        free(d);
+        if (!rom) return 0;
+    } else { rom = d; rn = n; }
+    ok = chip_qsound_set_dsp_rom(rom, rn);
+    free(rom);
+    return ok;
 }

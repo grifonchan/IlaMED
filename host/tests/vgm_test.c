@@ -96,9 +96,65 @@ static int synthetic(void)
     return fails;
 }
 
+/* keep only one chip (or part of it): vgm_test --isolate CHIPNAME PART in out
+ * PART: all, fm, ssg, adpcma, adpcmb, dac */
+static int part_of(const VgmEvent *e)
+{
+    /* 0 fm/main, 1 ssg, 2 adpcm-a, 3 adpcm-b, 4 dac */
+    if (e->chip == VC_YM2203 || e->chip == VC_YM2610 || e->chip == VC_YM2608) {
+        if (e->port == 0 && e->reg < 0x10) return 1;
+        if (e->chip == VC_YM2610 && e->port == 0 && e->reg >= 0x10 && e->reg < 0x20) return 3;
+        if (e->chip == VC_YM2610 && e->port == 1 && e->reg < 0x30) return 2;
+    }
+    if (e->chip == VC_YM2612 && e->port == 0 && (e->reg == 0x2A || e->reg == 0x2B)) return 4;
+    return 0;
+}
+
+static int isolate(const char *chip, const char *part, const char *in, const char *out)
+{
+    uint32_t n, i;
+    uint8_t *d = ila_load_file(in, &n);
+    VgmFile v;
+    IlaBuf b;
+    char err[96];
+    int c, want = -1, pnum = -1;
+    static const char *parts[] = { "fm", "ssg", "adpcma", "adpcmb", "dac" };
+    if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { printf("cannot parse %s\n", in); return 1; }
+    for (c = 0; c < VC_COUNT; c++) if (!strcmp(vgm_chip_name((VgmChip)c), chip)) want = c;
+    for (c = 0; c < 5; c++) if (!strcmp(parts[c], part)) pnum = c;
+    if (want < 0) { printf("unknown chip %s\n", chip); return 1; }
+    for (i = 0; i < v.nev; i++) {
+        VgmEvent *e = &v.ev[i];
+        if (e->kind == VE_WRITE) {
+            int keep = e->chip == want && (pnum < 0 || part_of(e) == pnum);
+            /* keep setup writes of the wanted chip that are not sound producing parts (timers, mode) */
+            if (!keep && e->chip == want && pnum >= 0 && part_of(e) == 0 && (e->reg < 0x30 && e->reg != 0x28)) keep = 1;
+            if (!keep) { e->kind = VE_WAIT; e->op = 0x61; e->val = 0; }
+        } else if (e->kind == VE_RAW && e->op >= 0x80 && e->op <= 0x8F) {
+            if (!(want == VC_YM2612 && (pnum < 0 || pnum == 4))) { e->kind = VE_WAIT; e->val = e->op & 15; e->op = 0x61; }
+        }
+    }
+    /* drop the zero waits we created */
+    for (i = 0; i < v.nev; ) {
+        if (v.ev[i].kind == VE_WAIT && v.ev[i].val == 0 && v.ev[i].op == 0x61) { uint32_t j = i; while (j < v.nev && v.ev[j].kind == VE_WAIT && v.ev[j].val == 0 && v.ev[j].op == 0x61) j++; vgm_delete(&v, i, j - i); }
+        else i++;
+    }
+    /* other chips stay declared but silent; clear their clocks so players skip them */
+    for (c = 0; c < VC_COUNT && getenv("ILA_ISOLATE_DROP_CLOCKS"); c++) if (c != want) {
+        static const uint8_t off[VC_COUNT] = { 0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x74, 0x98, 0x9C, 0xB4 };
+        if (off[c] + 4u <= v.header_len) memset(v.header + off[c], 0, 4);
+    }
+    buf_init(&b);
+    vgm_write(&v, &b);
+    ila_save_file(out, b.data, b.size);
+    buf_free(&b); vgm_free(&v); free(d);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int i, fails = 0;
+    if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
         fails = synthetic();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);

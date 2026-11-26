@@ -74,6 +74,10 @@ ChipType  chip_type(const ChipCore *c);
 void      chip_write_rom(ChipCore *c, ChipRomType rt, uint32_t rom_size, uint32_t start,
                          const uint8_t *data, uint32_t len);
 void      chip_set_mute(ChipCore *c, uint32_t mask); /* bit n = mute voice n (best effort) */
+/* QSound DSP internal ROM (dl-1425.bin, little-endian words): pan tables and
+ * the Q1 filters. Optional, process-wide. Returns 1 if accepted. */
+int       chip_qsound_set_dsp_rom(const uint8_t *data, uint32_t len);
+int       chip_qsound_has_dsp_rom(void);
 
 /* --- resampling wrapper --- */
 typedef struct {

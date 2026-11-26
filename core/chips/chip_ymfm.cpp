@@ -92,7 +92,7 @@ void YmChip<ymfm::ym2610>::render(int16_t *out, uint32_t frames)
     ymfm::ym2610::output_data o;
     for (uint32_t i = 0; i < frames; i++) {
         chip.generate(&o, 1);
-        int32_t ssg = o.data[2] / 2;
+        int32_t ssg = (o.data[2] * 89) >> 8;    /* SSG level vs FM, calibrated on libvgm */
         *out++ = c16(o.data[0] + ssg);
         *out++ = c16(o.data[1] + ssg);
     }

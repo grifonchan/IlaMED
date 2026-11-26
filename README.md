@@ -21,9 +21,35 @@ chips of classic arcade boards into instruments.
   - Wavetable: Namco WSG, Konami SCC.
   - PCM: OKI MSM6295, SegaPCM, QSound.
   - Patches are saved as `.ilpatch`; TFI files can be imported and exported.
+- **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores.
+  - Unmodified files are saved byte-identical.
+  - Mix levels are calibrated against libvgm, the vgmrips reference player.
 - **Planned**:
-  - VGM/VGZ import, a native VGM editor, and VGM-to-module conversion.
+  - VGM-to-module conversion.
   - A plugin API, intended for MIDI.
+
+## Optional: QSound DSP ROM (`dl-1425.bin`)
+
+QSound is the sound chip of Capcom's CPS2 boards (Super Street Fighter II and
+others). Its pan tables and "3D" (Q1) filters live inside the chip's internal
+DSP ROM, `dl-1425.bin`. That ROM is Capcom's copyrighted material, so it is
+**not included** in this repository and must not be added to it or
+distributed with IlaMED.
+
+- **With the ROM**, QSound playback matches the libvgm reference closely: spectral similarity about 0.98, with the original wide stereo image.
+- **Without it**, IlaMED falls back to an approximation: about 0.88 similarity, with a narrower stereo image and no Q1 filtering.
+
+To use it, copy MAME's `qsound.zip` (or the `dl-1425.bin` inside it) to one
+of these places. IlaMED checks them in this order at startup:
+
+1. `PROGDIR:roms/qsound.zip`
+2. `PROGDIR:roms/dl-1425.bin`
+3. `PROGDIR:qsound.zip`
+4. `PROGDIR:dl-1425.bin`
+
+`PROGDIR:` is the directory that contains the IlaMED executable. The
+*Project > About* box shows whether the ROM was found. With the host tools,
+set `ILA_QSOUND_DSP=/path/to/qsound.zip` (or `dl-1425.bin`).
 
 ## Building
 
@@ -36,6 +62,19 @@ make test       # host build + test suite (needs python3/numpy, openmpt123 optio
 
 `host/tests/amiga_run.py` runs the Amiga binary in an isolated, headless
 Amiberry. It can drive the program over IPC (keys, mouse, screenshots).
+
+### VGM fidelity checks
+
+VGM playback is compared with [libvgm](https://github.com/ValleyBell/libvgm)'s
+`vgm2wav`. Build it yourself; it is not part of this repository. The checks:
+
+- each chip is isolated from real VGM files with `vgm_test --isolate`;
+- the same file is rendered with both players;
+- the two renders are compared for level per frequency band, spectral
+  similarity and waveform correlation.
+
+The per-chip gains in `core/vgm/vgmplay.c` come from these measurements.
+Test VGMs and ROMs go in `testdata/`, which is ignored by git.
 
 ## Third-party code
 

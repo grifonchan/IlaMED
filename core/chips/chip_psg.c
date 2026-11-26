@@ -11,18 +11,28 @@
 #include "emu76489.h"
 #include <stdlib.h>
 
+/* The PSG cores output unipolar levels; a one-pole DC blocker (~27 Hz)
+ * centres them like the reference player does (headroom, no mute clicks). */
+typedef struct { int32_t x1, y1; } DcBlock;
+static inline int32_t dc_block(DcBlock *d, int32_t x)
+{
+    int32_t y = x - d->x1 + ((d->y1 * 255) >> 8);
+    d->x1 = x; d->y1 = y;
+    return y;
+}
+
 /* ---------------- AY-3-8910 ---------------- */
-typedef struct { PSG *psg; } AyImpl;
+typedef struct { PSG *psg; DcBlock dc; } AyImpl;
 
 static void ay_destroy(void *p) { AyImpl *a = (AyImpl *)p; PSG_delete(a->psg); free(a); }
 static void ay_reset(void *p) { PSG_reset(((AyImpl *)p)->psg); }
 static void ay_write(void *p, int port, uint32_t reg, uint32_t val) { (void)port; PSG_writeReg(((AyImpl *)p)->psg, reg & 15, val & 255); }
 static void ay_render(void *p, int16_t *out, uint32_t frames)
 {
-    PSG *psg = ((AyImpl *)p)->psg;
+    AyImpl *a = (AyImpl *)p;
     while (frames--) {
-        int32_t s = PSG_calc(psg);
-        int16_t v = clip16(s * 2);
+        int32_t s = PSG_calc(a->psg);
+        int16_t v = clip16(dc_block(&a->dc, s * 2));
         *out++ = v; *out++ = v;
     }
 }
@@ -30,27 +40,54 @@ static void ay_mute(void *p, uint32_t mask) { PSG_setMask(((AyImpl *)p)->psg, ma
 static const ChipVTable ay_vt = { ay_destroy, ay_reset, ay_write, ay_render, NULL, ay_mute };
 
 /* ---------------- SN76489 ---------------- */
-typedef struct { SNG *sng; } SnImpl;
+typedef struct {
+    SNG *sng; DcBlock dc[2];
+    int latch_ch, latch_vol;   /* last latched register */
+    uint8_t att[4];            /* attenuation the music asked for */
+    uint32_t mute;
+} SnImpl;
 
 static void sn_destroy(void *p) { SnImpl *a = (SnImpl *)p; SNG_delete(a->sng); free(a); }
 static void sn_reset(void *p) { SNG_reset(((SnImpl *)p)->sng); }
 static void sn_write(void *p, int port, uint32_t reg, uint32_t val)
 {
+    SnImpl *a = (SnImpl *)p;
     (void)reg;
-    if (port) SNG_writeGGIO(((SnImpl *)p)->sng, val & 255);
-    else SNG_writeIO(((SnImpl *)p)->sng, val & 255);
+    val &= 255;
+    if (port) { SNG_writeGGIO(a->sng, val); return; }
+    /* channel mute: volume writes of muted channels become "off" (15) */
+    if (val & 0x80) { a->latch_ch = (int)(val >> 5) & 3; a->latch_vol = (val & 0x10) != 0; }
+    if (a->latch_vol) {
+        int ch = a->latch_ch;
+        a->att[ch] = (uint8_t)(val & 15);
+        if ((a->mute >> ch) & 1) val = (val & 0xF0) | 15;
+        if (!(val & 0x80)) val = 0x90 | (uint32_t)(ch << 5) | (val & 15);
+    }
+    SNG_writeIO(a->sng, val);
 }
 static void sn_render(void *p, int16_t *out, uint32_t frames)
 {
-    SNG *s = ((SnImpl *)p)->sng;
+    SnImpl *a = (SnImpl *)p;
     int32_t o[2];
     while (frames--) {
-        SNG_calc_stereo(s, o);
-        *out++ = clip16(o[0] * 2);
-        *out++ = clip16(o[1] * 2);
+        SNG_calc_stereo(a->sng, o);
+        *out++ = clip16(dc_block(&a->dc[0], o[0] * 2));
+        *out++ = clip16(dc_block(&a->dc[1], o[1] * 2));
     }
 }
-static const ChipVTable sn_vt = { sn_destroy, sn_reset, sn_write, sn_render, NULL, NULL };
+static void sn_mute(void *p, uint32_t mask)
+{
+    SnImpl *a = (SnImpl *)p;
+    int ch;
+    mask &= 15;
+    for (ch = 0; ch < 4; ch++)
+        if (((mask ^ a->mute) >> ch) & 1)
+            SNG_writeIO(a->sng, 0x90 | (uint32_t)(ch << 5) | (((mask >> ch) & 1) ? 15u : a->att[ch]));
+    a->mute = mask;
+    /* the player applies mutes between events, never between a latch and
+     * its data byte, so the latch we leave behind does not matter */
+}
+static const ChipVTable sn_vt = { sn_destroy, sn_reset, sn_write, sn_render, NULL, sn_mute };
 
 void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

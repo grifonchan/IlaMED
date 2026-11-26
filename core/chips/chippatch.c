@@ -258,7 +258,7 @@ static void psgwave_freq(ChipLive *l, int voice, double hz)
         break;
     }
     case CHIP_K051649: {
-        int per = clampi((int)(clock / (32.0 * hz) - 0.5), 9, 4095);
+        int per = clampi((int)(clock / (16.0 * hz) - 0.5), 9, 4095);
         chip_write(c, 1, voice * 2, per & 255);
         chip_write(c, 1, voice * 2 + 1, per >> 8);
         break;

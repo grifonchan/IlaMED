@@ -182,6 +182,11 @@ static int cmd_demo(const char *out)
 
 int main(int argc, char **argv)
 {
+    /* optional QSound DSP ROM (MAME qsound.zip: dl-1425.bin) */
+    {
+        const char *dsp = getenv("ILA_QSOUND_DSP");     /* dl-1425.bin or qsound.zip */
+        if (dsp && !vgmplay_load_qsound_rom(dsp)) fprintf(stderr, "cannot load QSound DSP ROM from %s\n", dsp);
+    }
     if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);

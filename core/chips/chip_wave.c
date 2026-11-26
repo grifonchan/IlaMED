@@ -7,7 +7,8 @@
  *   port 2: volume, reg 0-4 (4 bit)
  *   port 3: key on mask (val bit n = channel n)
  *   port 4: SCC+ waveform for ch4, reg 0x00-0x1F
- *   tone freq = clock / (32 * (period + 1))
+ *   tone freq = clock / (16 * (period + 1)), clock as in VGM headers
+ *   (1.79 MHz = MSX CPU clock / 2; i.e. CPU clock / (32 * (period + 1)))
  *
  * Namco WSG (Pac-Man/Galaga style 8-voice) - IlaMED register map
  * (the WSG has no VGM command; it is used by the Chip Sample Lab):
@@ -37,8 +38,9 @@ typedef struct {
 
 static void scc_calc_inc(SccImpl *s, int ch)
 {
-    /* phase increment over 32 steps: (clock/(period+1)) / rate  in 5.27 */
-    uint64_t num = (uint64_t)s->clock << 27;
+    /* 32 waveform steps per period: steps/s = 2 * clock / (period + 1);
+     * phase increment in 5.27 fixed point */
+    uint64_t num = (uint64_t)s->clock << 28;
     uint64_t den = (uint64_t)(s->period[ch] + 1) * s->rate;
     s->inc[ch] = s->period[ch] < 9 ? 0 : (uint32_t)(num / den);
 }

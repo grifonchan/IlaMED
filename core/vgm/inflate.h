@@ -17,6 +17,9 @@ int ila_inflate(const uint8_t *src, uint32_t len, IlaBuf *out);
  * or NULL. Checks the stored ISIZE. */
 uint8_t *ila_gunzip(const uint8_t *src, uint32_t len, uint32_t *out_len);
 int ila_is_gzip(const uint8_t *src, uint32_t len);
+/* Extract one member (case-insensitive name, any directory) from a .zip
+ * image (stored or deflated). Returns malloc'ed data or NULL. */
+uint8_t *ila_zip_extract(const uint8_t *zip, uint32_t len, const char *name, uint32_t *out_len);
 
 #ifdef __cplusplus
 }

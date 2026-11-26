@@ -56,6 +56,10 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames);
 /* Offline render to interleaved stereo int16 (host tools, VGM -> sample) */
 void vgmplay_render(VgmPlayer *p, int16_t *out, uint32_t frames);
 
+/* Load the QSound DSP ROM from dl-1425.bin or MAME's qsound.zip.
+ * Returns 1 if loaded. */
+int vgmplay_load_qsound_rom(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

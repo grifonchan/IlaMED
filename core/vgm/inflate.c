@@ -216,3 +216,51 @@ uint8_t *ila_gunzip(const uint8_t *src, uint32_t len, uint32_t *out_len)
     *out_len = b.size;
     return b.data;
 }
+
+static int name_match(const uint8_t *n, uint32_t nl, const char *want)
+{
+    uint32_t wl = (uint32_t)strlen(want), i;
+    const uint8_t *base = n;
+    for (i = 0; i < nl; i++) if (n[i] == '/' || n[i] == '\\') base = n + i + 1;
+    nl -= (uint32_t)(base - n);
+    if (nl != wl) return 0;
+    for (i = 0; i < wl; i++) {
+        int a = base[i], b = (unsigned char)want[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+uint8_t *ila_zip_extract(const uint8_t *zip, uint32_t len, const char *name, uint32_t *out_len)
+{
+    uint32_t pos = 0;
+    while (pos + 30 <= len && rd_le32(zip + pos) == 0x04034b50) {
+        uint32_t method = zip[pos + 8] | (zip[pos + 9] << 8);
+        uint32_t flags = zip[pos + 6] | (zip[pos + 7] << 8);
+        uint32_t csize = rd_le32(zip + pos + 18), usize = rd_le32(zip + pos + 22);
+        uint32_t nl = zip[pos + 26] | (zip[pos + 27] << 8), xl = zip[pos + 28] | (zip[pos + 29] << 8);
+        uint32_t data = pos + 30 + nl + xl;
+        if (flags & 8) return NULL;              /* sizes in a data descriptor: not supported */
+        if (data + csize > len) return NULL;
+        if (name_match(zip + pos + 30, nl, name)) {
+            if (method == 0) {
+                uint8_t *o = (uint8_t *)malloc(csize ? csize : 1);
+                if (o) { memcpy(o, zip + data, csize); *out_len = csize; }
+                return o;
+            }
+            if (method == 8) {
+                IlaBuf b;
+                buf_init(&b);
+                buf_reserve(&b, usize);
+                if (!ila_inflate(zip + data, csize, &b) || b.error || b.size != usize) { buf_free(&b); return NULL; }
+                *out_len = b.size;
+                return b.data;
+            }
+            return NULL;
+        }
+        pos = data + csize;
+    }
+    return NULL;
+}
