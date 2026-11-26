@@ -27,6 +27,7 @@ if command -v openmpt123 >/dev/null; then
   openmpt123 -q --render --no-float --samplerate 44100 --force $O/demo8.mod >/dev/null 2>&1
   step "player vs OpenMPT on same MOD";      python3 host/tests/compare_wav.py $O/demo_mod_ila.wav $O/demo.mod.wav 0.95 || fail=1
   step ".ilmd vs exported MOD (OpenMPT)";    python3 host/tests/compare_wav.py $O/demo.wav $O/demo.mod.wav 0.75 || fail=1
+  step "PT effect quirks vs OpenMPT (ptfx.mod)"; python3 host/tests/make_ptfx_mod.py $O/ptfx.mod && $B/ilarender render $O/ptfx.mod $O/ptfx_ila.wav 6 >/dev/null && openmpt123 -q --render --no-float --samplerate 44100 --force $O/ptfx.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/ptfx_ila.wav $O/ptfx.mod.wav 0.9 || fail=1
   step "MOD export, 40 instruments (composites)"; $B/ilarender demo40 $O/d40.ilmd >/dev/null && $B/ilarender render $O/d40.ilmd $O/d40.wav 60 >/dev/null && $B/ilarender tomod $O/d40.ilmd $O/d40.mod mk4 >/dev/null && openmpt123 -q --render --no-float --samplerate 44100 --force $O/d40.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/d40.wav $O/d40.mod.wav 0.95 || fail=1
   step "8CHN export vs M.K. export";         python3 host/tests/compare_wav.py $O/demo8.mod.wav $O/demo.mod.wav 0.95 || fail=1
 fi

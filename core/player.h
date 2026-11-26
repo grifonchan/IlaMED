@@ -44,6 +44,8 @@ typedef struct {
     int      loop_row, loop_count;
     Cell     pending;        /* delayed cell */
     int      vib_out, trem_out;
+    int      arp_out;        /* arpeggio: temporary period offset (1/16 units) */
+    uint32_t last_offset;    /* 19xx / 9xx memory (19 00 reuses it) */
 } PlayTrack;
 
 typedef struct {
@@ -57,6 +59,7 @@ typedef struct {
     int        tpl;
     int        bpm;
     int        repeat_line;      /* 1E command */
+    int        repeating;        /* current row is a repetition (no new notes) */
     int        next_row;         /* -1 none */
     int        next_seq;         /* -1 none */
     uint32_t   tick_frames;      /* 24.8 fixed */

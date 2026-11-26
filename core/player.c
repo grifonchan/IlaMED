@@ -63,7 +63,7 @@ static void apply_voice(Player *p, int tr)
     PlayTrack *t = &p->t[tr];
     Song *s = p->song;
     Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
-    int32_t per = t->period + t->vib_out;
+    int32_t per = t->period + t->vib_out + t->arp_out;
     int vol = t->vol + t->trem_out;
     uint64_t hz;
     if (!in || per <= 0) return;
@@ -92,7 +92,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); return; }
     if (!c->note) return;
     in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
-    if (!in || in->type == INST_EMPTY) return;
+    if (!in || in->type == INST_EMPTY || !in->smp.length) { mixer_stop(p->mix, tr); return; }
     if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) return;  /* not frozen yet */
     {
         int n = c->note + in->transpose;
@@ -107,6 +107,12 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         t->period = player_note_period(n, in->finetune);
     }
     t->vib_pos = 0;
+    t->trem_pos = 0;
+    /* offset past the end: a looping sample continues in its loop (PT) */
+    if (offset >= in->smp.length) {
+        if (!in->smp.loop_len) { mixer_stop(p->mix, tr); return; }
+        offset = in->smp.loop_start;
+    }
     mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, offset);
 }
 
@@ -124,6 +130,7 @@ static void do_porta(PlayTrack *t)
     if (!t->porta_target) return;
     if (t->period < t->porta_target) { t->period += sp; if (t->period > t->porta_target) t->period = t->porta_target; }
     else if (t->period > t->porta_target) { t->period -= sp; if (t->period < t->porta_target) t->period = t->porta_target; }
+    if (t->period == t->porta_target) t->porta_target = 0;     /* arrived: a later 03 00 does nothing */
 }
 
 static void do_vibrato(PlayTrack *t, int fine)
@@ -173,7 +180,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
                 if (t->loop_count) p->next_row = t->loop_row | 0x10000;
             }
             break;
-        case 0x18: t->cut_tick = arg; break;
+        case 0x18: if (arg) t->cut_tick = arg; else t->vol = 0; break;
         case 0x1A: t->vol += arg; if (t->vol > 64) t->vol = 64; break;
         case 0x1B: t->vol -= arg; if (t->vol < 0) t->vol = 0; break;
         case 0x1D: p->next_row = arg; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; break;
@@ -187,14 +194,15 @@ static void row_effects_tick(Player *p, int tr)
 {
     PlayTrack *t = &p->t[tr];
     int k;
-    t->vib_out = 0; t->trem_out = 0;
+    t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
     for (k = 0; k < 2; k++) {
         int cmd = t->cmd[k], arg = t->arg[k];
         switch (cmd) {
         case 0x00:
-            if (arg && t->instr) {
+            /* temporary offset from the current period (as PT writes only to Paula) */
+            if (arg && t->instr && t->period > 0) {
                 int x = (p->tick % 3) == 1 ? arg >> 4 : (p->tick % 3) == 2 ? arg & 15 : 0;
-                t->period = player_note_period(t->note + x, p->song->instr[t->instr].finetune);
+                if (x) t->arp_out = (int32_t)((double)t->period / ila_exp2(x / 12.0) + 0.5) - t->period;
             }
             break;
         case 0x01: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
@@ -215,8 +223,9 @@ static void row_effects_tick(Player *p, int tr)
     }
     if (t->cut_tick && p->tick == t->cut_tick) { t->vol = 0; t->cut_tick = 0; }
     if (t->retrig && p->tick % t->retrig == 0 && t->instr) {
-        Cell c; memset(&c, 0, sizeof(c)); c.note = (uint8_t)(t->note - p->song->instr[t->instr].transpose);
-        trigger(p, tr, &c, 0);
+        /* restart the sample only: period, volume and vibrato phase stay */
+        Instrument *in = &p->song->instr[t->instr];
+        if (in->smp.length) mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
     }
 }
 
@@ -241,9 +250,17 @@ static void play_row(Player *p)
         PlayTrack *t = &p->t[tr];
         uint32_t offset = 0;
         t->cut_tick = 0; t->retrig = 0; t->delay_tick = -1;
-        t->vib_out = 0; t->trem_out = 0;
-        if (c->cmd == 0x19) offset = (uint32_t)c->arg * 256;
-        if (c->cmd2 == 0x19) offset = (uint32_t)c->arg2 * 256;
+        t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
+        if (p->repeating) {                  /* 1E / EEx: the row repeats without new notes */
+            row_effects_tick0(p, tr, c);
+            apply_voice(p, tr);
+            continue;
+        }
+        if (c->cmd == 0x19 || c->cmd2 == 0x19) {
+            int a = c->cmd == 0x19 ? c->arg : c->arg2;
+            if (a) t->last_offset = (uint32_t)a * 256;
+            offset = t->last_offset;
+        }
         if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd == 0x0F && c->arg == 0xF2)) {
             t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : p->tpl / 2;
             t->pending = *c;
@@ -258,8 +275,9 @@ static void advance_row(Player *p)
 {
     Song *s = p->song;
     Block *b = s->blocks[p->block];
-    if (p->repeat_line > 1) { p->repeat_line--; return; }
+    if (p->repeat_line > 1) { p->repeat_line--; p->repeating = 1; return; }
     p->repeat_line = 0;
+    p->repeating = 0;
     if (p->next_row >= 0 && (p->next_row & 0x10000)) {     /* loop inside block */
         p->row = p->next_row & 0xffff;
         p->next_row = -1;
@@ -326,6 +344,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     p->tick = 0;
     p->frames_left = 0;
     p->repeat_line = 0;
+    p->repeating = 0;
     p->next_row = p->next_seq = -1;
     p->ended = 0;
     p->loop_count = 0;

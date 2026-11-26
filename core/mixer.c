@@ -80,6 +80,19 @@ void mixer_remove_stream(Mixer *m, MixStreamFn fn, void *ud)
 }
 
 /* Linear interpolating resampler, 16.16 position */
+/* volume 0: the voice still runs (as Paula's DMA does), only position */
+static void skip_voice(MixVoice *v, uint32_t frames)
+{
+    uint64_t adv = (uint64_t)v->step * frames + v->frac;
+    uint64_t pos = v->pos + (adv >> 16);
+    v->frac = (uint32_t)(adv & 0xffff);
+    if (pos >= v->length) {
+        if (v->loop_len) pos = v->loop_start + (pos - v->loop_start) % v->loop_len;
+        else { v->active = 0; pos = 0; }
+    }
+    v->pos = (uint32_t)pos;
+}
+
 static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
 {
     const int16_t *d = v->data;
@@ -117,7 +130,10 @@ void mixer_render(Mixer *m, int16_t *out, uint32_t frames)
         int mv = m->master;
         memset(acc, 0, n * 2 * sizeof(int32_t));
         for (i = 0; i < MIX_VOICES; i++)
-            if (m->v[i].active && m->v[i].step && m->v[i].vol) mix_voice(m, &m->v[i], acc, n, (int)i);
+            if (m->v[i].active && m->v[i].step) {
+                if (m->v[i].vol) mix_voice(m, &m->v[i], acc, n, (int)i);
+                else skip_voice(&m->v[i], n);
+            }
         for (i = 0; i < MIX_STREAMS; i++)
             if (m->stream_fn[i]) m->stream_fn[i](m->stream_ud[i], acc, n);
         for (i = 0; i < n * 2; i++) out[i] = clip16((acc[i] * mv) >> 7);   /* 8 voices headroom: /2 */

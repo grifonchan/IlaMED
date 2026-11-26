@@ -80,9 +80,9 @@ static void pt_to_med(int fx, int par, uint8_t *cmd, uint8_t *arg)
         break;
     }
     case 0xF:
-        if (par == 0) break;
+        if (par == 0) { *cmd = 0x0F; *arg = 0xFE; break; }               /* F00: PT stops the song */
         if (par < 0x20) { *cmd = 0x09; *arg = (uint8_t)par; }
-        else { *cmd = 0x0F; *arg = (uint8_t)par; }
+        else { *cmd = 0x0F; *arg = (uint8_t)(par > 0xF0 ? 0xF0 : par); }   /* 0FF1-FF are special in MED */
         break;
     }
 }
@@ -142,7 +142,20 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
         in->smp.length = len;
         in->smp.bits = 8;
         in->smp.base_rate = 8287;
-        if (ll > 2 && ls + ll <= len) { in->smp.loop_start = ls; in->smp.loop_len = ll; }
+        if (ll > 2 && ls + ll <= len) {
+            in->smp.loop_start = ls; in->smp.loop_len = ll;
+            /* PT: with loop start 0 the whole sample plays once, then [0, len) loops.
+             * Same result here: append the loop after the sample and loop that copy. */
+            if (ls == 0 && ll < len) {
+                int16_t *nd = (int16_t *)realloc(in->smp.data, (len + ll) * 2);
+                if (nd) {
+                    memcpy(nd + len, nd, ll * 2);
+                    in->smp.data = nd;
+                    in->smp.length = len + ll;
+                    in->smp.loop_start = len;
+                }
+            }
+        }
         pos += (uint32_t)rd_be16(h + 22) * 2;
     }
     return 1;
@@ -180,8 +193,13 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
     case 0x00: *fx = 0; *par = arg; return 1;
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07:
         *fx = cmd; *par = arg; return 1;
-    case 0x14: *fx = 4; *par = arg; return 1;
-    case 0x09: *fx = 0xF; *par = arg ? (arg > 31 ? 31 : arg) : 1; return 1;
+    case 0x14: {                     /* fine vibrato: a quarter of the depth */
+        int dep = arg & 15;
+        *fx = 4; *par = (arg & 0xF0) | (dep ? (dep / 4 ? dep / 4 : 1) : 0);
+        return 1;
+    }
+    case 0x09: if (!arg) return 1;   /* 09 00 does nothing: no effect */
+        *fx = 0xF; *par = arg > 31 ? 31 : arg; return 1;
     case 0x0A: case 0x0D: *fx = 0xA; *par = arg; return 1;
     case 0x0B: *fx = 0xB; *par = arg; return 1;
     case 0x0C: *fx = 0xC; *par = arg > 64 ? 64 : arg; return 1;
@@ -192,13 +210,13 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
         return 0;
     case 0x11: *fx = 0xE; *par = 0x10 | (arg > 15 ? 15 : arg); return 1;
     case 0x12: *fx = 0xE; *par = 0x20 | (arg > 15 ? 15 : arg); return 1;
-    case 0x16: *fx = 0xE; *par = 0x60 | (arg & 15); return 1;
-    case 0x18: *fx = 0xE; *par = 0xC0 | (arg & 15); return 1;
+    case 0x16: *fx = 0xE; *par = 0x60 | (arg > 15 ? 15 : arg); return 1;
+    case 0x18: *fx = 0xE; *par = 0xC0 | (arg > 15 ? 15 : arg); return 1;
     case 0x19: *fx = 0x9; *par = arg; return 1;
-    case 0x1A: *fx = 0xE; *par = 0xA0 | (arg & 15); return 1;
-    case 0x1B: *fx = 0xE; *par = 0xB0 | (arg & 15); return 1;
+    case 0x1A: *fx = 0xE; *par = 0xA0 | (arg > 15 ? 15 : arg); return 1;
+    case 0x1B: *fx = 0xE; *par = 0xB0 | (arg > 15 ? 15 : arg); return 1;
     case 0x1D: *fx = 0xD; *par = ((arg / 10) << 4) | (arg % 10); return 1;
-    case 0x1E: *fx = 0xE; *par = 0xE0 | (arg & 15); return 1;
+    case 0x1E: *fx = 0xE; *par = 0xE0 | (arg > 15 ? 15 : arg); return 1;
     case 0x1F:
         if (arg >> 4) { *fx = 0xE; *par = 0xD0 | (arg >> 4); return 1; }
         *fx = 0xE; *par = 0x90 | (arg & 15); return 1;
@@ -394,6 +412,9 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
         ls = k >= 0 ? ls << k : ls >> -k;
         ll = k >= 0 ? ll << k : ll >> -k;
         if (ll && ls + ll > nlen) ll = nlen > ls ? nlen - ls : 0;
+        /* nothing after the loop end is ever played: PT would play it on the
+         * first pass when the loop starts at 0, so cut it */
+        if (ll >= 2 && ls + ll < nlen) nlen = ls + ll;
         elen[i] = nlen; els[i] = ls; ell[i] = ll >= 2 ? ll : 0;
     }
 

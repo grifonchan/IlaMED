@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Write a 4-channel M.K. module that exercises ProTracker effect quirks:
+arpeggio (pitch must return to the note), EEx pattern delay (no retrigger),
+EC0 cut, C00 + volume back (sample keeps running), 9xx offset memory (900),
+E9x retrigger, 3xx arrival then 300, Bxx/Dxx. Used to compare IlaMED's
+player with OpenMPT (which emulates PT2 for M.K. modules)."""
+import math, struct, sys
+
+PER = [856,808,762,720,678,640,604,570,538,508,480,453,
+       428,404,381,360,339,320,302,285,269,254,240,226,
+       214,202,190,180,170,160,151,143,135,127,120,113]
+
+def cell(note=None, smp=0, fx=0, par=0):
+    p = PER[note] if note is not None else 0
+    return bytes([(smp & 0xF0) | (p >> 8), p & 255, ((smp & 15) << 4) | fx, par])
+
+def main(out):
+    # samples: 1 = looping saw (one cycle 32 bytes), 2 = long decaying square (offset tests)
+    s1 = bytes((int(127 - i * 8) & 255) for i in range(32))
+    s2 = bytearray()
+    for i in range(16384):
+        v = int(100 * (1 - i / 16384) * (1 if (i // 40) % 2 else -1))
+        s2.append(v & 255)
+    hdr = bytearray(b'pt fx test'.ljust(20, b'\0'))
+    def sh(name, data, vol, ls, ll):
+        return name.ljust(22, b'\0') + struct.pack('>HbBHH', len(data) // 2, 0, vol, ls // 2, max(ll // 2, 1))
+    hdr += sh(b'saw loop', s1, 64, 0, 32)
+    hdr += sh(b'square', bytes(s2), 48, 0, 0)
+    for _ in range(29): hdr += bytes(22) + struct.pack('>HbBHH', 0, 0, 0, 0, 1)
+    hdr += bytes([2, 127]) + bytes([0, 1] + [0] * 126) + b'M.K.'
+    pats = []
+    for p in range(2):
+        rows = [[cell() for _ in range(4)] for _ in range(64)]
+        pats.append(rows)
+    r = pats[0]
+    r[0][0] = cell(12, 1, 0x0, 0x37)          # C-2 arpeggio 037 for 4 rows
+    r[1][0] = cell(None, 0, 0x0, 0x37)
+    r[2][0] = cell(None, 0, 0x0, 0x37)
+    r[4][0] = cell(None, 0, 0, 0)             # plain: must be back on C-2
+    r[8][0] = cell(19, 1, 0xE, 0xE2)          # G-2 with pattern delay x2 (no retrigger)
+    r[12][0] = cell(12, 1, 0xC, 0x00)         # C00: silent but running
+    r[14][0] = cell(None, 0, 0xC, 0x40)       # volume back: sample continues
+    r[16][0] = cell(12, 1, 0xE, 0xC0)         # EC0: cut immediately
+    r[0][1] = cell(24, 2, 0x9, 0x10)          # C-3 square from offset 0x1000
+    r[8][1] = cell(24, 2, 0x9, 0x00)          # 900: reuse 0x1000
+    r[16][1] = cell(24, 2, 0xE, 0x93)         # E93 retrigger every 3 ticks
+    r[0][2] = cell(12, 1, 0, 0)
+    r[2][2] = cell(24, 0, 0x3, 0x08)          # porta up to C-3
+    r[20][2] = cell(None, 0, 0x2, 0x04)       # slide down
+    r[24][2] = cell(None, 0, 0x3, 0x00)       # 300 after arrival: nothing
+    r[0][3] = cell(0, 1, 0xA, 0x00)           # low note
+    r[32][3] = cell(None, 0, 0xD, 0x00)       # break to next pattern
+    q = pats[1]
+    q[0][0] = cell(7, 1, 0x4, 0x48)           # vibrato
+    q[0][1] = cell(12, 1, 0x7, 0x48)          # tremolo
+    q[8][1] = cell(12, 1, 0, 0)               # new note: tremolo phase resets
+    q[16][0] = cell(None, 0, 0xB, 0x00)       # back to order 0? (ends the test: jump)
+    body = b''.join(b''.join(c for c in row) for p in pats for row in p)
+    with open(out, 'wb') as f:
+        f.write(hdr + body + s1 + bytes(s2))
+
+main(sys.argv[1])
