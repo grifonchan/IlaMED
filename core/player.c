@@ -47,7 +47,11 @@ static void calc_tick_len(Player *p)
 
 void player_init(Player *p, Song *s, Mixer *m)
 {
+    void (*hook)(void *, int, int) = p->tick_hook;
+    void *hook_ud = p->tick_ud;
     memset(p, 0, sizeof(*p));
+    p->tick_hook = hook;             /* plugins stay attached across songs */
+    p->tick_ud = hook_ud;
     p->song = s;
     p->mix = m;
     p->tpl = s->tpl;
@@ -311,6 +315,7 @@ static void do_tick(Player *p)
     int tr;
     Song *s = p->song;
     if (p->mode == PLAY_STOP) return;
+    if (p->tick_hook) p->tick_hook(p->tick_ud, p->tick, p->row);
     if (p->tick == 0) play_row(p);
     else {
         for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {

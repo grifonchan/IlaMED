@@ -220,7 +220,8 @@ BOOL app_save_song(const char *path)
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE,
-    M_EXTCOLS, M_PAULA, M_SAVEPREFS
+    M_EXTCOLS, M_PAULA, M_SAVEPREFS,
+    M_PLUGIN = 200          /* + index */
 };
 
 static struct NewMenu newmenu[] = {
@@ -338,6 +339,9 @@ void app_handle_menu(UWORD code)
             app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
             req_message("IlaMED", "The audio output changes at the next start.");
             break;
+        default:
+            if (id >= M_PLUGIN && id < M_PLUGIN + 16) plugins_activate((int)(id - M_PLUGIN));
+            break;
         case M_SAVEPREFS:
             winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer); winmgr_store(&win_sample);
             prefs_save(&app.prefs);
@@ -350,12 +354,28 @@ void app_handle_menu(UWORD code)
 
 static BOOL menus_create(void)
 {
-    int i;
-    for (i = 0; newmenu[i].nm_Type != NM_END; i++) {
+    static struct NewMenu all[96];
+    int i, n = 0, k;
+    for (i = 0; newmenu[i].nm_Type != NM_END && n < 70; i++) {
         if ((ULONG)newmenu[i].nm_UserData == M_EXTCOLS && app.prefs.show_ext_cols) newmenu[i].nm_Flags |= CHECKED;
         if ((ULONG)newmenu[i].nm_UserData == M_PAULA && app.prefs.audio_paula) newmenu[i].nm_Flags |= CHECKED;
+        all[n++] = newmenu[i];
     }
-    app_menu = CreateMenus(newmenu, GTMN_FrontPen, PEN_BLACK, TAG_END);
+    /* Plugins menu, built from what was loaded */
+    memset(&all[n], 0, sizeof(all[0]));
+    all[n].nm_Type = NM_TITLE; all[n].nm_Label = (STRPTR)"Plugins"; n++;
+    if (!plugins_count()) {
+        memset(&all[n], 0, sizeof(all[0]));
+        all[n].nm_Type = NM_ITEM; all[n].nm_Label = (STRPTR)"(no plugins in PROGDIR:plugins)"; all[n].nm_Flags = NM_ITEMDISABLED; n++;
+    }
+    for (k = 0; k < plugins_count() && n < 94; k++) {
+        memset(&all[n], 0, sizeof(all[0]));
+        all[n].nm_Type = NM_ITEM; all[n].nm_Label = (STRPTR)plugins_name(k); all[n].nm_UserData = (APTR)(ULONG)(M_PLUGIN + k);
+        n++;
+    }
+    memset(&all[n], 0, sizeof(all[0]));
+    all[n].nm_Type = NM_END;
+    app_menu = CreateMenus(all, GTMN_FrontPen, PEN_BLACK, TAG_END);
     if (!app_menu) return FALSE;
     return LayoutMenus(app_menu, app.vi, GTMN_NewLookMenus, TRUE, TAG_END);
 }
@@ -461,7 +481,9 @@ static void event_loop(void)
 {
     ULONG portsig = 1UL << app.port->mp_SigBit, possig = 1UL << app.sig_pos;
     while (!app.quit) {
-        ULONG sigs = Wait(portsig | possig | SIGBREAKF_CTRL_C);
+        ULONG plsig = plugins_signals();
+        ULONG sigs = Wait(portsig | possig | plsig | SIGBREAKF_CTRL_C);
+        if (sigs & plsig) plugins_signal(sigs & plsig);
         struct IntuiMessage *im;
         if (sigs & SIGBREAKF_CTRL_C) app.quit = TRUE;
         if (sigs & possig) follow_play();
@@ -555,6 +577,7 @@ static int real_main(int argc, char **argv)
     ila_log("opening screen");
     if (!screen_open()) { printf("IlaMED: cannot open screen\n"); rc = 20; goto out; }
     ila_log("screen %ldx%ld depth %ld", (long)app.scr->Width, (long)app.scr->Height, (long)app.scr->RastPort.BitMap->Depth);
+    plugins_load();
     menus_create();
     ila_log("menus ok");
 
@@ -584,6 +607,7 @@ static int real_main(int argc, char **argv)
     if (!quit_after) event_loop();
 
     ila_log("quitting");
+    plugins_unload();
     audio_stop();
     ila_log("exit: audio stopped");
     vgmed_shutdown();

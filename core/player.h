@@ -67,6 +67,9 @@ typedef struct {
     PlayTrack  t[MAX_TRACKS];
     int        ended;            /* song reached end (for offline render) */
     int        loop_count;       /* times the song wrapped around */
+    /* called on every tick while playing (plugins); runs inside player_render */
+    void     (*tick_hook)(void *ud, int tick, int row);
+    void      *tick_ud;
     /* playback position callback hint for GUI */
     volatile int  vis_row, vis_block, vis_seq;
 } Player;

@@ -127,6 +127,15 @@ extern struct Menu *app_menu;
 extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_seq, win_mixer, win_sample;
 void mixer_win_vu(void);                     /* gui/win_mixer.c */
 
+/* plugins (plugins.c) */
+void plugins_load(void);
+void plugins_unload(void);
+int  plugins_count(void);
+const char *plugins_name(int i);
+void plugins_activate(int i);
+ULONG plugins_signals(void);
+void plugins_signal(ULONG sigs);
+
 /* VGM editor (gui/win_vgm.c) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
 void vgmed_song_changed(void);

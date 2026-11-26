@@ -124,6 +124,17 @@ BOOL screen_open(void)
             app.prefs.scr_h = (UWORD)(dim.Nominal.MaxY - dim.Nominal.MinY + 1);
         }
     }
+    /* a 16/24-bit RTG mode: use the 8-bit (CLUT) mode of the same size; P96
+     * numbers its depth variants within the same 0x...xx000 group */
+    if (GetDisplayInfoData(NULL, (UBYTE *)&dim, sizeof(dim), DTAG_DIMS, id) && dim.MaxDepth > 8) {
+        ULONG id8 = id & ~0xFFFUL;
+        struct DimensionInfo d8;
+        if (id8 != id && !ModeNotAvailable(id8) && GetDisplayInfoData(NULL, (UBYTE *)&d8, sizeof(d8), DTAG_DIMS, id8) && d8.MaxDepth == 8) {
+            id = id8;
+            app.prefs.display_id = id;
+            dim = d8;
+        }
+    }
     if (GetDisplayInfoData(NULL, (UBYTE *)&dim, sizeof(dim), DTAG_DIMS, id) && depth > dim.MaxDepth)
         depth = dim.MaxDepth;
     ila_log("screen mode %08lx %ldx%ld depth %ld", (unsigned long)id, (long)app.prefs.scr_w, (long)app.prefs.scr_h, (long)depth);

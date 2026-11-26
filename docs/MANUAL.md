@@ -22,7 +22,8 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 12. [Export ProTracker (MOD)](#12-export-protracker-mod)
 13. [Formati di file](#13-formati-di-file)
 14. [Menu e scorciatoie](#14-menu-e-scorciatoie)
-15. [Limiti noti](#15-limiti-noti)
+15. [Plugin](#15-plugin)
+16. [Limiti noti](#16-limiti-noti)
 
 ---
 
@@ -516,7 +517,17 @@ Le scorciatoie di menu usano il tasto **Amiga destro**.
 
 ---
 
-## 15. Limiti noti
+## 15. Plugin
+
+IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` accanto all'eseguibile (`PROGDIR:plugins/`).
+
+- **Caricamento**: avviene all'avvio, e ogni plugin compare nel menu **Plugins**. Scegliere la voce attiva il plugin, oppure lo disattiva, o apre la sua finestra, secondo il plugin.
+- **Esempio incluso, Metronome**: durante la riproduzione suona un clic a ogni battuta (ogni LPB righe) con lo strumento corrente, con l'accento sulla prima battuta di ogni gruppo di 4. Si attiva e disattiva dal menu.
+- **Scrivere un plugin**: le istruzioni sono in `docs/PLUGINS.md`. Il supporto MIDI arriverà come plugin.
+
+---
+
+## 16. Limiti noti
 
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
