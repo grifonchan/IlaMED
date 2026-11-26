@@ -159,6 +159,7 @@ typedef struct {
     int      bankshift;
     int      bankmask;
     uint32_t mute;
+    int32_t  acc[256 * 2];   /* render scratch: no allocation while rendering */
 } SpcmImpl;
 
 static void spcm_set_intf(SpcmImpl *s, uint32_t intf)
@@ -182,13 +183,12 @@ static void spcm_write(void *p, int port, uint32_t reg, uint32_t val)
     if (port == 1) { spcm_set_intf(s, val); return; }
     s->ram[reg & 0xff] = (uint8_t)val;
 }
-static void spcm_render(void *p, int16_t *out, uint32_t frames)
+static void spcm_render_part(SpcmImpl *s, int16_t *out, uint32_t frames)
 {
-    SpcmImpl *s = (SpcmImpl *)p;
     uint32_t f;
-    int32_t *acc = (int32_t *)calloc(frames * 2, sizeof(int32_t));
+    int32_t *acc = s->acc;
     int ch;
-    if (!acc) { memset(out, 0, frames * 4); return; }
+    memset(acc, 0, frames * 2 * sizeof(int32_t));
     for (ch = 0; ch < 16; ch++) {
         uint8_t *r = s->ram + ch * 8;
         if (!(r[0x86] & 1) && !((s->mute >> ch) & 1)) {
@@ -213,7 +213,15 @@ static void spcm_render(void *p, int16_t *out, uint32_t frames)
         }
     }
     for (f = 0; f < frames * 2; f++) out[f] = clip16(acc[f] >> 1);
-    free(acc);
+}
+static void spcm_render(void *p, int16_t *out, uint32_t frames)
+{
+    while (frames) {
+        uint32_t n = frames > 256 ? 256 : frames;
+        spcm_render_part((SpcmImpl *)p, out, n);
+        out += n * 2;
+        frames -= n;
+    }
 }
 static void spcm_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)
 {
@@ -301,12 +309,13 @@ static void qs_render(void *p, int16_t *out, uint32_t frames)
                 v->last = (int8_t)chiprom_rd(&q->rom, v->bank + v->addr);
             }
             if (!((q->mute >> i) & 1)) {
-                int32_t s = (v->last * (int32_t)v->vol) >> 8;
+                /* as MAME's HLE: (sample << 8) * volume >> 14 */
+                int32_t s = (v->last * (int32_t)v->vol) >> 6;
                 l += (s * v->lvol) >> 8;
                 r += (s * v->rvol) >> 8;
             }
         }
-        *out++ = clip16(l >> 2); *out++ = clip16(r >> 2);
+        *out++ = clip16(l); *out++ = clip16(r);
     }
 }
 static void qs_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)

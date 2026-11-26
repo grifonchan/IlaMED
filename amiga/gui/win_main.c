@@ -20,7 +20,7 @@ enum {
     G_SONGNAME, G_TRACKS, G_BPM, G_TPL, G_LPB,
     G_BLKPREV, G_BLKTXT, G_BLKNEXT, G_BLKNEW, G_BLKDEL, G_BLKROWS, G_BLKNAME,
     G_SEQPREV, G_SEQTXT, G_SEQNEXT, G_SEQBLK, G_SEQINS, G_SEQDEL,
-    G_INSPREV, G_INSTXT, G_INSNEXT, G_INSNAME, G_INSWIN, G_LABWIN,
+    G_INSPREV, G_INSTXT, G_INSNEXT, G_INSNAME, G_INSWIN, G_LABWIN, G_VGMWIN,
     G_LOAD, G_SAVE, G_SAVEAS, G_EXPORT, G_TRKWIN, G_STATUS,
     G_COUNT
 };
@@ -127,7 +127,8 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Save As", G_SAVEAS, PLACETEXT_IN, TAG_END); x += fw * 9 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 12, gh, "Export MOD", G_EXPORT, PLACETEXT_IN, TAG_END); x += fw * 12 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 14, gh, "Block Editor", G_TRKWIN, PLACETEXT_IN, TAG_END); x += fw * 14 + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 10, gh, "Chip Lab", G_LABWIN, PLACETEXT_IN, TAG_END);
+    g = mk(g, BUTTON_KIND, x, y, fw * 10, gh, "Chip Lab", G_LABWIN, PLACETEXT_IN, TAG_END); x += fw * 10 + 4;
+    g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "VGM", G_VGMWIN, PLACETEXT_IN, TAG_END);
     y += gh + 4;
     g = mk(g, TEXT_KIND, x0, y, w->win->Width - w->win->BorderRight - x0 - 6, gh, NULL, G_STATUS, 0, GTTX_Text, (ULONG)status_txt, GTTX_Border, TRUE, TAG_END);
     return g != NULL;
@@ -276,6 +277,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case G_INSNAME: strncpy(s->instr[app.cur_instr].name, get_str(G_INSNAME), 39); app_set_modified(TRUE); break;
     case G_INSWIN: winmgr_open(&win_instr); break;
     case G_LABWIN: winmgr_open(&win_chiplab); break;
+    case G_VGMWIN: winmgr_open(&win_vgm); break;
     case G_LOAD: file_load(); break;
     case G_SAVE: file_save(FALSE); break;
     case G_SAVEAS: file_save(TRUE); break;

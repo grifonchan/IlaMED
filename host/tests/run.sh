@@ -11,6 +11,10 @@ ko() { echo "FAIL $1"; fail=1; }
 
 step "chip smoke (pitch of 9 synth chips)";  $B/chip_smoke >$O/chip_smoke.txt && ok || ko "(see $O/chip_smoke.txt)"
 step "chip lab live preview (pitch, chords)"; $B/chiplab_test >$O/chiplab.txt && ok || ko "(see $O/chiplab.txt)"
+step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
+if ls testdata/vgm/x/*/*.vg[mz] >/dev/null 2>&1; then
+  step "VGM real files round trip (testdata)"; $B/vgm_test testdata/vgm/x/*/*.vg[mz] >$O/vgm_real.txt && ok || ko "(see $O/vgm_real.txt)"
+fi
 step "demo song build";                      $B/ilarender demo $O/demo.ilmd >/dev/null && ok || ko
 step ".ilmd round trip byte-identical";      $B/ilarender toilmd $O/demo.ilmd $O/demo_rt.ilmd && cmp -s $O/demo.ilmd $O/demo_rt.ilmd && ok || ko
 step "render .ilmd";                         $B/ilarender render $O/demo.ilmd $O/demo.wav 60 >/dev/null && ok || ko

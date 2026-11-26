@@ -8,6 +8,7 @@
  *
  * License: GPL-2.0-or-later
  */
+#include "vgm/vgmplay.h"
 #include "song.h"
 #include "player.h"
 #include "fmt_ilamed.h"
@@ -104,6 +105,32 @@ static int cmd_toilmd(const char *in, const char *out)
 }
 
 /* A small demo exercising chip instruments and effects */
+static int cmd_vgm(const char *in, const char *out, int maxsec)
+{
+    uint32_t n, frames, rate = 44100;
+    uint8_t *d = ila_load_file(in, &n);
+    VgmFile v;
+    VgmPlayer p;
+    char err[96];
+    int16_t *buf;
+    if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
+    if (!vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "%s: %s\n", in, err); free(d); return 1; }
+    free(d);
+    if (!vgmplay_open(&p, &v, rate)) { fprintf(stderr, "player init failed\n"); vgm_free(&v); return 1; }
+    frames = (uint32_t)((uint64_t)v.total_samples * rate / 44100);
+    if (frames > (uint32_t)maxsec * rate) frames = (uint32_t)maxsec * rate;
+    buf = (int16_t *)malloc((size_t)frames * 4);
+    vgmplay_start(&p, 0, 0);
+    vgmplay_render(&p, buf, frames);
+    write_wav(out, buf, frames, rate);
+    printf("%s: %.1f s, %lu events%s\n", in, frames / (double)rate, (unsigned long)v.nev,
+           p.missing ? " (some chips have no core)" : "");
+    free(buf);
+    vgmplay_close(&p);
+    vgm_free(&v);
+    return 0;
+}
+
 static int cmd_demo(const char *out)
 {
     Song *s = song_new();
@@ -159,6 +186,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
+    if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
     fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");
     return 2;
 }

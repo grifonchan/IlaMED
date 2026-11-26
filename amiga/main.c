@@ -141,6 +141,7 @@ void app_new_song(void)
     Song *n = song_new();
     if (!n) return;
     swap_song(n);
+    vgmed_song_changed();
     app.filename[0] = 0;
     app_set_modified(FALSE);
     app_status("New song");
@@ -157,6 +158,14 @@ BOOL app_load_song(const char *path)
     BOOL ok = FALSE;
     if (!n) return FALSE;
     d = ila_load_file(path, &size);
+    if (d && size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) {
+        /* VGM / VGZ: open it in the VGM editor */
+        BOOL r;
+        song_free(n);
+        r = vgmed_load_mem(d, size, (const char *)FilePart((STRPTR)path));
+        free(d);
+        return r;
+    }
     if (!d) strcpy(err, "Cannot read file");
     else if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof(err));
     else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof(err));
@@ -168,6 +177,7 @@ BOOL app_load_song(const char *path)
         return FALSE;
     }
     swap_song(n);
+    vgmed_song_changed();
     strncpy(app.filename, path, sizeof(app.filename) - 1);
     app_set_modified(FALSE);
     app_status("Loaded %s", FilePart((STRPTR)path));
@@ -179,6 +189,7 @@ BOOL app_load_song(const char *path)
 BOOL app_save_song(const char *path)
 {
     BOOL ok;
+    vgmed_store_to_song();
     app_lock();
     ok = ilmd_save(app.song, path);
     app_unlock();
@@ -194,7 +205,7 @@ BOOL app_save_song(const char *path)
 /* ------------------------------------------------------------------ */
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
-    M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB,
+    M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM,
     M_EXTCOLS, M_PAULA, M_SAVEPREFS
 };
 
@@ -215,6 +226,7 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Block editor", (STRPTR)"2", 0, 0, (APTR)M_WTRACKER },
     { NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", 0, 0, (APTR)M_WINSTR },
     { NM_ITEM, (STRPTR)"Chip Sample Lab", (STRPTR)"4", 0, 0, (APTR)M_WCHIPLAB },
+    { NM_ITEM, (STRPTR)"VGM Editor", (STRPTR)"5", 0, 0, (APTR)M_WVGM },
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
@@ -272,6 +284,7 @@ void app_handle_menu(UWORD code)
         case M_WTRACKER: winmgr_toggle(&win_tracker); break;
         case M_WINSTR: winmgr_toggle(&win_instr); break;
         case M_WCHIPLAB: winmgr_toggle(&win_chiplab); break;
+        case M_WVGM: winmgr_toggle(&win_vgm); break;
         case M_EXTCOLS:
             app.prefs.show_ext_cols = (it->Flags & CHECKED) ? 1 : 0;
             if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
@@ -282,7 +295,7 @@ void app_handle_menu(UWORD code)
             req_message("IlaMED", "The audio output changes at the next start.");
             break;
         case M_SAVEPREFS:
-            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab);
+            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm);
             prefs_save(&app.prefs);
             app_status("Settings saved");
             break;
@@ -325,7 +338,7 @@ static void default_layout(void)
 /* open windows that were open last time (main + editor by default) */
 static void open_windows(void)
 {
-    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, NULL };
+    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, NULL };
     int i;
     default_layout();
     for (i = 0; ws[i]; i++) {
@@ -382,6 +395,7 @@ static void snapshot(const char *path)
 /* ------------------------------------------------------------------ */
 static void follow_play(void)
 {
+    vgmed_follow();
     if (app.player.mode == PLAY_STOP) return;
     if (app.player.vis_block != app.cur_block || app.player.vis_seq != app.cur_seq) {
         app.cur_block = app.player.vis_block;
@@ -526,6 +540,7 @@ static int real_main(int argc, char **argv)
     ila_log("quitting");
     audio_stop();
     ila_log("exit: audio stopped");
+    vgmed_shutdown();
     winmgr_close_all(TRUE);
     ila_log("exit: windows closed");
     prefs_save(&app.prefs);

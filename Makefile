@@ -8,17 +8,17 @@ AMIGA_CC  = $(AMIGA_PREFIX)/bin/m68k-amigaos-gcc
 AMIGA_CXX = $(AMIGA_PREFIX)/bin/m68k-amigaos-g++
 AMIGA_CPU ?= -m68020-60 -m68881   # 68881 FPU ISA only: runs on Emu68 (PiStorm) and 030/040/060+FPU
 AMIGA_LDFLAGS = -noixemul -mcpu=68020 -m68881   # selects the FPU libm (no mathieee libs)
-AMIGA_FLAGS = -noixemul $(AMIGA_CPU) -O2 -fomit-frame-pointer -fno-common -Wall -Wno-unused-function -DILA_AMIGA
+AMIGA_FLAGS = -noixemul $(AMIGA_CPU) -O2 -fomit-frame-pointer -fno-common -Wall -Wno-unused-function -DILA_AMIGA -MMD -MP
 
 HOST_CC  ?= gcc
 HOST_CXX ?= g++
-HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MMD -MP
 
 INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489
 
 CORE_C = core/ila_buf.c core/song.c core/mixer.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
-         core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c \
+         core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
@@ -27,7 +27,7 @@ CORE_CXX = core/chips/chip_ymfm.cpp \
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c \
-          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c
 
 H = build/host
 A = build/amiga
@@ -44,7 +44,7 @@ $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -58,6 +58,9 @@ $(H)/chip_smoke: $(H)/host/tests/chip_smoke.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/chiplab_test: $(H)/host/tests/chiplab_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/vgm_test: $(H)/host/tests/vgm_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/ilarender: $(H)/host/ilarender.o $(H)/libilacore.a
@@ -80,3 +83,5 @@ clean:
 
 $(A)/chip_smoke: $(A)/host/tests/chip_smoke.o $(A)/libilacore.a
 	$(AMIGA_CXX) $(AMIGA_LDFLAGS) $^ -o $@
+
+-include $(shell find build -name '*.d' 2>/dev/null)

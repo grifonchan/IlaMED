@@ -69,7 +69,7 @@ static void paula_entry_body(void)
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {
             last_row = app.player.vis_row; last_blk = app.player.vis_block;
             Signal(main_task, 1UL << app.sig_pos);
-        }
+        } else if (app.vgm_tick) Signal(main_task, 1UL << app.sig_pos);
         /* wait until this buffer pair is free again */
         if (pending[cur]) {
             for (c = 0; c < 2; c++) {

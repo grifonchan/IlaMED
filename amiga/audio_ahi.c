@@ -60,7 +60,7 @@ static void audio_entry_body(void)
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {
             last_row = app.player.vis_row; last_blk = app.player.vis_block;
             Signal(main_task, 1UL << app.sig_pos);
-        }
+        } else if (app.vgm_tick) Signal(main_task, 1UL << app.sig_pos);
         req[cur]->ahir_Std.io_Message.mn_Node.ln_Pri = 0;
         req[cur]->ahir_Std.io_Command = CMD_WRITE;
         req[cur]->ahir_Std.io_Data = buf[cur];

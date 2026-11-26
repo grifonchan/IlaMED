@@ -10,7 +10,7 @@
 #include <proto/graphics.h>
 #include <string.h>
 
-static IlaWin *all_wins[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, NULL };
+static IlaWin *all_wins[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, NULL };
 struct Menu *app_menu;
 
 IlaWin *winmgr_find(struct Window *win)

@@ -1,0 +1,572 @@
+/*
+ * IlaMED - VGM parser / writer / event decoding (see vgm.h)
+ * License: GPL-2.0-or-later
+ */
+#include "vgm.h"
+#include "inflate.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* header clock slot of each chip */
+static const uint8_t clk_off[VC_COUNT] = {
+    0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C,
+    0x74, 0x98, 0x9C, 0xB4
+};
+static const char *const chip_names[VC_COUNT] = {
+    "SN76489", "YM2413", "YM2612", "YM2151", "SegaPCM", "YM2203", "YM2608", "YM2610",
+    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound"
+};
+
+const char *vgm_chip_name(VgmChip c) { return c < VC_COUNT ? chip_names[c] : "?"; }
+
+ChipType vgm_chip_type(VgmChip c)
+{
+    switch (c) {
+    case VC_SN76489: return CHIP_SN76489;
+    case VC_YM2612: return CHIP_YM2612;
+    case VC_YM2151: return CHIP_YM2151;
+    case VC_SEGAPCM: return CHIP_SEGAPCM;
+    case VC_YM2203: return CHIP_YM2203;
+    case VC_YM2610: return CHIP_YM2610;
+    case VC_YM3812: return CHIP_YM3812;
+    case VC_AY8910: return CHIP_AY8910;
+    case VC_OKIM6295: return CHIP_OKIM6295;
+    case VC_K051649: return CHIP_K051649;
+    case VC_QSOUND: return CHIP_QSOUND;
+    default: return CHIP_COUNT;
+    }
+}
+
+int vgm_chip_channels(VgmChip c)
+{
+    switch (c) {
+    case VC_SN76489: return 4;
+    case VC_YM2612: return 6;
+    case VC_YM2151: return 8;
+    case VC_SEGAPCM: return 16;
+    case VC_YM2203: return 6;
+    case VC_YM2608: return 16;
+    case VC_YM2610: return 16;
+    case VC_YM3812: case VC_YM3526: case VC_Y8950: return 9;
+    case VC_YMF262: return 18;
+    case VC_AY8910: return 3;
+    case VC_OKIM6295: return 4;
+    case VC_K051649: return 5;
+    case VC_QSOUND: return 16;
+    default: return 0;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* command table                                                       */
+/* ------------------------------------------------------------------ */
+static uint32_t cmd_len(const uint8_t *p, uint32_t avail)
+{
+    uint8_t op = p[0];
+    if (op >= 0x30 && op <= 0x3F) return 2;
+    if (op >= 0x40 && op <= 0x4E) return 3;
+    if (op == 0x4F || op == 0x50) return 2;
+    if (op >= 0x51 && op <= 0x5F) return 3;
+    if (op == 0x61) return 3;
+    if (op == 0x62 || op == 0x63 || op == 0x66) return 1;
+    if (op == 0x64) return 4;
+    if (op == 0x67) { if (avail < 7) return 0; return 7 + (rd_le32(p + 3) & 0x7fffffff); }
+    if (op == 0x68) return 12;
+    if (op >= 0x70 && op <= 0x8F) return 1;
+    if (op == 0x90 || op == 0x91 || op == 0x95) return 5;
+    if (op == 0x92) return 6;
+    if (op == 0x93) return 11;
+    if (op == 0x94) return 2;
+    if (op >= 0xA0 && op <= 0xBF) return 3;
+    if (op >= 0xC0 && op <= 0xDF) return 4;
+    if (op >= 0xE0) return 5;
+    return 0;   /* 0x60, 0x65, 0x69-0x6F, 0x96-0x9F: undefined */
+}
+
+/* 0x51-0x5F (and 0xA1-0xAF for the 2nd chip): chip + port */
+static const struct { uint8_t chip, port; } op5x[16] = {
+    { VC_NONE, 0 },  { VC_YM2413, 0 }, { VC_YM2612, 0 }, { VC_YM2612, 1 },
+    { VC_YM2151, 0 }, { VC_YM2203, 0 }, { VC_YM2608, 0 }, { VC_YM2608, 1 },
+    { VC_YM2610, 0 }, { VC_YM2610, 1 }, { VC_YM3812, 0 }, { VC_YM3526, 0 },
+    { VC_Y8950, 0 },  { VC_NONE, 0 },   { VC_YMF262, 0 }, { VC_YMF262, 1 }
+};
+
+/* decode a register write; returns 0 if p is not a (known) write */
+static int decode_write(const uint8_t *p, VgmEvent *e)
+{
+    uint8_t op = p[0];
+    e->kind = VE_WRITE; e->op = op; e->inst = 0; e->port = 0; e->reg = 0;
+    if (op == 0x50 || op == 0x30) { e->chip = VC_SN76489; e->inst = op == 0x30; e->val = p[1]; return 1; }
+    if (op == 0x4F || op == 0x3F) { e->chip = VC_SN76489; e->inst = op == 0x3F; e->port = 1; e->val = p[1]; return 1; }
+    if ((op >= 0x51 && op <= 0x5F) || (op >= 0xA1 && op <= 0xAF)) {
+        int k = op & 0x0f;
+        if (op5x[k].chip == VC_NONE) return 0;
+        e->chip = op5x[k].chip; e->port = op5x[k].port; e->inst = op >= 0xA1;
+        e->reg = p[1]; e->val = p[2];
+        return 1;
+    }
+    if (op == 0xA0) { e->chip = VC_AY8910; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xB8) { e->chip = VC_OKIM6295; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xC0) { e->chip = VC_SEGAPCM; e->inst = p[2] >> 7; e->reg = (uint16_t)((p[1] | (p[2] << 8)) & 0x7fff); e->val = p[3]; return 1; }
+    if (op == 0xC4) { e->chip = VC_QSOUND; e->reg = p[3]; e->val = ((uint32_t)p[1] << 8) | p[2]; return 1; }
+    if (op == 0xD2) { e->chip = VC_K051649; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
+    return 0;
+}
+
+static uint32_t encode_write(const VgmEvent *e, uint8_t *o)
+{
+    uint8_t op = e->op;
+    o[0] = op;
+    switch (op) {
+    case 0x50: case 0x30: case 0x4F: case 0x3F: o[1] = (uint8_t)e->val; return 2;
+    case 0xA0: case 0xB8: o[1] = (uint8_t)((e->reg & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->val; return 3;
+    case 0xC0: o[1] = (uint8_t)e->reg; o[2] = (uint8_t)(((e->reg >> 8) & 0x7f) | (e->inst << 7)); o[3] = (uint8_t)e->val; return 4;
+    case 0xC4: o[1] = (uint8_t)(e->val >> 8); o[2] = (uint8_t)e->val; o[3] = (uint8_t)e->reg; return 4;
+    case 0xD2: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
+    default:   o[1] = (uint8_t)e->reg; o[2] = (uint8_t)e->val; return 3;   /* 0x5x / 0xAx */
+    }
+}
+
+const uint8_t *vgm_raw(const VgmFile *v, const VgmEvent *e) { return v->blob.data + e->val; }
+
+uint32_t vgm_raw_len(const VgmFile *v, const VgmEvent *e)
+{
+    return cmd_len(v->blob.data + e->val, v->blob.size - e->val);
+}
+
+static uint32_t ev_wait(const VgmEvent *e)
+{
+    if (e->kind == VE_WAIT) return e->val;
+    if (e->kind == VE_RAW && e->op >= 0x80 && e->op <= 0x8F) return e->op & 15;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+static int push(VgmFile *v, const VgmEvent *e)
+{
+    if (v->nev == v->cap) {
+        uint32_t nc = v->cap ? v->cap * 2 : 4096;
+        VgmEvent *n = (VgmEvent *)realloc(v->ev, nc * sizeof(VgmEvent));
+        if (!n) return 0;
+        v->ev = n; v->cap = nc;
+    }
+    v->ev[v->nev++] = *e;
+    return 1;
+}
+
+static void gd3_str(const uint8_t *p, uint32_t len, uint32_t *pos, char *out, int outlen)
+{
+    int n = 0;
+    while (*pos + 1 < len) {
+        uint16_t c = (uint16_t)(p[*pos] | (p[*pos + 1] << 8));
+        *pos += 2;
+        if (!c) break;
+        if (n < outlen - 1) out[n++] = (char)(c < 128 ? c : '?');
+    }
+    out[n] = 0;
+}
+
+static void parse_gd3(VgmFile *v)
+{
+    uint32_t pos = 12, len;
+    char skip[8];
+    if (!v->gd3 || v->gd3_len < 12) return;
+    len = v->gd3_len;
+    gd3_str(v->gd3, len, &pos, v->title, sizeof(v->title));
+    gd3_str(v->gd3, len, &pos, skip, sizeof(skip));
+    gd3_str(v->gd3, len, &pos, v->game, sizeof(v->game));
+    gd3_str(v->gd3, len, &pos, skip, sizeof(skip));
+    gd3_str(v->gd3, len, &pos, v->system, sizeof(v->system));
+    gd3_str(v->gd3, len, &pos, skip, sizeof(skip));
+    gd3_str(v->gd3, len, &pos, v->author, sizeof(v->author));
+}
+
+int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errlen)
+{
+    uint8_t *unz = NULL;
+    uint32_t data_start, pos, loop_abs = 0, gd3_abs = 0, eof_abs, i, end_pos = 0;
+    uint32_t *evpos = NULL, evpos_cap = 0;
+    int ok = 0, c;
+
+    memset(v, 0, sizeof(*v));
+    v->loop_ev = -1;
+    buf_init(&v->blob);
+    if (ila_is_gzip(data, len)) {
+        unz = ila_gunzip(data, len, &len);
+        if (!unz) { snprintf(err, errlen, "damaged .vgz (gzip)"); return 0; }
+        data = unz;
+    }
+    if (len < 0x40 || memcmp(data, "Vgm ", 4)) { snprintf(err, errlen, "not a VGM file"); goto out; }
+    v->version = rd_le32(data + 8);
+    data_start = (v->version >= 0x150 && rd_le32(data + 0x34)) ? 0x34 + rd_le32(data + 0x34) : 0x40;
+    if (data_start < 0x40 || data_start >= len) { snprintf(err, errlen, "bad data offset"); goto out; }
+    eof_abs = rd_le32(data + 4) ? 4 + rd_le32(data + 4) : len;
+    if (eof_abs > len) eof_abs = len;
+    if (rd_le32(data + 0x14)) gd3_abs = 0x14 + rd_le32(data + 0x14);
+    if (rd_le32(data + 0x1C)) loop_abs = 0x1C + rd_le32(data + 0x1C);
+    v->header_len = data_start;
+    v->header = (uint8_t *)malloc(data_start);
+    if (!v->header) goto oom;
+    memcpy(v->header, data, data_start);
+
+    for (c = 0; c < VC_COUNT; c++) {
+        uint32_t clk;
+        if ((uint32_t)clk_off[c] + 4 > data_start) continue;
+        clk = rd_le32(data + clk_off[c]);
+        v->dual[c] = (clk >> 30) & 1;
+        v->clkflag[c] = (uint8_t)(clk >> 31);
+        if (c == VC_YM2610) v->flags2610b = clk >> 31;
+        v->clock[c] = clk & 0x3fffffff;
+    }
+    if (v->version < 0x110) {                   /* old files: OPN2/OPM clocks live in the OPLL slot */
+        v->clock[VC_YM2612] = v->clock[VC_YM2151] = v->clock[VC_YM2413];
+        v->dual[VC_YM2612] = v->dual[VC_YM2151] = v->dual[VC_YM2413];
+    }
+    if (0x3C + 4 <= data_start) v->segapcm_intf = rd_le32(data + 0x3C);
+    if (0x78 < data_start) v->ay_type = data[0x78];
+    v->rate = 0x28 <= data_start ? rd_le32(data + 0x24) : 0;
+
+    /* command stream */
+    pos = data_start;
+    for (;;) {
+        VgmEvent e;
+        uint32_t l;
+        if (pos >= eof_abs) { snprintf(err, errlen, "no end-of-data command"); end_pos = pos; break; }
+        if (data[pos] == 0x66) { end_pos = pos + 1; break; }
+        l = cmd_len(data + pos, eof_abs - pos);
+        if (!l || pos + l > eof_abs) { snprintf(err, errlen, "bad command %02X at %lX", data[pos], (unsigned long)pos); goto out; }
+        memset(&e, 0, sizeof(e));
+        e.ch = -1;
+        if (decode_write(data + pos, &e)) {
+            /* decoded */
+        } else if (data[pos] == 0x61) {
+            e.kind = VE_WAIT; e.op = 0x61; e.val = data[pos + 1] | (data[pos + 2] << 8);
+        } else if (data[pos] == 0x62 || data[pos] == 0x63 || (data[pos] >= 0x70 && data[pos] <= 0x7F)) {
+            e.kind = VE_WAIT; e.op = data[pos];
+            e.val = data[pos] == 0x62 ? 735 : data[pos] == 0x63 ? 882 : (uint32_t)(data[pos] & 15) + 1;
+        } else {
+            e.kind = VE_RAW; e.op = data[pos];
+            e.val = v->blob.size;
+            buf_put(&v->blob, data + pos, l);
+            if (v->blob.error) goto oom;
+            if (!(e.op >= 0x80 && e.op <= 0x8F) && e.op != 0x67 && e.op != 0xE0 && e.op != 0x68 &&
+                !(e.op >= 0x90 && e.op <= 0x95)) v->unsupported++;
+        }
+        if (v->nev == evpos_cap) {
+            uint32_t nc = evpos_cap ? evpos_cap * 2 : 4096;
+            uint32_t *n = (uint32_t *)realloc(evpos, nc * sizeof(uint32_t));
+            if (!n) goto oom;
+            evpos = n; evpos_cap = nc;
+        }
+        evpos[v->nev] = pos;
+        if (!push(v, &e)) goto oom;
+        pos += l;
+    }
+    if (loop_abs) {
+        for (i = 0; i < v->nev; i++) if (evpos[i] == loop_abs) { v->loop_ev = (int32_t)i; break; }
+        if (v->loop_ev < 0 && loop_abs == end_pos - 1) v->loop_ev = (int32_t)v->nev;
+    }
+    /* GD3 and whatever lies between the end command and it */
+    if (gd3_abs && gd3_abs + 12 <= len && !memcmp(data + gd3_abs, "Gd3 ", 4)) {
+        uint32_t gl = 12 + rd_le32(data + gd3_abs + 8);
+        if (gd3_abs + gl <= len) {
+            v->gd3 = (uint8_t *)malloc(gl);
+            if (!v->gd3) goto oom;
+            memcpy(v->gd3, data + gd3_abs, gl);
+            v->gd3_len = gl;
+            parse_gd3(v);
+        }
+        if (gd3_abs > end_pos) {
+            v->trailer_len = gd3_abs - end_pos;
+            v->trailer = (uint8_t *)malloc(v->trailer_len);
+            if (!v->trailer) goto oom;
+            memcpy(v->trailer, data + end_pos, v->trailer_len);
+        }
+    } else if (eof_abs > end_pos) {
+        v->trailer_len = eof_abs - end_pos;
+        v->trailer = (uint8_t *)malloc(v->trailer_len);
+        if (!v->trailer) goto oom;
+        memcpy(v->trailer, data + end_pos, v->trailer_len);
+    }
+    vgm_retime(v);
+    err[0] = 0;
+    ok = 1;
+    goto out;
+oom:
+    snprintf(err, errlen, "out of memory");
+out:
+    free(evpos);
+    free(unz);
+    if (!ok) vgm_free(v);
+    return ok;
+}
+
+void vgm_free(VgmFile *v)
+{
+    free(v->header);
+    free(v->ev);
+    buf_free(&v->blob);
+    free(v->trailer);
+    free(v->gd3);
+    memset(v, 0, sizeof(*v));
+    v->loop_ev = -1;
+}
+
+/* ------------------------------------------------------------------ */
+static void put_wait(IlaBuf *b, const VgmEvent *e)
+{
+    uint32_t n = e->val;
+    if (e->op == 0x62 && n == 735) { buf_u8(b, 0x62); return; }
+    if (e->op == 0x63 && n == 882) { buf_u8(b, 0x63); return; }
+    if (e->op >= 0x70 && e->op <= 0x7F && n == (uint32_t)(e->op & 15) + 1) { buf_u8(b, e->op); return; }
+    while (n) {
+        uint32_t k = n > 65535 ? 65535 : n;
+        if (k <= 16) buf_u8(b, (uint8_t)(0x70 + k - 1));
+        else { buf_u8(b, 0x61); buf_le16(b, (uint16_t)k); }
+        n -= k;
+    }
+}
+
+int vgm_write(const VgmFile *v, IlaBuf *b)
+{
+    uint32_t i, loop_pos = 0, gd3_pos = 0, total = 0, loop_time = 0;
+    uint8_t tmp[8];
+    buf_put(b, v->header, v->header_len);
+    for (i = 0; i < v->nev; i++) {
+        const VgmEvent *e = &v->ev[i];
+        if ((int32_t)i == v->loop_ev) { loop_pos = b->size; loop_time = total; }
+        switch (e->kind) {
+        case VE_WRITE: buf_put(b, tmp, encode_write(e, tmp)); break;
+        case VE_WAIT: put_wait(b, e); break;
+        default: buf_put(b, vgm_raw(v, e), vgm_raw_len(v, e)); break;
+        }
+        total += ev_wait(e);
+    }
+    if (v->loop_ev == (int32_t)v->nev) { loop_pos = b->size; loop_time = total; }
+    buf_u8(b, 0x66);
+    if (v->trailer_len) buf_put(b, v->trailer, v->trailer_len);
+    if (v->gd3_len) { gd3_pos = b->size; buf_put(b, v->gd3, v->gd3_len); }
+    if (b->error) return 0;
+    wr_le32(b->data + 0x04, b->size - 4);
+    wr_le32(b->data + 0x14, gd3_pos ? gd3_pos - 0x14 : 0);
+    wr_le32(b->data + 0x18, total);
+    wr_le32(b->data + 0x1C, v->loop_ev >= 0 ? loop_pos - 0x1C : 0);
+    wr_le32(b->data + 0x20, v->loop_ev >= 0 ? total - loop_time : 0);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* timing + channel assignment                                          */
+/* ------------------------------------------------------------------ */
+static const int8_t opl_slot_ch[32] = {
+    0, 1, 2, 0, 1, 2, -1, -1, 3, 4, 5, 3, 4, 5, -1, -1,
+    6, 7, 8, 6, 7, 8, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+};
+
+void vgm_retime(VgmFile *v)
+{
+    uint32_t i, t = 0;
+    int sn_latch[2] = { 0, 0 }, oki_phrase[2] = { 0, 0 };
+    for (i = 0; i < v->nev; i++) {
+        VgmEvent *e = &v->ev[i];
+        e->time = t;
+        t += ev_wait(e);
+        e->ch = -1;
+        if (e->kind != VE_WRITE) {
+            if (e->kind == VE_RAW && e->op >= 0x80 && e->op <= 0x8F) e->ch = 5;   /* YM2612 DAC */
+            continue;
+        }
+        switch (e->chip) {
+        case VC_SN76489:
+            if (e->port) break;
+            if (e->val & 0x80) sn_latch[e->inst & 1] = (e->val >> 5) & 3;
+            e->ch = (int8_t)sn_latch[e->inst & 1];
+            break;
+        case VC_YM2612: case VC_YM2203: case VC_YM2608: case VC_YM2610: {
+            int r = e->reg;
+            if (e->port == 0 && r == 0x28) e->ch = (int8_t)((e->val & 3) + ((e->val & 4) ? 3 : 0));
+            else if (e->chip == VC_YM2612 && e->port == 0 && (r == 0x2A || r == 0x2B)) e->ch = 5;
+            else if (r >= 0x30 && r < 0xB8 && (r & 3) != 3) e->ch = (int8_t)((r & 3) + e->port * 3);
+            else if (r < 0x10 && e->port == 0 && e->chip != VC_YM2612) {   /* SSG part */
+                if (r < 6) e->ch = (int8_t)(6 + r / 2);
+                else if (r >= 8 && r <= 10) e->ch = (int8_t)(6 + r - 8);
+            } else if (e->chip == VC_YM2610 && e->port == 1 && r < 0x30 && r >= 0x08) e->ch = (int8_t)(9 + (r & 7) % 6);
+            if (e->ch >= vgm_chip_channels((VgmChip)e->chip)) e->ch = -1;
+            break;
+        }
+        case VC_YM2151:
+            if (e->reg == 0x08) e->ch = (int8_t)(e->val & 7);
+            else if (e->reg >= 0x20) e->ch = (int8_t)(e->reg & 7);
+            break;
+        case VC_YM3812: case VC_YM3526: case VC_Y8950: case VC_YMF262: {
+            int r = e->reg, off = e->port ? 9 : 0;
+            if ((r >= 0xA0 && r <= 0xA8) || (r >= 0xB0 && r <= 0xB8) || (r >= 0xC0 && r <= 0xC8)) e->ch = (int8_t)((r & 15) + off);
+            else if ((r >= 0x20 && r < 0xA0) || r >= 0xE0) { int c = opl_slot_ch[r & 0x1f]; if (c >= 0) e->ch = (int8_t)(c + off); }
+            break;
+        }
+        case VC_AY8910:
+            if (e->reg < 6) e->ch = (int8_t)(e->reg / 2);
+            else if (e->reg >= 8 && e->reg <= 10) e->ch = (int8_t)(e->reg - 8);
+            break;
+        case VC_OKIM6295:
+            if (e->reg == 0) {
+                int k = e->inst & 1;
+                if (oki_phrase[k]) {
+                    int m = (int)(e->val >> 4), c;
+                    for (c = 0; c < 4; c++) if (m & (1 << c)) { e->ch = (int8_t)c; break; }
+                    oki_phrase[k] = 0;
+                } else if (e->val & 0x80) oki_phrase[k] = 1;
+                else { int m = (int)(e->val >> 3) & 15, c; for (c = 0; c < 4; c++) if (m & (1 << c)) { e->ch = (int8_t)c; break; } }
+            }
+            break;
+        case VC_SEGAPCM: e->ch = (int8_t)((e->reg >> 3) & 15); break;
+        case VC_QSOUND:
+            if (e->reg < 0x80) e->ch = (int8_t)(e->reg >> 3);
+            else if (e->reg < 0x90) e->ch = (int8_t)(e->reg & 15);
+            break;
+        case VC_K051649:
+            if (e->port == 0 || e->port == 4) e->ch = (int8_t)(e->port == 4 ? 4 : e->reg >> 5);
+            else if (e->port == 1) e->ch = (int8_t)(e->reg >> 1);
+            else if (e->port == 2) e->ch = (int8_t)e->reg;
+            if (e->ch > 4) e->ch = -1;
+            break;
+        default: break;
+        }
+    }
+    v->total_samples = t;
+    v->loop_samples = v->loop_ev >= 0 && (uint32_t)v->loop_ev < v->nev ? t - v->ev[v->loop_ev].time : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* editing                                                              */
+/* ------------------------------------------------------------------ */
+int vgm_insert(VgmFile *v, uint32_t at, const VgmEvent *e)
+{
+    if (at > v->nev) at = v->nev;
+    if (!push(v, e)) return 0;
+    memmove(&v->ev[at + 1], &v->ev[at], (v->nev - 1 - at) * sizeof(VgmEvent));
+    v->ev[at] = *e;
+    if (v->loop_ev >= 0 && (int32_t)at <= v->loop_ev) v->loop_ev++;
+    vgm_retime(v);
+    return 1;
+}
+
+void vgm_delete(VgmFile *v, uint32_t at, uint32_t count)
+{
+    if (at >= v->nev) return;
+    if (at + count > v->nev) count = v->nev - at;
+    memmove(&v->ev[at], &v->ev[at + count], (v->nev - at - count) * sizeof(VgmEvent));
+    v->nev -= count;
+    if (v->loop_ev >= (int32_t)(at + count)) v->loop_ev -= (int32_t)count;
+    else if (v->loop_ev >= (int32_t)at) v->loop_ev = (int32_t)at;
+    vgm_retime(v);
+}
+
+void vgm_set_wait(VgmFile *v, uint32_t at, uint32_t samples)
+{
+    if (at >= v->nev || v->ev[at].kind != VE_WAIT) return;
+    v->ev[at].val = samples;
+    vgm_retime(v);
+}
+
+uint32_t vgm_find_time(const VgmFile *v, uint32_t time)
+{
+    uint32_t lo = 0, hi = v->nev;
+    while (lo < hi) {
+        uint32_t m = (lo + hi) / 2;
+        if (v->ev[m].time < time) lo = m + 1; else hi = m;
+    }
+    return lo;
+}
+
+/* ------------------------------------------------------------------ */
+/* descriptions                                                         */
+/* ------------------------------------------------------------------ */
+static const char *opn_opreg(int r)
+{
+    static const char *n[] = { "DT/MUL", "TL", "KS/AR", "AM/DR", "SR", "SL/RR", "SSG-EG" };
+    return (r >= 0x30 && r < 0xA0) ? n[(r >> 4) - 3] : "?";
+}
+
+void vgm_event_desc(const VgmEvent *e, char *out, int n)
+{
+    int r = e->reg;
+    out[0] = 0;
+    if (e->kind == VE_WAIT) { snprintf(out, n, "wait %lu", (unsigned long)e->val); return; }
+    if (e->kind == VE_RAW) {
+        if (e->op == 0x67) snprintf(out, n, "data block");
+        else if (e->op >= 0x80 && e->op <= 0x8F) snprintf(out, n, "DAC sample, wait %d", e->op & 15);
+        else if (e->op == 0xE0) snprintf(out, n, "PCM seek");
+        else if (e->op >= 0x90 && e->op <= 0x95) snprintf(out, n, "DAC stream ctrl %02X", e->op);
+        else snprintf(out, n, "cmd %02X (kept)", e->op);
+        return;
+    }
+    switch (e->chip) {
+    case VC_YM2612: case VC_YM2203: case VC_YM2608: case VC_YM2610:
+        if (e->port == 0 && r == 0x28) snprintf(out, n, "KEY %s", (e->val & 0xF0) ? "ON" : "OFF");
+        else if (e->port == 0 && r == 0x2A) snprintf(out, n, "DAC data");
+        else if (e->port == 0 && r == 0x2B) snprintf(out, n, "DAC %s", (e->val & 0x80) ? "enable" : "disable");
+        else if (r >= 0x30 && r < 0xA0) snprintf(out, n, "%s op%d", opn_opreg(r), "1324"[(r >> 2) & 3] - '0');
+        else if (r >= 0xA0 && r < 0xA4) snprintf(out, n, "FNUM lo");
+        else if (r >= 0xA4 && r < 0xA8) snprintf(out, n, "BLOCK/FNUM hi");
+        else if (r >= 0xA8 && r < 0xB0) snprintf(out, n, "CH3 special freq");
+        else if (r >= 0xB0 && r < 0xB4) snprintf(out, n, "FB/ALG");
+        else if (r >= 0xB4 && r < 0xB8) snprintf(out, n, "PAN/AMS/PMS");
+        else if (r == 0x22) snprintf(out, n, "LFO");
+        else if (r == 0x27) snprintf(out, n, "timer/CH3 mode");
+        else if (r < 0x10 && e->port == 0 && e->chip != VC_YM2612) snprintf(out, n, "SSG reg %X", r);
+        else if (e->chip == VC_YM2610 && e->port == 1 && r < 0x30) snprintf(out, n, "ADPCM-A reg %02X", r);
+        else if (e->chip == VC_YM2610 && e->port == 0 && r >= 0x10 && r < 0x20) snprintf(out, n, "ADPCM-B reg %02X", r);
+        break;
+    case VC_YM2151:
+        if (r == 0x08) snprintf(out, n, "KEY %s", (e->val & 0x78) ? "ON" : "OFF");
+        else if (r == 0x0F) snprintf(out, n, "noise");
+        else if (r >= 0x18 && r <= 0x1B) snprintf(out, n, "LFO");
+        else if (r >= 0x20 && r < 0x28) snprintf(out, n, "RL/FB/CON");
+        else if (r >= 0x28 && r < 0x30) snprintf(out, n, "KC (note)");
+        else if (r >= 0x30 && r < 0x38) snprintf(out, n, "KF (fine)");
+        else if (r >= 0x38 && r < 0x40) snprintf(out, n, "PMS/AMS");
+        else if (r >= 0x40) {
+            static const char *nm[] = { "DT1/MUL", "TL", "KS/AR", "AM/D1R", "DT2/D2R", "D1L/RR" };
+            snprintf(out, n, "%s op%d", nm[(r >> 5) - 2], "1324"[(r >> 3) & 3] - '0');
+        }
+        break;
+    case VC_SN76489:
+        if (e->port) snprintf(out, n, "GG stereo");
+        else if (e->val & 0x80) snprintf(out, n, (e->val & 0x10) ? "volume %lu" : "tone lo/noise", (unsigned long)(15 - (e->val & 15)));
+        else snprintf(out, n, "tone hi");
+        break;
+    case VC_AY8910:
+        if (r < 6) snprintf(out, n, "tone %s", (r & 1) ? "hi" : "lo");
+        else if (r == 6) snprintf(out, n, "noise period");
+        else if (r == 7) snprintf(out, n, "mixer");
+        else if (r <= 10) snprintf(out, n, "volume");
+        else if (r <= 12) snprintf(out, n, "env period");
+        else if (r == 13) snprintf(out, n, "env shape");
+        break;
+    case VC_YM3812: case VC_YM3526: case VC_Y8950: case VC_YMF262:
+        if (r >= 0xA0 && r <= 0xA8) snprintf(out, n, "FNUM lo");
+        else if (r >= 0xB0 && r <= 0xB8) snprintf(out, n, "KEY %s/BLOCK", (e->val & 0x20) ? "ON" : "OFF");
+        else if (r >= 0xC0 && r <= 0xC8) snprintf(out, n, "FB/CON");
+        else if (r == 0xBD) snprintf(out, n, "rhythm/depth");
+        else if (r >= 0x20 && r < 0x40) snprintf(out, n, "AM/VIB/EGT/MUL");
+        else if (r >= 0x40 && r < 0x60) snprintf(out, n, "KSL/TL");
+        else if (r >= 0x60 && r < 0x80) snprintf(out, n, "AR/DR");
+        else if (r >= 0x80 && r < 0xA0) snprintf(out, n, "SL/RR");
+        else if (r >= 0xE0) snprintf(out, n, "waveform");
+        break;
+    case VC_OKIM6295:
+        if (r == 0) snprintf(out, n, (e->val & 0x80) ? "phrase %lu" : (e->ch >= 0 ? "play/stop" : "command"), (unsigned long)(e->val & 0x7f));
+        else snprintf(out, n, "reg %02X", r);
+        break;
+    case VC_SEGAPCM: snprintf(out, n, "ch%d reg %02X", (r >> 3) & 15, r & 0x87); break;
+    case VC_QSOUND: snprintf(out, n, r < 0x80 ? "voice reg %d" : "pan/misc", r & 7); break;
+    case VC_K051649: {
+        static const char *pn[] = { "waveform", "frequency", "volume", "key on", "wave ch5" };
+        snprintf(out, n, "%s", e->port < 5 ? pn[e->port] : "?");
+        break;
+    }
+    default: break;
+    }
+}

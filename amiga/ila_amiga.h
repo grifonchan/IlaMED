@@ -102,6 +102,7 @@ typedef struct {
     BOOL                   audio_ok;
     char                   audio_name[64];
     BYTE                   sig_pos;     /* audio -> GUI: play position changed */
+    volatile BOOL          vgm_tick;    /* VGM playing: audio signals every buffer */
 
     /* editor state (OctaMED terminology) */
     int  cur_block, cur_seq, cur_row, cur_track, cur_col;
@@ -123,7 +124,14 @@ extern App app;
 extern struct Menu *app_menu;
 
 /* windows (defined in gui/ *.c) */
-extern IlaWin win_main, win_tracker, win_instr, win_chiplab;
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm;
+
+/* VGM editor (gui/win_vgm.c) */
+BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
+void vgmed_song_changed(void);
+void vgmed_store_to_song(void);
+void vgmed_follow(void);
+void vgmed_shutdown(void);
 
 /* helpers */
 void ila_log(const char *fmt, ...);   /* debug log (LOG=file argument) */
