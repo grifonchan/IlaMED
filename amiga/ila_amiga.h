@@ -124,7 +124,7 @@ extern App app;
 extern struct Menu *app_menu;
 
 /* windows (defined in gui/ *.c) */
-extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm;
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s;
 
 /* VGM editor (gui/win_vgm.c) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
@@ -132,6 +132,10 @@ void vgmed_song_changed(void);
 void vgmed_store_to_song(void);
 void vgmed_follow(void);
 void vgmed_shutdown(void);
+int  vgmed_marks(uint32_t *s, uint32_t *e);
+uint8_t *vgmed_serialise(uint32_t *len);
+void v2s_reset(void);                        /* gui/win_v2s.c */
+void app_replace_song(Song *n);              /* main.c: install a new song, keep the VGM */
 
 /* helpers */
 void ila_log(const char *fmt, ...);   /* debug log (LOG=file argument) */

@@ -28,7 +28,7 @@ extern "C" {
 typedef enum { PLAY_STOP = 0, PLAY_SONG, PLAY_BLOCK } PlayMode;
 
 typedef struct {
-    int      instr;          /* current instrument 1..63 */
+    int      instr;          /* current instrument 1..255 */
     int      note;           /* last note */
     int32_t  period;         /* 1/16 period units (PAL clock based) */
     int32_t  porta_target;

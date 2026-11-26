@@ -9,6 +9,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 #include "song.h"
 #include "player.h"
 #include "fmt_ilamed.h"
@@ -131,6 +132,34 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     return 0;
 }
 
+static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t rowsmp)
+{
+    uint32_t n;
+    uint8_t *d = ila_load_file(in, &n);
+    VgmFile v;
+    V2SOptions o;
+    V2SReport r;
+    Song *s;
+    char err[96];
+    int i, ok;
+    if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
+    if (!vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "%s\n", err); free(d); return 1; }
+    free(d);
+    v2s_defaults(&o);
+    if (maxtr) o.max_tracks = maxtr;
+    o.row_samples = rowsmp;
+    s = song_new();
+    ok = vgm_to_song(&v, &o, s, &r);
+    printf("%s\n", r.msg);
+    printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
+    for (i = 0; i < r.nchan; i++)
+        printf("  %-18s notes %5d  %s\n", r.chan[i].name, r.chan[i].notes, r.chan[i].track >= 0 ? "-> track" : "(not converted)");
+    if (ok) ok = ilmd_save(s, out);
+    song_free(s);
+    vgm_free(&v);
+    return ok ? 0 : 1;
+}
+
 static int cmd_demo(const char *out)
 {
     Song *s = song_new();
@@ -191,6 +220,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
+    if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
     fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");
     return 2;

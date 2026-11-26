@@ -1,6 +1,6 @@
 /*
  * IlaMED - song model (OctaMED-style: blocks of variable length, playing
- * sequence, up to 8 tracks, 63 instruments).
+ * sequence, up to 8 tracks, 255 instruments).
  * License: GPL-2.0-or-later
  */
 #ifndef ILA_SONG_H
@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define MAX_TRACKS   8
-#define MAX_INSTR    63      /* instruments 01..3F, 0 = none */
+#define MAX_INSTR    255     /* instruments 01..FF, 0 = none (MOD export: 31, see fmt_mod.c) */
 #define MAX_BLOCKS   256
 #define MAX_ROWS     256
 #define MAX_SEQ      999
@@ -30,7 +30,7 @@ extern "C" {
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
-    uint8_t instr;      /* 0..63 */
+    uint8_t instr;      /* 0..255 */
     uint8_t cmd, arg;   /* effect column 1 (OctaMED numbering, 00-1F) */
     uint8_t cmd2, arg2; /* effect column 2 */
     uint8_t vol;        /* 0 = none, 1..65 = volume 0..64 */
@@ -88,7 +88,7 @@ typedef struct {
     Block        *blocks[MAX_BLOCKS];
     int           seq_len;
     uint16_t      seq[MAX_SEQ];
-    Instrument    instr[MAX_INSTR + 1];  /* index 1..63 used */
+    Instrument    instr[MAX_INSTR + 1];  /* index 1..255 used */
     TrackSettings track[MAX_TRACKS];
     /* embedded raw VGM project data (VGM editor mode), may be NULL */
     uint8_t      *vgm_data;

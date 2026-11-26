@@ -24,9 +24,13 @@ chips of classic arcade boards into instruments.
 - **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores.
   - Unmodified files are saved byte-identical.
   - Mix levels are calibrated against libvgm, the vgmrips reference player.
-- **Planned**:
-  - VGM-to-module conversion.
-  - A plugin API, intended for MIDI.
+- **VGM → module conversion**:
+  - Notes and FM/PSG voices become chip instruments.
+  - PCM samples (DAC, OKI, SegaPCM, QSound, ADPCM) are extracted as sample instruments.
+  - Up to 255 instruments.
+- **Planned**: a plugin API, intended for MIDI.
+
+**User manual (Italian): [docs/MANUAL.md](docs/MANUAL.md).**
 
 ## Optional: QSound DSP ROM (`dl-1425.bin`)
 

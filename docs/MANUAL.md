@@ -1,0 +1,438 @@
+# IlaMED – Manuale d'uso
+
+IlaMED è un tracker per AmigaOS 3.x nello stile di OctaMED SoundStudio. Gira su uno schermo proprio, preferibilmente RTG, ed è pensato per PiStorm + Emu68. In più trasforma i chip sonori delle schede arcade e delle console classiche in strumenti, e legge, suona, modifica e converte i file VGM.
+
+Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o comando viene descritto qui.
+
+---
+
+## Indice
+
+1. [Requisiti e installazione](#1-requisiti-e-installazione)
+2. [Avvio e opzioni da riga di comando](#2-avvio-e-opzioni-da-riga-di-comando)
+3. [Schermo, finestre e preferenze](#3-schermo-finestre-e-preferenze)
+4. [Concetti di base](#4-concetti-di-base)
+5. [Pannello principale](#5-pannello-principale)
+6. [Block Editor](#6-block-editor)
+7. [Comandi effetto](#7-comandi-effetto)
+8. [Strumenti](#8-strumenti)
+9. [Chip Sample Lab](#9-chip-sample-lab)
+10. [VGM Editor](#10-vgm-editor)
+11. [Conversione VGM → modulo](#11-conversione-vgm--modulo)
+12. [Export ProTracker (MOD)](#12-export-protracker-mod)
+13. [Formati di file](#13-formati-di-file)
+14. [Menu e scorciatoie](#14-menu-e-scorciatoie)
+15. [Limiti noti](#15-limiti-noti)
+
+---
+
+## 1. Requisiti e installazione
+
+**Hardware consigliato**: Amiga con PiStorm + Emu68. IlaMED usa la FPU 68881/882, che Emu68 emula interamente. Gira anche su 68030/68040 con FPU, ma l'emulazione dei chip dal vivo è pesante.
+
+**Sistema**: AmigaOS 3.1 o superiore; consigliato 3.2.
+
+**Opzionali**:
+
+| Componente | A cosa serve |
+|---|---|
+| **Picasso96** o CyberGraphX (schermo RTG) | Schermo ad alta risoluzione. Senza RTG IlaMED usa uno schermo AGA/ECS nativo. |
+| **AHI** | Uscita audio a 16 bit, 44,1 kHz. Senza AHI IlaMED usa Paula, a 8 bit e circa 28,6 kHz. |
+| **asl.library** | Requester di file e modo schermo. È in ROM/LIBS: su ogni 3.x. |
+| **ROM DSP QSound** (`qsound.zip` di MAME) | Riproduzione fedele del QSound Capcom: vedi sotto. |
+
+### Installazione
+
+1. Copia l'eseguibile `IlaMED` in un cassetto qualunque, per esempio `Work:IlaMED/`.
+2. Se vuoi il QSound fedele, crea il cassetto `roms` accanto all'eseguibile e copiaci la ROM (vedi sotto).
+3. Lancia IlaMED da Shell o da Workbench.
+
+### ROM del DSP QSound (opzionale)
+
+Il **QSound** è il chip audio delle schede Capcom CPS2, per esempio Super Street Fighter II. Le sue tabelle di pan e i filtri "3D" stanno in una ROM interna del chip, `dl-1425.bin`, contenuta nel `qsound.zip` di MAME. La ROM è materiale Capcom protetto: **non è inclusa in IlaMED e non va distribuita**, la devi procurare tu.
+
+- **Con la ROM**, il QSound suona quasi identico al riferimento.
+- **Senza la ROM**, IlaMED usa un'approssimazione, con stereo più stretto e senza filtro 3D.
+
+All'avvio IlaMED cerca la ROM in quest'ordine. `PROGDIR:` è il cassetto dell'eseguibile, e lo zip va bene così com'è.
+
+1. `PROGDIR:roms/qsound.zip`
+2. `PROGDIR:roms/dl-1425.bin`
+3. `PROGDIR:qsound.zip`
+4. `PROGDIR:dl-1425.bin`
+
+Il box **Project ▸ About...** indica se la ROM è stata trovata.
+
+---
+
+## 2. Avvio e opzioni da riga di comando
+
+```
+IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
+```
+
+| Argomento | Effetto |
+|---|---|
+| `file` | Carica un progetto `.ilmd`, un modulo `.mod`, oppure un `.vgm`/`.vgz`, che si apre nel VGM Editor. |
+| `ASKMODE` | Mostra il requester del modo schermo anche se ce n'è uno salvato. |
+| `PAULA` | Usa Paula invece di AHI. |
+| `NOAUDIO` | Nessuna uscita audio. |
+| `LOG=file` | Scrive un registro diagnostico. |
+| `SNAPSHOT=file.ppm` | Salva un'immagine dello schermo appena la GUI è pronta (usato nei test). |
+| `QUIT` | Esce subito dopo l'avvio (usato nei test). |
+
+---
+
+## 3. Schermo, finestre e preferenze
+
+- **Primo avvio**: IlaMED chiede il modo schermo con il requester ASL e propone un modo RTG a 256 colori, se disponibile. Per cambiarlo in seguito c'è **Project ▸ Screen mode...**
+- **Schermo pubblico**: IlaMED apre uno schermo chiamato `ILAMED`, con una palette in stile OctaMED.
+- **Finestre**: si spostano e, dove ha senso, si ridimensionano. **Posizione e dimensione vengono ricordate**, insieme all'elenco delle finestre aperte.
+- **Preferenze**: sono salvate in `ENVARC:IlaMED.prefs` all'uscita, oppure con **Settings ▸ Save settings**. Contengono:
+  - modo schermo;
+  - unità AHI, frequenza di mix e dimensione del buffer;
+  - posizioni delle finestre;
+  - cartelle usate di recente.
+- **Finestre disponibili**, con le scorciatoie del menu *Windows*:
+
+| Finestra | Scorciatoia |
+|---|---|
+| Pannello principale | Amiga-1 |
+| Block Editor | Amiga-2 |
+| Strumenti | Amiga-3 |
+| Chip Sample Lab | Amiga-4 |
+| VGM Editor | Amiga-5 |
+
+---
+
+## 4. Concetti di base
+
+IlaMED segue la terminologia di OctaMED:
+
+- **Blocco**: un pattern da 1 a 256 righe, con fino a 8 tracce.
+- **Sequenza**: l'ordine in cui i blocchi vengono suonati, fino a 999 posizioni.
+- **Strumento**: fino a **255**, numerati da 01 a FF. Uno strumento può essere:
+  - **sample**: un campione caricato (WAV, IFF 8SVX o RAW) oppure estratto da un VGM;
+  - **chip**: una "patch" per un chip sonoro (FM, PSG, wavetable), che viene suonata dal vivo nel Chip Sample Lab e "congelata" in un sample per il brano.
+- **Tempo**: **BPM** e **TPL** (tick per riga). La durata di una riga è `2,5 × TPL / BPM` secondi. **LPB** (righe per battuta) serve solo per evidenziare le battute nell'editor.
+- **Note**: da C-1 a B-8. La nota C-2 suona il sample alla sua frequenza base.
+
+---
+
+## 5. Pannello principale
+
+| Elemento | Funzione |
+|---|---|
+| **Play Song** | Suona la sequenza dall'inizio (F6). |
+| **Play Block** | Suona in loop il blocco corrente (F7). |
+| **Cont** | Continua dalla posizione corrente (F8). |
+| **Stop** | Ferma la riproduzione (F9 o Space). |
+| **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
+| **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
+| **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-8) e tempo. |
+| Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Name** il nome. |
+| Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
+| Riga **strumento** | `<` `>` scelgono lo strumento corrente; poi il nome e il bottone **Instruments...** |
+| **Load / Save / Save As** | Progetti `.ilmd`, moduli `.mod`, VGM. |
+| **Export MOD** | Export ProTracker (sezione 12). |
+| **Block Editor / Chip Lab / VGM** | Aprono le rispettive finestre. |
+| Barra di stato | Messaggi e uscita audio in uso. |
+
+---
+
+## 6. Block Editor
+
+L'editor mostra il blocco corrente. La riga del cursore resta al centro, le battute sono evidenziate e c'è un VU meter per ogni traccia. **Clic sull'intestazione di una traccia** la mette in mute o la riattiva.
+
+Ogni traccia ha le colonne: nota, strumento (2 cifre esadecimali), comando + argomento. Con **Settings ▸ Show 2nd effect + volume columns** si aggiungono un secondo comando e la colonna volume (00-40).
+
+### Movimento
+
+| Tasto | Azione |
+|---|---|
+| ↑ / ↓ | Riga precedente/successiva (Shift = 16 righe; Alt = inizio/fine blocco). |
+| ← / → | Colonna precedente/successiva. |
+| Shift + ← / → | Traccia precedente/successiva. |
+| Tab / Shift+Tab | Traccia successiva/precedente. |
+| Ctrl + ↑ / ↓ | Blocco precedente/successivo. |
+| Ctrl + ← / → | Strumento corrente precedente/successivo. |
+
+### Inserimento
+
+La tastiera funziona come un pianoforte, come in OctaMED:
+
+- **riga Z–M** (con le nere su S, D, G, H, J): ottava corrente;
+- **riga Q–P** (con le nere sui numeri): ottava successiva.
+
+| Tasto | Azione |
+|---|---|
+| Space | Attiva/disattiva la modalità inserimento; durante la riproduzione ferma. |
+| Tasti nota | In modalità inserimento scrivono la nota con lo strumento corrente; altrimenti la suonano soltanto (jam). |
+| ` (backtick) o tasto 1 della riga numeri | Nota di stop (`===`). |
+| 0-9, A-F | Nelle colonne strumento, comando e volume scrivono la cifra esadecimale. |
+| F1–F5 | Ottava 1–5 (Shift + F1–F3 = ottave 6–8). |
+| Del | Cancella la colonna sotto il cursore (Shift = tutta la riga della traccia). |
+| Backspace | Cancella la riga e tira su le successive (Shift = tutte le tracce). |
+| Return | Inserisce una riga vuota (Shift = tutte le tracce). |
+
+### Riproduzione
+
+| Tasto | Azione |
+|---|---|
+| F6 | Play Song |
+| F7 o Enter del tastierino | Play Block |
+| F8 | Continua dalla riga corrente |
+| F9 | Stop |
+
+### Appunti
+
+| Tasto | Azione |
+|---|---|
+| Amiga-C | Copia la traccia (Shift = tutto il blocco). |
+| Amiga-X | Taglia la traccia (Shift = tutto il blocco). |
+| Amiga-V | Incolla dalla posizione del cursore. |
+
+---
+
+## 7. Comandi effetto
+
+Numerazione OctaMED, da 00 a 1F. L'argomento è esadecimale.
+
+| Cmd | Effetto |
+|---|---|
+| 00 xy | Arpeggio: nota, +x, +y semitoni. |
+| 01 xx / 02 xx | Portamento su / giù. |
+| 03 xx | Portamento verso la nota (xx = velocità, 00 = continua). |
+| 04 xy | Vibrato (x = velocità, y = profondità). |
+| 05 xy | Portamento verso la nota + slide del volume. |
+| 06 xy | Vibrato + slide del volume. |
+| 07 xy | Tremolo. |
+| 09 xx | Imposta il TPL (tick per riga). |
+| 0A xy / 0D xy | Slide del volume (x = su, y = giù). |
+| 0B xx | Salta alla posizione xx della sequenza. |
+| 0C xx | Imposta il volume (00-40). |
+| 0F xx | 00 = fine blocco; 20-F0 = BPM; F1/F3 = retrigger 2×/3×; F2 = ritardo di mezza riga; FE = fine brano; FF = ferma la nota. |
+| 11 xx / 12 xx | Portamento fine su / giù (solo al tick 0). |
+| 14 xy | Vibrato "alla ProTracker". |
+| 16 xx | Loop: 00 = inizio del loop, xx = ripeti xx volte. |
+| 18 xx | Taglia la nota al tick xx. |
+| 19 xx | Fa partire il sample dall'offset xx×256. |
+| 1A xx / 1B xx | Volume fine su / giù. |
+| 1D xx | Va alla riga xx del blocco successivo. |
+| 1E xx | Ripete la riga xx volte. |
+| 1F xy | Ritarda la nota di x tick; y = retrigger ogni y tick. |
+
+La **colonna volume** (00-40), se visibile, imposta il volume della traccia su quella riga, anche senza nota.
+
+---
+
+## 8. Strumenti
+
+Finestra **Instruments** (Amiga-3 oppure **Instruments...**):
+
+| Elemento | Funzione |
+|---|---|
+| Lista | Strumenti 01-FF. `S` = sample, `C` = chip. Un clic sceglie lo strumento corrente. |
+| **Name** | Nome. |
+| **Type** | Tipo e informazioni (lunghezza, bit, chip). |
+| **Volume** | 0-64. |
+| **Transp** | Trasposizione in semitoni (±48). |
+| **Fine** | Intonazione fine (−8…+7 ottavi di semitono). |
+| **C-2 Hz** | Frequenza di campionamento a cui il sample suona sulla nota C-2. |
+| **Loop / Len** | Inizio e lunghezza del loop in frame (Len 0 = niente loop). |
+| **Load...** | Carica un sample WAV (8/16/24 bit), IFF 8SVX o RAW. |
+| **Save...** | Salva il sample come IFF 8SVX. |
+| **Clear** | Svuota lo strumento. |
+| Forma d'onda | Anteprima del sample, con i marcatori del loop. |
+
+---
+
+## 9. Chip Sample Lab
+
+Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le patch si modificano mentre le **suoni dal vivo con la tastiera** e poi si "congelano" in uno strumento.
+
+**Chip disponibili**:
+
+| Famiglia | Chip |
+|---|---|
+| Yamaha FM | YM2151 (OPM), YM2612 (OPN2), YM2203 (OPN), YM2610 (OPNB), YM3812 (OPL2) |
+| PSG | AY-3-8910, SN76489 |
+| Wavetable | Namco WSG, Konami SCC (K051649) |
+| PCM | OKI MSM6295, SegaPCM, QSound (solo codec: vedi sotto) |
+
+### Controlli superiori
+
+| Elemento | Funzione |
+|---|---|
+| **Chip** | Sceglie il chip. Passando da un chip FM a 4 operatori a un altro, la patch viene mantenuta. |
+| **Name** | Nome della patch. |
+| **Clock** | Frequenza del chip in Hz; quella tipica arcade viene proposta da sola. |
+| **Note** `<` `>` | Nota a cui viene renderizzato il sample. |
+| **Hold ms / Rel ms** | Durata del tasto premuto e del rilascio nel render. |
+| **Rate** | Frequenza di campionamento del render (4000-48000 Hz). |
+| **Get instr** | Carica la patch dello strumento corrente (se è uno strumento chip). |
+| **Default** | Torna alla patch predefinita del chip. |
+| **Render > Instr** | Congela la patch nello strumento corrente, come strumento chip con sample. Per PSG e wavetable il loop viene trovato da solo. |
+| **Codec** | Solo per i chip PCM: fa passare il sample dello strumento corrente attraverso il codec del chip (ADPCM OKI, PCM a 8 bit) per dargli il "colore" di quell'hardware. |
+| **Load... / Save...** | Patch in formato `.ilpatch` (nativo) oppure **TFI** (patch OPN a 4 operatori, come TFM Music Maker, Furnace e vgm2tfi). Il formato si sceglie dall'estensione del nome. |
+
+### Editor dei parametri
+
+- **Parametri globali**: Alg, FB, AMS, PMS, LFO, Detune per l'FM; Volume, Tone, Noise, Envelope per i PSG; e così via.
+- **Tabella degli operatori** (chip FM): righe AR, DR, SR, RR, SL, TL, KS, MUL, DT, … e colonne OP1–OP4. Accanto compare lo schema dell'algoritmo, per esempio `Alg 4: (1>2)+(3>4)`.
+- **Forma d'onda** (SCC e WSG): 32 passi da disegnare con il mouse.
+- **Macro di volume e di arpeggio** (PSG e wavetable): una barra per ogni tick a 60 Hz. Disegnando oltre la fine la macro si allunga; **MacLen** e **MacLp** impostano lunghezza e punto di loop.
+
+**Come si modifica un valore**: clicca la cella e trascina su/giù, oppure usa i cursori ↑/↓ (Shift = passi da 8). ←/→ passano alla cella precedente o successiva.
+
+**Anteprima**: i tasti nota (sezione 6) suonano la patch in polifonia. Le ottave si scelgono con F1–F5, come nell'editor.
+
+---
+
+## 10. VGM Editor
+
+Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e li suona con i core dei chip di IlaMED. Un VGM caricato con **Load** dal pannello principale si apre direttamente qui.
+
+**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2610 (FM, SSG, ADPCM-A/B), YM3812, AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono.
+
+### Controlli
+
+| Elemento | Funzione |
+|---|---|
+| **Load... / Save...** | Apre un VGM/VGZ; salva come `.vgm` non compresso. Se non hai modificato niente, il file salvato è identico all'originale. |
+| **Play** | Suona dall'inizio (segue il loop del file). |
+| **From cur** | Suona dall'evento sotto il cursore. |
+| **Loop A-B** | Suona in loop l'intervallo marcato. |
+| **Stop** | Ferma. |
+| **Follow** | La lista segue la riproduzione. |
+| Ciclo **chip** | Mostra solo gli eventi di un chip (con 2 chip uguali: #1 / #2). |
+| Ciclo **canale** | Con un chip scelto, mostra solo un canale. |
+| **Hide waits** | Nasconde le attese (vista "tutti i chip"). |
+| **Value** | Valore dell'evento sotto il cursore: valore del registro, oppure lunghezza dell'attesa in campioni a 44,1 kHz. |
+| **Module...** | Apre la conversione in modulo (sezione 11). |
+| Griglia **Mute** | Con un chip scelto, un clic su un numero mette in mute quel canale (rosso) o lo riattiva (verde), anche mentre suona. |
+| Lista | Indice, tempo (mm:ss.mmm), chip, porta, registro, valore, canale e significato ("KEY ON", "KC (note)", "TL op2", …). Le note accese sono in verde; `L` segna il punto di loop. |
+
+### Tasti nella lista
+
+| Tasto | Azione |
+|---|---|
+| ↑ / ↓ | Evento precedente/successivo (Shift = pagina, Alt = inizio/fine). |
+| ← / → | Valore −1 / +1 (Shift = ±16). |
+| Del | Cancella l'evento, oppure l'intervallo A-B se è marcato. |
+| Return | Duplica l'evento (non i blocchi dati). |
+| M | Mette in mute o riattiva il singolo evento: non viene suonato, ma resta nel file. |
+| A / S | Marca l'inizio / la fine dell'intervallo. |
+| C | Cancella i marcatori. |
+| L | Sposta il punto di loop del file all'evento corrente. |
+| Space | Suona dal cursore / ferma. |
+
+**Nel progetto**: il VGM caricato viene salvato dentro il file `.ilmd` (chunk VGMD) e riaperto quando ricarichi il progetto.
+
+---
+
+## 11. Conversione VGM → modulo
+
+**Module...** nel VGM Editor apre la finestra **VGM to module**, che trasforma il VGM in un brano modificabile. La conversione è **con perdita**: serve come punto di partenza.
+
+### Come funziona
+
+1. IlaMED analizza il VGM: segue accensioni, spegnimenti, frequenza e volume di ogni canale.
+2. Trova la **griglia ritmica**, cioè la durata di una riga, e quantizza le note.
+3. Ricava gli **strumenti**:
+   - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
+   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
+4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop.
+
+### La finestra
+
+| Elemento | Funzione |
+|---|---|
+| Lista dei canali | Canali trovati con il numero di note. `[x]` = diventa una traccia. Un clic include o esclude un canale; il massimo è 8. Gli 8 più attivi sono già scelti. |
+| **Row (0.1ms)** | Durata di una riga in decimi di millisecondo. Viene rilevata da sola; puoi correggerla se il ritmo risulta sbagliato. |
+| **Detect** | Rileva di nuovo la griglia. |
+| **A-B only** | Converte solo l'intervallo marcato nel VGM Editor. |
+| **Sample Hz** | Frequenza di render degli strumenti chip. |
+| **Convert** | Sostituisce il brano corrente con la conversione. Il VGM resta allegato al progetto. |
+
+**Tempo risultante**: BPM e TPL vengono scelti in modo che la durata di riga sia il più possibile esatta.
+
+### Non vengono convertiti
+
+- slide di intonazione e vibrato: ogni nota tiene l'altezza dell'attacco;
+- la modalità ritmica dell'OPL (le percussioni dell'YM3812);
+- la parte SSG di YM2203 e YM2610;
+- oltre 255 strumenti, i meno usati vengono scartati.
+
+---
+
+## 12. Export ProTracker (MOD)
+
+**Export MOD** (pannello, oppure **Project ▸ Export ProTracker MOD...**, Amiga-E):
+
+- **Formato**: **M.K.** a 4 canali (scegli quali tracce tenere) oppure **8CHN** a 8 canali.
+- **Strumenti chip**: vengono renderizzati in sample a 8 bit.
+- **Sample a 16 bit**: convertiti a 8 bit con dither.
+- **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati di ottave in modo che le note rientrino.
+- **Blocchi**: quelli più lunghi di 64 righe vengono spezzati, quelli più corti chiusi con un pattern break. Il tempo diventa Fxx.
+- **Effetti**: i comandi vengono tradotti negli equivalenti ProTracker; quelli intraducibili sono elencati nel **report**.
+- **Limite di 31 sample**: in questa versione gli strumenti oltre il 31° vengono scartati, con un avviso nel report. *(In arrivo: unione automatica in "strumenti composti" che partono con l'offset 9xx e si fermano al punto giusto.)*
+
+---
+
+## 13. Formati di file
+
+| Estensione | Formato | Lettura | Scrittura |
+|---|---|---|---|
+| `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip, VGM allegato) | sì | sì |
+| `.mod` | ProTracker / NoiseTracker (M.K., 4–8 canali) | sì | sì (export) |
+| `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
+| `.wav` | Sample 8/16/24 bit | sì | sì |
+| `.8svx` / IFF | Sample Amiga | sì | sì |
+| RAW | Sample 8 bit con segno | sì | — |
+| `.ilpatch` | Patch chip IlaMED | sì | sì |
+| `.tfi` | Patch OPN a 4 operatori | sì | sì |
+
+---
+
+## 14. Menu e scorciatoie
+
+**Project**
+
+| Voce | Scorciatoia |
+|---|---|
+| New | Amiga-N |
+| Load... | Amiga-O |
+| Save | Amiga-S |
+| Save As... | Amiga-A |
+| Export ProTracker MOD... | Amiga-E |
+| Screen mode... | — |
+| About... | — |
+| Quit | Amiga-Q |
+
+**Windows**
+
+| Voce | Scorciatoia |
+|---|---|
+| Main panel | Amiga-1 |
+| Block editor | Amiga-2 |
+| Instruments | Amiga-3 |
+| Chip Sample Lab | Amiga-4 |
+| VGM Editor | Amiga-5 |
+
+**Settings**
+
+- **Show 2nd effect + volume columns**
+- **Use Paula instead of AHI** (vale dal riavvio successivo)
+- **Save settings**
+
+Le scorciatoie di menu usano il tasto **Amiga destro**.
+
+---
+
+## 15. Limiti noti
+
+- **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
+- **Export MOD**: al massimo 31 sample, in attesa degli strumenti composti.
+- **Conversione VGM → modulo**: vedi la sezione 11.
+- **MIDI**: non c'è; è previsto più avanti come plugin.

@@ -30,7 +30,7 @@
 
 enum {
     V_LOAD = 1, V_SAVE, V_PLAY, V_PLAYCUR, V_PLAYAB, V_STOP, V_FOLLOW,
-    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_COUNT
+    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_MODULE, V_COUNT
 };
 
 static struct Gadget *gad[V_COUNT];
@@ -192,6 +192,7 @@ BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name)
         return FALSE;
     }
     loaded = TRUE;
+    v2s_reset();
     strncpy(vname, name, sizeof(vname) - 1);
     build_filters();
     build_ch_labels();
@@ -260,6 +261,7 @@ static BOOL create(IlaWin *w)
     g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Hide waits", V_WAITS, PLACETEXT_RIGHT, GTCB_Checked, hide_waits, GTCB_Scaled, TRUE,
            GA_Disabled, fsel != 0, TAG_END); x += 26 + fw * 12;
     g = mk(g, INTEGER_KIND, x + fw * 6, y, fw * 8, gh, "Value", V_VALUE, PLACETEXT_LEFT, GTIN_MaxChars, 6, TAG_END);
+    g = mk(g, BUTTON_KIND, right - fw * 11, y, fw * 11, gh, "Module...", V_MODULE, PLACETEXT_IN, TAG_END);
     y += gh + 4;
     /* mute grid */
     mx0 = x0 + fw * 6; my0 = y; mbox = fh + 4;
@@ -280,6 +282,28 @@ static BOOL create(IlaWin *w)
 static void destroy(IlaWin *w)
 {
     (void)w;
+}
+
+const VgmFile *vgmed_file(void) { return loaded ? &vf : NULL; }
+
+/* A-B marks as a time range; returns 0 if not set */
+int vgmed_marks(uint32_t *s, uint32_t *e)
+{
+    if (!loaded || mark_a < 0 || mark_b < mark_a) return 0;
+    *s = vf.ev[mark_a].time;
+    *e = (uint32_t)mark_b + 1 < vf.nev ? vf.ev[mark_b + 1].time : vf.total_samples;
+    return 1;
+}
+
+/* serialised VGM for the project (NULL if none); caller frees */
+uint8_t *vgmed_serialise(uint32_t *len)
+{
+    IlaBuf b;
+    if (!loaded) return NULL;
+    buf_init(&b);
+    if (!vgm_write(&vf, &b) || b.error) { buf_free(&b); return NULL; }
+    *len = b.size;
+    return b.data;
 }
 
 void vgmed_shutdown(void)
@@ -658,6 +682,10 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         else play_from(0, TRUE);
         break;
     case V_STOP: play_stop(); break;
+    case V_MODULE:
+        if (!loaded) { app_status("Load a VGM first"); break; }
+        winmgr_open(&win_v2s);
+        return;
     case V_FOLLOW: follow = (g->Flags & GFLG_SELECTED) != 0; break;
     case V_CHIP:
         fsel = m->Code; chsel = 0;

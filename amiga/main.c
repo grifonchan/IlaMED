@@ -137,6 +137,19 @@ static void swap_song(Song *n)
     reset_editor();
 }
 
+void app_replace_song(Song *n)
+{
+    uint32_t len = 0;
+    uint8_t *vgm = vgmed_serialise(&len);
+    if (vgm) { free(n->vgm_data); n->vgm_data = vgm; n->vgm_size = len; }
+    swap_song(n);
+    vgmed_song_changed();
+    app.filename[0] = 0;
+    app_set_modified(TRUE);
+    winmgr_update_all();
+    app_title_update();
+}
+
 void app_new_song(void)
 {
     Song *n = song_new();
