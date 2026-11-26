@@ -53,6 +53,7 @@ void player_init(Player *p, Song *s, Mixer *m)
     p->tpl = s->tpl;
     p->bpm = s->bpm;
     p->next_row = p->next_seq = -1;
+    m->master = s->master_vol;          /* song master volume */
     if (!g_ptab_ok) build_ptab();
     calc_tick_len(p);
 }

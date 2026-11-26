@@ -102,6 +102,8 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 | Strumenti | Amiga-3 |
 | Chip Sample Lab | Amiga-4 |
 | VGM Editor | Amiga-5 |
+| Sequence & Blocks | Amiga-6 |
+| Mixer | Amiga-7 |
 
 ---
 
@@ -191,6 +193,43 @@ La tastiera funziona come un pianoforte, come in OctaMED:
 | Amiga-C | Copia la traccia (Shift = tutto il blocco). |
 | Amiga-X | Taglia la traccia (Shift = tutto il blocco). |
 | Amiga-V | Incolla dalla posizione del cursore. |
+
+### Finestra Sequence & Blocks (Amiga-6)
+
+A sinistra c'è la **sequenza** (posizione: blocco e nome), a destra la **lista dei blocchi** (numero, nome, righe).
+
+**Sequenza**
+
+| Comando | Azione |
+|---|---|
+| Clic su una posizione | Va a quella posizione e apre il suo blocco nell'editor. |
+| **Ins** | Inserisce dopo la posizione corrente il blocco scelto a destra. |
+| **Del** | Toglie la posizione. |
+| **Up** / **Down** | Sposta la posizione. |
+| **Play** | Suona il brano da quella posizione. |
+
+**Blocchi**
+
+| Comando | Azione |
+|---|---|
+| Clic su un blocco | Lo apre nell'editor. |
+| **New** | Crea un blocco vuoto da 64 righe. |
+| **Clone** | Crea una copia del blocco in fondo alla lista. |
+| **Del** | Cancella il blocco, chiedendo conferma; la sequenza viene corretta. |
+| **Name** / **Rows** | Nome e numero di righe (1-256) del blocco corrente. |
+
+### Mixer (Amiga-7)
+
+Ogni traccia ha:
+
+- **VU meter**: verde, rosso vicino al massimo;
+- **slider verticale del volume** della traccia (0-64);
+- **slider del pan** (sinistra … destra);
+- **M** (mute) e **S** (solo).
+
+Il **solo** serve solo per ascoltare: se almeno una traccia è in solo, le altre tacciono, ma lo stato non viene salvato nel brano. Il **mute** invece fa parte del brano.
+
+In basso ci sono **Master**, il volume generale del brano, e **Stereo**, la separazione stereo da 0 (mono) a 16 (tracce completamente a sinistra o a destra).
 
 ---
 
@@ -429,6 +468,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Instruments | Amiga-3 |
 | Chip Sample Lab | Amiga-4 |
 | VGM Editor | Amiga-5 |
+| Sequence & Blocks | Amiga-6 |
+| Mixer | Amiga-7 |
 
 **Settings**
 

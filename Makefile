@@ -27,7 +27,7 @@ CORE_CXX = core/chips/chip_ymfm.cpp \
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c \
-          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c
 
 H = build/host
 A = build/amiga

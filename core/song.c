@@ -168,6 +168,20 @@ int song_add_block(Song *s, int rows)
     return s->num_blocks++;
 }
 
+int song_clone_block(Song *s, int idx)
+{
+    int n;
+    Block *src, *dst;
+    if (idx < 0 || idx >= s->num_blocks) return -1;
+    src = s->blocks[idx];
+    n = song_add_block(s, src->rows);
+    if (n < 0) return -1;
+    dst = s->blocks[n];
+    memcpy(dst->cells, src->cells, (size_t)src->rows * MAX_TRACKS * sizeof(Cell));
+    memcpy(dst->name, src->name, sizeof(dst->name));
+    return n;
+}
+
 void song_delete_block(Song *s, int idx)
 {
     int i, j;

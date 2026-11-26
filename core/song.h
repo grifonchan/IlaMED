@@ -103,6 +103,7 @@ void    block_free(Block *b);
 int     block_resize(Block *b, int rows);
 static inline Cell *block_cell(Block *b, int row, int track) { return &b->cells[row * MAX_TRACKS + track]; }
 int     song_add_block(Song *s, int rows);           /* returns index or -1 */
+int     song_clone_block(Song *s, int idx);          /* copy appended at the end, returns index or -1 */
 void    song_delete_block(Song *s, int idx);         /* fixes up sequence */
 void    instr_clear(Instrument *in);
 int     instr_set_sample(Instrument *in, const int16_t *data, uint32_t len, uint32_t rate); /* copies */

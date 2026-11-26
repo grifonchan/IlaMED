@@ -124,7 +124,8 @@ extern App app;
 extern struct Menu *app_menu;
 
 /* windows (defined in gui/ *.c) */
-extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s;
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_seq, win_mixer;
+void mixer_win_vu(void);                     /* gui/win_mixer.c */
 
 /* VGM editor (gui/win_vgm.c) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
