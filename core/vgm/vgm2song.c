@@ -145,6 +145,14 @@ static void on_write(Ctx *x, const VgmEvent *e)
                 if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = (val & 0x80) ? 0 : 1; if (val & 0x80) x->st[i].keyon = -1; }
             }
         }
+        if (e->chip == VC_YM2610 && e->port == 1 && r >= 0x08 && r <= 0x0D) {   /* ADPCM-A level */
+            int i = x->key[VC_YM2610][in][9 + r - 0x08] - 1;
+            if (i >= 0) x->st[i].dirty = 1;
+        }
+        if (e->chip == VC_YM2610 && e->port == 0 && (r == 0x1B || r == 0x19 || r == 0x1A)) {   /* ADPCM-B level/rate */
+            int i = x->key[VC_YM2610][in][15] - 1;
+            if (i >= 0) x->st[i].dirty = 1;
+        }
         if (e->chip == VC_YM2610 && e->port == 0 && r == 0x10) {       /* ADPCM-B control */
             int i = chan_index(x, VC_YM2610, in, 15);
             if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = (val & 0x80) ? 1 : -1; }
@@ -536,6 +544,16 @@ static void start_pcm(Ctx *x, int ci, uint32_t t, int si, double rate, int vol)
     x->info[ci].notes++;
 }
 
+/* volume of a sounding PCM note changed: drivers often key on at volume 0
+ * and raise the level a tick later, so early changes set the note volume */
+static void pcm_vol(Ctx *x, int ci, uint32_t t, int nv)
+{
+    ChState *st = &x->st[ci];
+    if (!st->on || st->note < 0) return;
+    if (t - x->notes[st->note].t0 < 4410) { x->notes[st->note].vol = (int8_t)nv; st->vol = nv; return; }
+    if (nv - st->vol >= 3 || st->vol - nv >= 3) add_vol(x, ci, t, nv);
+}
+
 static uint32_t qs_rate_hz(const VgmFile *v)
 {
     uint32_t c = v->clock[VC_QSOUND];
@@ -572,11 +590,7 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         uint32_t bank = (uint32_t)(R[0x86] & mask) << shift;
         uint32_t a = bank + ((uint32_t)R[0x85] << 8) + R[0x84], b = bank + (((uint32_t)R[6] + 1) << 8);
         uint32_t lp = (R[0x86] & 2) ? ~0u : bank + ((uint32_t)R[5] << 8) + R[4];
-        if (st->keyon != 1) {           /* volume change while playing */
-            int nv = (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254);
-            if (st->on && (nv - st->vol >= 3 || st->vol - nv >= 3)) add_vol(x, ci, t, nv);
-            return;
-        }
+        if (st->keyon != 1) { pcm_vol(x, ci, t, (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254)); return; }
         rate = v->clock[VC_SEGAPCM] / 128.0 * R[7] / 256.0;
         if (b > a && R[7]) si = find_smp(x, VC_SEGAPCM, in, a, b, lp, 0, rate);
         vol = (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254);
@@ -588,10 +602,7 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         uint32_t a = bank | R[1], b = bank | R[5];
         uint32_t lp = R[4] && R[4] <= R[5] ? bank | (uint32_t)(R[5] - R[4]) : ~0u;
         int nv = R[6] >= 0x800 ? 64 : (int)(R[6] * 64 / 0x800);
-        if (st->keyon != 1) {
-            if (st->on && (nv - st->vol >= 3 || st->vol - nv >= 3)) add_vol(x, ci, t, nv);
-            return;
-        }
+        if (st->keyon != 1) { pcm_vol(x, ci, t, nv); return; }
         if (!R[2] || !R[6]) return;                 /* wait for rate and volume (keyon stays pending) */
         rate = qs_rate_hz(v) * R[2] / 4096.0;
         if (b > a) si = find_smp(x, VC_QSOUND, 0, a, b, lp, 0, rate);
@@ -600,7 +611,13 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
     }
     case VC_YM2610: {
         const uint8_t *P0 = x->opn[in][0], *P1 = x->opn[in][1];
-        if (!st->keyon) return;
+        if (!st->keyon) {
+            if (c < 15) {
+                int k = c - 9, lvl = P1[0x08 + k] & 0x1f, tot = P1[0x01] & 0x3f;
+                pcm_vol(x, ci, t, (int)(64.0 * ila_exp2(-((31 - lvl) * 0.75 + (63 - tot) * 0.75) / 6.0206) + 0.5));
+            } else pcm_vol(x, ci, t, P0[0x1B] * 64 / 255);
+            return;
+        }
         if (c < 15) {
             int k = c - 9, lvl = P1[0x08 + k] & 0x1f, tot = P1[0x01] & 0x3f;
             uint32_t a = ((uint32_t)P1[0x18 + k] << 16) | ((uint32_t)P1[0x10 + k] << 8);
@@ -1001,6 +1018,8 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     static int pat_min[NCAND], pat_max[NCAND], pat_used[NCAND], instr_of[NCAND];
     static uint32_t pat_dur[NCAND];
     static int pat_hist[NCAND][128 / 8];
+    static uint16_t vol_hist[NCAND][65];
+    static int pat_vol[NCAND];
     double row_sec;
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
@@ -1042,6 +1061,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     memset(pat_used, 0, sizeof(pat_used));
     memset(pat_dur, 0, sizeof(pat_dur));
     memset(pat_hist, 0, sizeof(pat_hist));
+    memset(vol_hist, 0, sizeof(vol_hist));
     for (k = 0; k < NCAND; k++) { pat_min[k] = 999; pat_max[k] = -1; instr_of[k] = 0; }
     for (i = 0; i < (uint32_t)x->nnotes; i++) {
         Note *n = &x->notes[i];
@@ -1052,6 +1072,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         if (n->midi > pat_max[k]) pat_max[k] = n->midi;
         pat_dur[k] += n->t1 - n->t0;
         if (n->midi >= 0 && n->midi < 128) pat_hist[k][n->midi / 8]++;
+        if (n->vol >= 0 && n->vol <= 64) vol_hist[k][n->vol]++;
     }
 
     song_clear(song);
@@ -1094,7 +1115,12 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             k = order[j];
             in = &song->instr[++ni];
             instr_of[k] = ni;
-            in->volume = 64;
+            {   /* the most common note volume becomes the instrument volume */
+                int vv, bv = 64;
+                for (vv = 0; vv <= 64; vv++) if (vol_hist[k][vv] > vol_hist[k][bv]) bv = vv;
+                pat_vol[k] = bv ? bv : 64;
+            }
+            in->volume = (uint8_t)pat_vol[k];
             if (k < MAX_INSTR) {
                 int hb = 0, h;
                 in->type = INST_CHIP;
@@ -1157,7 +1183,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         if (c->note && c->note != NOTE_OFF) r->notes_dropped++;       /* two notes on one row: keep the later */
         c->note = (uint8_t)note;
         c->instr = (uint8_t)instr_of[CAND(n)];
-        c->vol = (uint8_t)(n->vol + 1);
+        c->vol = n->vol == pat_vol[CAND(n)] ? 0 : (uint8_t)(n->vol + 1);   /* only when not the default */
         offrow = (int)((n->t1 - s + u / 2) / u);
         if (offrow > row && offrow < nblocks * 64) {
             Cell *o2 = CELL(offrow, tr);

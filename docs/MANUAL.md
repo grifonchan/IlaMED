@@ -224,6 +224,8 @@ Numerazione OctaMED, da 00 a 1F. L'argomento è esadecimale.
 
 La **colonna volume** (00-40), se visibile, imposta il volume della traccia su quella riga, anche senza nota.
 
+**Volume, come in ProTracker e OctaMED**: ogni nota con il numero dello strumento parte dal **volume dello strumento**. La colonna volume e il comando `0C` impostano un volume **assoluto** (00-40), che resta valido fino alla nota successiva con numero di strumento.
+
 ---
 
 ## 8. Strumenti
@@ -342,7 +344,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 3. Ricava gli **strumenti**:
    - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
    - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
-4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop.
+4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota.
 
 ### La finestra
 
@@ -376,7 +378,15 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 - **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati di ottave in modo che le note rientrino.
 - **Blocchi**: quelli più lunghi di 64 righe vengono spezzati, quelli più corti chiusi con un pattern break. Il tempo diventa Fxx.
 - **Effetti**: i comandi vengono tradotti negli equivalenti ProTracker; quelli intraducibili sono elencati nel **report**.
-- **Limite di 31 sample**: in questa versione gli strumenti oltre il 31° vengono scartati, con un avviso nel report. *(In arrivo: unione automatica in "strumenti composti" che partono con l'offset 9xx e si fermano al punto giusto.)*
+- **Più di 31 strumenti → strumenti composti**: IlaMED arriva a 255 strumenti, ProTracker a 31 sample. Quando servono, l'export crea da solo degli **strumenti composti**:
+  - gli strumenti con loop tengono un sample proprio;
+  - gli altri vengono messi uno dopo l'altro dentro un unico sample ProTracker, ognuno allineato a 256 byte e raggiungibile con l'effetto **9xx** (sample offset);
+  - ogni nota di uno strumento composto riceve il numero del sample e il suo `9xx`;
+  - alla fine del suono viene inserito uno **stop**: `ECx` (note cut al tick giusto) oppure `C00`. Così la riproduzione non "sconfina" nel suono successivo. Lo stop può proseguire nel blocco seguente della sequenza;
+  - il volume di ciascuno strumento è già applicato ai suoi dati; nell'intestazione del sample composto il volume è 64;
+  - se i dati superano la memoria disponibile (31 sample, con ogni inizio entro 64 KB), i sample più grandi vengono dimezzati di frequenza, un'ottava alla volta, finché l'estensione delle note lo permette.
+
+  **Limite**: ProTracker ha una sola colonna effetto. Se una nota composta ha bisogno insieme del `9xx` e di un volume diverso da quello base, il volume viene perso. Il report indica quante volte succede.
 
 ---
 
@@ -433,6 +443,6 @@ Le scorciatoie di menu usano il tasto **Amiga destro**.
 ## 15. Limiti noti
 
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
-- **Export MOD**: al massimo 31 sample, in attesa degli strumenti composti.
+- **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **MIDI**: non c'è; è previsto più avanti come plugin.

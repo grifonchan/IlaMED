@@ -9,6 +9,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgm/vgmplay.h"
+#include "ila_math.h"
 #include "vgm/vgm2song.h"
 #include "song.h"
 #include "player.h"
@@ -62,6 +63,10 @@ static int cmd_render(const char *in, const char *out, int maxsec)
     int i;
     if (!load_any(s, in)) return 1;
     for (i = 1; i <= MAX_INSTR; i++) if (s->instr[i].type == INST_CHIP) instr_render_chip(&s->instr[i], RATE, 0);
+    if (getenv("ILA_SOLO")) {                 /* debug: hear one track only */
+        int solo = atoi(getenv("ILA_SOLO"));
+        for (i = 0; i < MAX_TRACKS; i++) s->track[i].mute = i != solo;
+    }
     mixer_init(&m, RATE, 1024);
     player_init(&p, s, &m);
     pcm = (int16_t *)malloc(max * 4);
@@ -160,6 +165,74 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     return ok ? 0 : 1;
 }
 
+static int cmd_info(const char *in)
+{
+    Song *s = song_new();
+    int i;
+    if (!load_any(s, in)) { fprintf(stderr, "cannot load %s\n", in); song_free(s); return 1; }
+    printf("%s: %d tracks, %d blocks, seq %d, BPM %d TPL %d\n", s->name, s->tracks, s->num_blocks, s->seq_len, s->bpm, s->tpl);
+    for (i = 1; i <= MAX_INSTR; i++) {
+        Instrument *x = &s->instr[i];
+        if (x->type == INST_EMPTY) continue;
+        printf("  %02X %-5s %-24.24s len %7lu rate %6lu loop %lu+%lu tr %d\n", i, x->type == INST_CHIP ? "chip" : "smp", x->name,
+               (unsigned long)x->smp.length, (unsigned long)x->smp.base_rate, (unsigned long)x->smp.loop_start, (unsigned long)x->smp.loop_len, x->transpose);
+    }
+    song_free(s);
+    return 0;
+}
+
+/* 40 short sine "drums" on 4 tracks: exercises composite MOD samples */
+static int cmd_demo40(const char *out)
+{
+    Song *s = song_new();
+    int i, r, ok;
+    s->tracks = 4; s->bpm = 125; s->tpl = 6;
+    strcpy(s->name, "40 instruments");
+    for (i = 1; i <= 40; i++) {
+        Instrument *in = &s->instr[i];
+        uint32_t len = 1500 + (uint32_t)i * 97, k;
+        int16_t *d = (int16_t *)malloc(len * 2);
+        double f = 110.0 * ila_exp2(i / 12.0);
+        for (k = 0; k < len; k++) {
+            double env = 1.0 - (double)k / len, ph = k * f / 8287.0;
+            d[k] = (int16_t)(20000 * env * ((ph - (int)ph) < 0.5 ? 1 : -1) * (i % 2 ? 1 : 0.6));
+        }
+        instr_set_sample(in, d, len, 8287);
+        in->volume = (uint8_t)(40 + (i % 3) * 12);
+        snprintf(in->name, sizeof(in->name), "tone %d", i);
+        free(d);
+    }
+    for (r = 0; r < 64; r++) {
+        int tr = r % 4;
+        Cell *c = block_cell(s->blocks[0], r, tr);
+        c->note = 13;                  /* C-2 */
+        c->instr = (uint8_t)(1 + (r * 7) % 40);
+    }
+    ok = ilmd_save(s, out);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+static int cmd_dump(const char *in, int track, int rows)
+{
+    Song *s = song_new();
+    int seqi, r, n = 0;
+    if (!load_any(s, in)) { song_free(s); return 1; }
+    for (seqi = 0; seqi < s->seq_len && n < rows; seqi++) {
+        Block *b = s->blocks[s->seq[seqi]];
+        for (r = 0; r < b->rows && n < rows; r++) {
+            Cell *c = block_cell(b, r, track);
+            char nn[4];
+            if (!c->note && !c->instr && !c->cmd && !c->vol) continue;
+            note_name(c->note, nn);
+            printf("seq %3d row %3d  %s %02X %02X%02X vol %d\n", seqi, r, nn, c->instr, c->cmd, c->arg, c->vol ? c->vol - 1 : -1);
+            n++;
+        }
+    }
+    song_free(s);
+    return 0;
+}
+
 static int cmd_demo(const char *out)
 {
     Song *s = song_new();
@@ -220,6 +293,9 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
+    if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
     fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");

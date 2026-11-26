@@ -72,7 +72,7 @@ static void apply_voice(Player *p, int tr)
     /* hz(16.16) = PAL*16/per * base/8287 */
     hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
     mixer_set_rate(p->mix, tr, hz);
-    vol = vol * in->volume / 64;
+    /* the volume is absolute (0-64), like ProTracker's Cxx and OctaMED's 0C */
     vol = vol * s->track[tr].volume / 64;
     if (s->track[tr].mute) vol = 0;
     mixer_set_vol(p->mix, tr, vol, s->track[tr].pan);
@@ -86,7 +86,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     if (c->instr) {
         t->instr = c->instr;
         in = &s->instr[t->instr];
-        t->vol = in->volume ? 64 : 0;
+        t->vol = in->volume > 64 ? 64 : in->volume;   /* default volume of the note (as PT/MED) */
     }
     if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); return; }
     if (!c->note) return;
