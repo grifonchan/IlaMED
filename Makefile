@@ -1,0 +1,82 @@
+# IlaMED build
+#   make host    -> Linux tools + tests (build/host)
+#   make amiga   -> AmigaOS 3.x executable (build/amiga/IlaMED)
+#   make test    -> run host tests
+
+AMIGA_PREFIX ?= /opt/amiga
+AMIGA_CC  = $(AMIGA_PREFIX)/bin/m68k-amigaos-gcc
+AMIGA_CXX = $(AMIGA_PREFIX)/bin/m68k-amigaos-g++
+AMIGA_CPU ?= -m68020-60 -m68881   # 68881 FPU ISA only: runs on Emu68 (PiStorm) and 030/040/060+FPU
+AMIGA_LDFLAGS = -noixemul -mcpu=68020 -m68881   # selects the FPU libm (no mathieee libs)
+AMIGA_FLAGS = -noixemul $(AMIGA_CPU) -O2 -fomit-frame-pointer -fno-common -Wall -Wno-unused-function -DILA_AMIGA
+
+HOST_CC  ?= gcc
+HOST_CXX ?= g++
+HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+
+INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489
+
+CORE_C = core/ila_buf.c core/song.c core/mixer.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_sample.c \
+         core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
+         core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c \
+         third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
+CORE_CXX = core/chips/chip_ymfm.cpp \
+         third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
+         third_party/ymfm/src/ymfm_opl.cpp third_party/ymfm/src/ymfm_adpcm.cpp \
+         third_party/ymfm/src/ymfm_ssg.cpp third_party/ymfm/src/ymfm_misc.cpp third_party/ymfm/src/ymfm_pcm.cpp
+
+AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
+          amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c \
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c
+
+H = build/host
+A = build/amiga
+HOST_OBJS  = $(patsubst %.c,$(H)/%.o,$(CORE_C)) $(patsubst %.cpp,$(H)/%.o,$(CORE_CXX))
+AMIGA_CORE = $(patsubst %.c,$(A)/%.o,$(CORE_C)) $(patsubst %.cpp,$(A)/%.o,$(CORE_CXX))
+AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
+
+.PHONY: all host amiga test clean
+
+amiga: $(A)/IlaMED
+
+$(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
+	$(AMIGA_CXX) $(AMIGA_LDFLAGS) -Wl,-u,___stkswap $^ -o $@
+
+all: host
+
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test
+
+$(H)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_FLAGS) -std=gnu99 $(INC) -c $< -o $@
+$(H)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_FLAGS) -std=c++14 $(INC) -c $< -o $@
+$(H)/libilacore.a: $(HOST_OBJS)
+	ar rcs $@ $^
+$(H)/chip_smoke: $(H)/host/tests/chip_smoke.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/chiplab_test: $(H)/host/tests/chiplab_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/ilarender: $(H)/host/ilarender.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(A)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(AMIGA_CC) $(AMIGA_FLAGS) -std=gnu99 $(INC) -Iamiga -c $< -o $@
+$(A)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(AMIGA_CXX) $(AMIGA_FLAGS) -std=c++14 -fno-exceptions -fno-rtti $(INC) -c $< -o $@
+$(A)/libilacore.a: $(AMIGA_CORE)
+	$(AMIGA_PREFIX)/bin/m68k-amigaos-ar rcs $@ $^
+
+test: host
+	sh host/tests/run.sh
+
+clean:
+	rm -rf build
+
+$(A)/chip_smoke: $(A)/host/tests/chip_smoke.o $(A)/libilacore.a
+	$(AMIGA_CXX) $(AMIGA_LDFLAGS) $^ -o $@

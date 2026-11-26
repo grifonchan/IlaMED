@@ -1,0 +1,163 @@
+/*
+ * IlaMED - AmigaOS 3.x front end: shared declarations
+ * License: GPL-2.0-or-later
+ */
+#ifndef ILA_AMIGA_H
+#define ILA_AMIGA_H
+
+#include <exec/types.h>
+#include <exec/semaphores.h>
+#include <intuition/intuition.h>
+#include <intuition/screens.h>
+#include <libraries/gadtools.h>
+#include <graphics/text.h>
+
+#include "song.h"
+#include "mixer.h"
+#include "player.h"
+
+/* ---------------- pens (screen palette, 16 colours) ---------------- */
+enum {
+    PEN_BG = 0, PEN_BLACK, PEN_WHITE, PEN_ACCENT, PEN_DARK, PEN_CURSOR,
+    PEN_ED_BG, PEN_ED_TEXT, PEN_ED_BEAT, PEN_ED_NOTE, PEN_ED_INSTR,
+    PEN_ED_CMD, PEN_ED_PLAY, PEN_ED_MUTED, PEN_RED, PEN_GREEN,
+    NUM_PENS
+};
+
+/* ---------------- preferences ---------------- */
+#define MAX_WINPREFS 12
+typedef struct {
+    char  id[16];
+    WORD  l, t, w, h;
+    BYTE  open;
+    BYTE  valid;
+} WinPref;
+
+typedef struct {
+    ULONG   display_id;     /* INVALID_ID = ask */
+    UWORD   scr_w, scr_h, scr_depth;
+    ULONG   ahi_unit;
+    ULONG   mix_rate;
+    UWORD   buffer_frames;
+    BYTE    audio_paula;    /* 1 = force Paula fallback */
+    BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
+    char    song_dir[256];
+    char    sample_dir[256];
+    WinPref win[MAX_WINPREFS];
+    int     nwin;
+} IlaPrefs;
+
+void     prefs_defaults(IlaPrefs *p);
+void     prefs_load(IlaPrefs *p);
+void     prefs_save(const IlaPrefs *p);
+WinPref *prefs_win(IlaPrefs *p, const char *id);
+
+/* ---------------- window manager ---------------- */
+typedef struct IlaWin IlaWin;
+struct IlaWin {
+    const char      *id;
+    const char      *title;
+    WORD             def_l, def_t, def_w, def_h;   /* default rect (h/w = inner size hints) */
+    WORD             min_w, min_h;
+    BOOL             sizeable;
+    ULONG            idcmp;
+    /* callbacks */
+    BOOL (*create)(IlaWin *w);           /* build gadgets (w->glist), may set w->menu */
+    void (*destroy)(IlaWin *w);          /* free gadgets */
+    void (*render)(IlaWin *w);           /* full redraw of custom content */
+    void (*handle)(IlaWin *w, struct IntuiMessage *m);   /* GT-filtered message */
+    void (*update)(IlaWin *w);           /* model changed: refresh gadgets/content */
+    /* state */
+    struct Window   *win;
+    struct Gadget   *glist;
+    struct Menu     *menu;
+    APTR             data;
+};
+
+BOOL winmgr_open(IlaWin *w);
+void winmgr_close(IlaWin *w);
+void winmgr_toggle(IlaWin *w);
+void winmgr_store(IlaWin *w);            /* remember position in prefs */
+void winmgr_rebuild(IlaWin *w);          /* re-create gadgets (after resize) */
+void winmgr_update_all(void);
+IlaWin *winmgr_find(struct Window *win);
+void winmgr_close_all(BOOL remember_open);
+
+/* ---------------- application state ---------------- */
+typedef struct {
+    Song                  *song;
+    Mixer                  mix;
+    Player                 player;
+    struct SignalSemaphore lock;        /* held by audio while rendering a buffer */
+
+    struct Screen         *scr;
+    APTR                   vi;
+    struct DrawInfo       *dri;
+    struct TextFont       *font;
+    struct TextAttr        ta;
+    struct MsgPort        *port;        /* shared IDCMP port */
+    UWORD                  fw, fh;      /* font cell size */
+
+    /* audio */
+    BOOL                   audio_ok;
+    char                   audio_name[64];
+    BYTE                   sig_pos;     /* audio -> GUI: play position changed */
+
+    /* editor state (OctaMED terminology) */
+    int  cur_block, cur_seq, cur_row, cur_track, cur_col;
+    int  octave, step, cur_instr;
+    BOOL edit_mode;
+    int  last_vis_row, last_vis_block;
+
+    char filename[256];
+    BOOL modified;
+    BOOL quit;
+    char status[128];
+
+    IlaPrefs prefs;
+} App;
+
+extern App app;
+
+/* global menu strip, shared by all windows (winmgr.c) */
+extern struct Menu *app_menu;
+
+/* windows (defined in gui/ *.c) */
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab;
+
+/* helpers */
+void ila_log(const char *fmt, ...);   /* debug log (LOG=file argument) */
+void app_lock(void);
+void app_unlock(void);
+void app_status(const char *fmt, ...);
+void app_set_modified(BOOL m);
+void app_new_song(void);
+BOOL app_load_song(const char *path);
+BOOL app_save_song(const char *path);
+void app_play(PlayMode mode);
+void app_stop(void);
+void app_handle_key(struct IntuiMessage *m);   /* global OctaMED-style keys (editor.c) */
+void app_handle_menu(UWORD code);              /* main.c */
+void editor_key_up(UWORD code);                /* key release: stop jam */
+Block *app_block(void);
+void app_title_update(void);
+
+/* screen */
+BOOL screen_open(void);
+void screen_close(void);
+BOOL screen_ask_mode(void);
+
+/* audio backends */
+BOOL audio_start(void);
+void audio_stop(void);
+
+/* requesters */
+BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, BOOL save, char *dir);
+void req_message(const char *title, const char *fmt, ...);
+BOOL req_confirm(const char *title, const char *fmt, ...);
+
+/* drawing helpers */
+void draw_bevel(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, BOOL recessed);
+void draw_text(struct RastPort *rp, WORD x, WORD y, UBYTE fg, UBYTE bg, const char *s, int len);
+
+#endif

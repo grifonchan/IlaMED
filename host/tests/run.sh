@@ -1,0 +1,27 @@
+#!/bin/sh
+# IlaMED host test suite. Run from the repo root after `make host`.
+set -e
+B=build/host
+O=host/tests/out
+mkdir -p $O
+fail=0
+step() { printf '%-44s' "$1"; }
+ok() { echo OK; }
+ko() { echo "FAIL $1"; fail=1; }
+
+step "chip smoke (pitch of 9 synth chips)";  $B/chip_smoke >$O/chip_smoke.txt && ok || ko "(see $O/chip_smoke.txt)"
+step "chip lab live preview (pitch, chords)"; $B/chiplab_test >$O/chiplab.txt && ok || ko "(see $O/chiplab.txt)"
+step "demo song build";                      $B/ilarender demo $O/demo.ilmd >/dev/null && ok || ko
+step ".ilmd round trip byte-identical";      $B/ilarender toilmd $O/demo.ilmd $O/demo_rt.ilmd && cmp -s $O/demo.ilmd $O/demo_rt.ilmd && ok || ko
+step "render .ilmd";                         $B/ilarender render $O/demo.ilmd $O/demo.wav 60 >/dev/null && ok || ko
+step "export MOD (M.K.)";                    $B/ilarender tomod $O/demo.ilmd $O/demo.mod mk4 >$O/modwarn.txt && ok || ko
+step "export MOD (8CHN)";                    $B/ilarender tomod $O/demo.ilmd $O/demo8.mod 8chn >/dev/null && ok || ko
+step "render exported MOD (ours)";           $B/ilarender render $O/demo.mod $O/demo_mod_ila.wav 60 >/dev/null && ok || ko
+if command -v openmpt123 >/dev/null; then
+  openmpt123 -q --render --no-float --samplerate 44100 --force $O/demo.mod >/dev/null 2>&1
+  openmpt123 -q --render --no-float --samplerate 44100 --force $O/demo8.mod >/dev/null 2>&1
+  step "player vs OpenMPT on same MOD";      python3 host/tests/compare_wav.py $O/demo_mod_ila.wav $O/demo.mod.wav 0.95 || fail=1
+  step ".ilmd vs exported MOD (OpenMPT)";    python3 host/tests/compare_wav.py $O/demo.wav $O/demo.mod.wav 0.75 || fail=1
+  step "8CHN export vs M.K. export";         python3 host/tests/compare_wav.py $O/demo8.mod.wav $O/demo.mod.wav 0.95 || fail=1
+fi
+[ $fail = 0 ] && echo "ALL TESTS PASSED" || { echo "SOME TESTS FAILED"; exit 1; }

@@ -1,0 +1,42 @@
+# Chip Lab end-to-end (amiga_run.py <boot dir> --os32 <vhd> --script this)
+# boot dir: host/tests/os32 + IlaMED + demo.ilmd. Coordinates assume the
+# first-run layout on UAE:1024x768 (lab window at 60,40).
+sleep 25
+key 0x44
+sleep 6
+keydown 0x67
+key 0x04
+keyup 0x67
+sleep 2
+moveto 125 182
+mouse 0 0 1
+sleep 0.1
+mouse 0 -15 1
+sleep 0.1
+mouse 0 -15 1
+sleep 0.1
+mouse 0 0 0
+sleep 0.5
+shot e1.png
+click 300 95
+sleep 2
+shot e2.png
+click 545 95
+sleep 2
+shot e3.png
+key 0x44
+sleep 2
+click 165 61
+sleep 1
+shot e4.png
+keydown 0x31
+sleep 1
+keyup 0x31
+keydown 0x67
+key 0x10
+keyup 0x67
+sleep 2
+keydown 0x66
+key 0x34
+keyup 0x66
+sleep 3

@@ -1,0 +1,376 @@
+/* IlaMED - replayer. License: GPL-2.0-or-later */
+#include "player.h"
+#include "ila_math.h"
+#include <string.h>
+
+#define PAL_CLOCK 3546895u
+#define PT_C2_RATE 8287u        /* PAL_CLOCK / 428 */
+#define PERIOD_MIN (113 * 16 / 2)   /* allow one octave above PT range */
+#define PERIOD_MAX (856 * 16 * 4)
+
+static const uint8_t sine_tab[32] = {
+    0, 24, 49, 74, 97, 120, 141, 161, 180, 197, 212, 224, 235, 244, 250, 253,
+    255, 253, 250, 244, 235, 224, 212, 197, 180, 161, 141, 120, 97, 74, 49, 24
+};
+
+/* period table: notes 1..96 x finetune -8..7, built once */
+static int32_t g_ptab[NOTE_MAX + 1][16];
+static int g_ptab_ok;
+
+static void build_ptab(void)
+{
+    int n, f;
+    for (n = 1; n <= NOTE_MAX; n++)
+        for (f = 0; f < 16; f++) {
+            double semis = (n - NOTE_BASE) + (f - 8) / 8.0;
+            g_ptab[n][f] = (int32_t)(428.0 * 16.0 / ila_exp2(semis / 12.0) + 0.5);
+        }
+    g_ptab_ok = 1;
+}
+
+int32_t player_note_period(int note, int finetune)
+{
+    if (!g_ptab_ok) build_ptab();
+    if (note < 1) note = 1;
+    if (note > NOTE_MAX) note = NOTE_MAX;
+    if (finetune < -8) finetune = -8;
+    if (finetune > 7) finetune = 7;
+    return g_ptab[note][finetune + 8];
+}
+
+static void calc_tick_len(Player *p)
+{
+    /* tick = 2.5 / BPM seconds (CIA timing), 24.8 fixed frames */
+    int bpm = p->bpm < 32 ? 32 : p->bpm;
+    p->tick_frames = (uint32_t)(((uint64_t)p->mix->rate * 5 * 256) / (2 * (uint32_t)bpm));
+}
+
+void player_init(Player *p, Song *s, Mixer *m)
+{
+    memset(p, 0, sizeof(*p));
+    p->song = s;
+    p->mix = m;
+    p->tpl = s->tpl;
+    p->bpm = s->bpm;
+    p->next_row = p->next_seq = -1;
+    if (!g_ptab_ok) build_ptab();
+    calc_tick_len(p);
+}
+
+static void apply_voice(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    Song *s = p->song;
+    Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
+    int32_t per = t->period + t->vib_out;
+    int vol = t->vol + t->trem_out;
+    uint64_t hz;
+    if (!in || per <= 0) return;
+    if (per < PERIOD_MIN) per = PERIOD_MIN;
+    if (vol < 0) vol = 0;
+    if (vol > 64) vol = 64;
+    /* hz(16.16) = PAL*16/per * base/8287 */
+    hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
+    mixer_set_rate(p->mix, tr, hz);
+    vol = vol * in->volume / 64;
+    vol = vol * s->track[tr].volume / 64;
+    if (s->track[tr].mute) vol = 0;
+    mixer_set_vol(p->mix, tr, vol, s->track[tr].pan);
+}
+
+static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
+{
+    PlayTrack *t = &p->t[tr];
+    Song *s = p->song;
+    Instrument *in;
+    if (c->instr) {
+        t->instr = c->instr;
+        in = &s->instr[t->instr];
+        t->vol = in->volume ? 64 : 0;
+    }
+    if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); return; }
+    if (!c->note) return;
+    in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
+    if (!in || in->type == INST_EMPTY) return;
+    if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) return;  /* not frozen yet */
+    {
+        int n = c->note + in->transpose;
+        if (n < 1) n = 1;
+        if (n > NOTE_MAX) n = NOTE_MAX;
+        t->note = n;
+        /* porta does not retrigger */
+        if (c->cmd == 0x03 || c->cmd == 0x05) {
+            t->porta_target = player_note_period(n, in->finetune);
+            return;
+        }
+        t->period = player_note_period(n, in->finetune);
+    }
+    t->vib_pos = 0;
+    mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, offset);
+}
+
+static void do_volslide(PlayTrack *t, int arg)
+{
+    int up = arg >> 4, dn = arg & 15;
+    if (up) t->vol += up; else t->vol -= dn;
+    if (t->vol < 0) t->vol = 0;
+    if (t->vol > 64) t->vol = 64;
+}
+
+static void do_porta(PlayTrack *t)
+{
+    int sp = t->porta_speed * 16;
+    if (!t->porta_target) return;
+    if (t->period < t->porta_target) { t->period += sp; if (t->period > t->porta_target) t->period = t->porta_target; }
+    else if (t->period > t->porta_target) { t->period -= sp; if (t->period < t->porta_target) t->period = t->porta_target; }
+}
+
+static void do_vibrato(PlayTrack *t, int fine)
+{
+    int d = sine_tab[t->vib_pos & 31] * t->vib_depth;
+    d = fine ? d >> 7 : d >> 5;           /* in 1/16 period units: PT >>7 then *16 -> >>3 */
+    t->vib_out = (t->vib_pos & 32) ? -d * 4 : d * 4;
+    t->vib_pos = (t->vib_pos + t->vib_speed) & 63;
+}
+
+static void row_effects_tick0(Player *p, int tr, Cell *c)
+{
+    PlayTrack *t = &p->t[tr];
+    int k;
+    for (k = 0; k < 2; k++) {
+        int cmd = k ? c->cmd2 : c->cmd;
+        int arg = k ? c->arg2 : c->arg;
+        t->cmd[k] = cmd; t->arg[k] = arg;
+        switch (cmd) {
+        case 0x03: if (arg) t->porta_speed = arg; break;
+        case 0x04: case 0x14:
+            if (arg >> 4) t->vib_speed = arg >> 4;
+            if (arg & 15) t->vib_depth = arg & 15;
+            break;
+        case 0x07:
+            if (arg >> 4) t->trem_speed = arg >> 4;
+            if (arg & 15) t->trem_depth = arg & 15;
+            break;
+        case 0x09: if (arg) { p->tpl = arg > 32 ? 32 : arg; } break;
+        case 0x0B: p->next_seq = arg; p->next_row = 0; break;
+        case 0x0C: t->vol = arg > 64 ? 64 : arg; break;
+        case 0x0F:
+            if (arg == 0x00) { p->next_row = 0; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; }
+            else if (arg <= 0xF0) { p->bpm = arg < 32 ? 32 : arg; calc_tick_len(p); }
+            else if (arg == 0xFE) { p->mode = PLAY_STOP; p->ended = 1; }
+            else if (arg == 0xFF) mixer_stop(p->mix, tr);
+            else if (arg == 0xF1) t->retrig = p->tpl / 2 ? p->tpl / 2 : 1;
+            else if (arg == 0xF3) t->retrig = p->tpl / 3 ? p->tpl / 3 : 1;
+            break;
+        case 0x11: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
+        case 0x12: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+        case 0x16:
+            if (!arg) t->loop_row = p->row;
+            else {
+                if (!t->loop_count) t->loop_count = arg;
+                else t->loop_count--;
+                if (t->loop_count) p->next_row = t->loop_row | 0x10000;
+            }
+            break;
+        case 0x18: t->cut_tick = arg; break;
+        case 0x1A: t->vol += arg; if (t->vol > 64) t->vol = 64; break;
+        case 0x1B: t->vol -= arg; if (t->vol < 0) t->vol = 0; break;
+        case 0x1D: p->next_row = arg; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; break;
+        case 0x1E: if (!p->repeat_line) p->repeat_line = arg + 1; break;
+        case 0x1F: if (arg & 15) t->retrig = arg & 15; break;
+        }
+    }
+}
+
+static void row_effects_tick(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    int k;
+    t->vib_out = 0; t->trem_out = 0;
+    for (k = 0; k < 2; k++) {
+        int cmd = t->cmd[k], arg = t->arg[k];
+        switch (cmd) {
+        case 0x00:
+            if (arg && t->instr) {
+                int x = (p->tick % 3) == 1 ? arg >> 4 : (p->tick % 3) == 2 ? arg & 15 : 0;
+                t->period = player_note_period(t->note + x, p->song->instr[t->instr].finetune);
+            }
+            break;
+        case 0x01: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
+        case 0x02: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+        case 0x03: do_porta(t); break;
+        case 0x04: do_vibrato(t, 0); break;
+        case 0x14: do_vibrato(t, 1); break;
+        case 0x05: do_porta(t); do_volslide(t, arg); break;
+        case 0x06: do_vibrato(t, 0); do_volslide(t, arg); break;
+        case 0x07: {
+            int d = (sine_tab[t->trem_pos & 31] * t->trem_depth) >> 6;
+            t->trem_out = (t->trem_pos & 32) ? -d : d;
+            t->trem_pos = (t->trem_pos + t->trem_speed) & 63;
+            break;
+        }
+        case 0x0A: case 0x0D: do_volslide(t, arg); break;
+        }
+    }
+    if (t->cut_tick && p->tick == t->cut_tick) { t->vol = 0; t->cut_tick = 0; }
+    if (t->retrig && p->tick % t->retrig == 0 && t->instr) {
+        Cell c; memset(&c, 0, sizeof(c)); c.note = (uint8_t)(t->note - p->song->instr[t->instr].transpose);
+        trigger(p, tr, &c, 0);
+    }
+}
+
+static int seq_block(Player *p, int pos)
+{
+    Song *s = p->song;
+    if (pos < 0 || pos >= s->seq_len) return -1;
+    return s->seq[pos] < s->num_blocks ? s->seq[pos] : -1;
+}
+
+static void play_row(Player *p)
+{
+    Song *s = p->song;
+    Block *b;
+    int tr;
+    if (p->block < 0 || p->block >= s->num_blocks) { p->mode = PLAY_STOP; return; }
+    b = s->blocks[p->block];
+    if (p->row >= b->rows) p->row = 0;
+    p->vis_row = p->row; p->vis_block = p->block; p->vis_seq = p->seq_pos;
+    for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
+        Cell *c = block_cell(b, p->row, tr);
+        PlayTrack *t = &p->t[tr];
+        uint32_t offset = 0;
+        t->cut_tick = 0; t->retrig = 0; t->delay_tick = -1;
+        t->vib_out = 0; t->trem_out = 0;
+        if (c->cmd == 0x19) offset = (uint32_t)c->arg * 256;
+        if (c->cmd2 == 0x19) offset = (uint32_t)c->arg2 * 256;
+        if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd == 0x0F && c->arg == 0xF2)) {
+            t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : p->tpl / 2;
+            t->pending = *c;
+        } else trigger(p, tr, c, offset);
+        if (c->vol) t->vol = c->vol - 1;
+        row_effects_tick0(p, tr, c);
+        apply_voice(p, tr);
+    }
+}
+
+static void advance_row(Player *p)
+{
+    Song *s = p->song;
+    Block *b = s->blocks[p->block];
+    if (p->repeat_line > 1) { p->repeat_line--; return; }
+    p->repeat_line = 0;
+    if (p->next_row >= 0 && (p->next_row & 0x10000)) {     /* loop inside block */
+        p->row = p->next_row & 0xffff;
+        p->next_row = -1;
+        return;
+    }
+    if (p->next_seq >= 0 || p->next_row >= 0) {
+        int row = p->next_row >= 0 ? p->next_row : 0;
+        int seq = p->next_seq >= 0 ? p->next_seq : p->seq_pos + 1;
+        p->next_row = p->next_seq = -1;
+        if (p->mode == PLAY_BLOCK) { p->row = 0; return; }
+        if (seq >= s->seq_len || seq_block(p, seq) < 0) { seq = 0; p->ended = 1; p->loop_count++; }
+        p->seq_pos = seq;
+        p->block = seq_block(p, seq);
+        p->row = row < s->blocks[p->block]->rows ? row : 0;
+        return;
+    }
+    p->row++;
+    if (p->row >= b->rows) {
+        p->row = 0;
+        if (p->mode == PLAY_SONG) {
+            p->seq_pos++;
+            if (p->seq_pos >= s->seq_len || seq_block(p, p->seq_pos) < 0) { p->seq_pos = 0; p->ended = 1; p->loop_count++; }
+            p->block = seq_block(p, p->seq_pos);
+            if (p->block < 0) p->mode = PLAY_STOP;
+        }
+    }
+}
+
+static void do_tick(Player *p)
+{
+    int tr;
+    Song *s = p->song;
+    if (p->mode == PLAY_STOP) return;
+    if (p->tick == 0) play_row(p);
+    else {
+        for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
+            PlayTrack *t = &p->t[tr];
+            if (t->delay_tick > 0 && p->tick == t->delay_tick) {
+                trigger(p, tr, &t->pending, 0);
+                if (t->pending.vol) t->vol = t->pending.vol - 1;
+                t->delay_tick = -1;
+            }
+            row_effects_tick(p, tr);
+            apply_voice(p, tr);
+        }
+    }
+    if (++p->tick >= p->tpl) {
+        p->tick = 0;
+        if (p->mode != PLAY_STOP) advance_row(p);
+    }
+}
+
+void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
+{
+    Song *s = p->song;
+    int tr;
+    for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; }
+    p->tpl = s->tpl; p->bpm = s->bpm;
+    calc_tick_len(p);
+    p->seq_pos = seq_pos;
+    p->block = mode == PLAY_SONG ? seq_block(p, seq_pos) : block;
+    if (p->block < 0) p->block = 0;
+    p->row = row;
+    p->tick = 0;
+    p->frames_left = 0;
+    p->repeat_line = 0;
+    p->next_row = p->next_seq = -1;
+    p->ended = 0;
+    p->loop_count = 0;
+    p->mode = mode;
+}
+
+void player_stop(Player *p)
+{
+    int tr;
+    p->mode = PLAY_STOP;
+    for (tr = 0; tr < MAX_TRACKS; tr++) mixer_stop(p->mix, tr);
+}
+
+void player_jam(Player *p, int voice, int instr, int note)
+{
+    Song *s = p->song;
+    Instrument *in;
+    int32_t per;
+    uint64_t hz;
+    if (instr < 1 || instr > MAX_INSTR || note < 1 || note > NOTE_MAX) return;
+    in = &s->instr[instr];
+    if (!in->smp.data) return;
+    note += in->transpose;
+    if (note < 1) note = 1;
+    if (note > NOTE_MAX) note = NOTE_MAX;
+    per = player_note_period(note, in->finetune);
+    hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
+    mixer_play(p->mix, voice, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
+    mixer_set_rate(p->mix, voice, hz);
+    mixer_set_vol(p->mix, voice, in->volume, 0);
+}
+
+void player_jam_off(Player *p, int voice) { mixer_stop(p->mix, voice); }
+
+void player_render(Player *p, int16_t *out, uint32_t frames)
+{
+    while (frames) {
+        uint32_t n;
+        if (p->mode == PLAY_STOP) { mixer_render(p->mix, out, frames); return; }
+        if (p->frames_left < 256) { do_tick(p); p->frames_left += p->tick_frames; }
+        n = p->frames_left >> 8;
+        if (n > frames) n = frames;
+        if (!n) continue;
+        mixer_render(p->mix, out, n);
+        p->frames_left -= n << 8;
+        out += n * 2;
+        frames -= n;
+    }
+}

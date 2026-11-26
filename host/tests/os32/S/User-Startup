@@ -1,0 +1,9 @@
+Execute DH0:S/User-Startup
+failat 30
+cd TEST:
+echo "START" >RESULT.TXT
+Stack 200000
+IlaMED demo.ilmd LOG=ila.log >>RESULT.TXT
+echo "RC $RC" >>RESULT.TXT
+Type ENV:IlaMED.prefs >>RESULT.TXT
+echo "DONE" >>RESULT.TXT

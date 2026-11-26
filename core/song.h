@@ -1,0 +1,121 @@
+/*
+ * IlaMED - song model (OctaMED-style: blocks of variable length, playing
+ * sequence, up to 8 tracks, 63 instruments).
+ * License: GPL-2.0-or-later
+ */
+#ifndef ILA_SONG_H
+#define ILA_SONG_H
+
+#include "ila_types.h"
+#include "chips/chippatch.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MAX_TRACKS   8
+#define MAX_INSTR    63      /* instruments 01..3F, 0 = none */
+#define MAX_BLOCKS   256
+#define MAX_ROWS     256
+#define MAX_SEQ      999
+
+/* Notes: 0 = empty, 1..96 = C-1..B-8, NOTE_OFF = key off ("===") */
+#define NOTE_NONE  0
+#define NOTE_MAX   96
+#define NOTE_OFF   0x80
+/* Note 13 (C-2) plays a sample at its base rate (ProTracker convention:
+ * C-2 = period 428 ~ 8287 Hz). MIDI equivalent of note n is n + 35. */
+#define NOTE_BASE  13
+#define NOTE_TO_MIDI(n) ((n) + 35)
+
+typedef struct {
+    uint8_t note;       /* 0, 1..96, NOTE_OFF */
+    uint8_t instr;      /* 0..63 */
+    uint8_t cmd, arg;   /* effect column 1 (OctaMED numbering, 00-1F) */
+    uint8_t cmd2, arg2; /* effect column 2 */
+    uint8_t vol;        /* 0 = none, 1..65 = volume 0..64 */
+    uint8_t pad;
+} Cell;
+
+typedef struct {
+    uint16_t rows;      /* 1..256 */
+    char     name[32];
+    Cell    *cells;     /* rows * MAX_TRACKS */
+} Block;
+
+typedef enum { INST_EMPTY = 0, INST_SAMPLE = 1, INST_CHIP = 2 } InstType;
+
+typedef struct {
+    int16_t  *data;       /* always stored as 16-bit internally */
+    uint32_t  length;     /* frames */
+    uint32_t  loop_start;
+    uint32_t  loop_len;   /* 0 = no loop */
+    uint8_t   bits;       /* original resolution: 8 or 16 (export hint) */
+    uint32_t  base_rate;  /* Hz at NOTE_BASE (C-2) */
+} Sample;
+
+typedef struct {
+    InstType  type;
+    char      name[40];
+    uint8_t   volume;     /* 0..64 */
+    int8_t    transpose;  /* semitones */
+    int8_t    finetune;   /* -8..7 (1/8 semitone) */
+    uint8_t   hold, decay;/* OctaMED hold/decay (0 = off) */
+    Sample    smp;
+    /* chip instruments: the patch is rendered ("frozen") into smp */
+    ChipPatch patch;
+    uint8_t   chip_note;      /* MIDI note rendered */
+    uint16_t  chip_hold_ms;
+    uint16_t  chip_rel_ms;
+    uint8_t   chip_dirty;     /* patch changed, needs re-render */
+} Instrument;
+
+typedef struct {
+    int8_t  volume;      /* 0..64 */
+    int8_t  pan;         /* -16..16 */
+    uint8_t mute;
+} TrackSettings;
+
+typedef struct {
+    char          name[64];
+    char          author[64];
+    int           tracks;           /* 1..8 */
+    int           bpm;              /* 32..255 */
+    int           tpl;              /* ticks per line 1..32 */
+    int           lpb;              /* lines per beat (display only) */
+    int           master_vol;       /* 0..64 */
+    int           num_blocks;
+    Block        *blocks[MAX_BLOCKS];
+    int           seq_len;
+    uint16_t      seq[MAX_SEQ];
+    Instrument    instr[MAX_INSTR + 1];  /* index 1..63 used */
+    TrackSettings track[MAX_TRACKS];
+    /* embedded raw VGM project data (VGM editor mode), may be NULL */
+    uint8_t      *vgm_data;
+    uint32_t      vgm_size;
+} Song;
+
+Song   *song_new(void);
+void    song_free(Song *s);
+void    song_clear(Song *s);           /* reset to an empty song with 1 block */
+Block  *block_new(int rows);
+void    block_free(Block *b);
+int     block_resize(Block *b, int rows);
+static inline Cell *block_cell(Block *b, int row, int track) { return &b->cells[row * MAX_TRACKS + track]; }
+int     song_add_block(Song *s, int rows);           /* returns index or -1 */
+void    song_delete_block(Song *s, int idx);         /* fixes up sequence */
+void    instr_clear(Instrument *in);
+int     instr_set_sample(Instrument *in, const int16_t *data, uint32_t len, uint32_t rate); /* copies */
+/* Render a chip instrument into its sample (when dirty or forced) */
+int     instr_render_chip(Instrument *in, uint32_t rate, int force);
+
+/* Note helpers */
+void    note_name(int note, char out[4]);     /* "C#2", "---", "===" */
+/* playback rate (Hz) for note n of instrument; 16.16 fixed */
+uint64_t instr_note_rate(const Instrument *in, int note);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

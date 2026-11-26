@@ -1,0 +1,164 @@
+/*
+ * ilarender - IlaMED host tool (tests and batch conversion)
+ *
+ *   ilarender render <song.ilmd|.mod> <out.wav> [max_seconds]
+ *   ilarender tomod  <song> <out.mod> [mk4|8chn]
+ *   ilarender toilmd <song> <out.ilmd>
+ *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
+ *
+ * License: GPL-2.0-or-later
+ */
+#include "song.h"
+#include "player.h"
+#include "fmt_ilamed.h"
+#include "fmt_mod.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define RATE 44100
+
+static int load_any(Song *s, const char *path)
+{
+    uint32_t size;
+    uint8_t *d = ila_load_file(path, &size);
+    char err[128] = "";
+    int ok = 0;
+    if (!d) { fprintf(stderr, "cannot read %s\n", path); return 0; }
+    if (ilmd_probe(d, size)) ok = ilmd_load_mem(s, d, size, err, sizeof err);
+    else if (mod_probe(d, size)) ok = mod_import_mem(s, d, size, err, sizeof err);
+    else strcpy(err, "unknown format");
+    free(d);
+    if (!ok) fprintf(stderr, "%s: %s\n", path, err);
+    return ok;
+}
+
+static int write_wav(const char *fn, const int16_t *s, uint32_t frames, uint32_t rate)
+{
+    IlaBuf b;
+    int ok;
+    buf_init(&b);
+    buf_put(&b, "RIFF", 4); buf_le32(&b, 36 + frames * 4); buf_put(&b, "WAVEfmt ", 8);
+    buf_le32(&b, 16); buf_le16(&b, 1); buf_le16(&b, 2); buf_le32(&b, rate); buf_le32(&b, rate * 4);
+    buf_le16(&b, 4); buf_le16(&b, 16); buf_put(&b, "data", 4); buf_le32(&b, frames * 4);
+    {
+        uint32_t i;
+        for (i = 0; i < frames * 2; i++) buf_le16(&b, (uint16_t)s[i]);
+    }
+    ok = !b.error && ila_save_file(fn, b.data, b.size);
+    buf_free(&b);
+    return ok;
+}
+
+static int cmd_render(const char *in, const char *out, int maxsec)
+{
+    Song *s = song_new();
+    Mixer m;
+    Player p;
+    int16_t *pcm;
+    uint32_t max = (uint32_t)maxsec * RATE, pos = 0;
+    int i;
+    if (!load_any(s, in)) return 1;
+    for (i = 1; i <= MAX_INSTR; i++) if (s->instr[i].type == INST_CHIP) instr_render_chip(&s->instr[i], RATE, 0);
+    mixer_init(&m, RATE, 1024);
+    player_init(&p, s, &m);
+    pcm = (int16_t *)malloc(max * 4);
+    player_start(&p, PLAY_SONG, 0, 0, 0);
+    while (pos < max && !p.ended && p.mode != PLAY_STOP) {
+        uint32_t n = max - pos > 1024 ? 1024 : max - pos;
+        player_render(&p, pcm + pos * 2, n);
+        pos += n;
+    }
+    printf("rendered %u frames (%.2f s)\n", pos, pos / (double)RATE);
+    write_wav(out, pcm, pos, RATE);
+    free(pcm);
+    mixer_free(&m);
+    song_free(s);
+    return 0;
+}
+
+static int cmd_tomod(const char *in, const char *out, const char *fmt)
+{
+    Song *s = song_new();
+    ModExportOpts o;
+    ModWarnings w;
+    int i, ok;
+    if (!load_any(s, in)) return 1;
+    modexp_default_opts(&o, s);
+    if (fmt && !strcmp(fmt, "mk4")) o.format = MODEXP_MK4;
+    if (fmt && !strcmp(fmt, "8chn")) o.format = MODEXP_8CHN;
+    ok = mod_export(s, &o, out, &w);
+    for (i = 0; i < w.count; i++) printf("warning: %s\n", w.msg[i]);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+static int cmd_toilmd(const char *in, const char *out)
+{
+    Song *s = song_new();
+    int ok;
+    if (!load_any(s, in)) return 1;
+    ok = ilmd_save(s, out);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+/* A small demo exercising chip instruments and effects */
+static int cmd_demo(const char *out)
+{
+    Song *s = song_new();
+    Block *b;
+    int r, ok;
+    static const int bass[16] = { 13, 0, 13, 25, 0, 13, 0, 20, 18, 0, 18, 30, 0, 18, 0, 23 };
+    static const int lead[8] = { 37, 41, 44, 49, 48, 44, 41, 39 };
+    Instrument *in;
+
+    strcpy(s->name, "IlaMED chip demo");
+    s->tracks = 4;
+    s->bpm = 125; s->tpl = 6;
+
+    in = &s->instr[1]; instr_clear(in); in->type = INST_CHIP; strcpy(in->name, "YM2612 bass");
+    chippatch_default(&in->patch, CHIP_YM2612); in->chip_note = 36; in->chip_hold_ms = 400; in->chip_rel_ms = 200; in->chip_dirty = 1;
+    in = &s->instr[2]; instr_clear(in); in->type = INST_CHIP; strcpy(in->name, "SCC lead");
+    chippatch_default(&in->patch, CHIP_K051649); in->chip_note = 72; in->chip_hold_ms = 500; in->chip_rel_ms = 0; in->chip_dirty = 1;
+    in = &s->instr[3]; instr_clear(in); in->type = INST_CHIP; strcpy(in->name, "AY noise hat");
+    chippatch_default(&in->patch, CHIP_AY8910); in->patch.u.psg.tone = 0; in->patch.u.psg.noise = 1; in->patch.u.psg.noise_period = 2;
+    in->patch.macro.len = 6; { int k; for (k = 0; k < 6; k++) in->patch.macro.vol[k] = (uint8_t)(15 - k * 3); }
+    in->chip_note = 60; in->chip_hold_ms = 120; in->chip_rel_ms = 0; in->chip_dirty = 1;
+    in = &s->instr[4]; instr_clear(in); in->type = INST_CHIP; strcpy(in->name, "OPM pad");
+    chippatch_default(&in->patch, CHIP_YM2151); in->chip_note = 60; in->chip_hold_ms = 1500; in->chip_rel_ms = 500; in->chip_dirty = 1;
+
+    b = s->blocks[0];
+    for (r = 0; r < 64; r++) {
+        Cell *c;
+        if (bass[r % 16]) { c = block_cell(b, r, 0); c->note = (uint8_t)bass[r % 16]; c->instr = 1; }
+        if (r % 4 == 2) { c = block_cell(b, r, 2); c->note = 25; c->instr = 3; }
+        if (r % 8 == 0) { c = block_cell(b, r, 1); c->note = (uint8_t)lead[(r / 8) % 8]; c->instr = 2; c->cmd = 0x04; c->arg = 0x34; }
+        if (r % 8 == 4) { c = block_cell(b, r, 1); c->cmd = 0x0A; c->arg = 0x02; }
+        if (r == 0 || r == 32) { c = block_cell(b, r, 3); c->note = r ? 32 : 25; c->instr = 4; c->vol = 41; }
+    }
+    song_add_block(s, 32);
+    b = s->blocks[1];
+    for (r = 0; r < 32; r++) {
+        Cell *c = block_cell(b, r, 0);
+        if (r % 2 == 0) { c->note = (uint8_t)(r % 4 ? 20 : 8); c->instr = 1; }
+        if (r == 0) { c = block_cell(b, r, 1); c->note = 49; c->instr = 2; }
+        if (r == 1) { c = block_cell(b, r, 1); c->cmd = 0x03; c->arg = 0x08; c->note = 44; }
+        if (r % 2) { c = block_cell(b, r, 2); c->note = 25; c->instr = 3; c->vol = 30; }
+    }
+    s->seq_len = 3; s->seq[0] = 0; s->seq[1] = 1; s->seq[2] = 0;
+    for (r = 1; r <= 4; r++) instr_render_chip(&s->instr[r], RATE, 1);
+    ok = ilmd_save(s, out);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
+    if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
+    if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
+    if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");
+    return 2;
+}

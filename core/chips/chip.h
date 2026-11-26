@@ -1,0 +1,126 @@
+/*
+ * IlaMED - unified sound chip interface
+ *
+ * Every emulated chip is driven through the same tiny API: register writes
+ * (port/reg/value, using the VGM addressing convention) and rendering of
+ * stereo 16-bit frames at the chip's native rate. ChipStream wraps a core
+ * and resamples it to the mixer rate.
+ *
+ * License: GPL-2.0-or-later
+ */
+#ifndef ILA_CHIP_H
+#define ILA_CHIP_H
+
+#include "../ila_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    CHIP_YM2151 = 0,   /* OPM   - CPS1, System 16, X68000            */
+    CHIP_YM2612,       /* OPN2  - Mega Drive, System C2              */
+    CHIP_YM2203,       /* OPN   - many '80s arcade boards            */
+    CHIP_YM2610,       /* OPNB  - Neo Geo (FM + SSG + ADPCM-A/B)     */
+    CHIP_YM3812,       /* OPL2  - Toaplan, Irem, Data East           */
+    CHIP_AY8910,       /* PSG                                        */
+    CHIP_SN76489,      /* DCSG  - Sega, Konami                       */
+    CHIP_NAMCO_WSG,    /* Namco 3-voice/8-voice wavetable            */
+    CHIP_K051649,      /* Konami SCC                                 */
+    CHIP_OKIM6295,     /* OKI ADPCM                                  */
+    CHIP_SEGAPCM,      /* Sega PCM (System 16/X/Y, OutRun)           */
+    CHIP_QSOUND,       /* Capcom QSound (CPS2), HLE                  */
+    CHIP_COUNT
+} ChipType;
+
+typedef enum {
+    CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM
+} ChipFamily;
+
+/* ROM / data regions (VGM data block types map onto these) */
+typedef enum {
+    CHIPROM_MAIN = 0,      /* OKI, SegaPCM, QSound sample ROM */
+    CHIPROM_ADPCM_A,       /* YM2610 ADPCM-A */
+    CHIPROM_ADPCM_B        /* YM2610 ADPCM-B (delta-T) */
+} ChipRomType;
+
+typedef struct ChipInfo {
+    ChipType    type;
+    ChipFamily  family;
+    const char *name;        /* "YM2151" */
+    const char *desc;        /* "OPM 8ch 4op FM" */
+    uint32_t    def_clock;   /* typical arcade clock in Hz */
+    int         channels;    /* logical voices */
+} ChipInfo;
+
+typedef struct ChipCore ChipCore;
+
+const ChipInfo *chip_info(ChipType t);
+const ChipInfo *chip_info_by_name(const char *name);
+
+/* out_rate is a hint: cores with built-in rate conversion use it directly,
+ * the others report their native rate via chip_rate(). */
+ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate);
+void      chip_destroy(ChipCore *c);
+void      chip_reset(ChipCore *c);
+/* port: 0/1 for dual-port chips (YM2612/2610 bank), reg: register, val: value.
+ * For chips with a 16-bit register space (SegaPCM, QSound) reg is 16 bit. */
+void      chip_write(ChipCore *c, int port, uint32_t reg, uint32_t val);
+/* Render frames (interleaved L/R int16) at chip_rate() */
+void      chip_render(ChipCore *c, int16_t *out, uint32_t frames);
+uint32_t  chip_rate(const ChipCore *c);
+ChipType  chip_type(const ChipCore *c);
+/* Attach ROM (data is copied into an internal growable ROM image) */
+void      chip_write_rom(ChipCore *c, ChipRomType rt, uint32_t rom_size, uint32_t start,
+                         const uint8_t *data, uint32_t len);
+void      chip_set_mute(ChipCore *c, uint32_t mask); /* bit n = mute voice n (best effort) */
+
+/* --- resampling wrapper --- */
+typedef struct {
+    ChipCore *core;
+    uint32_t  in_rate, out_rate;
+    uint32_t  step;          /* 16.16 */
+    uint32_t  frac;          /* 16.16 */
+    int16_t   prev[2], cur[2];
+    int       gain;          /* 256 = unity */
+    int16_t   tmp[512];      /* render scratch (kept off the stack) */
+} ChipStream;
+
+void chip_stream_init(ChipStream *s, ChipCore *core, uint32_t out_rate);
+/* Adds (mixes) frames into a 32-bit stereo accumulator */
+void chip_stream_mix(ChipStream *s, int32_t *acc, uint32_t frames);
+
+/* internal backend constructors (implemented in chip_*.c / chip_ymfm.cpp) */
+typedef struct ChipVTable {
+    void     (*destroy)(void *impl);
+    void     (*reset)(void *impl);
+    void     (*write)(void *impl, int port, uint32_t reg, uint32_t val);
+    void     (*render)(void *impl, int16_t *out, uint32_t frames);
+    void     (*write_rom)(void *impl, ChipRomType rt, uint32_t rom_size, uint32_t start, const uint8_t *data, uint32_t len);
+    void     (*set_mute)(void *impl, uint32_t mask);
+} ChipVTable;
+
+struct ChipCore {
+    ChipType          type;
+    const ChipVTable *vt;
+    void             *impl;
+    uint32_t          clock;
+    uint32_t          rate;
+};
+
+void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const ChipVTable **vt);
+void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+void *wave_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+
+/* Growable ROM helper shared by PCM backends */
+typedef struct { uint8_t *data; uint32_t size; } ChipRom;
+void chiprom_write(ChipRom *r, uint32_t rom_size, uint32_t start, const uint8_t *data, uint32_t len);
+void chiprom_free(ChipRom *r);
+static inline uint8_t chiprom_rd(const ChipRom *r, uint32_t a) { return a < r->size ? r->data[a] : 0; }
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

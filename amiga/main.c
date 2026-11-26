@@ -1,0 +1,561 @@
+/*
+ * IlaMED - AmigaOS 3.x front end: startup, menus, event loop.
+ *
+ * Shell arguments (all optional):
+ *   IlaMED [song] [SNAPSHOT=file.ppm] [QUIT] [ASKMODE]
+ *     SNAPSHOT  write a PPM screenshot of the screen once the GUI is up
+ *     QUIT      quit right after start-up (used by automated tests)
+ *     ASKMODE   show the screen mode requester
+ *
+ * License: GPL-2.0-or-later
+ */
+#include "ila_amiga.h"
+#include "fmt_ilamed.h"
+#include "fmt_mod.h"
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/gadtools.h>
+#include <proto/asl.h>
+#include <proto/keymap.h>
+#include <proto/utility.h>
+#include <exec/memory.h>
+#include <dos/dosextens.h>
+#include <graphics/modeid.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdlib.h>
+
+struct IntuitionBase *IntuitionBase = NULL;
+struct GfxBase *GfxBase = NULL;
+struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *UtilityBase = NULL;
+
+App app;
+
+static const char version[] = "$VER: IlaMED " ILA_VERSION_STR " (26.11.2026)";
+
+static const char *log_path;
+static struct SignalSemaphore log_sem;
+
+/* main task only: libnix (vsnprintf, stdio, malloc) is NOT safe to call from the audio processes */
+void ila_log(const char *fmt, ...)
+{
+    char buf[200];
+    va_list ap;
+    BPTR fh;
+    int n;
+    if (!log_path) return;
+    va_start(ap, fmt);
+    n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof(buf) - 2) n = sizeof(buf) - 2;
+    buf[n++] = '\n';
+    ObtainSemaphore(&log_sem);
+    fh = Open((CONST_STRPTR)log_path, MODE_READWRITE);
+    if (fh) {
+        Seek(fh, 0, OFFSET_END);
+        Write(fh, buf, n);
+        Close(fh);
+    }
+    ReleaseSemaphore(&log_sem);
+}
+
+/* ------------------------------------------------------------------ */
+void app_lock(void) { ObtainSemaphore(&app.lock); }
+void app_unlock(void) { ReleaseSemaphore(&app.lock); }
+
+void app_status(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(app.status, sizeof(app.status), fmt, ap);
+    va_end(ap);
+    ila_log("status: %s", app.status);
+    if (win_main.win && win_main.update) win_main.update(&win_main);
+}
+
+void app_title_update(void)
+{
+    static char title[128];
+    snprintf(title, sizeof(title), "IlaMED %s - %s%s", ILA_VERSION_STR, app.song->name, app.modified ? " *" : "");
+    if (win_main.win) SetWindowTitles(win_main.win, (UBYTE *)~0, (UBYTE *)title);
+}
+
+void app_set_modified(BOOL m)
+{
+    if (app.modified != m) { app.modified = m; app_title_update(); }
+}
+
+static void freeze_chip_instruments(void)
+{
+    int i;
+    for (i = 1; i <= MAX_INSTR; i++) {
+        Instrument *in = &app.song->instr[i];
+        if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) instr_render_chip(in, app.prefs.mix_rate, 1);
+    }
+}
+
+void app_play(PlayMode mode)
+{
+    freeze_chip_instruments();
+    app_lock();
+    if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, app.cur_seq, 0, 0);
+    else player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, 0);
+    app_unlock();
+    app_status(mode == PLAY_SONG ? "Playing song" : "Playing block");
+}
+
+void app_stop(void)
+{
+    app_lock();
+    player_stop(&app.player);
+    app_unlock();
+    app_status("Stopped");
+    winmgr_update_all();
+}
+
+static void reset_editor(void)
+{
+    app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
+    app.cur_instr = 1;
+}
+
+static void swap_song(Song *n)
+{
+    Song *old;
+    app_lock();
+    player_stop(&app.player);
+    old = app.song;
+    app.song = n;
+    player_init(&app.player, app.song, &app.mix);
+    app_unlock();
+    song_free(old);
+    reset_editor();
+}
+
+void app_new_song(void)
+{
+    Song *n = song_new();
+    if (!n) return;
+    swap_song(n);
+    app.filename[0] = 0;
+    app_set_modified(FALSE);
+    app_status("New song");
+    winmgr_update_all();
+    app_title_update();
+}
+
+BOOL app_load_song(const char *path)
+{
+    Song *n = song_new();
+    uint32_t size;
+    uint8_t *d;
+    char err[128] = "";
+    BOOL ok = FALSE;
+    if (!n) return FALSE;
+    d = ila_load_file(path, &size);
+    if (!d) strcpy(err, "Cannot read file");
+    else if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof(err));
+    else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof(err));
+    else strcpy(err, "Unknown file format");
+    free(d);
+    if (!ok) {
+        song_free(n);
+        req_message("IlaMED", "Cannot load %s\n%s", path, err);
+        return FALSE;
+    }
+    swap_song(n);
+    strncpy(app.filename, path, sizeof(app.filename) - 1);
+    app_set_modified(FALSE);
+    app_status("Loaded %s", FilePart((STRPTR)path));
+    winmgr_update_all();
+    app_title_update();
+    return TRUE;
+}
+
+BOOL app_save_song(const char *path)
+{
+    BOOL ok;
+    app_lock();
+    ok = ilmd_save(app.song, path);
+    app_unlock();
+    if (!ok) { req_message("IlaMED", "Cannot save %s", path); return FALSE; }
+    strncpy(app.filename, path, sizeof(app.filename) - 1);
+    app_set_modified(FALSE);
+    app_status("Saved %s", FilePart((STRPTR)path));
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus                                                               */
+/* ------------------------------------------------------------------ */
+enum {
+    M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
+    M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB,
+    M_EXTCOLS, M_PAULA, M_SAVEPREFS
+};
+
+static struct NewMenu newmenu[] = {
+    { NM_TITLE, (STRPTR)"Project", NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"New", (STRPTR)"N", 0, 0, (APTR)M_NEW },
+    { NM_ITEM, (STRPTR)"Load...", (STRPTR)"O", 0, 0, (APTR)M_LOAD },
+    { NM_ITEM, (STRPTR)"Save", (STRPTR)"S", 0, 0, (APTR)M_SAVE },
+    { NM_ITEM, (STRPTR)"Save As...", (STRPTR)"A", 0, 0, (APTR)M_SAVEAS },
+    { NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)M_EXPORT },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Screen mode...", NULL, 0, 0, (APTR)M_SCREEN },
+    { NM_ITEM, (STRPTR)"About...", NULL, 0, 0, (APTR)M_ABOUT },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Quit", (STRPTR)"Q", 0, 0, (APTR)M_QUIT },
+    { NM_TITLE, (STRPTR)"Windows", NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Main panel", (STRPTR)"1", 0, 0, (APTR)M_WMAIN },
+    { NM_ITEM, (STRPTR)"Block editor", (STRPTR)"2", 0, 0, (APTR)M_WTRACKER },
+    { NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", 0, 0, (APTR)M_WINSTR },
+    { NM_ITEM, (STRPTR)"Chip Sample Lab", (STRPTR)"4", 0, 0, (APTR)M_WCHIPLAB },
+    { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
+    { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
+    { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
+    { NM_END, NULL, NULL, 0, 0, NULL }
+};
+
+static BOOL confirm_discard(void)
+{
+    return !app.modified || req_confirm("IlaMED", "The song has been modified.\nDiscard changes?");
+}
+
+static void reopen_screen(void);
+
+void app_handle_menu(UWORD code)
+{
+    while (code != MENUNULL) {
+        struct MenuItem *it = ItemAddress(app_menu, code);
+        ULONG id;
+        if (!it) break;
+        id = (ULONG)GTMENUITEM_USERDATA(it);
+        switch (id) {
+        case M_NEW: if (confirm_discard()) app_new_song(); break;
+        case M_LOAD: {
+            char path[512];
+            strcpy(path, app.filename);
+            if (confirm_discard() && req_file("Load song (IlaMED, MOD)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+                app_load_song(path);
+            break;
+        }
+        case M_SAVE: case M_SAVEAS: {
+            char path[512];
+            strcpy(path, app.filename);
+            if (id == M_SAVEAS || !path[0] || !strstr(path, ".ilmd")) {
+                if (!path[0]) snprintf(path, sizeof(path), "%s.ilmd", app.song->name);
+                if (!req_file("Save song as", path, sizeof(path), "#?.ilmd", TRUE, app.prefs.song_dir)) break;
+                if (!strstr(path, ".ilmd") && strlen(path) < sizeof(path) - 6) strcat(path, ".ilmd");
+            }
+            app_save_song(path);
+            break;
+        }
+        case M_EXPORT: { extern void export_mod_dialog(void); export_mod_dialog(); break; }
+        case M_SCREEN: if (screen_ask_mode()) { reopen_screen(); return; } break;
+        case M_ABOUT:
+            req_message("About IlaMED",
+                        "IlaMED %s\nOctaMED-style tracker for AmigaOS 3.x RTG\n"
+                        "with arcade sound chip sample creation.\n\n"
+                        "FM cores: ymfm (BSD-3, Aaron Giles)\n"
+                        "PSG cores: emu2149, emu76489 (MIT, M. Okazaki)\n"
+                        "License: GPL-2.0-or-later\n\nAudio: %s",
+                        ILA_VERSION_STR, app.audio_name);
+            break;
+        case M_QUIT: if (confirm_discard()) app.quit = TRUE; break;
+        case M_WMAIN: winmgr_toggle(&win_main); break;
+        case M_WTRACKER: winmgr_toggle(&win_tracker); break;
+        case M_WINSTR: winmgr_toggle(&win_instr); break;
+        case M_WCHIPLAB: winmgr_toggle(&win_chiplab); break;
+        case M_EXTCOLS:
+            app.prefs.show_ext_cols = (it->Flags & CHECKED) ? 1 : 0;
+            if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
+            if (win_tracker.win) win_tracker.render(&win_tracker);
+            break;
+        case M_PAULA:
+            app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
+            req_message("IlaMED", "The audio output changes at the next start.");
+            break;
+        case M_SAVEPREFS:
+            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab);
+            prefs_save(&app.prefs);
+            app_status("Settings saved");
+            break;
+        }
+        code = it->NextSelect;
+    }
+}
+
+static BOOL menus_create(void)
+{
+    int i;
+    for (i = 0; newmenu[i].nm_Type != NM_END; i++) {
+        if ((ULONG)newmenu[i].nm_UserData == M_EXTCOLS && app.prefs.show_ext_cols) newmenu[i].nm_Flags |= CHECKED;
+        if ((ULONG)newmenu[i].nm_UserData == M_PAULA && app.prefs.audio_paula) newmenu[i].nm_Flags |= CHECKED;
+    }
+    app_menu = CreateMenus(newmenu, GTMN_FrontPen, PEN_BLACK, TAG_END);
+    if (!app_menu) return FALSE;
+    return LayoutMenus(app_menu, app.vi, GTMN_NewLookMenus, TRUE, TAG_END);
+}
+
+/* first-run layout: main panel on top, block editor below at full width,
+ * instruments to the right of the panel when the screen is wide enough */
+static void default_layout(void)
+{
+    WORD top = app.scr->BarHeight + 1, sw = app.scr->Width, sh = app.scr->Height;
+    WORD mh = win_main.def_h;
+    win_main.def_l = 0; win_main.def_t = top;
+    win_tracker.def_l = 0; win_tracker.def_t = top + mh;
+    win_tracker.def_w = sw; win_tracker.def_h = sh - top - mh;
+    if (sw - win_main.def_w >= win_instr.min_w) {
+        win_instr.def_l = win_main.def_w; win_instr.def_t = top;
+        win_instr.def_w = sw - win_main.def_w; win_instr.def_h = mh;
+        if (win_instr.def_h < win_instr.min_h) win_instr.def_h = win_instr.min_h;
+    } else {
+        win_instr.def_l = sw / 4; win_instr.def_t = top + mh;
+        win_instr.def_w = win_instr.min_w; win_instr.def_h = win_instr.min_h + 60;
+    }
+}
+
+/* open windows that were open last time (main + editor by default) */
+static void open_windows(void)
+{
+    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, NULL };
+    int i;
+    default_layout();
+    for (i = 0; ws[i]; i++) {
+        WinPref *p = prefs_win(&app.prefs, ws[i]->id);
+        BOOL def = ws[i] == &win_main || ws[i] == &win_tracker;
+        if ((p && p->valid) ? p->open : def) winmgr_open(ws[i]);
+    }
+    if (!win_main.win) winmgr_open(&win_main);
+}
+
+static void reopen_screen(void)
+{
+    winmgr_close_all(TRUE);
+    if (app_menu) { FreeMenus(app_menu); app_menu = NULL; }
+    screen_close();
+    if (!screen_open()) { app.quit = TRUE; return; }
+    menus_create();
+    open_windows();
+    winmgr_update_all();
+}
+
+/* ------------------------------------------------------------------ */
+/* Snapshot (automated GUI tests): PPM of the whole screen              */
+/* ------------------------------------------------------------------ */
+static void snapshot(const char *path)
+{
+    struct Screen *s = app.scr;
+    ULONG cols[256 * 3 + 2];
+    FILE *f;
+    int x, y, w = s->Width, h = s->Height, ncol = 1 << (s->RastPort.BitMap->Depth > 8 ? 8 : s->RastPort.BitMap->Depth);
+    unsigned char *line;
+    if (!(f = fopen(path, "wb"))) return;
+    GetRGB32(s->ViewPort.ColorMap, 0, (ULONG)ncol, cols);
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    line = (unsigned char *)malloc((size_t)w * 3);
+    if (line) {
+        for (y = 0; y < h; y++) {
+            for (x = 0; x < w; x++) {
+                LONG pen = ReadPixel(&s->RastPort, x, y);
+                if (pen < 0 || pen >= ncol) pen = 0;
+                line[x * 3 + 0] = (unsigned char)(cols[pen * 3 + 0] >> 24);
+                line[x * 3 + 1] = (unsigned char)(cols[pen * 3 + 1] >> 24);
+                line[x * 3 + 2] = (unsigned char)(cols[pen * 3 + 2] >> 24);
+            }
+            fwrite(line, 1, (size_t)w * 3, f);
+        }
+        free(line);
+    }
+    fclose(f);
+}
+
+/* ------------------------------------------------------------------ */
+/* Event loop                                                          */
+/* ------------------------------------------------------------------ */
+static void follow_play(void)
+{
+    if (app.player.mode == PLAY_STOP) return;
+    if (app.player.vis_block != app.cur_block || app.player.vis_seq != app.cur_seq) {
+        app.cur_block = app.player.vis_block;
+        app.cur_seq = app.player.vis_seq;
+        app.cur_row = app.player.vis_row;
+        winmgr_update_all();
+    } else {
+        app.cur_row = app.player.vis_row;
+        if (win_tracker.win) win_tracker.update(&win_tracker);
+    }
+    {
+        int i;
+        for (i = 0; i < MIX_VOICES; i++) app.mix.peak[i] = app.mix.peak[i] * 3 / 4;
+    }
+}
+
+static void event_loop(void)
+{
+    ULONG portsig = 1UL << app.port->mp_SigBit, possig = 1UL << app.sig_pos;
+    while (!app.quit) {
+        ULONG sigs = Wait(portsig | possig | SIGBREAKF_CTRL_C);
+        struct IntuiMessage *im;
+        if (sigs & SIGBREAKF_CTRL_C) app.quit = TRUE;
+        if (sigs & possig) follow_play();
+        while (!app.quit && (im = GT_GetIMsg(app.port))) {
+            struct IntuiMessage m = *im;
+            IlaWin *w = winmgr_find(im->IDCMPWindow);
+            if (m.Class == IDCMP_REFRESHWINDOW) {
+                GT_BeginRefresh(im->IDCMPWindow);
+                if (w && w->render) w->render(w);
+                GT_EndRefresh(im->IDCMPWindow, TRUE);
+                GT_ReplyIMsg(im);
+                continue;
+            }
+            GT_ReplyIMsg(im);
+            if (!w) continue;
+            switch (m.Class) {
+            case IDCMP_CLOSEWINDOW:
+                if (w == &win_main) { if (confirm_discard()) app.quit = TRUE; }
+                else winmgr_close(w);
+                break;
+            case IDCMP_CHANGEWINDOW:
+                winmgr_store(w);
+                break;
+            case IDCMP_MENUPICK:
+                app_handle_menu(m.Code);
+                break;
+            default:
+                if (w->handle) w->handle(w, &m);
+                break;
+            }
+            if (app.quit) break;
+            /* window may have been closed or the screen reopened */
+            if (!app.port) break;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+static int real_main(int argc, char **argv)
+{
+    const char *song_arg = NULL, *snap = NULL;
+    BOOL quit_after = FALSE, ask_mode = FALSE, no_audio = FALSE, force_paula = FALSE;
+    int i, rc = 0;
+
+    for (i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "SNAPSHOT=", 9)) snap = argv[i] + 9;
+        else if (!strcmp(argv[i], "QUIT")) quit_after = TRUE;
+        else if (!strcmp(argv[i], "ASKMODE")) ask_mode = TRUE;
+        else if (!strcmp(argv[i], "NOAUDIO")) no_audio = TRUE;
+        else if (!strcmp(argv[i], "PAULA")) force_paula = TRUE;
+        else if (!strncmp(argv[i], "LOG=", 4)) { log_path = argv[i] + 4; InitSemaphore(&log_sem); }
+        else song_arg = argv[i];
+    }
+
+    IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 39);
+    GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 39);
+    GadToolsBase = OpenLibrary((CONST_STRPTR)"gadtools.library", 39);
+    {
+        struct Process *pr = (struct Process *)FindTask(NULL);
+        APTR oldwin = pr->pr_WindowPtr;
+        pr->pr_WindowPtr = (APTR)-1;     /* asl.library is optional: no requester */
+        AslBase = OpenLibrary((CONST_STRPTR)"asl.library", 38);
+        pr->pr_WindowPtr = oldwin;
+    }
+    KeymapBase = OpenLibrary((CONST_STRPTR)"keymap.library", 37);
+    UtilityBase = OpenLibrary((CONST_STRPTR)"utility.library", 37);
+    if (!IntuitionBase || !GfxBase || !GadToolsBase || !KeymapBase || !UtilityBase) {
+        printf("IlaMED needs AmigaOS 3.0+ (intuition/graphics/gadtools 39)\n");
+        rc = 20;
+        goto out;
+    }
+
+    {
+        struct Task *me = FindTask(NULL);
+        ila_log("libs ok, stack %ld bytes", (long)((ULONG)me->tc_SPUpper - (ULONG)me->tc_SPLower));
+    }
+    memset(&app, 0, sizeof(app));
+    InitSemaphore(&app.lock);
+    prefs_load(&app.prefs);
+    app.octave = 2; app.step = 1; app.cur_instr = 1;
+    strcpy(app.audio_name, "no audio");
+    app.song = song_new();
+    if (!app.song || !mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames)) { rc = 20; goto out; }
+    player_init(&app.player, app.song, &app.mix);
+    app.sig_pos = AllocSignal(-1);
+    app.port = CreateMsgPort();
+    if (app.sig_pos < 0 || !app.port) { rc = 20; goto out; }
+
+    if (AslBase && (ask_mode || app.prefs.display_id == INVALID_ID) && !snap) screen_ask_mode();
+    ila_log("opening screen");
+    if (!screen_open()) { printf("IlaMED: cannot open screen\n"); rc = 20; goto out; }
+    ila_log("screen %ldx%ld depth %ld", (long)app.scr->Width, (long)app.scr->Height, (long)app.scr->RastPort.BitMap->Depth);
+    menus_create();
+    ila_log("menus ok");
+
+    if (force_paula) app.prefs.audio_paula = 1;
+    if (no_audio) app_status("Audio disabled");
+    else if (!audio_start()) app_status("No audio device (AHI or Paula) available");
+    else app_status("Ready");
+
+    ila_log("audio: %s", app.audio_name);
+    if (song_arg) app_load_song(song_arg);
+    ila_log("song loaded");
+    open_windows();
+    ila_log("windows open: main=%ld tracker=%ld", (long)(win_main.win != NULL), (long)(win_tracker.win != NULL));
+    winmgr_update_all();
+    app_title_update();
+    ila_log("gui up");
+
+    if (snap) {
+        /* let Intuition finish drawing */
+        Delay(25);
+        if (win_tracker.win) win_tracker.render(&win_tracker);
+        Delay(10);
+        ila_log("snapshot start");
+        snapshot(snap);
+        ila_log("snapshot done");
+    }
+    if (!quit_after) event_loop();
+
+    ila_log("quitting");
+    audio_stop();
+    ila_log("exit: audio stopped");
+    winmgr_close_all(TRUE);
+    ila_log("exit: windows closed");
+    prefs_save(&app.prefs);
+    ila_log("exit: prefs saved");
+out:
+    if (app_menu) { FreeMenus(app_menu); app_menu = NULL; }
+    ila_log("exit: menus freed");
+    if (app.scr) screen_close();
+    ila_log("exit: screen closed");
+    if (app.port) DeleteMsgPort(app.port);
+    if (app.sig_pos >= 0 && app.port) FreeSignal(app.sig_pos);
+    mixer_free(&app.mix);
+    song_free(app.song);
+    ila_log("exit: song freed");
+    if (UtilityBase) CloseLibrary(UtilityBase);
+    if (KeymapBase) CloseLibrary(KeymapBase);
+    if (AslBase) CloseLibrary(AslBase);
+    if (GadToolsBase) CloseLibrary(GadToolsBase);
+    if (GfxBase) CloseLibrary((struct Library *)GfxBase);
+    if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
+    ila_log("exit: libraries closed");
+    (void)version;
+    return rc;
+}
+
+/* 128 KB stack: Workbench/Shell give only 4 KB by default. libnix's
+ * swapstack.o (linked with -u ___stkswap) swaps to this size at startup. */
+unsigned long __stack = 128 * 1024;
+
+int main(int argc, char **argv)
+{
+    return real_main(argc, argv);
+}

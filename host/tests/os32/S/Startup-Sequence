@@ -1,0 +1,10 @@
+DH0:C/Assign SYS: DH0:
+DH0:C/Assign C: DH0:C
+Assign S: TEST:S DH0:S
+Assign L: DH0:L
+Assign LIBS: DH0:Libs
+Assign DEVS: DH0:Devs
+Assign FONTS: DH0:Fonts
+Assign ENVARC: DH0:Prefs/Env-Archive
+Assign LOCALE: DH0:Locale
+Execute DH0:S/Startup-Sequence
