@@ -30,6 +30,10 @@ def main():
     ap.add_argument('--ipc', action='append', default=[], help='extra IPC command sent at the end (debug)')
     ap.add_argument('--script', help='interaction script run while waiting: lines "sleep S", "key RAW" (Amiga rawkey, hex ok), "shot FILE", "ipc CMD"')
     a = ap.parse_args()
+    # never run next to someone else's emulator (other projects serialise on it)
+    busy = subprocess.run(['pgrep', '-a', '-x', 'amiberry'], capture_output=True, text=True).stdout.strip()
+    if busy:
+        sys.exit('amiga_run: another Amiberry is running, not starting:\n' + busy)
     hd = os.path.abspath(a.hd)
     work = tempfile.mkdtemp(prefix='ilamed_ab_')
     cfg = os.path.join(work, 'test.uae')
