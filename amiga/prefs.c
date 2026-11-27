@@ -22,6 +22,8 @@ void prefs_defaults(IlaPrefs *p)
     p->mix_rate = 44100;
     p->buffer_frames = 1024;
     p->show_ext_cols = 0;
+    strcpy(p->font_name, "topaz.font");
+    p->font_size = 8;
     strcpy(p->song_dir, "");
     strcpy(p->sample_dir, "");
 }
@@ -69,6 +71,13 @@ static void parse_line(IlaPrefs *p, char *line)
     else if (!strcmp(line, "buffer_frames")) p->buffer_frames = (UWORD)strtoul(v, NULL, 10);
     else if (!strcmp(line, "audio_paula")) p->audio_paula = (BYTE)atoi(v);
     else if (!strcmp(line, "ext_columns")) p->show_ext_cols = (BYTE)atoi(v);
+    else if (!strcmp(line, "font")) {
+        char *c = strrchr(v, ',');
+        if (c && c > v && c - v < (int)sizeof(p->font_name)) {
+            memcpy(p->font_name, v, c - v); p->font_name[c - v] = 0;
+            p->font_size = (UWORD)strtoul(c + 1, NULL, 10);
+        }
+    }
     else if (!strcmp(line, "song_dir")) { strncpy(p->song_dir, v, 255); p->song_dir[255] = 0; }
     else if (!strcmp(line, "sample_dir")) { strncpy(p->sample_dir, v, 255); p->sample_dir[255] = 0; }
     else if (!strncmp(line, "win.", 4)) {
@@ -103,6 +112,7 @@ void prefs_load(IlaPrefs *p)
     while (fgets(line, sizeof(line), f)) parse_line(p, line);
     fclose(f);
     if (p->mix_rate < 8000 || p->mix_rate > 96000) p->mix_rate = 44100;
+    if (p->font_size < 6 || p->font_size > 64 || !p->font_name[0]) { strcpy(p->font_name, "topaz.font"); p->font_size = 8; }
     if (p->buffer_frames < 256 || p->buffer_frames > 8192) p->buffer_frames = 1024;
 }
 
@@ -119,6 +129,7 @@ static void write_to(const IlaPrefs *p, const char *path)
     fprintf(f, "buffer_frames=%u\n", p->buffer_frames);
     fprintf(f, "audio_paula=%d\n", p->audio_paula);
     fprintf(f, "ext_columns=%d\n", p->show_ext_cols);
+    fprintf(f, "font=%s,%u\n", p->font_name, p->font_size);
     fprintf(f, "song_dir=%s\n", p->song_dir);
     fprintf(f, "sample_dir=%s\n", p->sample_dir);
     for (i = 0; i < p->nwin; i++)

@@ -32,7 +32,7 @@
 
 struct IntuitionBase *IntuitionBase = NULL;
 struct GfxBase *GfxBase = NULL;
-struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *UtilityBase = NULL;
+struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *UtilityBase = NULL, *DiskfontBase = NULL;
 
 App app;
 
@@ -236,7 +236,7 @@ BOOL app_save_song(const char *path)
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE,
-    M_EXTCOLS, M_PAULA, M_SAVEPREFS,
+    M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS,
     M_PLUGIN = 200          /* + index */
 };
 
@@ -264,6 +264,7 @@ static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
+    { NM_ITEM, (STRPTR)"Screen font...", NULL, 0, 0, (APTR)M_FONT },
     { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
     { NM_END, NULL, NULL, 0, 0, NULL }
 };
@@ -327,6 +328,17 @@ void app_handle_menu(UWORD code)
         }
         case M_EXPORT: { extern void export_mod_dialog(void); export_mod_dialog(); break; }
         case M_SCREEN: if (screen_ask_mode()) { reopen_screen(); return; } break;
+        case M_FONT:
+            if (screen_ask_font()) {
+                int k;
+                winmgr_close_all(TRUE);
+                /* window sizes were for the old font: go back to the defaults */
+                for (k = 0; k < app.prefs.nwin; k++) { app.prefs.win[k].w = 0; app.prefs.win[k].h = 0; }
+                reopen_screen();
+                prefs_save(&app.prefs);
+                return;
+            }
+            break;
         case M_ABOUT:
             req_message("About IlaMED",
                         "IlaMED %s\nOctaMED-style tracker for AmigaOS 3.x RTG\n"
@@ -562,6 +574,7 @@ static int real_main(int argc, char **argv)
         APTR oldwin = pr->pr_WindowPtr;
         pr->pr_WindowPtr = (APTR)-1;     /* asl.library is optional: no requester */
         AslBase = OpenLibrary((CONST_STRPTR)"asl.library", 38);
+        DiskfontBase = OpenLibrary((CONST_STRPTR)"diskfont.library", 36);
         pr->pr_WindowPtr = oldwin;
     }
     KeymapBase = OpenLibrary((CONST_STRPTR)"keymap.library", 37);
@@ -646,6 +659,7 @@ out:
     if (UtilityBase) CloseLibrary(UtilityBase);
     if (KeymapBase) CloseLibrary(KeymapBase);
     if (AslBase) CloseLibrary(AslBase);
+    if (DiskfontBase) CloseLibrary(DiskfontBase);
     if (GadToolsBase) CloseLibrary(GadToolsBase);
     if (GfxBase) CloseLibrary((struct Library *)GfxBase);
     if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);

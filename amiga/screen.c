@@ -40,6 +40,55 @@ static UWORD pens[] = {
 };
 
 static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, FS_NORMAL, FPF_ROMFONT };
+static struct TextAttr user_ta;          /* the font chosen in the prefs */
+static struct TextFont *user_font;
+
+/* The GUI is laid out on a character grid, so the font must be fixed
+ * width; anything else (or a font that cannot be loaded) falls back to
+ * topaz 8. */
+static struct TextAttr *open_user_font(void)
+{
+    user_ta.ta_Name = (STRPTR)app.prefs.font_name;
+    user_ta.ta_YSize = app.prefs.font_size;
+    user_ta.ta_Style = FS_NORMAL;
+    user_ta.ta_Flags = 0;
+    if (!strcmp(app.prefs.font_name, "topaz.font") && app.prefs.font_size == 8) return &topaz8;
+    user_font = DiskfontBase ? OpenDiskFont(&user_ta) : OpenFont(&user_ta);
+    if (user_font && (user_font->tf_Flags & FPF_PROPORTIONAL)) {
+        ila_log("font %s/%u is proportional, using topaz 8", app.prefs.font_name, (unsigned)app.prefs.font_size);
+        CloseFont(user_font); user_font = NULL;
+    }
+    if (!user_font) {
+        ila_log("font %s/%u not available, using topaz 8", app.prefs.font_name, (unsigned)app.prefs.font_size);
+        return &topaz8;
+    }
+    user_ta.ta_YSize = user_font->tf_YSize;
+    return &user_ta;
+}
+
+BOOL screen_ask_font(void)
+{
+    struct FontRequester *fo;
+    BOOL ok = FALSE;
+    if (!AslBase) return FALSE;
+    fo = (struct FontRequester *)AllocAslRequestTags(ASL_FontRequest,
+            ASLFO_TitleText, (ULONG)"IlaMED - screen font (fixed width)",
+            ASLFO_InitialName, (ULONG)app.prefs.font_name,
+            ASLFO_InitialSize, app.prefs.font_size,
+            ASLFO_FixedWidthOnly, TRUE,
+            ASLFO_MinHeight, 6, ASLFO_MaxHeight, 32,
+            ASLFO_Screen, (ULONG)app.scr,
+            TAG_END);
+    if (!fo) return FALSE;
+    if (AslRequest(fo, NULL) && fo->fo_Attr.ta_Name) {
+        strncpy(app.prefs.font_name, (const char *)fo->fo_Attr.ta_Name, sizeof(app.prefs.font_name) - 1);
+        app.prefs.font_name[sizeof(app.prefs.font_name) - 1] = 0;
+        app.prefs.font_size = fo->fo_Attr.ta_YSize;
+        ok = TRUE;
+    }
+    FreeAslRequest(fo);
+    return ok;
+}
 
 /* RTG (P96/CGX) modes are "foreign" to graphics.library or live on a
  * non-native monitor (native monitor IDs end at DBLPAL, 0x000A1000):
@@ -111,6 +160,7 @@ BOOL screen_ask_mode(void)
 
 BOOL screen_open(void)
 {
+    struct TextAttr *ta = open_user_font();
     ULONG id = app.prefs.display_id;
     ULONG rgb[NUM_PENS * 3 + 2];
     int depth = app.prefs.scr_depth, i;
@@ -148,7 +198,7 @@ BOOL screen_open(void)
             SA_Depth, depth,
             SA_Title, (ULONG)"IlaMED " ILA_VERSION_STR,
             SA_PubName, (ULONG)"ILAMED",
-            SA_Font, (ULONG)&topaz8,
+            SA_Font, (ULONG)ta,
             SA_Pens, (ULONG)pens,
             SA_SharePens, TRUE,
             SA_ShowTitle, TRUE,
@@ -160,7 +210,7 @@ BOOL screen_open(void)
         /* fall back to a safe native mode */
         app.scr = OpenScreenTags(NULL, SA_DisplayID, HIRES_KEY, SA_Width, 640, SA_Height, 256, SA_Depth, 4,
                 SA_Title, (ULONG)"IlaMED " ILA_VERSION_STR, SA_PubName, (ULONG)"ILAMED",
-                SA_Font, (ULONG)&topaz8, SA_Pens, (ULONG)pens, SA_SharePens, TRUE, SA_Type, CUSTOMSCREEN, TAG_END);
+                SA_Font, (ULONG)ta, SA_Pens, (ULONG)pens, SA_SharePens, TRUE, SA_Type, CUSTOMSCREEN, TAG_END);
         if (!app.scr) return FALSE;
     }
     PubScreenStatus(app.scr, 0);
@@ -175,8 +225,8 @@ BOOL screen_open(void)
     rgb[1 + NUM_PENS * 3] = 0;
     LoadRGB32(&app.scr->ViewPort, rgb);
 
-    app.ta = topaz8;
-    app.font = OpenFont(&topaz8);
+    app.ta = *ta;
+    app.font = OpenFont(ta);          /* in memory already: a second reference */
     app.fw = app.font ? app.font->tf_XSize : 8;
     app.fh = app.font ? app.font->tf_YSize : 8;
     app.dri = GetScreenDrawInfo(app.scr);
@@ -196,6 +246,7 @@ void screen_close(void)
         }
         app.scr = NULL;
     }
+    if (user_font) { CloseFont(user_font); user_font = NULL; }
 }
 
 /* ---------------- drawing helpers ---------------- */

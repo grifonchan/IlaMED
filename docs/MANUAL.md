@@ -89,9 +89,13 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 
 - **Primo avvio**: IlaMED chiede il modo schermo con il requester ASL e propone un modo RTG a 256 colori, se disponibile. Per cambiarlo in seguito c'è **Project ▸ Screen mode...**
 - **Schermo pubblico**: IlaMED apre uno schermo chiamato `ILAMED`, con una palette in stile OctaMED.
+- **Font**: **Settings ▸ Screen font...** apre il requester dei font e permette di scegliere il font di tutto lo schermo: titoli, gadget, Block Editor. Su schermi grandi (per esempio 1920x1080) conviene un font più alto del topaz 8 di partenza: vanno bene `topaz` 11, `courier` 13/15/18/24, `XEN` e simili.
+  - Il requester mostra **solo font a larghezza fissa**, perché l'interfaccia è disegnata su una griglia di caratteri. Un font proporzionale, o un font che non si riesce a caricare, viene sostituito dal topaz 8.
+  - Dopo la scelta lo schermo si riapre con il nuovo font. Le finestre restano dov'erano, ma tornano alla loro **dimensione di partenza**, riscalata sul nuovo font.
+  - La scelta viene salvata subito nelle preferenze.
 - **Finestre**: si spostano e, dove ha senso, si ridimensionano. **Posizione e dimensione vengono ricordate**, insieme all'elenco delle finestre aperte.
 - **Preferenze**: sono salvate in `ENVARC:IlaMED.prefs` all'uscita, oppure con **Settings ▸ Save settings**. Contengono:
-  - modo schermo;
+  - modo schermo e font;
   - unità AHI, frequenza di mix e dimensione del buffer;
   - posizioni delle finestre;
   - cartelle usate di recente.
@@ -562,6 +566,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 - **Show 2nd effect + volume columns**
 - **Use Paula instead of AHI** (vale dal riavvio successivo)
+- **Screen font...** (sezione 3)
 - **Save settings**
 
 Le scorciatoie di menu usano il tasto **Amiga destro**.

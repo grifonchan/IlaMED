@@ -212,6 +212,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         app_lock(); song_set_tracks(s, clampi(get_int(G_TRACKS), 1, MAX_TRACKS)); app_unlock();
         if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
         app_set_modified(TRUE);
+        winmgr_update_all();            /* mixer pages, editor width */
         break;
     case G_BPM: app_lock(); s->bpm = clampi(get_int(G_BPM), BPM_MIN, BPM_MAX); s->bpm_frac = 0; app.player.bpm = s->bpm; app.player.bpm_frac = 0; app_unlock(); app_set_modified(TRUE); break;
     case G_TPL: app_lock(); s->tpl = clampi(get_int(G_TPL), 1, 32); app.player.tpl = s->tpl; app_unlock(); app_set_modified(TRUE); break;

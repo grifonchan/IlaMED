@@ -41,6 +41,8 @@ typedef struct {
     UWORD   buffer_frames;
     BYTE    audio_paula;    /* 1 = force Paula fallback */
     BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
+    char    font_name[32];  /* screen/GUI font, fixed width ("topaz.font") */
+    UWORD   font_size;
     char    song_dir[256];
     char    sample_dir[256];
     WinPref win[MAX_WINPREFS];
@@ -169,6 +171,7 @@ void app_title_update(void);
 BOOL screen_open(void);
 void screen_close(void);
 BOOL screen_ask_mode(void);
+BOOL screen_ask_font(void);
 
 /* audio backends */
 BOOL audio_start(void);

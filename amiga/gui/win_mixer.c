@@ -26,6 +26,7 @@ static uint8_t user_mute[MAX_TRACKS];
 static WORD vu_x[MAX_COLS], vu_y, vu_h, hdr_y;
 static int vu_last[MAX_COLS];
 static int first_col, ncols;     /* page of tracks shown */
+static int built_tracks;         /* song->tracks when the gadgets were built */
 #define SOLO(t) ((int)((solo_mask >> (t)) & 1))
 
 static struct Gadget *mk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w, WORD h,
@@ -76,6 +77,7 @@ static BOOL create(IlaWin *w)
     colw = (right - x0) / ncols;
     if (first_col > app.song->tracks - ncols) first_col = app.song->tracks - ncols;
     if (first_col < 0) first_col = 0;
+    built_tracks = app.song->tracks;
     if (!solo_mask) for (t = 0; t < MAX_TRACKS; t++) user_mute[t] = app.song->track[t].mute;
     g = CreateContext(&w->glist);
     if (!g) return FALSE;
@@ -165,7 +167,7 @@ static void update(IlaWin *w)
     int t, c;
     if (!w->win) return;
     /* track count changed: the page layout depends on it */
-    if ((app.song->tracks < first_col + ncols) || (ncols < MAX_COLS && app.song->tracks > ncols && !gad[X_NEXT])) {
+    if (app.song->tracks != built_tracks) {
         winmgr_rebuild(w);
         return;
     }

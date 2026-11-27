@@ -34,17 +34,22 @@ void winmgr_store(IlaWin *w)
 BOOL winmgr_open(IlaWin *w)
 {
     WinPref *p;
-    WORD l = w->def_l, t = w->def_t, ww = w->def_w, hh = w->def_h;
+    /* sizes in the window tables are for topaz 8: scale them to the font */
+    WORD fw = app.fw > 0 ? app.fw : 8, fh = app.fh > 0 ? app.fh : 8;
+    WORD l = w->def_l, t = w->def_t, ww = (WORD)(w->def_w * fw / 8), hh = (WORD)(w->def_h * fh / 8);
+    WORD minw = (WORD)(w->min_w * fw / 8), minh = (WORD)(w->min_h * fh / 8);
     WORD sw = app.scr->Width, sh = app.scr->Height;
     if (w->win) { WindowToFront(w->win); ActivateWindow(w->win); return TRUE; }
 
     p = prefs_win(&app.prefs, w->id);
-    if (p && p->valid) { l = p->l; t = p->t; if (w->sizeable) { ww = p->w; hh = p->h; } }
+    if (p && p->valid) { l = p->l; t = p->t; if (w->sizeable && p->w > 0 && p->h > 0) { ww = p->w; hh = p->h; } }
     /* clamp to the current screen (mode may have changed) */
     if (ww > sw) ww = sw;
     if (hh > sh - app.scr->BarHeight - 1) hh = sh - app.scr->BarHeight - 1;
-    if (ww < w->min_w) ww = w->min_w;
-    if (hh < w->min_h) hh = w->min_h;
+    if (minw > sw) minw = sw;
+    if (minh > sh - app.scr->BarHeight - 1) minh = sh - app.scr->BarHeight - 1;
+    if (ww < minw) ww = minw;
+    if (hh < minh) hh = minh;
     if (l + ww > sw) l = sw - ww;
     if (t + hh > sh) t = sh - hh;
     if (l < 0) l = 0;
@@ -60,7 +65,7 @@ BOOL winmgr_open(IlaWin *w)
             WA_IDCMP, 0,
             WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
             WA_SizeGadget, w->sizeable, WA_SizeBBottom, w->sizeable,
-            WA_MinWidth, w->min_w, WA_MinHeight, w->min_h,
+            WA_MinWidth, minw, WA_MinHeight, minh,
             WA_MaxWidth, ~0, WA_MaxHeight, ~0,
             WA_SimpleRefresh, TRUE,
             WA_Activate, TRUE,
