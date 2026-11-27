@@ -1,0 +1,609 @@
+/*
+ * IlaMED desktop - VGM Editor and "VGM to module" windows.
+ *
+ * Same model as the Amiga version: the VGM command stream as an event
+ * list (time, chip, port, register, value, channel, meaning), filtered by
+ * chip and channel; events can be edited, muted, duplicated, deleted;
+ * channels can be muted while listening; a range A-B can be looped. The
+ * VGM is played by IlaMED's chip cores through the mixer and saved as .vgm
+ * or inside the project (.ilmd VGMD chunk).
+ *
+ * Keys in the list (window active): Up/Down (Shift = page, Home/End),
+ * Left/Right = value -1/+1 (Shift x16), Del = delete (A-B range if marked),
+ * Return = duplicate, M = mute event, A/S = range start/end, C = clear
+ * marks, L = loop point here, Space = play from cursor / stop.
+ *
+ * License: GPL-2.0-or-later
+ */
+#include "dapp.h"
+#include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static VgmFile   vf;
+static VgmPlayer vp;
+static int       loaded, player_on, dirty, follow = 1, hide_waits;
+static char      vname[256];
+
+#define MAX_FILT 24
+static uint8_t filt_chip[MAX_FILT], filt_inst[MAX_FILT];
+static char    filt_name[MAX_FILT][24];
+static int     nfilt, fsel, chsel;     /* 0 = all */
+static uint32_t *vis, nvis, vis_cap;
+static uint32_t top, cur;
+static int32_t  mark_a = -1, mark_b = -1;
+static int      rows = 1;
+static uint32_t last_play_idx = (uint32_t)-1;
+
+static int ev_visible(const VgmEvent *e)
+{
+    if (fsel > 0) {
+        if (e->kind != VE_WRITE) return e->kind == VE_RAW && filt_chip[fsel - 1] == VC_YM2612 && e->op >= 0x80 && e->op <= 0x8F && (!chsel || chsel - 1 == 5);
+        if (e->chip != filt_chip[fsel - 1] || e->inst != filt_inst[fsel - 1]) return 0;
+        if (chsel && e->ch != chsel - 1) return 0;
+        return 1;
+    }
+    if (hide_waits && e->kind == VE_WAIT) return 0;
+    return 1;
+}
+
+static void build_vis(void)
+{
+    uint32_t i, keep = cur < nvis ? vis[cur] : 0;
+    nvis = 0;
+    if (!loaded) return;
+    if (vis_cap < vf.nev + 1) {
+        uint32_t *n = (uint32_t *)realloc(vis, (vf.nev + 1024) * sizeof(uint32_t));
+        if (!n) return;
+        vis = n; vis_cap = vf.nev + 1024;
+    }
+    for (i = 0; i < vf.nev; i++) if (ev_visible(&vf.ev[i])) vis[nvis++] = i;
+    cur = 0;
+    while (cur + 1 < nvis && vis[cur] < keep) cur++;
+}
+
+static void build_filters(void)
+{
+    int c, i;
+    nfilt = 0;
+    for (c = 0; c < VC_COUNT && nfilt < MAX_FILT; c++) {
+        if (!loaded || !vf.clock[c]) continue;
+        for (i = 0; i <= vf.dual[c] && nfilt < MAX_FILT; i++) {
+            if (vf.dual[c]) snprintf(filt_name[nfilt], sizeof(filt_name[0]), "%s #%d", vgm_chip_name((VgmChip)c), i + 1);
+            else snprintf(filt_name[nfilt], sizeof(filt_name[0]), "%s", vgm_chip_name((VgmChip)c));
+            filt_chip[nfilt] = (uint8_t)c; filt_inst[nfilt] = (uint8_t)i;
+            nfilt++;
+        }
+    }
+    if (fsel > nfilt) fsel = 0;
+}
+
+static int sel_channels(void) { return fsel > 0 ? vgm_chip_channels((VgmChip)filt_chip[fsel - 1]) : 0; }
+
+static void fmt_time(char *o, int n, uint32_t t)
+{
+    uint32_t ms = (uint32_t)((uint64_t)t * 1000 / 44100);
+    snprintf(o, (size_t)n, "%02lu:%02lu.%03lu", (unsigned long)(ms / 60000), (unsigned long)(ms / 1000 % 60), (unsigned long)(ms % 1000));
+}
+
+static void player_close(void)
+{
+    if (!player_on) return;
+    app_lock();
+    mixer_remove_stream(&app.mix, vgmplay_mix, &vp);
+    vgmplay_close(&vp);
+    app_unlock();
+    player_on = 0;
+}
+
+static void vgm_close(void)
+{
+    player_close();
+    if (loaded) vgm_free(&vf);
+    loaded = 0; dirty = 0;
+    nvis = 0; top = cur = 0; mark_a = mark_b = -1; fsel = chsel = 0;
+}
+
+static int player_make(void)
+{
+    if (!loaded) return 0;
+    if (player_on) return 1;
+    if (!vgmplay_open(&vp, &vf, app.mix.rate)) return 0;
+    app_lock();
+    player_on = mixer_add_stream(&app.mix, vgmplay_mix, &vp) >= 0;
+    app_unlock();
+    if (!player_on) vgmplay_close(&vp);
+    return player_on;
+}
+
+static void v2s_reset(void);
+
+int vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name)
+{
+    char err[96];
+    vgm_close();
+    memset(&vf, 0, sizeof(vf));
+    if (!vgm_parse(&vf, d, n, err, sizeof(err))) { app_status("Cannot load VGM: %s", err); return 0; }
+    loaded = 1;
+    v2s_reset();
+    snprintf(vname, sizeof(vname), "%s", name);
+    build_filters();
+    build_vis();
+    if (!player_make()) app_status("VGM loaded, but the player could not start (memory?)");
+    else app_status("VGM: %s - %s%s", vf.title[0] ? vf.title : name, vf.game, vp.missing ? " (some chips not emulated)" : "");
+    win_open(&win_vgm);
+    return 1;
+}
+
+void vgmed_song_changed(void)
+{
+    if (app.song->vgm_data && app.song->vgm_size) {
+        char err[96];
+        vgm_close();
+        memset(&vf, 0, sizeof(vf));
+        if (vgm_parse(&vf, app.song->vgm_data, app.song->vgm_size, err, sizeof(err))) {
+            loaded = 1;
+            snprintf(vname, sizeof(vname), "(project)");
+            build_filters(); build_vis();
+            player_make();
+        }
+    } else vgm_close();
+}
+
+void vgmed_store_to_song(void)
+{
+    IlaBuf b;
+    if (!loaded) return;
+    buf_init(&b);
+    if (!vgm_write(&vf, &b) || b.error) { buf_free(&b); return; }
+    free(app.song->vgm_data);
+    app.song->vgm_data = b.data;
+    app.song->vgm_size = b.size;
+    dirty = 0;
+}
+
+uint8_t *vgmed_serialise(uint32_t *len)
+{
+    IlaBuf b;
+    if (!loaded) return NULL;
+    buf_init(&b);
+    if (!vgm_write(&vf, &b) || b.error) { buf_free(&b); return NULL; }
+    *len = b.size;
+    return b.data;
+}
+
+void vgmed_shutdown(void) { vgm_close(); free(vis); vis = NULL; vis_cap = 0; }
+
+static int vgmed_marks(uint32_t *s, uint32_t *e)
+{
+    if (!loaded || mark_a < 0 || mark_b < mark_a) return 0;
+    *s = vf.ev[mark_a].time;
+    *e = (uint32_t)mark_b + 1 < vf.nev ? vf.ev[mark_b + 1].time : vf.total_samples;
+    return 1;
+}
+
+void vgmed_save_file(const char *path)
+{
+    IlaBuf b;
+    char p[1040];
+    size_t l = strlen(path);
+    if (!loaded) return;
+    snprintf(p, sizeof(p), "%s", path);
+    if (l > 4 && !SDL_strcasecmp(p + l - 4, ".vgz")) p[l - 1] = 'm';      /* we write plain VGM */
+    else if (l < 4 || SDL_strcasecmp(p + l - 4, ".vgm")) snprintf(p, sizeof(p), "%s.vgm", path);
+    buf_init(&b);
+    app_lock(); vgm_write(&vf, &b); app_unlock();
+    if (b.error || !ila_save_file(p, b.data, b.size)) app_status("Cannot write %s", p);
+    else { dirty = 0; app_status("VGM saved: %s (%lu bytes)", p, (unsigned long)b.size); }
+    buf_free(&b);
+}
+
+/* ---------------- playback ---------------- */
+static void play_from(uint32_t time, int range)
+{
+    if (!player_make()) return;
+    app_stop();
+    app_lock();
+    vp.loop_range = range;
+    if (range && mark_a >= 0 && mark_b >= mark_a) {
+        vp.start_idx = (uint32_t)mark_a;
+        vp.end_idx = (uint32_t)mark_b + 1 <= vf.nev ? (uint32_t)mark_b + 1 : vf.nev;
+        time = vf.ev[mark_a].time;
+    } else { vp.loop_range = 0; vp.end_idx = vf.nev; }
+    vgmplay_start(&vp, time, -1);
+    app_unlock();
+    app_status("VGM playing%s", range ? " A-B" : "");
+}
+
+static void play_stop(void)
+{
+    if (!player_on) return;
+    app_lock(); vgmplay_stop(&vp); app_unlock();
+    app_status("VGM stopped");
+}
+
+static void edited(void)
+{
+    dirty = 1;
+    app_set_modified(1);
+    if (player_on && vp.playing) vgmplay_seek(&vp, vgmplay_time(&vp));
+    build_vis();
+}
+
+static void change_value(long delta, int absolute, long v)
+{
+    VgmEvent *e;
+    long nv, max;
+    if (!loaded || cur >= nvis) return;
+    e = &vf.ev[vis[cur]];
+    if (e->kind != VE_WRITE && e->kind != VE_WAIT) return;
+    max = e->kind == VE_WAIT ? 0x7fffffffL : (e->chip == VC_QSOUND ? 0xffff : 0xff);
+    nv = absolute ? v : (long)e->val + delta;
+    if (nv < 0) nv = 0;
+    if (nv > max) nv = max;
+    app_lock();
+    if (e->kind == VE_WAIT) { vgm_set_wait(&vf, vis[cur], (uint32_t)nv); if (e->op != 0x61) e->op = 0x61; }
+    else e->val = (uint32_t)nv;
+    edited();
+    app_unlock();
+}
+
+static void delete_events(void)
+{
+    uint32_t from, count;
+    if (!loaded || !nvis) return;
+    if (mark_a >= 0 && mark_b >= mark_a) { from = (uint32_t)mark_a; count = (uint32_t)(mark_b - mark_a + 1); }
+    else { from = vis[cur]; count = 1; }
+    if (count > 1) {
+        char q[64];
+        snprintf(q, sizeof(q), "Delete %lu events?", (unsigned long)count);
+        if (!ui_confirm(q)) return;
+    }
+    app_lock();
+    vgm_delete(&vf, from, count);
+    mark_a = mark_b = -1;
+    edited();
+    app_unlock();
+}
+
+static void duplicate_event(void)
+{
+    VgmEvent e;
+    if (!loaded || cur >= nvis) return;
+    e = vf.ev[vis[cur]];
+    if (e.kind == VE_RAW) { app_status("Data/stream commands cannot be duplicated"); return; }
+    app_lock();
+    vgm_insert(&vf, vis[cur] + 1, &e);
+    edited();
+    app_unlock();
+}
+
+/* ---------------- window ---------------- */
+static void draw_row(Rect lr, uint32_t r)
+{
+    char line[200], t[16], d[48];
+    uint32_t vi = top + r;
+    int fh = ui_fh(), y = lr.y + (int)r * fh, maxc = lr.w / ui_fw();
+    int fg = PEN_ED_TEXT, bg = PEN_ED_BG;
+    uint32_t ei;
+    const VgmEvent *e;
+    if (vi >= nvis) return;
+    ei = vis[vi];
+    e = &vf.ev[ei];
+    fmt_time(t, sizeof(t), e->time);
+    vgm_event_desc(e, d, sizeof(d));
+    if (e->kind == VE_WRITE) {
+        char cn[16];
+        snprintf(cn, sizeof(cn), "%s%s", vgm_chip_name((VgmChip)e->chip), e->inst ? "#2" : "");
+        if (e->ch >= 0) snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX %2d %s", (unsigned long)ei, t, cn, e->port, e->reg, (unsigned long)e->val, e->ch + 1, d);
+        else snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX    %s", (unsigned long)ei, t, cn, e->port, e->reg, (unsigned long)e->val, d);
+        fg = !strncmp(d, "KEY ON", 6) ? PEN_GREEN : PEN_ED_NOTE;
+    } else {
+        snprintf(line, sizeof(line), "%7lu %s %-10.10s %s", (unsigned long)ei, t, "", d);
+        fg = e->kind == VE_WAIT ? PEN_ED_INSTR : PEN_ED_CMD;
+    }
+    if (e->flags & VEF_MUTED) fg = PEN_ED_MUTED;
+    if ((int32_t)ei == vf.loop_ev) line[0] = 'L';
+    if ((mark_a >= 0 && mark_b >= 0 && (int32_t)ei >= mark_a && (int32_t)ei <= mark_b) || (int32_t)ei == mark_a || (int32_t)ei == mark_b) bg = PEN_ED_BEAT;
+    if (player_on && vp.playing && ei + 1 == vp.idx) bg = PEN_ED_PLAY;
+    if (vi == cur) { bg = PEN_ACCENT; fg = PEN_WHITE; }
+    ui_fill(lr.x, y, lr.w, fh, bg);
+    ui_textn(lr.x + 2, y, fg, -1, line, maxc);
+}
+
+static void vgm_draw(DWin *w, Rect r)
+{
+    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x, y, i;
+    char buf[200], t1[16], t2[16];
+    static char val_id;
+    Rect lr;
+    (void)w;
+    /* row 1: files and transport */
+    x = r.x + 6; y = r.y + 4;
+    {
+        Rect b = { x, y, 9 * fw, bh };
+        if (ui_button(b, "Load...")) app_request_load();
+        b.x += b.w + gap;
+        if (ui_button(b, "Save...") && loaded) app_request_vgm_save();
+        b.x += b.w + gap * 3; b.w = 6 * fw;
+        if (ui_button(b, "Play") && loaded) play_from(0, 0);
+        b.x += b.w + gap; b.w = 9 * fw;
+        if (ui_button(b, "Play cur") && loaded && cur < nvis) play_from(vf.ev[vis[cur]].time, 0);
+        b.x += b.w + gap; b.w = 9 * fw;
+        if (ui_button(b, "Play A-B")) {
+            if (mark_a < 0 || mark_b < mark_a) app_status("Mark a range first: A = start, S = end");
+            else play_from(0, 1);
+        }
+        b.x += b.w + gap; b.w = 6 * fw;
+        if (ui_button(b, "Stop")) play_stop();
+        b.x += b.w + gap; b.w = 8 * fw;
+        follow = ui_toggle(b, "Follow", follow);
+        b.x += b.w + gap * 3; b.w = 12 * fw;
+        if (ui_button(b, "To module...")) { if (loaded) win_open(&win_v2s); else app_status("Load a VGM first"); }
+    }
+    /* row 2: filters, value */
+    y += bh + gap;
+    {
+        Rect b = { x, y, 3 * fw, bh };
+        const char *cn = fsel ? filt_name[fsel - 1] : "All chips";
+        if (ui_button(b, "<") && loaded) { fsel = (fsel + nfilt) % (nfilt + 1); chsel = 0; build_vis(); }
+        ui_fill(b.x + b.w + 2, y, 14 * fw, bh, PEN_ED_BG);
+        ui_text_center((Rect){ b.x + b.w + 2, y, 14 * fw, bh }, PEN_ED_TEXT, cn);
+        b.x += b.w + 14 * fw + 4;
+        if (ui_button(b, ">") && loaded) { fsel = (fsel + 1) % (nfilt + 1); chsel = 0; build_vis(); }
+        b.x += b.w + gap * 2;
+        if (fsel) {
+            int n = sel_channels();
+            if (ui_button(b, "<")) { chsel = (chsel + n) % (n + 1); build_vis(); }
+            if (chsel) snprintf(buf, sizeof(buf), "Ch %d", chsel); else snprintf(buf, sizeof(buf), "All ch");
+            ui_fill(b.x + b.w + 2, y, 7 * fw, bh, PEN_ED_BG);
+            ui_text_center((Rect){ b.x + b.w + 2, y, 7 * fw, bh }, PEN_ED_TEXT, buf);
+            b.x += b.w + 7 * fw + 4;
+            if (ui_button(b, ">")) { chsel = (chsel + 1) % (n + 1); build_vis(); }
+            b.x += b.w + gap * 2;
+        } else {
+            Rect hb = { b.x, y, 12 * fw, bh };
+            int h = ui_toggle(hb, "Hide waits", hide_waits);
+            if (h != hide_waits) { hide_waits = h; build_vis(); }
+            b.x += hb.w + gap * 2;
+        }
+        {
+            const VgmEvent *e = (loaded && cur < nvis) ? &vf.ev[vis[cur]] : NULL;
+            if (e && (e->kind == VE_WRITE || e->kind == VE_WAIT)) {
+                long v = (long)e->val;
+                ui_text(b.x, y + 3, PEN_BLACK, -1, "Value");
+                if (ui_int_field((Rect){ b.x + 6 * fw, y, 10 * fw, bh }, &val_id, &v, 0, 0x7fffffffL)) change_value(0, 1, v);
+            }
+        }
+    }
+    /* row 3: info */
+    y += bh + gap;
+    if (!loaded) snprintf(buf, sizeof(buf), "Load a .vgm / .vgz file (Load..., or drag it onto the window)");
+    else {
+        uint32_t ei = cur < nvis ? vis[cur] : 0;
+        fmt_time(t1, sizeof(t1), cur < nvis ? vf.ev[ei].time : 0);
+        fmt_time(t2, sizeof(t2), vf.total_samples);
+        snprintf(buf, sizeof(buf), "%s  ev %lu/%lu  %s / %s%s%s", vf.title[0] ? vf.title : vname, (unsigned long)ei, (unsigned long)vf.nev, t1, t2,
+                 vf.loop_ev >= 0 ? "  loop" : "", dirty ? "  *" : "");
+    }
+    ui_text(x, y + 2, PEN_BLACK, -1, buf);
+    y += fh + 6;
+
+    /* mute grid of the selected chip */
+    {
+        int n = sel_channels(), by = r.y + r.h - bh - 4;
+        if (n > 24) n = 24;
+        if (n && player_on) {
+            uint32_t m = vp.chip[filt_chip[fsel - 1]][filt_inst[fsel - 1]].mute;
+            ui_text(x, by + 3, PEN_BLACK, -1, "Mute");
+            for (i = 0; i < n; i++) {
+                Rect b = { x + 5 * fw + i * (3 * fw + 4), by, 3 * fw + 2, bh };
+                int on = (m >> i) & 1;
+                char tt[4];
+                snprintf(tt, sizeof(tt), "%d", i + 1);
+                if (ui_toggle(b, tt, on) != on) {
+                    VgmChip c = (VgmChip)filt_chip[fsel - 1];
+                    int inst = filt_inst[fsel - 1];
+                    app_lock(); vgmplay_set_mute(&vp, c, inst, vp.chip[c][inst].mute ^ (1u << i)); app_unlock();
+                }
+            }
+        } else ui_text(x, by + 3, PEN_BLACK, -1, loaded ? "(pick a chip to mute its channels)" : "No VGM loaded");
+        lr = (Rect){ x, y, r.w - 12 - 10, by - 4 - y };
+    }
+    rows = lr.h / fh;
+    if (rows < 1) rows = 1;
+    /* follow the player */
+    if (player_on && vp.playing && follow && nvis && vp.idx != last_play_idx) {
+        uint32_t lo = 0, hi = nvis, target = vp.idx ? vp.idx - 1 : 0;
+        last_play_idx = vp.idx;
+        while (lo < hi) { uint32_t m = (lo + hi) / 2; if (vis[m] < target) lo = m + 1; else hi = m; }
+        if (lo >= nvis) lo = nvis - 1;
+        cur = lo;
+        top = cur > (uint32_t)rows / 2 ? cur - rows / 2 : 0;
+    }
+    if (ui_hit(lr) && ui_in.wheel) {
+        long nt = (long)top - ui_in.wheel * 3;
+        top = nt < 0 ? 0 : (uint32_t)nt;
+        ui_in.wheel = 0;
+    }
+    if (cur >= nvis && nvis) cur = nvis - 1;
+    if (nvis > (uint32_t)rows && top > nvis - rows) top = nvis - rows;
+    if (nvis <= (uint32_t)rows) top = 0;
+    ui_fill(lr.x, lr.y, lr.w, lr.h, PEN_ED_BG);
+    ui_bevel(lr.x - 1, lr.y - 1, lr.w + 2, lr.h + 2, 1);
+    for (i = 0; i < rows; i++) draw_row(lr, (uint32_t)i);
+    if (ui_in.pressed && ui_hit(lr) && !ui_in.consumed) {
+        uint32_t rr = (uint32_t)((ui_in.my - lr.y) / fh);
+        ui_in.consumed = 1;
+        if (top + rr < nvis) cur = top + rr;
+    }
+    /* scroll bar */
+    {
+        Rect sb = { lr.x + lr.w + 2, lr.y, 8, lr.h };
+        ui_fill(sb.x, sb.y, sb.w, sb.h, PEN_DARK);
+        if (nvis > (uint32_t)rows) {
+            int kh = (int)((uint64_t)sb.h * rows / nvis), ky = sb.y + (int)((uint64_t)sb.h * top / nvis);
+            if (kh < 8) kh = 8;
+            ui_fill(sb.x, ky, sb.w, kh, PEN_BG);
+            if (ui_in.down && ui_hit(sb)) {
+                long nt = (long)((int64_t)(ui_in.my - sb.y) * nvis / sb.h) - rows / 2;
+                top = nt < 0 ? 0 : (uint32_t)nt;
+                if (cur < top || cur >= top + (uint32_t)rows) cur = top;
+                ui_in.consumed = 1;
+            }
+        }
+    }
+}
+
+static void scroll_to_cursor(void)
+{
+    if (cur < top) top = cur;
+    if (cur >= top + (uint32_t)rows) top = cur - rows + 1;
+}
+
+static int vgm_key(DWin *w, const SDL_KeyboardEvent *e)
+{
+    int shift = (e->mod & SDL_KMOD_SHIFT) != 0;
+    (void)w;
+    if (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_ALT)) return 0;
+    if (e->scancode >= SDL_SCANCODE_F1 && e->scancode <= SDL_SCANCODE_F12) return 0;
+    if (!loaded) return e->scancode != SDL_SCANCODE_SPACE;
+    switch (e->scancode) {
+    case SDL_SCANCODE_UP: cur = cur > (uint32_t)(shift ? rows : 1) ? cur - (shift ? rows : 1) : 0; break;
+    case SDL_SCANCODE_DOWN: cur += shift ? rows : 1; if (cur >= nvis) cur = nvis ? nvis - 1 : 0; break;
+    case SDL_SCANCODE_PAGEUP: cur = cur > (uint32_t)rows ? cur - rows : 0; break;
+    case SDL_SCANCODE_PAGEDOWN: cur += rows; if (cur >= nvis) cur = nvis ? nvis - 1 : 0; break;
+    case SDL_SCANCODE_HOME: cur = 0; break;
+    case SDL_SCANCODE_END: cur = nvis ? nvis - 1 : 0; break;
+    case SDL_SCANCODE_LEFT: change_value(shift ? -16 : -1, 0, 0); return 1;
+    case SDL_SCANCODE_RIGHT: change_value(shift ? 16 : 1, 0, 0); return 1;
+    case SDL_SCANCODE_DELETE: delete_events(); return 1;
+    case SDL_SCANCODE_RETURN: duplicate_event(); return 1;
+    case SDL_SCANCODE_M: if (cur < nvis) { app_lock(); vf.ev[vis[cur]].flags ^= VEF_MUTED; app_unlock(); dirty = 1; } return 1;
+    case SDL_SCANCODE_A: if (cur < nvis) mark_a = (int32_t)vis[cur]; if (mark_b >= 0 && mark_b < mark_a) mark_b = -1; return 1;
+    case SDL_SCANCODE_S: if (cur < nvis) mark_b = (int32_t)vis[cur]; if (mark_a > mark_b) mark_a = -1; return 1;
+    case SDL_SCANCODE_C: mark_a = mark_b = -1; return 1;
+    case SDL_SCANCODE_L:
+        if (cur < nvis) { app_lock(); vf.loop_ev = (int32_t)vis[cur]; vgm_retime(&vf); app_unlock(); dirty = 1; app_set_modified(1); }
+        return 1;
+    case SDL_SCANCODE_SPACE:
+        if (player_on && vp.playing) play_stop();
+        else if (cur < nvis) play_from(vf.ev[vis[cur]].time, 0);
+        return 1;
+    default: return 1;      /* the list eats the other keys (no notes by mistake) */
+    }
+    scroll_to_cursor();
+    return 1;
+}
+
+DWin win_vgm = { "vgm", "VGM Editor", 0, 0, 0, 0, 8, 4, 100, 40, 70, 16, 0, 1, vgm_draw, vgm_key, NULL, NULL };
+
+/* ---------------- VGM to module ---------------- */
+static V2SReport rep;
+static uint8_t pick[V2S_MAX_CHAN];
+static long row_ms10, conv_rate = 22050;
+static int ab_only, csel = -1, cscroll;
+static char cinfo[256];
+
+static void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; }
+
+static int picked(void) { int i, n = 0; for (i = 0; i < rep.nchan; i++) n += pick[i]; return n; }
+
+static void analyse(int keep_grid)
+{
+    V2SOptions o;
+    int i, k;
+    if (!loaded) { rep.nchan = 0; snprintf(cinfo, sizeof(cinfo), "No VGM loaded"); return; }
+    v2s_defaults(&o);
+    if (ab_only) vgmed_marks(&o.start, &o.end);
+    if (keep_grid && row_ms10 > 0) o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    vgm_analyse(&vf, &o, &rep);
+    row_ms10 = (long)((uint64_t)rep.row_samples * 10000 / 44100);
+    memset(pick, 0, sizeof(pick));
+    for (k = 0; k < MAX_TRACKS; k++) {
+        int best = -1;
+        for (i = 0; i < rep.nchan; i++)
+            if (!pick[i] && rep.chan[i].notes && (best < 0 || rep.chan[i].notes > rep.chan[best].notes)) best = i;
+        if (best < 0) break;
+        pick[best] = 1;
+    }
+    snprintf(cinfo, sizeof(cinfo), "%d channels, %d notes, %d PCM samples. Click lines to choose (max %d).", rep.nchan, rep.notes, rep.samples, MAX_TRACKS);
+}
+
+static void chan_label(int i, char *buf, int n)
+{
+    snprintf(buf, (size_t)n, "%s %-18s %5d notes", pick[i] ? "[x]" : "[ ]", rep.chan[i].name, rep.chan[i].notes);
+}
+
+static void convert(void)
+{
+    V2SOptions o;
+    V2SReport rr;
+    Song *n;
+    int i;
+    if (!loaded) return;
+    if (!picked()) { app_status("Choose at least one channel"); return; }
+    if (app.modified && !ui_confirm("Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
+    v2s_defaults(&o);
+    if (ab_only) vgmed_marks(&o.start, &o.end);
+    o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    o.render_rate = (uint32_t)conv_rate;
+    o.use_pick = 1;
+    for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
+    n = song_new();
+    if (!n) return;
+    if (!vgm_to_song(&vf, &o, n, &rr)) { song_free(n); app_status("Conversion failed: %s", rr.msg); return; }
+    {
+        uint32_t len = 0;
+        uint8_t *v = vgmed_serialise(&len);       /* the VGM stays in the project */
+        if (v) { free(n->vgm_data); n->vgm_data = v; n->vgm_size = len; }
+    }
+    app_replace_song(n);
+    snprintf(cinfo, sizeof(cinfo), "%s", rr.msg);
+    app_status("Converted: %s", rr.msg);
+}
+
+static void v2s_draw(DWin *w, Rect r)
+{
+    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y, lh;
+    static char row_id, rate_id;
+    (void)w;
+    if (!rep.nchan && loaded) analyse(0);
+    lh = r.h - 8 - 3 * (bh + gap);
+    if (lh < fh * 3) lh = fh * 3;
+    if (ui_list((Rect){ x, r.y + 4, r.w - 12, lh }, rep.nchan, &csel, &cscroll, chan_label)) {
+        if (csel >= 0 && csel < rep.nchan) {
+            if (pick[csel]) pick[csel] = 0;
+            else if (picked() < MAX_TRACKS) pick[csel] = 1;
+            else app_status("At most %d tracks: deselect a channel first", MAX_TRACKS);
+        }
+        csel = -1;     /* every click toggles, also on the same line */
+    }
+    y = r.y + 4 + lh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Row (0.1ms)");
+    if (ui_int_field((Rect){ x + 12 * fw, y, 8 * fw, bh }, &row_id, &row_ms10, 20, 100000)) analyse(1);
+    {
+        Rect b = { x + 21 * fw, y, 8 * fw, bh };
+        int ab;
+        if (ui_button(b, "Detect")) { row_ms10 = 0; analyse(0); }
+        b.x += b.w + gap; b.w = 10 * fw;
+        ab = ui_toggle(b, "A-B only", ab_only);
+        if (ab != ab_only) { ab_only = ab; analyse(0); }
+        b.x += b.w + gap * 3;
+        ui_text(b.x, y + 3, PEN_BLACK, -1, "Sample Hz");
+        ui_int_field((Rect){ b.x + 10 * fw, y, 8 * fw, bh }, &rate_id, &conv_rate, 4000, 48000);
+    }
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, cinfo);
+    y += bh + gap;
+    {
+        Rect b = { x, y, 14 * fw, bh };
+        if (ui_button(b, "Convert")) convert();
+        b.x += b.w + gap * 2;
+        ui_text(b.x, y + 3, PEN_DARK, -1, "Pitch slides, vibrato and OPL drums are not converted.");
+    }
+}
+
+DWin win_v2s = { "vgmconv", "VGM to module", 0, 0, 0, 0, 20, 10, 80, 26, 60, 12, 0, 1, v2s_draw, NULL, NULL, NULL };

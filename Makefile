@@ -38,7 +38,7 @@ AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 .PHONY: all host amiga test clean linux windows
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/font_data.c
 L = build/linux
 linux: $(L)/ilamed
 

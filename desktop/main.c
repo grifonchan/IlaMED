@@ -9,6 +9,7 @@
 #include "fmt_mod.h"
 #include "fmt_med.h"
 #include "fmt_sample.h"
+#include "vgm/vgmplay.h"
 
 void export_get_opts(ModExportOpts *o);                       /* win_export.c */
 void export_set_result(const char *msg, const ModWarnings *w);
@@ -116,10 +117,21 @@ void app_new_song(void)
     Song *n = song_new();
     if (!n) return;
     swap_song(n);
+    vgmed_song_changed();
     app.filename[0] = 0;
     app_set_modified(0);
     update_title();
     app_status("New song");
+}
+
+/* a converted song replaces the current one (the VGM stays in the project) */
+void app_replace_song(Song *n)
+{
+    swap_song(n);
+    vgmed_song_changed();
+    app.filename[0] = 0;
+    app_set_modified(1);
+    update_title();
 }
 
 int app_load_song(const char *path)
@@ -130,6 +142,15 @@ int app_load_song(const char *path)
     char err[160] = "";
     int ok = 0;
     if (!d) { app_status("Cannot read %s", path); return 0; }
+    if (size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) {
+        /* VGM / VGZ: open it in the VGM editor */
+        const char *base = strrchr(path, '/'), *bs = strrchr(path, '\\');
+        int r;
+        if (bs > base) base = bs;
+        r = vgmed_load_mem(d, size, base ? base + 1 : path);
+        free(d);
+        return r;
+    }
     n = song_new();
     if (!n) { free(d); return 0; }
     if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof err);
@@ -142,6 +163,7 @@ int app_load_song(const char *path)
     free(d);
     if (!ok) { song_free(n); app_status("Load failed: %s", err); return 0; }
     swap_song(n);
+    vgmed_song_changed();
     snprintf(app.filename, sizeof(app.filename), "%s", path);
     app_set_modified(0);
     update_title();
@@ -155,6 +177,7 @@ int app_save_song(const char *path)
     char p[1024];
     size_t n = strlen(path);
     snprintf(p, sizeof(p), "%s%s", path, (n < 5 || SDL_strcasecmp(path + n - 5, ".ilmd")) ? ".ilmd" : "");
+    vgmed_store_to_song();
     app_lock();
     ok = ilmd_save(app.song, p);
     app_unlock();
@@ -167,7 +190,7 @@ int app_save_song(const char *path)
 }
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
-enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE };
+enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE };
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -183,7 +206,7 @@ static void SDLCALL dialog_cb(void *ud, const char *const *list, int filter)
 }
 
 static const SDL_DialogFileFilter song_filters[] = {
-    { "Songs (IlaMED, MOD, MED)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3" }, { "All files", "*" } };
+    { "Songs (IlaMED, MOD, MED, VGM)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz" }, { "All files", "*" } };
 static const SDL_DialogFileFilter ilmd_filter[] = { { "IlaMED song", "ilmd" } };
 static const SDL_DialogFileFilter mod_filter[] = { { "ProTracker MOD", "mod" } };
 static const SDL_DialogFileFilter smp_filters[] = { { "Samples (WAV, IFF, RAW)", "wav;iff;8svx;raw;smp" }, { "All files", "*" } };
@@ -206,6 +229,8 @@ void app_request_patch(int save)
     if (save) SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_SAVE, window, patch_filters, 1, NULL);
     else SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_LOAD, window, patch_filters, 2, NULL, false);
 }
+static const SDL_DialogFileFilter vgm_filter[] = { { "VGM", "vgm" } };
+void app_request_vgm_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_VGM_SAVE, window, vgm_filter, 1, NULL); }
 void app_request_sample(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE, window, smp_filters, 2, NULL, false); }
 
 static void export_mod(const char *path)
@@ -277,6 +302,7 @@ static void handle_requests(void)
     case REQ_SAMPLE_SAVE: save_sample(p); break;
     case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
+    case REQ_VGM_SAVE: vgmed_save_file(p); break;
     }
 }
 
@@ -478,6 +504,8 @@ static void main_draw(DWin *w, Rect r)
         if (ui_button(lr, "Sample")) win_toggle(&win_sample);
         lr.x += lr.w + gap; lr.w = 9 * fw + 8;
         if (ui_button(lr, "Chip Lab")) win_toggle(&win_chiplab);
+        lr.x += lr.w + gap; lr.w = 4 * fw + 8;
+        if (ui_button(lr, "VGM")) win_toggle(&win_vgm);
     }
 
     /* status */
@@ -628,6 +656,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
     case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
     case SDL_SCANCODE_4: win_toggle(&win_chiplab); return 1;
+    case SDL_SCANCODE_5: win_toggle(&win_vgm); return 1;
     case SDL_SCANCODE_6: win_toggle(&win_seq); return 1;
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
     case SDL_SCANCODE_8: win_toggle(&win_sample); return 1;
@@ -702,10 +731,27 @@ int main(int argc, char **argv)
     win_register(&win_sample);
     win_register(&win_export);
     win_register(&win_chiplab);
+    win_register(&win_vgm);
+    win_register(&win_v2s);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
 
+    {
+        static const char *names[] = { "roms/qsound.zip", "roms/dl-1425.bin", "qsound.zip", "dl-1425.bin", NULL };
+        const char *dirs[2];
+        char *pref = SDL_GetPrefPath("IlaMED", "IlaMED");
+        int d, k, found = 0;
+        dirs[0] = SDL_GetBasePath(); dirs[1] = pref;
+        for (d = 0; d < 2 && !found; d++)
+            for (k = 0; names[k] && dirs[d] && !found; k++) {
+                char p[1200];
+                FILE *f;
+                snprintf(p, sizeof(p), "%s%s", dirs[d], names[k]);
+                if ((f = fopen(p, "rb")) != NULL) { fclose(f); found = vgmplay_load_qsound_rom(p); }
+            }
+        SDL_free(pref);
+    }
     audio_open();
     app_status("Ready");
     if (song_arg) app_load_song(song_arg);
@@ -777,6 +823,7 @@ int main(int argc, char **argv)
     }
 
     if (app.audio) SDL_DestroyAudioStream(app.audio);
+    vgmed_shutdown();
     prefs_save();
     SDL_DestroyWindow(window);
     SDL_Quit();

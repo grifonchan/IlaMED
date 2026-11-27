@@ -122,7 +122,17 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s;
+
+/* win_vgm.c */
+int      vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
+void     vgmed_song_changed(void);
+void     vgmed_store_to_song(void);
+uint8_t *vgmed_serialise(uint32_t *len);
+void     vgmed_shutdown(void);
+void     vgmed_save_file(const char *path);
+void     app_request_vgm_save(void);
+void     app_replace_song(Song *n);
 
 void app_lock(void);
 void app_unlock(void);
