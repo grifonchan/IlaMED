@@ -617,10 +617,11 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 
 | Finestra | Contenuto |
 |---|---|
-| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
+| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**, e quelli che aprono le altre finestre; trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga dell'eco: il bottone **Echo** passa da Off a Normal a Cross, poi **Depth** e **ms**, come sull'Amiga (sezione 6). In fondo le pagine **<** **>**, **Master** e **Gain%**. |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
+| **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
 I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore. Nei campi di testo (nomi, Loop, C-2 Hz, ms...) si clicca e si scrive: **Return** o **Tab** confermano, così come un clic fuori dal campo; **Esc** annulla. Mentre un campo è in modifica, la tastiera non suona note.
@@ -641,7 +642,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 | **PagSu / PagGiù**, **Home / Fine** | 16 righe su e giù, inizio e fine del blocco |
 | **Ctrl-O / Ctrl-S / Ctrl-Shift-S** | Load, Save, Save As |
 | **Ctrl-N / Ctrl-E / Ctrl-Q** | nuovo brano, export MOD, uscita |
-| **Ctrl-1 / Ctrl-2 / Ctrl-3 / Ctrl-6 / Ctrl-7** | pannello, Block Editor, Instruments, Sequence & Blocks, Mixer |
+| **Ctrl-1 / Ctrl-2 / Ctrl-3 / Ctrl-6 / Ctrl-7 / Ctrl-8** | pannello, Block Editor, Instruments, Sequence & Blocks, Mixer, Sample Editor |
 | **F11** | schermo intero |
 
 ### File
@@ -657,7 +658,7 @@ Le impostazioni sono nel file `ilamed.ini`:
 ### Cosa manca ancora
 
 Rispetto alla versione Amiga mancano, per ora:
-- le finestre Sample Editor, Chip Sample Lab e VGM Editor;
+- le finestre Chip Sample Lab e VGM Editor;
 - la scelta delle tracce nell'export MOD;
 - i plugin.
 

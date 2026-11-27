@@ -19,7 +19,7 @@ static void ins_label(int i, char *buf, int n)
 
 static void draw_wave(Rect r, const Instrument *in)
 {
-    int i, mid = r.y + r.h / 2;
+    int i, mid = r.y + r.h / 2, prev_y = 0;
     ui_fill(r.x, r.y, r.w, r.h, PEN_ED_BG);
     ui_bevel(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 1);
     ui_hline(r.x, mid, r.w, PEN_DARK);
@@ -27,13 +27,17 @@ static void draw_wave(Rect r, const Instrument *in)
     for (i = 0; i < r.w; i++) {
         uint32_t a = (uint32_t)((uint64_t)in->smp.length * i / r.w);
         uint32_t b = (uint32_t)((uint64_t)in->smp.length * (i + 1) / r.w), k, st;
-        int mn = 32767, mx = -32768, y0, y1;
+        int mn = 32767, mx = -32768, y0, y1, s_last;
         if (b <= a) b = a + 1;
         if (b > in->smp.length) b = in->smp.length;
         st = b - a > 64 ? (b - a) / 64 : 1;
         for (k = a; k < b; k += st) { int v = in->smp.data[k]; if (v < mn) mn = v; if (v > mx) mx = v; }
+        s_last = in->smp.data[b - 1];
         y0 = mid - mx * (r.h / 2 - 1) / 32768;
         y1 = mid - mn * (r.h / 2 - 1) / 32768;
+        /* join with the previous column so steep edges have no gaps */
+        if (i > 0) { if (prev_y < y0) y0 = prev_y; if (prev_y > y1) y1 = prev_y; }
+        prev_y = mid - s_last * (r.h / 2 - 1) / 32768;
         ui_vline(r.x + i, y0, y1 - y0 + 1, PEN_GREEN);
     }
     if (in->smp.loop_len) {
@@ -114,6 +118,8 @@ static void instr_draw(DWin *w, Rect r)
             if (ui_button(b, "Load...")) app_request_sample();
             b.x += b.w + gap;
             if (ui_button(b, "Save...")) { if (in->smp.length) app_request_sample_save(); }
+            b.x += b.w + gap; b.w = 7 * fw + 8;
+            if (ui_button(b, "Edit...")) win_open(&win_sample);
             b.x += b.w + gap; b.w = 7 * fw + 8;
             if (ui_button(b, "Clear") && in->type != INST_EMPTY) {
                 char q[64];

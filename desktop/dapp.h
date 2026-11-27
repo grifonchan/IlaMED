@@ -120,7 +120,7 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample;
 
 void app_lock(void);
 void app_unlock(void);

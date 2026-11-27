@@ -465,6 +465,8 @@ static void main_draw(DWin *w, Rect r)
         if (ui_button(lr, "Instr")) win_toggle(&win_instr);
         lr.x += lr.w + gap; lr.w = 5 * fw + 8;
         if (ui_button(lr, "Seq")) win_toggle(&win_seq);
+        lr.x += lr.w + gap; lr.w = 8 * fw + 8;
+        if (ui_button(lr, "Sample")) win_toggle(&win_sample);
     }
 
     /* status */
@@ -616,6 +618,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
     case SDL_SCANCODE_6: win_toggle(&win_seq); return 1;
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
+    case SDL_SCANCODE_8: win_toggle(&win_sample); return 1;
     case SDL_SCANCODE_EQUALS: app_set_zoom(app.zoom + 1); return 1;
     case SDL_SCANCODE_MINUS: app_set_zoom(app.zoom - 1); return 1;
     default: return 0;
@@ -684,6 +687,7 @@ int main(int argc, char **argv)
     win_register(&win_mixer);
     win_register(&win_instr);
     win_register(&win_seq);
+    win_register(&win_sample);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
