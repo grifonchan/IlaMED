@@ -596,7 +596,7 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 
 ## 18. Versione Linux e Windows
 
-IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto, ma per ora è più ridotta: è in sviluppo, una finestra alla volta.
+IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto e le stesse finestre; mancano solo i plugin.
 
 ### Avvio
 
