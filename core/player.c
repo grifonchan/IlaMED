@@ -253,6 +253,27 @@ static void med_mix_vibrato(Player *p, PlayTrack *t, int fine)
     t->vib_pos = (t->vib_pos + t->vib_speed) & 63;
 }
 
+/* arpeggio: a temporary offset from the current period (as PT writes only to Paula).
+ * ProTracker plays note, +x, +y on ticks 0, 1, 2 (mod 3); OctaMED's Mix player +x, +y, note
+ * (measured), and on tick 0 too */
+static void do_arpeggio(Player *p, PlayTrack *t, int arg)
+{
+    int ph = p->tick % 3, x;
+    if (!arg || !t->instr || t->period <= 0) return;
+    if (p->song->flags & SONGF_MED_MIX) x = ph == 0 ? arg >> 4 : ph == 1 ? arg & 15 : 0;
+    else x = ph == 1 ? arg >> 4 : ph == 2 ? arg & 15 : 0;
+    t->arp_out = x ? (int32_t)((double)t->period / ila_exp2(x / 12.0) + 0.5) - t->period : 0;
+}
+
+/* tremolo: ProTracker adds sine * depth >> 6 to the volume; OctaMED's Mix player (measured)
+ * only sine * depth >> 8, on every tick (tick 0 too), running on across the lines */
+static void do_tremolo(PlayTrack *t, int mix)
+{
+    int d = (sine_tab[t->trem_pos & 31] * t->trem_depth) >> (mix ? 8 : 6);
+    t->trem_out = (t->trem_pos & 32) ? -d : d;
+    t->trem_pos = (t->trem_pos + t->trem_speed) & 63;
+}
+
 static void row_effects_tick0(Player *p, int tr, Cell *c)
 {
     PlayTrack *t = &p->t[tr];
@@ -336,6 +357,8 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         for (k = 0; k < 2; k++) {
             if (t->cmd[k] == 0x04 || t->cmd[k] == 0x06) med_mix_vibrato(p, t, 0);
             else if (t->cmd[k] == 0x14) med_mix_vibrato(p, t, 1);
+            else if (t->cmd[k] == 0x07) do_tremolo(t, 1);
+            else if (t->cmd[k] == 0x00) do_arpeggio(p, t, t->arg[k]);
         }
     /* OctaMED (not ST-compatible) slides: they also act on the first tick */
     if (p->song->flags & SONGF_MED_SLIDES) {
@@ -364,13 +387,7 @@ static void row_effects_tick(Player *p, int tr)
     for (k = 0; k < 2; k++) {
         int cmd = t->cmd[k], arg = t->arg[k];
         switch (cmd) {
-        case 0x00:
-            /* temporary offset from the current period (as PT writes only to Paula) */
-            if (arg && t->instr && t->period > 0) {
-                int x = (p->tick % 3) == 1 ? arg >> 4 : (p->tick % 3) == 2 ? arg & 15 : 0;
-                if (x) t->arp_out = (int32_t)((double)t->period / ila_exp2(x / 12.0) + 0.5) - t->period;
-            }
-            break;
+        case 0x00: do_arpeggio(p, t, arg); break;
         case 0x01: case 0x02:
             if (p->song->flags & SONGF_MED_MIX) { med_mix_slide(p, t, cmd, arg); break; }
             if (cmd == 0x01) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
@@ -382,12 +399,7 @@ static void row_effects_tick(Player *p, int tr)
         case 0x14: if (mix) med_mix_vibrato(p, t, 1); else do_vibrato(t, 1); break;
         case 0x05: if (mix) med_mix_porta(p, t); else do_porta(t); do_volslide(t, arg); break;
         case 0x06: if (mix) med_mix_vibrato(p, t, 0); else do_vibrato(t, 0); do_volslide(t, arg); break;
-        case 0x07: {
-            int d = (sine_tab[t->trem_pos & 31] * t->trem_depth) >> 6;
-            t->trem_out = (t->trem_pos & 32) ? -d : d;
-            t->trem_pos = (t->trem_pos + t->trem_speed) & 63;
-            break;
-        }
+        case 0x07: do_tremolo(t, mix); break;
         case 0x0A: case 0x0D: do_volslide(t, arg); break;
         }
     }
