@@ -8,13 +8,16 @@
  *   m68k-amigaos-gcc -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder \
  *       -O2 -m68020-60 -o metronome.ilp metronome.c -lgcc
  * The entry function must stay the first function of the file.
+ * Linux/Windows: built as plugins/metronome.so / metronome.dll (make linux / windows).
  * License: GPL-2.0-or-later
  */
 #include "../amiga/ila_plugin.h"
 
 /* the first code of the first hunk must be the entry point: a jump to it
  * (constant data may otherwise be placed before the function) */
+#if defined(__amigaos__) || defined(AMIGA) || defined(__AMIGA__)
 __asm__(".text\n\t.globl __ilp_start\n__ilp_start:\n\tjmp _ila_plugin_entry\n");
+#endif
 
 static const IlaHost *H;
 static volatile int on, lpb = 4, instr = 1;
@@ -28,7 +31,7 @@ static const IlaPlugin plugin = {
     0, 0, activate, on_tick, 0, 0
 };
 
-const IlaPlugin *ila_plugin_entry(const IlaHost *host)
+ILA_PLUGIN_EXPORT const IlaPlugin *ila_plugin_entry(const IlaHost *host)
 {
     if (!host || host->api_version < 1) return 0;
     H = host;

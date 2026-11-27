@@ -581,6 +581,7 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 - **Caricamento**: avviene all'avvio, e ogni plugin compare nel menu **Plugins**. Scegliere la voce attiva il plugin, oppure lo disattiva, o apre la sua finestra, secondo il plugin.
 - **Esempio incluso, Metronome**: durante la riproduzione suona un clic a ogni battuta (ogni LPB righe) con lo strumento corrente, con l'accento sulla prima battuta di ogni gruppo di 4. Si attiva e disattiva dal menu.
 - **Scrivere un plugin**: le istruzioni sono in `docs/PLUGINS.md`. Il supporto MIDI arriverà come plugin.
+- **Linux e Windows**: gli stessi plugin, compilati come librerie native (`.so` su Linux, `.dll` su Windows), nella cartella `plugins` accanto al programma o nella cartella delle impostazioni. Al posto del menu c'è la finestra **Plugins** (sezione 18), con un bottone **Activate** per ogni plugin. Il Metronome è incluso anche lì.
 
 ---
 
@@ -596,7 +597,7 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 
 ## 18. Versione Linux e Windows
 
-IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto e le stesse finestre; mancano solo i plugin.
+IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto e le stesse finestre.
 
 ### Avvio
 
@@ -617,7 +618,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 
 | Finestra | Contenuto |
 |---|---|
-| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**, e quelli che aprono le altre finestre; trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
+| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga dell'eco: il bottone **Echo** passa da Off a Normal a Cross, poi **Depth** e **ms**, come sull'Amiga (sezione 6). In fondo le pagine **<** **>**, **Master** e **Gain%**. |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
@@ -625,6 +626,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
 | **VGM Editor** | Come sull'Amiga (sezione 10). Bottoni **Load...**, **Save...** (VGM non compresso), **Play**, **Play cur**, **Play A-B**, **Stop**, **Follow**, **To module...**; filtro per chip (**<** **>**) e, scelto un chip, per canale; **Hide waits** quando sono mostrati tutti i chip; **Value** modifica il valore dell'evento selezionato. Sotto la lista, con un chip scelto, i bottoni per mettere in mute i suoi canali. Con la finestra attiva valgono i tasti della sezione 10: frecce, **PagSu/PagGiù**, **Home/Fine**, **Sinistra/Destra** (valore -1/+1, con Shift ±16), **Canc**, **Return**, **M**, **A**, **S**, **C**, **L**, **Spazio**. Un file VGM/VGZ aperto con **Load** o trascinato sulla finestra si apre qui. |
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
+| **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |
 | **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**) oppure **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati). **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
@@ -662,4 +664,4 @@ Le impostazioni sono nel file `ilamed.ini`:
 
 ### Cosa manca ancora
 
-Rispetto alla versione Amiga mancano, per ora, i plugin: quelli Amiga sono codice 68k e sul desktop serviranno in un altro formato.
+I plugin ci sono anche qui, come librerie native: vedi la sezione 16.

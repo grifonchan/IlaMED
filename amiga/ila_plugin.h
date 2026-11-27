@@ -19,6 +19,11 @@
  * version it needs, and fill IlaPlugin.api_version with the version it
  * was written for. Future versions only append fields.
  *
+ * Linux / Windows: the same API, built as a shared library (plugins/NAME.so
+ * or NAME.dll next to the program) that exports ila_plugin_entry
+ * (ILA_PLUGIN_EXPORT). There on_tick() runs in the SDL audio thread and
+ * signals/on_signal are not used.
+ *
  * This is the base for the planned MIDI support (a MIDI plugin turns
  * camd.library input into note_on/note_off and writes notes while
  * recording).
@@ -29,7 +34,18 @@
 #ifndef ILA_PLUGIN_H
 #define ILA_PLUGIN_H
 
+#if defined(__amigaos__) || defined(AMIGA) || defined(__AMIGA__)
 #include <exec/types.h>
+#define ILA_PLUGIN_EXPORT
+#else
+#include <stdint.h>
+typedef uint32_t ULONG;
+#if defined(_WIN32)
+#define ILA_PLUGIN_EXPORT __declspec(dllexport)
+#else
+#define ILA_PLUGIN_EXPORT __attribute__((visibility("default")))
+#endif
+#endif
 
 #define ILA_PLUGIN_API 1
 #define ILA_PLUGIN_MAGIC 0x494C5047UL      /* 'ILPG' */

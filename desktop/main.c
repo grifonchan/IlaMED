@@ -107,6 +107,7 @@ static void swap_song(Song *n)
     app.song = n;
     player_init(&app.player, app.song, &app.mix);
     app_unlock();
+    plugins_attach();
     song_free(old);
     app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
     app.cur_instr = 1;
@@ -492,20 +493,21 @@ static void main_draw(DWin *w, Rect r)
     {
         Rect lr = { x + 52 * fw, y, 12 * fw + 8, bh };
         if (ui_button(lr, "Reset layout")) win_reset_layout();
-        lr.x += lr.w + gap; lr.w = 7 * fw + 8;
-        if (ui_button(lr, "Mixer")) win_toggle(&win_mixer);
-        lr.x += lr.w + gap; lr.w = 8 * fw + 8;
-        if (ui_button(lr, "Editor")) win_toggle(&win_tracker);
-        lr.x += lr.w + gap; lr.w = 7 * fw + 8;
-        if (ui_button(lr, "Instr")) win_toggle(&win_instr);
-        lr.x += lr.w + gap; lr.w = 5 * fw + 8;
-        if (ui_button(lr, "Seq")) win_toggle(&win_seq);
-        lr.x += lr.w + gap; lr.w = 8 * fw + 8;
-        if (ui_button(lr, "Sample")) win_toggle(&win_sample);
-        lr.x += lr.w + gap; lr.w = 9 * fw + 8;
-        if (ui_button(lr, "Chip Lab")) win_toggle(&win_chiplab);
-        lr.x += lr.w + gap; lr.w = 4 * fw + 8;
-        if (ui_button(lr, "VGM")) win_toggle(&win_vgm);
+    }
+    /* windows: one button each, wrapping at the panel edge */
+    y += bh + gap;
+    {
+        static const struct { const char *label; DWin *w; } wb[] = {
+            { "Editor", &win_tracker }, { "Instr", &win_instr }, { "Chip Lab", &win_chiplab }, { "VGM", &win_vgm },
+            { "Seq", &win_seq }, { "Mixer", &win_mixer }, { "Sample", &win_sample }, { "Export", &win_export },
+            { "Plugins", &win_plugins } };
+        int i, bx = x;
+        for (i = 0; i < (int)(sizeof(wb) / sizeof(wb[0])); i++) {
+            Rect b = { bx, y, (int)strlen(wb[i].label) * fw + 10, bh };
+            if (b.x + b.w > r.x + r.w - 4 && bx > x) { bx = x; y += bh + gap; b.x = bx; }
+            if (ui_button(b, wb[i].label)) win_toggle(wb[i].w);
+            bx += b.w + gap;
+        }
     }
 
     /* status */
@@ -519,7 +521,7 @@ static void main_draw(DWin *w, Rect r)
 #undef NEXT
 }
 
-DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 14, 60, 6, 0, 1, main_draw, NULL, NULL, NULL };
+DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 16, 60, 6, 0, 1, main_draw, NULL, NULL, NULL };
 
 /* ---------------- mixer ---------------- */
 static int mixer_first;
@@ -733,6 +735,7 @@ int main(int argc, char **argv)
     win_register(&win_chiplab);
     win_register(&win_vgm);
     win_register(&win_v2s);
+    win_register(&win_plugins);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
@@ -752,6 +755,7 @@ int main(int argc, char **argv)
             }
         SDL_free(pref);
     }
+    plugins_load();
     audio_open();
     app_status("Ready");
     if (song_arg) app_load_song(song_arg);
@@ -823,6 +827,7 @@ int main(int argc, char **argv)
     }
 
     if (app.audio) SDL_DestroyAudioStream(app.audio);
+    plugins_unload();
     vgmed_shutdown();
     prefs_save();
     SDL_DestroyWindow(window);

@@ -393,4 +393,4 @@ static void tracker_draw(DWin *w, Rect r)
 }
 
 
-DWin win_tracker = { "tracker", "Block Editor", 0, 0, 0, 0, 1, 17, 100, 36, 40, 8, 0, 1, tracker_draw, NULL, NULL, NULL };
+DWin win_tracker = { "tracker", "Block Editor", 0, 0, 0, 0, 1, 19, 100, 34, 40, 8, 0, 1, tracker_draw, NULL, NULL, NULL };

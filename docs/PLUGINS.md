@@ -14,7 +14,16 @@ A plugin is an AmigaOS executable with the extension `.ilp`, placed in `PROGDIR:
 - The full definitions are in [`amiga/ila_plugin.h`](../amiga/ila_plugin.h).
 - A complete example is [`plugins/metronome.c`](../plugins/metronome.c). Build it with `make plugins`.
 
-## Writing a plugin
+## Linux and Windows
+
+The desktop version uses the same API and the same header. A plugin is a shared library exporting `ila_plugin_entry` (mark it with `ILA_PLUGIN_EXPORT`), placed in the `plugins` folder next to the program or in the settings folder:
+
+    gcc -O2 -fPIC -shared -fvisibility=hidden -o plugins/myplugin.so myplugin.c                 # Linux
+    x86_64-w64-mingw32-gcc -O2 -shared -static-libgcc -o plugins/myplugin.dll myplugin.c         # Windows
+
+The C library may be used there. `on_tick()` runs in the SDL audio thread (same rules: keep it short); `signals` and `on_signal` are not used. Instead of the Plugins menu there is a Plugins window with an Activate button per plugin. `make linux` / `make windows` also build the metronome.
+
+## Writing a plugin (Amiga)
 
 - **Compiler flags**: build with `-nostartfiles -nostdlib -fno-toplevel-reorder`, linking only `-lgcc`. There is no C library and no startup code.
 - **Entry point**: put the one-line assembler stub from the example at the top of the file, so the entry is the first code in the hunk.

@@ -122,7 +122,12 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins;
+
+/* plugins.c */
+void plugins_load(void);
+void plugins_attach(void);   /* after every player_init() */
+void plugins_unload(void);
 
 /* win_vgm.c */
 int      vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);

@@ -38,9 +38,13 @@ AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 .PHONY: all host amiga test clean linux windows
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
 L = build/linux
-linux: $(L)/ilamed
+linux: $(L)/ilamed $(L)/plugins/metronome.so
+
+$(L)/plugins/metronome.so: plugins/metronome.c amiga/ila_plugin.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -O2 -Wall -fPIC -shared -fvisibility=hidden -o $@ $<
 
 $(L)/%.o: desktop/%.c desktop/dapp.h desktop/font_data.h
 	@mkdir -p $(dir $@)
@@ -58,7 +62,11 @@ WIN_SDL ?= deps/sdl3-mingw/SDL3-3.4.20/x86_64-w64-mingw32
 WIN_FLAGS = -O2 -Wall -Wno-unused-function -MMD -MP
 W = build/windows
 WIN_CORE = $(patsubst %.c,$(W)/%.o,$(CORE_C)) $(patsubst %.cpp,$(W)/%.o,$(CORE_CXX))
-windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll
+windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll $(W)/plugins/metronome.dll
+
+$(W)/plugins/metronome.dll: plugins/metronome.c amiga/ila_plugin.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -shared -static-libgcc -o $@ $<
 
 $(W)/libwinpthread-1.dll: /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll
 	@mkdir -p $(dir $@)
