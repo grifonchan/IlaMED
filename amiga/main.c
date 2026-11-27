@@ -516,7 +516,7 @@ static void event_loop(void)
         if (sigs & plsig) plugins_signal(sigs & plsig);
         struct IntuiMessage *im;
         if (sigs & SIGBREAKF_CTRL_C) app.quit = TRUE;
-        if (sigs & possig) follow_play();
+        if (sigs & possig) { follow_play(); audio_diag_flush(); }
         while (!app.quit && (im = GT_GetIMsg(app.port))) {
             struct IntuiMessage m = *im;
             IlaWin *w = winmgr_find(im->IDCMPWindow);

@@ -18,28 +18,49 @@ BOOL paula_start(void);
 void paula_stop(void);
 
 /* Diagnostics for the log (LOG=): about once a second while playing, the
- * peak of the output and how many voices are sounding. Costs nothing
- * without LOG=. */
+ * peak of the output and how many voices are sounding. The audio process
+ * only fills diag_line: the main task writes it (no DOS I/O from here). */
+static char diag_line[2][160];
+static volatile int diag_ready[2];
+
+static void diag_put(int slot, const char *s)
+{
+    if (diag_ready[slot]) return;          /* main task has not taken the last one */
+    strncpy(diag_line[slot], s, sizeof(diag_line[0]) - 1);
+    diag_line[slot][sizeof(diag_line[0]) - 1] = 0;
+    diag_ready[slot] = 1;
+}
+
 void audio_diag(const int16_t *buf, ULONG frames, ULONG rate)
 {
     static ULONG acc_frames, peak;
     static int was_playing;
+    char s[160];
     ULONG i;
     int v, active = 0, vmax = 0;
     if (!ila_log_enabled()) return;
-    if (app.player.mode == PLAY_STOP) { if (was_playing) ila_log("audio diag: stopped"); was_playing = 0; acc_frames = 0; peak = 0; return; }
+    if (app.player.mode == PLAY_STOP) { was_playing = 0; acc_frames = 0; peak = 0; return; }
     if (!was_playing) {
-        ila_log("audio diag: play, rate %lu, master %ld, gain %ld, echo %ld, tracks %ld",
-                (unsigned long)rate, (long)app.mix.master, (long)app.mix.gain, (long)app.mix.echo_type, (long)app.song->tracks);
+        snprintf(s, sizeof(s), "audio diag: play, rate %lu, master %ld, gain %ld, echo %ld, tracks %ld",
+                 (unsigned long)rate, (long)app.mix.master, (long)app.mix.gain, (long)app.mix.echo_type, (long)app.song->tracks);
+        diag_put(0, s);
         was_playing = 1;
     }
-    for (i = 0; i < frames * 2; i++) { LONG s = buf[i]; if (s < 0) s = -s; if ((ULONG)s > peak) peak = (ULONG)s; }
+    for (i = 0; i < frames * 2; i++) { LONG x = buf[i]; if (x < 0) x = -x; if ((ULONG)x > peak) peak = (ULONG)x; }
     acc_frames += frames;
     if (acc_frames < rate) return;
     for (v = 0; v < MIX_VOICES; v++) if (app.mix.v[v].active) { active++; if (app.mix.v[v].vol > vmax) vmax = app.mix.v[v].vol; }
-    ila_log("audio diag: out peak %lu, voices %ld (max vol %ld), row %ld block %ld",
-            (unsigned long)peak, (long)active, (long)vmax, (long)app.player.vis_row, (long)app.player.vis_block);
+    snprintf(s, sizeof(s), "audio diag: out peak %lu, voices %ld (max vol %ld), row %ld block %ld",
+             (unsigned long)peak, (long)active, (long)vmax, (long)app.player.vis_row, (long)app.player.vis_block);
+    diag_put(1, s);
     acc_frames = 0; peak = 0;
+}
+
+/* main task, on the play-position signal */
+void audio_diag_flush(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) if (diag_ready[k]) { ila_log("%s", diag_line[k]); diag_ready[k] = 0; }
 }
 
 static struct Process *audio_proc;

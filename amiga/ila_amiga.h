@@ -154,6 +154,7 @@ void app_replace_song(Song *n);              /* main.c: install a new song, keep
 void ila_log(const char *fmt, ...);   /* debug log (LOG=file argument) */
 int  ila_log_enabled(void);
 void audio_diag(const int16_t *buf, ULONG frames, ULONG rate);
+void audio_diag_flush(void);
 void app_lock(void);
 void app_unlock(void);
 void app_status(const char *fmt, ...);
