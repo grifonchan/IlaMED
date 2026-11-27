@@ -17,6 +17,31 @@
 BOOL paula_start(void);
 void paula_stop(void);
 
+/* Diagnostics for the log (LOG=): about once a second while playing, the
+ * peak of the output and how many voices are sounding. Costs nothing
+ * without LOG=. */
+void audio_diag(const int16_t *buf, ULONG frames, ULONG rate)
+{
+    static ULONG acc_frames, peak;
+    static int was_playing;
+    ULONG i;
+    int v, active = 0, vmax = 0;
+    if (!ila_log_enabled()) return;
+    if (app.player.mode == PLAY_STOP) { if (was_playing) ila_log("audio diag: stopped"); was_playing = 0; acc_frames = 0; peak = 0; return; }
+    if (!was_playing) {
+        ila_log("audio diag: play, rate %lu, master %ld, gain %ld, echo %ld, tracks %ld",
+                (unsigned long)rate, (long)app.mix.master, (long)app.mix.gain, (long)app.mix.echo_type, (long)app.song->tracks);
+        was_playing = 1;
+    }
+    for (i = 0; i < frames * 2; i++) { LONG s = buf[i]; if (s < 0) s = -s; if ((ULONG)s > peak) peak = (ULONG)s; }
+    acc_frames += frames;
+    if (acc_frames < rate) return;
+    for (v = 0; v < MIX_VOICES; v++) if (app.mix.v[v].active) { active++; if (app.mix.v[v].vol > vmax) vmax = app.mix.v[v].vol; }
+    ila_log("audio diag: out peak %lu, voices %ld (max vol %ld), row %ld block %ld",
+            (unsigned long)peak, (long)active, (long)vmax, (long)app.player.vis_row, (long)app.player.vis_block);
+    acc_frames = 0; peak = 0;
+}
+
 static struct Process *audio_proc;
 static struct Task *main_task;
 static volatile int audio_state;   /* 0 starting, 1 running, -1 failed, 2 stopped */
@@ -57,6 +82,7 @@ static void audio_entry_body(void)
         ObtainSemaphore(&app.lock);
         player_render(&app.player, buf[cur], frames);
         ReleaseSemaphore(&app.lock);
+        audio_diag(buf[cur], frames, app.mix.rate);
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {
             last_row = app.player.vis_row; last_blk = app.player.vis_block;
             Signal(main_task, 1UL << app.sig_pos);
@@ -67,7 +93,7 @@ static void audio_entry_body(void)
         req[cur]->ahir_Std.io_Length = bytes;
         req[cur]->ahir_Std.io_Offset = 0;
         req[cur]->ahir_Type = AHIST_S16S;
-        req[cur]->ahir_Frequency = app.prefs.mix_rate;
+        req[cur]->ahir_Frequency = app.mix.rate;
         req[cur]->ahir_Volume = 0x10000;
         req[cur]->ahir_Position = 0x8000;
         req[cur]->ahir_Link = link;
@@ -123,7 +149,7 @@ BOOL audio_start(void)
             if (audio_proc) {
                 while (audio_state == 0) Wait(1UL << sig_ready);
                 if (audio_state == 1) {
-                    snprintf(app.audio_name, sizeof(app.audio_name), "AHI unit %lu, %lu Hz", (unsigned long)app.prefs.ahi_unit, (unsigned long)app.prefs.mix_rate);
+                    snprintf(app.audio_name, sizeof(app.audio_name), "AHI unit %lu, %lu Hz", (unsigned long)app.prefs.ahi_unit, (unsigned long)app.mix.rate);
                     using_paula = FALSE;
                     return TRUE;
                 }

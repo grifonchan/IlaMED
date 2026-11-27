@@ -42,6 +42,8 @@ static const char *log_path;
 static struct SignalSemaphore log_sem;
 
 /* main task only: libnix (vsnprintf, stdio, malloc) is NOT safe to call from the audio processes */
+int ila_log_enabled(void) { return log_path != NULL; }
+
 void ila_log(const char *fmt, ...)
 {
     char buf[200];
@@ -96,7 +98,7 @@ static void freeze_chip_instruments(void)
     int i;
     for (i = 1; i <= MAX_INSTR; i++) {
         Instrument *in = &app.song->instr[i];
-        if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) instr_render_chip(in, app.prefs.mix_rate, 1);
+        if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) instr_render_chip(in, app.mix.rate, 1);
     }
 }
 

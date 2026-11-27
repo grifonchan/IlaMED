@@ -66,6 +66,7 @@ static void paula_entry_body(void)
         ObtainSemaphore(&app.lock);
         player_render(&app.player, mixbuf, frames);
         ReleaseSemaphore(&app.lock);
+        audio_diag(mixbuf, frames, PAULA_CLOCK / PAULA_PERIOD);
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {
             last_row = app.player.vis_row; last_blk = app.player.vis_block;
             Signal(main_task, 1UL << app.sig_pos);
@@ -132,9 +133,9 @@ BOOL paula_start(void)
     sig_ready = AllocSignal(-1);
     if (sig_ready < 0) return FALSE;
     /* Paula runs at a fixed rate: re-init the mixer accordingly */
-    app.prefs.mix_rate = PAULA_CLOCK / PAULA_PERIOD;
+    /* (the prefs keep the AHI rate) */
     mixer_free(&app.mix);
-    mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames);
+    mixer_init(&app.mix, PAULA_CLOCK / PAULA_PERIOD, app.prefs.buffer_frames);
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
     state = 0;
@@ -149,7 +150,7 @@ BOOL paula_start(void)
         FreeSignal(sig_ready); sig_ready = -1; proc = NULL;
         return FALSE;
     }
-    snprintf(app.audio_name, sizeof(app.audio_name), "Paula 8-bit, %lu Hz", (unsigned long)app.prefs.mix_rate);
+    snprintf(app.audio_name, sizeof(app.audio_name), "Paula 8-bit, %lu Hz", (unsigned long)app.mix.rate);
     return TRUE;
 }
 
