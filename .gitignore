@@ -4,3 +4,4 @@ build/
 host/tests/out/
 testdata/
 deps/
+dist/

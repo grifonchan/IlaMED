@@ -35,7 +35,11 @@ HOST_OBJS  = $(patsubst %.c,$(H)/%.o,$(CORE_C)) $(patsubst %.cpp,$(H)/%.o,$(CORE
 AMIGA_CORE = $(patsubst %.c,$(A)/%.o,$(CORE_C)) $(patsubst %.cpp,$(A)/%.o,$(CORE_CXX))
 AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 
-.PHONY: all host amiga test clean linux windows
+.PHONY: all host amiga test clean linux windows dist
+
+# distribution archives in dist/ (Windows zip, Linux tar.gz, Amiga lha)
+dist: amiga plugins linux windows
+	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
 DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c

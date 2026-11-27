@@ -6,6 +6,9 @@ chips of classic arcade boards into instruments.
 
 ![Block editor on an RTG screen](docs/screenshots/rtg_playing.png)
 
+Also available for **Linux and Windows** (SDL3): the same engine and the
+same windows, drawn in the same style (see the manual, section 18).
+
 ## Features (work in progress)
 
 - **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Windows can be moved, and their positions are remembered.
@@ -63,6 +66,9 @@ You need the [bebbo m68k-amigaos-gcc](https://github.com/bebbo/amiga-gcc) toolch
 ```
 make amiga      # build/amiga/IlaMED  (-m68020-60 -m68881, libnix)
 make test       # host build + test suite (needs python3/numpy, openmpt123 optional)
+make linux      # build/linux/ilamed      (SDL3)
+make windows    # build/windows/IlaMED.exe (mingw-w64 + SDL3 mingw package, see docs/BUILD.md)
+make dist       # dist/: Windows zip, Linux tar.gz, Amiga lha
 ```
 
 `host/tests/amiga_run.py` runs the Amiga binary in an isolated, headless
