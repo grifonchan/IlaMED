@@ -10,7 +10,7 @@ int mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames)
     m->rate = rate;
     m->master = 64;
     m->gain = 100;
-    m->stereo_sep = 12;
+    m->stereo_sep = 16;          /* full: pans exactly as set (OctaMED does); the Stereo slider narrows it */
     m->interp = mix_sinc_init() ? MIX_INTERP_SINC : MIX_INTERP_CUBIC;
     m->acc = (int32_t *)malloc(max_frames * 2 * sizeof(int32_t));
     m->acc_frames = max_frames;

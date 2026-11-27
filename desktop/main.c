@@ -666,6 +666,8 @@ static void mixer_draw(DWin *w, Rect r)
         if (ui_spin(x, y, "Master", 7, &v, 0, 64, NULL)) { s->master_vol = v; app_lock(); app.mix.master = v; app_unlock(); app_set_modified(1); }
         v = s->mix_gain;
         if (ui_spin(x + 25 * fw, y, "Gain%", 6, &v, 1, 800, NULL)) { s->mix_gain = (uint16_t)v; app_lock(); app.mix.gain = v; app_unlock(); app_set_modified(1); }
+        v = app.mix.stereo_sep;
+        if (ui_spin(x + 45 * fw, y, "Stereo", 7, &v, 0, 16, NULL)) { app_lock(); app.mix.stereo_sep = v; app_unlock(); }
     }
 }
 
