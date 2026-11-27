@@ -194,6 +194,7 @@ BOOL app_load_song(const char *path)
         static MedReport rep;
         static char txt[1024];
         ok = med_import_mem(n, d, size, &rep, err, sizeof(err));
+        if (ok && rep.chmode58 && app.prefs.halve_import) n->flags |= SONGF_MED_HALVE;
         if (ok) { med_report_text(&rep, txt, sizeof(txt)); med_txt = txt; }
     }
     else strcpy(err, "Unknown file format");
@@ -238,7 +239,7 @@ BOOL app_save_song(const char *path)
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE,
-    M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS,
+    M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_HALVEIMP,
     M_PLUGIN = 200          /* + index */
 };
 
@@ -266,6 +267,7 @@ static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
+    { NM_ITEM, (STRPTR)"Halve OctaMED 5-8 channel imports", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_HALVEIMP },
     { NM_ITEM, (STRPTR)"Screen font...", NULL, 0, 0, (APTR)M_FONT },
     { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
     { NM_END, NULL, NULL, 0, 0, NULL }
@@ -365,6 +367,9 @@ void app_handle_menu(UWORD code)
             if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
             if (win_tracker.win) win_tracker.render(&win_tracker);
             break;
+        case M_HALVEIMP:
+            app.prefs.halve_import = (it->Flags & CHECKED) ? 1 : 0;
+            break;
         case M_PAULA:
             app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
             req_message("IlaMED", "The audio output changes at the next start.");
@@ -389,6 +394,7 @@ static BOOL menus_create(void)
     for (i = 0; newmenu[i].nm_Type != NM_END && n < 70; i++) {
         if ((ULONG)newmenu[i].nm_UserData == M_EXTCOLS && app.prefs.show_ext_cols) newmenu[i].nm_Flags |= CHECKED;
         if ((ULONG)newmenu[i].nm_UserData == M_PAULA && app.prefs.audio_paula) newmenu[i].nm_Flags |= CHECKED;
+        if ((ULONG)newmenu[i].nm_UserData == M_HALVEIMP && app.prefs.halve_import) newmenu[i].nm_Flags |= CHECKED;
         all[n++] = newmenu[i];
     }
     /* Plugins menu, built from what was loaded */
@@ -599,6 +605,7 @@ static int real_main(int argc, char **argv)
     load_qsound_rom();
     app.song = song_new();
     if (!app.song || !mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames)) { rc = 20; goto out; }
+    if (app.mix.interp == MIX_INTERP_SINC || app.prefs.mix_interp != MIX_INTERP_SINC) app.mix.interp = app.prefs.mix_interp;
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
     app.sig_pos = AllocSignal(-1);

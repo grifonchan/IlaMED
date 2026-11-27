@@ -17,6 +17,16 @@ import argparse, os, re, shutil, socket, subprocess, sys, tempfile, threading, t
 DEF_KICK = '/home/griffon/CondivisaVM/rom/amiga-os-310-a4000.rom'
 
 
+# US keymap: char -> (rawkey, shift)
+RAWKEY = {c: (0x01 + i, 0) for i, c in enumerate('1234567890')}
+RAWKEY.update({c: (0x10 + i, 0) for i, c in enumerate('qwertyuiop')})
+RAWKEY.update({c: (0x20 + i, 0) for i, c in enumerate('asdfghjkl')})
+RAWKEY.update({c: (0x31 + i, 0) for i, c in enumerate('zxcvbnm')})
+RAWKEY.update({'-': (0x0B, 0), '=': (0x0C, 0), ';': (0x29, 0), "'": (0x2A, 0), ',': (0x38, 0), '.': (0x39, 0),
+               '/': (0x3A, 0), ' ': (0x40, 0), ':': (0x29, 1), '_': (0x0B, 1), '"': (0x2A, 1)})
+SHIFTED = ':_"'
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('hd')
@@ -169,6 +179,27 @@ def main():
                     ipc('SEND_MOUSE\t0\t0\t1'); time.sleep(0.15); ipc('SEND_MOUSE\t0\t0\t0')
                 print(f'{cmd} {arg}')
                 time.sleep(0.2)
+            elif cmd == 'type':               # type TEXT (US keymap)
+                for ch in arg:
+                    code, sh = RAWKEY[ch.lower()] if ch.lower() in RAWKEY else (None, 0)
+                    if code is None:
+                        print(f'type: no key for {ch!r}'); continue
+                    if ch.isupper() or ch in SHIFTED:
+                        sh = 1
+                    if sh: ipc('SEND_KEY\t96\t1')
+                    ipc(f'SEND_KEY\t{code}\t1'); time.sleep(0.05); ipc(f'SEND_KEY\t{code}\t0')
+                    if sh: ipc('SEND_KEY\t96\t0')
+                    time.sleep(0.08)
+                print(f'type {arg!r}')
+            elif cmd == 'waitfile':           # waitfile PATH TEXT TIMEOUT: wait until the file contains TEXT
+                path, text, tmo = arg.rsplit(' ', 2)[0], arg.rsplit(' ', 2)[1], float(arg.rsplit(' ', 2)[2])
+                path = os.path.join(hd, path)
+                tw = time.monotonic()
+                while time.monotonic() - tw < tmo and proc.poll() is None:
+                    if os.path.exists(path) and text in open(path, errors='replace').read():
+                        break
+                    time.sleep(0.5)
+                print(f'waitfile {path} {text!r}: {time.monotonic() - tw:.1f}s')
             elif cmd == 'shot':
                 print(f'shot {arg}: {ipc("SCREENSHOT\t" + os.path.abspath(arg))}')
             elif cmd == 'ipc':

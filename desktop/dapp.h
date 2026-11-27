@@ -110,6 +110,8 @@ typedef struct {
     int  octave, step, cur_instr;
     int  edit_mode;
     int  ext_cols;          /* 2nd effect + volume columns */
+    int  interp;            /* mixer interpolation MIX_INTERP_* (default sinc) */
+    int  halve_import;      /* OctaMED 5-8 channel modules: switch "halve" on when loading */
     int  follow;            /* follow the play position */
 
     char filename[1024];

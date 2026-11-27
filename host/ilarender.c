@@ -75,6 +75,7 @@ static int cmd_render(const char *in, const char *out, int maxsec)
         for (i = 0; i < MAX_TRACKS; i++) s->track[i].mute = i != solo;
     }
     mixer_init(&m, rate, 1024);
+    if (getenv("ILA_INTERP")) m.interp = atoi(getenv("ILA_INTERP"));   /* 0 nearest .. 3 sinc */
     player_init(&p, s, &m);
     pcm = (int16_t *)malloc(max * 4);
     player_start(&p, PLAY_SONG, 0, 0, 0);

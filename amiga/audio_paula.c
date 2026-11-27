@@ -133,6 +133,7 @@ BOOL paula_start(void)
     /* (the prefs keep the AHI rate) */
     mixer_free(&app.mix);
     mixer_init(&app.mix, PAULA_CLOCK / PAULA_PERIOD, app.prefs.buffer_frames);
+    if (app.mix.interp == MIX_INTERP_SINC || app.prefs.mix_interp != MIX_INTERP_SINC) app.mix.interp = app.prefs.mix_interp;
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
     state = 0;

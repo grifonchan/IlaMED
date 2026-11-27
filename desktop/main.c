@@ -159,6 +159,7 @@ int app_load_song(const char *path)
     else if (med_probe(d, size)) {
         static MedReport rep;
         ok = med_import_mem(n, d, size, &rep, err, sizeof err);
+        if (ok && rep.chmode58 && app.halve_import) n->flags |= SONGF_MED_HALVE;
         if (ok) med_report_text(&rep, pending_report, sizeof pending_report);
     } else snprintf(err, sizeof err, "unknown format");
     free(d);
@@ -335,8 +336,10 @@ static void prefs_path(void)
 
 static void prefs_load(void)
 {
-    FILE *f = fopen(app.pref_path, "r");
+    FILE *f;
     char line[512];
+    app.interp = MIX_INTERP_SINC;
+    f = fopen(app.pref_path, "r");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         size_t n = strlen(line);
@@ -345,10 +348,13 @@ static void prefs_load(void)
         else if (!strncmp(line, "zoom=", 5)) app.zoom = atoi(line + 5);
         else if (!strncmp(line, "ext_columns=", 12)) app.ext_cols = atoi(line + 12);
         else if (!strncmp(line, "follow=", 7)) app.follow = atoi(line + 7);
+        else if (!strncmp(line, "interp=", 7)) app.interp = atoi(line + 7);
+        else if (!strncmp(line, "halve_import=", 13)) app.halve_import = atoi(line + 13);
     }
     fclose(f);
     if (app.font < 0 || app.font >= ila_num_fonts) app.font = 1;
     if (app.zoom < 1 || app.zoom > 4) app.zoom = 1;
+    if (app.interp < MIX_INTERP_NEAREST || app.interp > MIX_INTERP_SINC) app.interp = MIX_INTERP_SINC;
 }
 
 /* window layout lines need the font set first: read them after ui setup */
@@ -369,7 +375,8 @@ static void prefs_save(void)
 {
     FILE *f = fopen(app.pref_path, "w");
     if (!f) return;
-    fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\n", app.font, app.zoom, app.ext_cols, app.follow);
+    fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\ninterp=%d\nhalve_import=%d\n",
+            app.font, app.zoom, app.ext_cols, app.follow, app.interp, app.halve_import);
     win_save_layout(f);
     fclose(f);
 }
@@ -532,8 +539,8 @@ static void mixer_draw(DWin *w, Rect r)
     Song *s = app.song;
     int fw = ui_fw(), fh = ui_fh(), colw = fw * 7, bh = fh + 4;
     int ncols = (r.w - 8) / colw, c, x, top = r.y + 4;
-    /* column: name, VU/volume, value, M S, pan; then two rows (echo; pages, master, gain) */
-    int vu_h = r.h - 8 - (2 * fh + 2 * bh + 11) - 2 * (bh + 4);
+    /* column: name, VU/volume, value, M S, pan; then three rows (quality, halve; echo; pages, master, gain) */
+    int vu_h = r.h - 8 - (2 * fh + 2 * bh + 11) - 3 * (bh + 4);
     char buf[32];
     (void)w;
     if (ncols < 1) ncols = 1;
@@ -600,6 +607,24 @@ static void mixer_draw(DWin *w, Rect r)
                 ui_in.consumed = 1;
             }
         }
+    }
+    /* quality row: interpolation (program setting), OctaMED 5-8 channel halving (song) */
+    {
+        static const char *qn[] = { "Quality: Nearest", "Quality: Linear", "Quality: Cubic", "Quality: Sinc" };
+        int y = r.y + r.h - 3 * (bh + 4), on;
+        Rect qb = { r.x + 4, y, 18 * fw, bh }, hb = { qb.x + qb.w + fw, y, 14 * fw, bh }, ib = { hb.x + hb.w + fw, y, 18 * fw, bh };
+        if (ui_button(qb, qn[app.interp & 3])) {
+            app.interp = (app.interp + 1) % 4;
+            app_lock(); app.mix.interp = app.interp; app_unlock();
+            prefs_save();
+        }
+        on = ui_toggle(hb, "Halve 5-8ch", (s->flags & SONGF_MED_HALVE) != 0);
+        if (on != ((s->flags & SONGF_MED_HALVE) != 0)) {
+            app_lock(); if (on) s->flags |= SONGF_MED_HALVE; else s->flags &= ~SONGF_MED_HALVE; app_unlock();
+            app_set_modified(1);
+        }
+        on = ui_toggle(ib, "Auto on import", app.halve_import);
+        if (on != app.halve_import) { app.halve_import = on; prefs_save(); }
     }
     /* echo row (OctaMED SoundStudio mix echo, saved with the song) */
     {
@@ -713,6 +738,7 @@ int main(int argc, char **argv)
     req_lock = SDL_CreateMutex();
     app.song = song_new();
     if (!app.song || !mixer_init(&app.mix, app.rate, 1024)) { fprintf(stderr, "out of memory\n"); return 1; }
+    app.mix.interp = app.interp;
     player_init(&app.player, app.song, &app.mix);
 
     if (!SDL_CreateWindowAndRenderer("IlaMED", 1280, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)) {

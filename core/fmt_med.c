@@ -491,6 +491,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     }
     if (nparts > MAX_BLOCKS) { if (err) snprintf(err, (size_t)errlen, "Too many blocks after splitting long ones (%d)", nparts); return 0; }
     rep->tracks = tracks;
+    if (c->is8ch && !c->mix && tracks >= 5 && tracks <= 8) rep->chmode58 = tracks;
     rep->blocks = nblocks;
     if (tracks > MAX_TRACKS) { rep->tracks_dropped = tracks - MAX_TRACKS; tracks = MAX_TRACKS; }
 
@@ -733,6 +734,7 @@ void med_report_text(const MedReport *r, char *out, int outlen)
 #define ADD(...) do { if (n < outlen) n += snprintf(out + n, (size_t)(outlen - n), __VA_ARGS__); } while (0)
     out[0] = 0;
     ADD("%s\n", r->msg);
+    if (r->chmode58) ADD("- OctaMED %d-channel mode: paired tracks; \"halve\" in the Mixer emulates OctaMED's halved samples\n", r->chmode58);
     if (r->tracks_dropped) ADD("- %d tracks beyond %d dropped\n", r->tracks_dropped, MAX_TRACKS);
     if (r->blocks_split) ADD("- %d blocks longer than %d rows split\n", r->blocks_split, MAX_ROWS);
     if (r->synth) ADD("- %d synth/hybrid instruments (tables and waveforms imported)\n", r->synth);

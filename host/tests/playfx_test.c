@@ -52,6 +52,7 @@ int main(void)
 {
     MixVoice *v = &mx.v[0];
     uint32_t pos, step;
+    int i;
 
     /* 0FFD: new pitch, the sample is not replayed */
     setup();
@@ -103,6 +104,58 @@ int main(void)
     start();
     run_to(1, 1);
     CHECK(mx.echo_type == 1 && mx.echo_depth == 3, "2FE3 sets echo depth 3");
+
+    /* OctaMED 5-8 channel halving: 6 tracks pair 0/4 and 1/5; tracks 2 and 3 stay whole */
+    setup();
+    song_set_tracks(s, 6);
+    s->flags |= SONGF_MED_HALVE;
+    for (i = 0; i < 6; i++) { block_cell(s->blocks[0], 0, i)->note = 13; block_cell(s->blocks[0], 0, i)->instr = 1; }
+    start();
+    run_to(0, 1);
+#define AMP(k) (mx.v[k].lvol + mx.v[k].rvol)
+    CHECK(AMP(0) * 2 == AMP(2) && AMP(1) * 2 == AMP(3) && AMP(4) * 2 == AMP(2) && AMP(5) * 2 == AMP(3) && !mx.v[2].half,
+          "halve: paired tracks 0,1,4,5 at half amplitude, 2,3 whole");
+    s->flags &= ~SONGF_MED_HALVE;
+    run_to(1, 1);
+    CHECK(AMP(0) == AMP(2) && AMP(5) == AMP(3), "halve off: all tracks whole");
+
+    /* mixer interpolation quality: a sine sample played slower (step 0.37) and an
+     * almost-Nyquist one played faster (step 1.8, would alias) */
+    {
+        static int16_t sn[4096], hi[4096];
+        static int16_t out[2 * 2048];
+        const char *nm[4] = { "nearest", "linear", "cubic", "sinc" };
+        double err[4], alias[4];
+        int mode, i;
+        for (i = 0; i < 4096; i++) {
+            sn[i] = (int16_t)(16000 * sin(2 * M_PI * i * 0.2));
+            hi[i] = (int16_t)(16000 * sin(2 * M_PI * i * 0.45));
+        }
+        for (mode = 0; mode < 4; mode++) {
+            double e = 0, r = 0;
+            mixer_free(&mx); mixer_init(&mx, 44100, 2048);
+            mx.interp = mode; mx.master = 64; mx.gain = 100;
+            mixer_play(&mx, 0, sn, 4095, 0, 4095, 0);
+            mx.v[0].step = 24248;                         /* 0.37 */
+            mixer_set_vol(&mx, 0, 64, 0);
+            mixer_render(&mx, out, 2048);
+            for (i = 64; i < 2048; i++) {                 /* (past the start transient) out = sample / 4 (centre pan: 1/2, master 64 gain 100: 1/2) */
+                double ideal = 16000 * sin(2 * M_PI * (i * 24248 / 65536.0) * 0.2) / 4;
+                e += (out[2 * i] - ideal) * (out[2 * i] - ideal); r += ideal * ideal;
+            }
+            err[mode] = 10 * log10(e / r);
+            mixer_play(&mx, 0, hi, 4096, 0, 4096, 0);
+            mx.v[0].step = 117965;                        /* 1.8: 0.81 cycles/frame, above Nyquist */
+            mixer_render(&mx, out, 2048);
+            e = 0;
+            for (i = 0; i < 2048; i++) e += (double)out[2 * i] * out[2 * i];
+            alias[mode] = 10 * log10(e / 2048 / (8000.0 * 8000 / 2) + 1e-12);
+            printf("%-8s error %6.1f dB  alias %6.1f dB\n", nm[mode], err[mode], alias[mode]);
+        }
+        CHECK(err[3] < err[2] && err[2] < err[1] && err[1] < err[0], "interpolation error: sinc < cubic < linear < nearest");
+        CHECK(err[3] < -60, "sinc error below -60 dB");
+        CHECK(alias[3] < -30 && alias[3] < alias[1] - 20, "sinc removes aliasing (>= 30 dB, 20 dB better than linear)");
+    }
 
     song_free(s);
     mixer_free(&mx);

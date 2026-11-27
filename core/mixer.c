@@ -1,5 +1,6 @@
 /* IlaMED - software mixer. License: GPL-2.0-or-later */
 #include "mixer.h"
+#include "sinc_tab.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +11,7 @@ int mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames)
     m->master = 64;
     m->gain = 100;
     m->stereo_sep = 12;
+    m->interp = mix_sinc_init() ? MIX_INTERP_SINC : MIX_INTERP_CUBIC;
     m->acc = (int32_t *)malloc(max_frames * 2 * sizeof(int32_t));
     m->acc_frames = max_frames;
     /* echo delay line: allocated once, never in the audio path (optional) */
@@ -85,8 +87,8 @@ static void voice_calc_pan(Mixer *m, MixVoice *v)
 {
     int p = v->pan * m->stereo_sep / 16;          /* -16..16 */
     /* linear pan law, 1024 = unity at centre */
-    v->lvol = v->vol * (16 - p) ;                 /* 0..64*32 */
-    v->rvol = v->vol * (16 + p);
+    v->lvol = (v->vol * (16 - p)) >> v->half;     /* 0..64*32 */
+    v->rvol = (v->vol * (16 + p)) >> v->half;
 }
 
 void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
@@ -152,6 +154,13 @@ void mixer_set_vol(Mixer *m, int voice, int vol, int pan)
     voice_calc_pan(m, v);
 }
 
+void mixer_set_half(Mixer *m, int voice, int on)
+{
+    if (voice < 0 || voice >= MIX_VOICES || m->v[voice].half == !!on) return;
+    m->v[voice].half = !!on;
+    voice_calc_pan(m, &m->v[voice]);
+}
+
 int mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud)
 {
     int i;
@@ -167,7 +176,7 @@ void mixer_remove_stream(Mixer *m, MixStreamFn fn, void *ud)
         if (m->stream_fn[i] == fn && m->stream_ud[i] == ud) { m->stream_fn[i] = NULL; m->stream_ud[i] = NULL; }
 }
 
-/* Linear interpolating resampler, 16.16 position */
+/* Resampler: 16.16 position, interpolation chosen by m->interp */
 /* volume 0: the voice still runs (as Paula's DMA does), only position */
 static void skip_voice(MixVoice *v, uint32_t frames)
 {
@@ -205,19 +214,75 @@ static void skip_voice_rev(MixVoice *v, uint32_t frames)
     if (back_step(v, &pos, (uint32_t)adv)) v->pos = pos;
 }
 
-static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
+/* sample i of the voice's timeline: past the end a looping voice wraps into
+ * its loop (and, backwards, below the loop start to the loop end); outside
+ * the data of a one-shot sample it is silence */
+static int32_t smp_at(const MixVoice *v, int64_t i)
+{
+    if (v->rev && v->loop_len && i < (int64_t)v->loop_start)
+        return v->data[v->loop_start + v->loop_len - 1 - (uint32_t)(((int64_t)v->loop_start - 1 - i) % v->loop_len)];
+    if (i >= 0 && i < (int64_t)v->length) return v->data[i];
+    if (i >= (int64_t)v->length && v->loop_len)
+        return v->data[v->loop_start + (uint32_t)((i - v->loop_start) % v->loop_len)];
+    return 0;
+}
+
+/* value at index ip + f/65536 (f 0..65535) */
+static int32_t interp(const Mixer *m, const MixVoice *v, uint32_t ip, uint32_t f, int tab)
 {
     const int16_t *d = v->data;
+    int fast = ip >= MIX_SINC_HALF && ip + MIX_SINC_TAPS - MIX_SINC_HALF < v->length;
+    switch (m->interp == MIX_INTERP_SINC && !mix_sinc ? MIX_INTERP_CUBIC : m->interp) {
+    case MIX_INTERP_NEAREST:
+        return d[ip];
+    case MIX_INTERP_LINEAR: {
+        int32_t s0 = d[ip], s1 = fast ? d[ip + 1] : smp_at(v, (int64_t)ip + 1);
+        return s0 + (((s1 - s0) * (int32_t)(f >> 1)) >> 15);
+    }
+    case MIX_INTERP_CUBIC: {                 /* Catmull-Rom, t in 11 bits (no 64-bit maths) */
+        int32_t p0, p1 = d[ip], p2, p3, a, b, c, t = (int32_t)(f >> 5);
+        if (fast) { p0 = d[ip - 1]; p2 = d[ip + 1]; p3 = d[ip + 2]; }
+        else { p0 = smp_at(v, (int64_t)ip - 1); p2 = smp_at(v, (int64_t)ip + 1); p3 = smp_at(v, (int64_t)ip + 2); }
+        a = -p0 + 3 * p1 - 3 * p2 + p3;
+        b = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+        c = p2 - p0;
+        return ((((((a * t) >> 11) + b) * t >> 11) + c) * t >> 12) + p1;
+    }
+    default: {                               /* windowed sinc */
+        const int16_t *k = mix_sinc[tab][f >> 6];
+        int32_t sum = 0;
+        int j;
+        if (fast) {
+            const int16_t *x = d + ip - MIX_SINC_HALF;
+            for (j = 0; j < MIX_SINC_TAPS; j++) sum += x[j] * k[j];
+        } else {
+            for (j = 0; j < MIX_SINC_TAPS; j++) sum += smp_at(v, (int64_t)ip - MIX_SINC_HALF + j) * k[j];
+        }
+        return (sum + (1 << (MIX_SINC_SHIFT - 1))) >> MIX_SINC_SHIFT;
+    }
+    }
+}
+
+static int sinc_table(uint32_t step)
+{
+    int k;
+    for (k = 0; k < MIX_SINC_TABLES - 1; k++)
+        if (step <= mix_sinc_bound[k]) break;
+    return k;
+}
+
+static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
+{
     uint32_t pos = v->pos, frac = v->frac, step = v->step;
     int32_t lv = v->lvol, rv = v->rvol;
-    int peak = m->peak[idx];
+    int peak = m->peak[idx], tab = sinc_table(step);
     if (pos >= v->length) pos = v->length - 1;
     while (frames--) {
-        int32_t s0 = d[pos], s1, s;
-        uint32_t nx = pos ? pos - 1 : 0;
-        if (v->loop_len && pos == v->loop_start) nx = v->loop_start + v->loop_len - 1;
-        s1 = d[nx];
-        s = s0 + (((s1 - s0) * (int32_t)(frac >> 1)) >> 15);
+        int32_t s;
+        /* backwards the position is pos - frac */
+        if (!frac || m->interp == MIX_INTERP_NEAREST) s = interp(m, v, pos, 0, tab);
+        else if (pos) s = interp(m, v, pos - 1, 0x10000 - frac, tab);
+        else { s = smp_at(v, 0); }
         if (s > peak) peak = s; else if (-s > peak) peak = -s;
         acc[0] += (s * lv) >> 11;
         acc[1] += (s * rv) >> 11;
@@ -235,16 +300,11 @@ static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, 
 
 static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
 {
-    const int16_t *d = v->data;
     uint32_t pos = v->pos, frac = v->frac, step = v->step, end = v->length;
     int32_t lv = v->lvol, rv = v->rvol;
-    int peak = m->peak[idx];
+    int peak = m->peak[idx], tab = sinc_table(step);
     while (frames--) {
-        int32_t s0 = d[pos], s1, s;
-        uint32_t nx = pos + 1;
-        if (nx >= end) nx = v->loop_len ? v->loop_start : pos;
-        s1 = d[nx];
-        s = s0 + (((s1 - s0) * (int32_t)(frac >> 1)) >> 15);
+        int32_t s = interp(m, v, pos, frac, tab);
         if (s > peak) peak = s; else if (-s > peak) peak = -s;
         acc[0] += (s * lv) >> 11;     /* 64*32 = 2048 -> unity */
         acc[1] += (s * rv) >> 11;

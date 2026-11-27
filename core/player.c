@@ -81,6 +81,7 @@ static void apply_voice(Player *p, int tr)
     /* the volume is absolute (0-64), like ProTracker's Cxx and OctaMED's 0C */
     vol = vol * s->track[tr].volume / 64;
     if (s->track[tr].mute) vol = 0;
+    mixer_set_half(p->mix, tr, (s->flags & SONGF_MED_HALVE) && song_med_paired(s, tr));
     mixer_set_vol(p->mix, tr, vol, t->pan_set ? t->pan : s->track[tr].pan);
 }
 

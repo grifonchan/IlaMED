@@ -17,7 +17,7 @@
 #include <stdarg.h>
 
 #define MAX_COLS 16
-enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_VOL = 10, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
+enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_QUAL, X_HALVE, X_VOL = 12, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
        X_SOLO = X_MUTE + MAX_COLS, X_COUNT = X_SOLO + MAX_COLS };
 
 static struct Gadget *gad[X_COUNT];
@@ -84,7 +84,7 @@ static BOOL create(IlaWin *w)
     hdr_y = y0;
     y = y0 + app.fh + 4;
     vu_y = y;
-    vu_h = bottom - y - 5 * (gh + 3) - 4;
+    vu_h = bottom - y - 6 * (gh + 3) - 4;
     if (vu_h < 24) vu_h = 24;
     for (c = 0; c < ncols; c++) {
         WORD x = x0 + c * colw;
@@ -101,6 +101,14 @@ static BOOL create(IlaWin *w)
                GTCB_Checked, user_mute[t], GTCB_Scaled, TRUE, TAG_END);
         g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + 2 * (gh + 2), 26, gh, "S", (UWORD)(X_SOLO + c), PLACETEXT_RIGHT,
                GTCB_Checked, SOLO(t), GTCB_Scaled, TRUE, TAG_END);
+    }
+    y = bottom - 3 * gh - 6;
+    {
+        static const char *q_lab[] = { "Nearest", "Linear", "Cubic", "Sinc", NULL };
+        g = mk(g, CYCLE_KIND, x0 + fw * 9, y, fw * 13, gh, "Quality", X_QUAL, PLACETEXT_LEFT,
+               GTCY_Labels, (ULONG)q_lab, GTCY_Active, app.mix.interp, TAG_END);
+        g = mk(g, CHECKBOX_KIND, x0 + fw * 24, y, 26, gh, "Halve (OctaMED 5-8 channels)", X_HALVE, PLACETEXT_RIGHT,
+               GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, GTCB_Scaled, TRUE, TAG_END);
     }
     y = bottom - 2 * gh - 3;
     {
@@ -186,6 +194,8 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[X_EDEPTH], w->win, NULL, GTIN_Number, app.song->echo_depth, TAG_END);
     GT_SetGadgetAttrs(gad[X_EMS], w->win, NULL, GTIN_Number, app.song->echo_ms, TAG_END);
     GT_SetGadgetAttrs(gad[X_GAIN], w->win, NULL, GTIN_Number, app.song->mix_gain, TAG_END);
+    GT_SetGadgetAttrs(gad[X_QUAL], w->win, NULL, GTCY_Active, app.mix.interp, TAG_END);
+    GT_SetGadgetAttrs(gad[X_HALVE], w->win, NULL, GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, TAG_END);
     draw_headers(w);
     mixer_win_vu();
 }
@@ -237,6 +247,14 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         app_lock(); mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
         app_set_modified(TRUE);
         update(w);
+    } else if (id == X_QUAL) {
+        app_lock(); app.mix.interp = m->Code; app_unlock();
+        app.prefs.mix_interp = (BYTE)m->Code;       /* kept by "Save settings" */
+    } else if (id == X_HALVE) {
+        app_lock();
+        if (g->Flags & GFLG_SELECTED) app.song->flags |= SONGF_MED_HALVE; else app.song->flags &= ~SONGF_MED_HALVE;
+        app_unlock();
+        app_set_modified(TRUE);
     } else if (id == X_GAIN) {
         LONG v = ((struct StringInfo *)g->SpecialInfo)->LongInt;
         app.song->mix_gain = (uint16_t)(v < 1 ? 1 : v > 800 ? 800 : v);

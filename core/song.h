@@ -34,6 +34,8 @@ extern "C" {
 #define BPM_MAX 999
 /* Song flags */
 #define SONGF_MED_SLIDES 0x01   /* OctaMED slides: 01/02/03/05 and volume slides also act on tick 0 */
+#define SONGF_MED_HALVE  0x02   /* OctaMED 5-8 channel mode: the paired tracks play at half amplitude, as
+                                   OctaMED's "halved" samples (the sample data is not changed) */
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
@@ -113,6 +115,8 @@ typedef struct {
 } Song;
 
 Song   *song_new(void);
+/* OctaMED 5-8 channel mode pairs tracks t and t+4 on one Paula channel (5: 0/4, 6: also 1/5 ...) */
+int     song_med_paired(const Song *s, int track);
 void    song_free(Song *s);
 void    song_clear(Song *s);           /* reset to an empty song with 1 block */
 Block  *block_new(int rows, int tracks);
