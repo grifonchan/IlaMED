@@ -59,6 +59,17 @@ int  ui_button(Rect r, const char *label);                  /* 1 when clicked */
 int  ui_toggle(Rect r, const char *label, int on);          /* returns new state */
 /* "label [-] value [+]": returns 1 when the value changed */
 int  ui_spin(int x, int y, const char *label, int lw, int *v, int vmin, int vmax, const char *fmt);
+/* scrollable list; label(i) fills the text of row i. Returns 1 when the user picked a row */
+int  ui_list(Rect r, int count, int *sel, int *scroll, void (*label)(int i, char *buf, int n));
+int  ui_slider(Rect r, int *v, int vmin, int vmax);                /* 1 when changed */
+/* text field: click to edit, Return/Tab/click elsewhere commits, Esc cancels.
+ * Returns 1 when the user committed a new text into buf. id = any unique pointer */
+int  ui_text_field(Rect r, const void *id, char *buf, int maxlen);
+int  ui_int_field(Rect r, const void *id, long *v, long vmin, long vmax);
+int  ui_text_focused(void);
+int  ui_text_key(const SDL_KeyboardEvent *e);
+void ui_text_input(const char *s);
+int  ui_confirm(const char *msg);                                  /* main.c: Yes/No box */
 
 /* ---------------- internal windows (win.c) ---------------- */
 typedef struct DWin DWin;
@@ -109,7 +120,7 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq;
 
 void app_lock(void);
 void app_unlock(void);
@@ -124,6 +135,7 @@ void app_request_load(void);
 void app_request_save(int ask);
 void app_request_export(void);
 void app_request_sample(void);
+void app_request_sample_save(void);
 void app_set_font(int idx);
 void app_set_zoom(int z);
 Block *app_block(void);

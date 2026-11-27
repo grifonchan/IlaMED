@@ -164,7 +164,7 @@ int app_save_song(const char *path)
 }
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
-enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE };
+enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE };
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -195,6 +195,8 @@ void app_request_save(int ask)
     SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAVE, window, ilmd_filter, 1, NULL);
 }
 void app_request_export(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL); }
+static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
+void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
 void app_request_sample(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE, window, smp_filters, 2, NULL, false); }
 
 static void export_mod(const char *path)
@@ -239,6 +241,19 @@ static void load_sample(const char *path)
     app_status("Instrument %02X: %s", i, tmp.name);
 }
 
+static void save_sample(const char *path)
+{
+    Instrument *in = &app.song->instr[app.cur_instr];
+    size_t n = strlen(path);
+    int ok, iff = n > 4 && (!SDL_strcasecmp(path + n - 4, ".iff") || (n > 5 && !SDL_strcasecmp(path + n - 5, ".8svx")));
+    char p[1040];
+    snprintf(p, sizeof(p), "%s%s", path, (iff || (n > 4 && !SDL_strcasecmp(path + n - 4, ".wav"))) ? "" : ".wav");
+    app_lock();
+    ok = iff ? sample_save_8svx(in, p) : sample_save_wav(in, p, in->smp.base_rate);
+    app_unlock();
+    app_status(ok ? "Saved sample %s" : "Cannot save %s", p);
+}
+
 static void handle_requests(void)
 {
     int k;
@@ -252,7 +267,26 @@ static void handle_requests(void)
     case REQ_SAVE: app_save_song(p); break;
     case REQ_EXPORT: export_mod(p); break;
     case REQ_SAMPLE: load_sample(p); break;
+    case REQ_SAMPLE_SAVE: save_sample(p); break;
     }
+}
+
+void app_text_focus(int on)
+{
+    if (on) SDL_StartTextInput(window); else SDL_StopTextInput(window);
+}
+
+int ui_confirm(const char *msg)
+{
+    const SDL_MessageBoxButtonData bt[2] = {
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Yes" }, { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "No" } };
+    SDL_MessageBoxData d;
+    int id = 0;
+    memset(&d, 0, sizeof(d));
+    d.flags = SDL_MESSAGEBOX_WARNING; d.window = window; d.title = "IlaMED"; d.message = msg;
+    d.numbuttons = 2; d.buttons = bt;
+    if (!SDL_ShowMessageBox(&d, &id)) return 0;
+    return id == 1;
 }
 
 /* ---------------- settings ---------------- */
@@ -427,6 +461,10 @@ static void main_draw(DWin *w, Rect r)
         if (ui_button(lr, "Mixer")) win_toggle(&win_mixer);
         lr.x += lr.w + gap; lr.w = 8 * fw + 8;
         if (ui_button(lr, "Editor")) win_toggle(&win_tracker);
+        lr.x += lr.w + gap; lr.w = 7 * fw + 8;
+        if (ui_button(lr, "Instr")) win_toggle(&win_instr);
+        lr.x += lr.w + gap; lr.w = 5 * fw + 8;
+        if (ui_button(lr, "Seq")) win_toggle(&win_seq);
     }
 
     /* status */
@@ -450,7 +488,9 @@ static void mixer_draw(DWin *w, Rect r)
 {
     Song *s = app.song;
     int fw = ui_fw(), fh = ui_fh(), colw = fw * 7, bh = fh + 4;
-    int ncols = (r.w - 8) / colw, c, x, top = r.y + 4, vu_h = r.h - 4 * bh - 16;
+    int ncols = (r.w - 8) / colw, c, x, top = r.y + 4;
+    /* column: name, VU/volume, value, M S, pan; then two rows (echo; pages, master, gain) */
+    int vu_h = r.h - 8 - (2 * fh + 2 * bh + 11) - 2 * (bh + 4);
     char buf[32];
     (void)w;
     if (ncols < 1) ncols = 1;
@@ -518,6 +558,24 @@ static void mixer_draw(DWin *w, Rect r)
             }
         }
     }
+    /* echo row (OctaMED SoundStudio mix echo, saved with the song) */
+    {
+        static const char *et[] = { "Echo: Off", "Echo: Normal", "Echo: Cross" };
+        static char ms_id;
+        int y = r.y + r.h - 2 * (bh + 4), v;
+        long ms = s->echo_ms;
+        int ch = 0;
+        Rect eb = { r.x + 4, y, 14 * fw, bh };
+        if (ui_button(eb, et[s->echo_type % 3])) { s->echo_type = (uint8_t)((s->echo_type + 1) % 3); ch = 1; }
+        v = s->echo_depth;
+        if (ui_spin(eb.x + eb.w + fw, y, "Depth", 6, &v, 1, 6, NULL)) { s->echo_depth = (uint8_t)v; ch = 1; }
+        ui_text(eb.x + eb.w + 24 * fw, y + 3, PEN_BLACK, -1, "ms");
+        if (ui_int_field((Rect){ eb.x + eb.w + 27 * fw, y, 6 * fw, bh }, &ms_id, &ms, 1, MIX_ECHO_MAX_MS)) { s->echo_ms = (uint16_t)ms; ch = 1; }
+        if (ch) {
+            app_lock(); mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
+            app_set_modified(1);
+        }
+    }
     /* bottom row: pages, master, gain */
     {
         int y = r.y + r.h - bh - 4, v;
@@ -536,7 +594,7 @@ static void mixer_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_mixer = { "mixer", "Mixer", 0, 0, 0, 0, 30, 54, 70, 22, 30, 12, 0, 1, mixer_draw, NULL };
+DWin win_mixer = { "mixer", "Mixer", 0, 0, 0, 0, 30, 54, 70, 24, 56, 15, 0, 1, mixer_draw, NULL };
 
 /* ---------------- main loop ---------------- */
 static int global_key(const SDL_KeyboardEvent *e)
@@ -555,6 +613,8 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_Q: app.quit = 1; return 1;
     case SDL_SCANCODE_1: win_toggle(&win_main); return 1;
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
+    case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
+    case SDL_SCANCODE_6: win_toggle(&win_seq); return 1;
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
     case SDL_SCANCODE_EQUALS: app_set_zoom(app.zoom + 1); return 1;
     case SDL_SCANCODE_MINUS: app_set_zoom(app.zoom - 1); return 1;
@@ -622,6 +682,8 @@ int main(int argc, char **argv)
     win_register(&win_main);
     win_register(&win_tracker);
     win_register(&win_mixer);
+    win_register(&win_instr);
+    win_register(&win_seq);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
@@ -654,7 +716,11 @@ int main(int argc, char **argv)
                 ui_in.wheel += ev.wheel.y > 0 ? 1 : ev.wheel.y < 0 ? -1 : 0;
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (!global_key(&ev.key)) editor_key(&ev.key);
+                if (ui_text_focused()) ui_text_key(&ev.key);
+                else if (!global_key(&ev.key)) editor_key(&ev.key);
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                ui_text_input(ev.text.text);
                 break;
             case SDL_EVENT_KEY_UP:
                 editor_key_up(&ev.key);

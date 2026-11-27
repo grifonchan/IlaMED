@@ -177,3 +177,154 @@ int ui_spin(int x, int y, const char *label, int lw, int *v, int vmin, int vmax,
     ui_text_center(field, PEN_ED_TEXT, buf);
     return *v != old;
 }
+
+/* ---------------- list view ---------------- */
+int ui_list(Rect r, int count, int *sel, int *scroll, void (*label)(int i, char *buf, int n))
+{
+    int fh = ui_fh(), rows = (r.h - 4) / fh, i, changed = 0;
+    char buf[128];
+    if (rows < 1) rows = 1;
+    /* keep the selection visible when it changed elsewhere */
+    if (*sel >= 0 && (*sel < *scroll || *sel >= *scroll + rows)) {
+        static int last_sel = -1;
+        if (*sel != last_sel) *scroll = *sel - rows / 2;
+        last_sel = *sel;
+    }
+    if (ui_hit(r) && ui_in.wheel) { *scroll -= ui_in.wheel * 3; ui_in.wheel = 0; }
+    if (*scroll > count - rows) *scroll = count - rows;
+    if (*scroll < 0) *scroll = 0;
+    ui_fill(r.x, r.y, r.w, r.h, PEN_ED_BG);
+    ui_bevel(r.x, r.y, r.w, r.h, 1);
+    for (i = 0; i < rows && *scroll + i < count; i++) {
+        int idx = *scroll + i, y = r.y + 2 + i * fh;
+        Rect row = { r.x + 2, y, r.w - 4, fh };
+        int on = idx == *sel;
+        if (ui_in.pressed && ui_hit(row) && !ui_in.consumed) { ui_in.consumed = 1; if (*sel != idx) { *sel = idx; changed = 1; } on = 1; }
+        if (on) ui_fill(row.x, row.y, row.w, row.h, PEN_ACCENT);
+        label(idx, buf, sizeof(buf));
+        ui_textn(row.x + 2, y, on ? PEN_WHITE : PEN_ED_TEXT, -1, buf, (row.w - 4) / ui_fw());
+    }
+    /* scroll bar */
+    if (count > rows) {
+        int bh = r.h - 4, kh = bh * rows / count, ky = r.y + 2 + bh * *scroll / count;
+        Rect bar = { r.x + r.w - 8, r.y + 2, 6, bh };
+        if (kh < 6) kh = 6;
+        ui_fill(bar.x, bar.y, bar.w, bar.h, PEN_DARK);
+        ui_fill(bar.x, ky, bar.w, kh, PEN_BG);
+        if (ui_in.down && ui_hit(bar)) { *scroll = (ui_in.my - bar.y) * count / bh - rows / 2; ui_in.consumed = 1; }
+    }
+    return changed;
+}
+
+/* ---------------- horizontal slider ---------------- */
+int ui_slider(Rect r, int *v, int vmin, int vmax)
+{
+    int old = *v, range = vmax - vmin, kx;
+    if (range <= 0) range = 1;
+    if (ui_in.down && ui_hit(r) && (ui_in.pressed || !ui_in.consumed)) {
+        *v = vmin + (ui_in.mx - r.x) * (range + 1) / r.w;
+        ui_in.consumed = 1;
+    }
+    if (ui_hit(r) && ui_in.wheel) { *v += ui_in.wheel; ui_in.wheel = 0; }
+    if (*v < vmin) *v = vmin;
+    if (*v > vmax) *v = vmax;
+    ui_fill(r.x, r.y, r.w, r.h, PEN_ED_BG);
+    ui_bevel(r.x, r.y, r.w, r.h, 1);
+    kx = r.x + 2 + (*v - vmin) * (r.w - 10) / range;
+    ui_fill(kx, r.y + 2, 6, r.h - 4, PEN_BG);
+    ui_bevel(kx, r.y + 2, 6, r.h - 4, 0);
+    return *v != old;
+}
+
+/* ---------------- text fields ---------------- */
+static const void *focus_id;
+static char edit_buf[256];
+static int  edit_pos, edit_max, edit_commit, edit_cancel;
+
+int ui_text_focused(void) { return focus_id != NULL; }
+
+void ui_text_input(const char *s)
+{
+    if (!focus_id) return;
+    while (*s) {
+        int n = (int)strlen(edit_buf);
+        unsigned char c = (unsigned char)*s++;
+        if (c < 32 || c > 126) continue;          /* plain ASCII: Amiga-compatible names */
+        if (n >= edit_max) break;
+        memmove(edit_buf + edit_pos + 1, edit_buf + edit_pos, (size_t)(n - edit_pos + 1));
+        edit_buf[edit_pos++] = (char)c;
+    }
+}
+
+/* returns 1 when the key was used by the focused field */
+int ui_text_key(const SDL_KeyboardEvent *e)
+{
+    int n;
+    if (!focus_id) return 0;
+    n = (int)strlen(edit_buf);
+    switch (e->scancode) {
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_TAB: edit_commit = 1; break;
+    case SDL_SCANCODE_ESCAPE: edit_cancel = 1; break;
+    case SDL_SCANCODE_LEFT: if (edit_pos > 0) edit_pos--; break;
+    case SDL_SCANCODE_RIGHT: if (edit_pos < n) edit_pos++; break;
+    case SDL_SCANCODE_HOME: edit_pos = 0; break;
+    case SDL_SCANCODE_END: edit_pos = n; break;
+    case SDL_SCANCODE_BACKSPACE: if (edit_pos > 0) { memmove(edit_buf + edit_pos - 1, edit_buf + edit_pos, (size_t)(n - edit_pos + 1)); edit_pos--; } break;
+    case SDL_SCANCODE_DELETE: if (edit_pos < n) memmove(edit_buf + edit_pos, edit_buf + edit_pos + 1, (size_t)(n - edit_pos)); break;
+    default: break;
+    }
+    return 1;      /* every key goes to the field while it has the focus */
+}
+
+extern void app_text_focus(int on);   /* main.c: SDL text input on/off */
+
+int ui_text_field(Rect r, const void *id, char *buf, int maxlen)
+{
+    int fw = ui_fw(), committed = 0, focused = focus_id == id;
+    if (maxlen > (int)sizeof(edit_buf) - 1) maxlen = (int)sizeof(edit_buf) - 1;
+    if (ui_in.pressed) {
+        if (ui_hit(r) && !ui_in.consumed) {
+            ui_in.consumed = 1;
+            if (!focused) {
+                focus_id = id; focused = 1;
+                snprintf(edit_buf, sizeof(edit_buf), "%s", buf);
+                edit_max = maxlen; edit_commit = edit_cancel = 0;
+                app_text_focus(1);
+            }
+            edit_pos = (ui_in.mx - r.x - 3) / fw;
+            if (edit_pos > (int)strlen(edit_buf)) edit_pos = (int)strlen(edit_buf);
+            if (edit_pos < 0) edit_pos = 0;
+        } else if (focused) edit_commit = 1;          /* click elsewhere commits */
+    }
+    if (focused && (edit_commit || edit_cancel)) {
+        if (edit_commit) { snprintf(buf, (size_t)maxlen + 1, "%s", edit_buf); committed = 1; }
+        focus_id = NULL; focused = 0; edit_commit = edit_cancel = 0;
+        app_text_focus(0);
+    }
+    ui_fill(r.x, r.y, r.w, r.h, focused ? PEN_WHITE : PEN_ED_BG);
+    ui_bevel(r.x, r.y, r.w, r.h, 1);
+    {
+        const char *s = focused ? edit_buf : buf;
+        int vis = (r.w - 6) / fw, first = 0;
+        if (focused && edit_pos >= vis) first = edit_pos - vis + 1;
+        ui_textn(r.x + 3, r.y + (r.h - ui_fh()) / 2, focused ? PEN_BLACK : PEN_ED_TEXT, -1, s + (first < (int)strlen(s) ? first : 0), vis);
+        if (focused) ui_fill(r.x + 3 + (edit_pos - first) * fw, r.y + 2, 1, r.h - 4, PEN_RED);
+    }
+    return committed;
+}
+
+int ui_int_field(Rect r, const void *id, long *v, long vmin, long vmax)
+{
+    char b[24];
+    snprintf(b, sizeof(b), "%ld", *v);
+    if (ui_text_field(r, id, b, 12)) {
+        char *end;
+        long n = strtol(b, &end, 10);
+        if (end != b) {
+            if (n < vmin) n = vmin;
+            if (n > vmax) n = vmax;
+            if (n != *v) { *v = n; return 1; }
+        }
+    }
+    return 0;
+}
