@@ -90,6 +90,11 @@ test: host
 clean:
 	rm -rf build
 
+# 68k build of the CLI renderer: run it with vamos (amitools) to check that
+# the core gives the same output on the 68k as on the host
+$(A)/ilarender: $(A)/host/ilarender.o $(A)/libilacore.a
+	$(AMIGA_CXX) $(AMIGA_LDFLAGS) $^ -o $@
+
 $(A)/chip_smoke: $(A)/host/tests/chip_smoke.o $(A)/libilacore.a
 	$(AMIGA_CXX) $(AMIGA_LDFLAGS) $^ -o $@
 
