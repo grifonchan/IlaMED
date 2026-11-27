@@ -6,7 +6,7 @@
  *  06xy vibrato+volslide  07xy tremolo           08xy hold/decay
  *  09xx ticks per line    0Axy volume slide      0Bxx position jump
  *  0Cxx set volume (hex)  0Dxy volume slide
- *  0F00 pattern break     0F01-F0 tempo (BPM)    0FF1 retrigger 3 (=1F03)
+ *  0F00 pattern break     0F01-F0 tempo (BPM)    0FF1 replay once on tick 3
  *  0FF2 delay 3 (=1F30)   0FF3 retrigger 2 (=1F02)
  *  0FF4 delay 1/3 line    0FF5 delay 2/3 line    0FFD set pitch, no replay
  *  0FFE stop              0FFF note off
@@ -48,6 +48,7 @@ typedef struct {
     int      cut_tick;
     int      delay_tick;     /* note delay pending (-1 none) */
     int      retrig;
+    int      retrig_at;      /* 0FF1: one retrigger at this tick (0 = none) */
     int      loop_row, loop_count;
     Cell     pending;        /* delayed cell */
     int      vib_out, trem_out;

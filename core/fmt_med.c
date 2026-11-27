@@ -129,6 +129,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
     case 0x01: case 0x02: return p ? 1 : 0;            /* slides (no effect memory) */
     case 0x03: return 1;
     case 0x04:                                         /* twice as deep as ProTracker */
+        if (c->mix) return 1;                          /* Mix songs: the player does OctaMED's own vibrato */
         fx->arg = (uint8_t)((p & 0xF0) | ((p & 15) * 2 > 15 ? 15 : (p & 15) * 2));
         return 1;
     case 0x05: case 0x06: case 0x07: return 1;
@@ -169,7 +170,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         return 0;                                      /* filter, MIDI pedal, set pitch */
     case 0x11: case 0x12: case 0x16: case 0x1A: case 0x1B: case 0x1E:
         fx->arg = (uint8_t)lo; return 1;
-    case 0x14: fx->cmd = 0x04; return 1;               /* ProTracker depth */
+    case 0x14: if (!c->mix) fx->cmd = 0x04; return 1;  /* ProTracker depth (kept as 14 in Mix songs) */
     case 0x18: fx->arg = (uint8_t)lo; return 1;
     case 0x19: return 1;
     case 0x1D: return 1;

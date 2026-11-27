@@ -212,6 +212,47 @@ static void do_vibrato(PlayTrack *t, int fine)
     t->vib_pos = (t->vib_pos + t->vib_speed) & 63;
 }
 
+/* OctaMED Mix mode portamento and vibrato (measured on 1.03c): like its slides they work on the
+ * NTSC period of the real frequency, P = 3579545 / F. The portamento moves P by the speed every
+ * tick; the vibrato adds sine * depth >> 6 (04/06) or >> 7 (14) to P on every tick, tick 0
+ * included, so it runs on smoothly across the lines (ProTracker recentres it at every line). */
+static void med_mix_porta(Player *p, PlayTrack *t)
+{
+    const Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+    int32_t f, ft, per, pt;
+    if (!in || !t->porta_target || t->period <= 0 || !in->smp.base_rate) return;
+    if (t->freq_per != t->period) t->freq = (int32_t)(per_hz16(in, t->period) >> 16);
+    f = t->freq < 1 ? 1 : t->freq;
+    ft = (int32_t)(per_hz16(in, t->porta_target) >> 16);
+    if (ft < 1) ft = 1;
+    per = 3579545 / f; pt = 3579545 / ft;
+    if (per < pt) { per += t->porta_speed; if (per >= pt) per = pt; }
+    else if (per > pt) { per -= t->porta_speed; if (per <= pt) per = pt; }
+    if (per == pt) {
+        t->period = t->porta_target; t->porta_target = 0;
+        t->freq = ft; t->freq_per = t->period;
+        return;
+    }
+    t->freq = 3579545 / (per > 0 ? per : 1);
+    t->period = hz_per(in, t->freq);
+    t->freq_per = t->period;
+}
+
+static void med_mix_vibrato(Player *p, PlayTrack *t, int fine)
+{
+    const Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+    int32_t f, per, d;
+    t->vib_out = 0;
+    if (!in || t->period <= 0 || !in->smp.base_rate) return;
+    f = (t->freq_per == t->period) ? t->freq : (int32_t)(per_hz16(in, t->period) >> 16);
+    if (f < 1) f = 1;
+    d = (sine_tab[t->vib_pos & 31] * t->vib_depth) >> (fine ? 7 : 6);
+    if (t->vib_pos & 32) d = -d;
+    per = 3579545 / f + d;
+    if (per > 0) t->vib_out = hz_per(in, 3579545 / per) - t->period;
+    t->vib_pos = (t->vib_pos + t->vib_speed) & 63;
+}
+
 static void row_effects_tick0(Player *p, int tr, Cell *c)
 {
     PlayTrack *t = &p->t[tr];
@@ -246,7 +287,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             else if (arg <= 0xF0) { p->bpm = arg < BPM_MIN ? BPM_MIN : arg; p->bpm_frac = 0; calc_tick_len(p); }
             else if (arg == 0xFE) { p->mode = PLAY_STOP; p->ended = 1; }
             else if (arg == 0xFF) mixer_stop(p->mix, tr);
-            else if (arg == 0xF1) t->retrig = 3;          /* = 1F03 (OctaMED manual, app. A) */
+            else if (arg == 0xF1) t->retrig_at = 3;       /* one replay on tick 3 (OctaMED, measured at TPL 6/7/8) */
             else if (arg == 0xF3) t->retrig = 2;          /* = 1F02 */
             break;
         case 0x11: case 0x12:
@@ -291,6 +332,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             break;
         }
     }
+    if (p->song->flags & SONGF_MED_MIX)
+        for (k = 0; k < 2; k++) {
+            if (t->cmd[k] == 0x04 || t->cmd[k] == 0x06) med_mix_vibrato(p, t, 0);
+            else if (t->cmd[k] == 0x14) med_mix_vibrato(p, t, 1);
+        }
     /* OctaMED (not ST-compatible) slides: they also act on the first tick */
     if (p->song->flags & SONGF_MED_SLIDES) {
         for (k = 0; k < 2; k++) {
@@ -301,8 +347,8 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
                 if (cmd == 0x01) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
                 else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
                 break;
-            case 0x03: do_porta(t); break;
-            case 0x05: do_porta(t); do_volslide(t, arg); break;
+            case 0x03: if (p->song->flags & SONGF_MED_MIX) med_mix_porta(p, t); else do_porta(t); break;
+            case 0x05: if (p->song->flags & SONGF_MED_MIX) med_mix_porta(p, t); else do_porta(t); do_volslide(t, arg); break;
             case 0x06: do_volslide(t, arg); break;
             case 0x0A: case 0x0D: do_volslide(t, arg); break;
             }
@@ -313,7 +359,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
 static void row_effects_tick(Player *p, int tr)
 {
     PlayTrack *t = &p->t[tr];
-    int k;
+    int k, mix = (p->song->flags & SONGF_MED_MIX) != 0;
     t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
     for (k = 0; k < 2; k++) {
         int cmd = t->cmd[k], arg = t->arg[k];
@@ -331,11 +377,11 @@ static void row_effects_tick(Player *p, int tr)
             else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
             break;
         case 0x21: case 0x22: if (arg) med_mix_slide(p, t, cmd, arg); break;
-        case 0x03: do_porta(t); break;
-        case 0x04: do_vibrato(t, 0); break;
-        case 0x14: do_vibrato(t, 1); break;
-        case 0x05: do_porta(t); do_volslide(t, arg); break;
-        case 0x06: do_vibrato(t, 0); do_volslide(t, arg); break;
+        case 0x03: if (mix) med_mix_porta(p, t); else do_porta(t); break;
+        case 0x04: if (mix) med_mix_vibrato(p, t, 0); else do_vibrato(t, 0); break;
+        case 0x14: if (mix) med_mix_vibrato(p, t, 1); else do_vibrato(t, 1); break;
+        case 0x05: if (mix) med_mix_porta(p, t); else do_porta(t); do_volslide(t, arg); break;
+        case 0x06: if (mix) med_mix_vibrato(p, t, 0); else do_vibrato(t, 0); do_volslide(t, arg); break;
         case 0x07: {
             int d = (sine_tab[t->trem_pos & 31] * t->trem_depth) >> 6;
             t->trem_out = (t->trem_pos & 32) ? -d : d;
@@ -346,7 +392,7 @@ static void row_effects_tick(Player *p, int tr)
         }
     }
     if (t->cut_tick && p->tick == t->cut_tick) { t->vol = 0; t->cut_tick = 0; }
-    if (t->retrig && p->tick % t->retrig == 0 && t->instr) {
+    if (((t->retrig && p->tick % t->retrig == 0) || (t->retrig_at && p->tick == t->retrig_at)) && t->instr) {
         /* restart the sample only: period, volume and vibrato phase stay */
         Instrument *in = &p->song->instr[t->instr];
         if (in->smp.length) mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
@@ -373,7 +419,7 @@ static void play_row(Player *p)
         Cell *c = block_cell(b, p->row, tr);
         PlayTrack *t = &p->t[tr];
         uint32_t offset = 0;
-        t->cut_tick = 0; t->retrig = 0; t->delay_tick = -1;
+        t->cut_tick = 0; t->retrig = 0; t->retrig_at = 0; t->delay_tick = -1;
         t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
         if (p->repeating) {                  /* 1E / EEx: the row repeats without new notes */
             row_effects_tick0(p, tr, c);

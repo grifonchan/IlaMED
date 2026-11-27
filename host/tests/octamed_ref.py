@@ -4,7 +4,8 @@
 host/tests/octamed/omtest_main.med was built by OctaMED itself (ARexx) and
 recorded direct-to-disk in Mix mode, 44.1 kHz. The recording is not kept; its
 per-line measurements are kept here: playback frequency of the single test
-tone (Hz, zero crossings) for the pitch / slide / 0FFD blocks. omtest_echo.med
+tone (Hz, zero crossings) for the pitch / slide / 0FFD blocks, and for the
+portamento / fine slide blocks of omtest_pv.med. omtest_echo.med
 checks the echo level after 2F E2 / E3 / E6.
 
 usage: octamed_ref.py ilarender         (renders and compares)
@@ -27,6 +28,11 @@ REF = {
     4: [np.float64(131.02), np.float64(131.38), np.float64(131.82), np.float64(132.15), np.float64(132.51), np.float64(132.87), np.float64(133.27), np.float64(133.64), np.float64(134.04), np.float64(134.41), np.float64(134.74), np.float64(135.14), np.float64(135.53), np.float64(135.9), np.float64(136.28), np.float64(136.66), np.float64(130.82), np.float64(131.42), np.float64(131.95), np.float64(131.96), np.float64(131.92), np.float64(131.92), np.float64(131.92), np.float64(131.9), np.float64(131.95), np.float64(131.96), np.float64(131.96), np.float64(131.96), np.float64(131.92), np.float64(131.9), np.float64(131.9), np.float64(131.92)],
     7: [np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.78), np.float64(164.84), np.float64(164.76), np.float64(164.76), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(164.76), np.float64(196.0), np.float64(196.0), np.float64(195.94), np.float64(196.0), np.float64(196.0), np.float64(195.94), np.float64(196.0), np.float64(196.0), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), 0.0],
     8: [np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(164.81), np.float64(164.79), np.float64(164.81), np.float64(164.81), np.float64(164.81), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, np.float64(96.87), np.float64(123.11), np.float64(150.74), np.float64(177.01), np.float64(203.25), np.float64(230.69), np.float64(256.85), np.float64(283.21), np.float64(395.05), np.float64(437.41), np.float64(479.53), np.float64(522.25)],
+}
+# omtest_pv.med: block 0 = portamento 03 (C-3 -> E-3, C-2 -> E-2), block 2 = fine slides 11 / 12
+REF_PV = {
+    0: [np.float64(130.78), np.float64(130.82), np.float64(133.05), np.float64(137.0), np.float64(141.03), np.float64(145.46), np.float64(150.23), np.float64(155.13), np.float64(160.36), np.float64(164.81), np.float64(164.81), np.float64(164.79), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(65.41), np.float64(65.41), np.float64(65.99), np.float64(66.86), np.float64(67.87), np.float64(68.85), np.float64(69.91), np.float64(70.92), np.float64(72.08), np.float64(73.16), np.float64(74.32), np.float64(75.49), np.float64(76.81), np.float64(78.14), np.float64(78.67), np.float64(78.63)],
+    2: [np.float64(131.41), np.float64(132.08), np.float64(132.65), np.float64(133.32), np.float64(133.95), np.float64(134.57), np.float64(135.23), np.float64(135.9), np.float64(130.2), np.float64(129.58), np.float64(128.99), np.float64(128.41), np.float64(127.83), np.float64(127.24), np.float64(126.68), np.float64(126.12), np.float64(65.55), np.float64(65.7), np.float64(65.87), np.float64(66.04), np.float64(66.18), np.float64(66.34), np.float64(66.48), np.float64(66.64), np.float64(65.24), np.float64(65.09), np.float64(64.93), np.float64(64.78), np.float64(64.64), np.float64(64.5), np.float64(64.31), np.float64(64.31)],
 }
 
 
@@ -70,6 +76,22 @@ def main():
             worst = max(worst, e)
             if e > 0.003:
                 bad.append((bl, l, f_ref, f))
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, 'p.wav')
+        subprocess.run([exe, 'render', os.path.join(HERE, 'octamed', 'omtest_pv.med'), out, '12'], check=True,
+                       capture_output=True, env=dict(os.environ, ILA_SEP='16'))
+        pv = rd(out)
+    mp = pv.mean(1)
+    op = np.nonzero(np.abs(pv).max(1) > 30)[0][0]
+    for bl, row in REF_PV.items():
+        for l, f_ref in enumerate(row):
+            f = zcf(mp[op + (bl * 32 + l) * L + L // 6: op + (bl * 32 + l + 1) * L - L // 6])
+            if f_ref < 20 or f < 20:
+                continue
+            e = abs(f / f_ref - 1)
+            worst = max(worst, e)
+            if e > 0.003:
+                bad.append(('pv %d' % bl, l, f_ref, f))
     # echo: four short notes (depth 1, then 2F E2, E3, E6); first echo / note level, measured on OctaMED
     with tempfile.TemporaryDirectory() as td:
         out = os.path.join(td, 'e.wav')
