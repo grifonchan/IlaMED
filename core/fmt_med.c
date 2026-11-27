@@ -125,6 +125,12 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
     case 0x0A: case 0x0D: if (!p) return 0; fx->cmd = 0x0A; return 1;
     case 0x0B: return 1;
     case 0x0E: return 1;                               /* synth jump (waveform table) */
+    case 0x15: {                                       /* finetune of this note: -8..7 (F8..07) */
+        int ft = (int8_t)p;
+        if (ft < -8 || ft > 7) break;
+        fx->arg = (uint8_t)(ft & 0xFF);
+        return has_note ? 1 : 0;
+    }
     case 0x0C:
         if (!c->volhex) { if (p >= 0x99) return 0; *vol = (p >> 4) * 10 + (p & 15); }
         else if (!vol7bit) *vol = p & 0x7F;

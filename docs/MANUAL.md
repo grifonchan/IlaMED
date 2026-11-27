@@ -512,7 +512,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Strumenti **synth** e **hybrid** | Importati per intero e suonati come in OctaMED: tutte le forme d'onda e le due tabelle (volume e forma d'onda) eseguite a ogni tick, con velocità, attese, salti, arpeggi, vibrato (anche con forma d'onda presa da un'onda dello strumento), slide di volume e di pitch, inviluppi e hold/decay. Il comando **0E** (synth jump) è supportato. Nella finestra Instruments il tipo compare come "OctaMED synth" o "hybrid" con il numero di forme d'onda. Le tabelle per ora non si possono modificare in IlaMED; l'anteprima dalla tastiera suona solo la prima forma d'onda. |
 | Sample **packed** (ADPCM), strumenti MIDI | Non vengono caricati. |
 | Sample IFF a più ottave | Si tiene solo la prima ottava. |
-| Comando **08** (hold/decay dei sample), **15** (finetune), comandi MIDI, **21/22**, **2F** e altri rari | Non vengono eseguiti: il report dice quanti sono. |
+| Comando **15** (finetune della nota) | Supportato, con valori da -8 a 7 (F8…07) su una riga con nota, come l'E5x di ProTracker. Valori fuori da questo intervallo vengono scartati e segnalati. Nell'export MOD diventa E5x. |
+| Comando **08** (hold/decay dei sample), comandi MIDI, **21/22**, **2F**, **13**, **17** e altri rari | Non vengono eseguiti: il report dice quanti sono. Per 21, 22, 2F, 13 e 17 non esiste una documentazione affidabile del loro effetto (anche OpenMPT e libxmp li ignorano). |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
 | Più canzoni nello stesso file | Si importa solo la prima. |
 
@@ -591,7 +592,7 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **MIDI**: non c'è; è previsto più avanti come plugin.
-- **Import OctaMED**: hold/decay dei sample e gli altri elementi elencati nella sezione 13. I formati MMD0, MMD1 e MMD2 seguono la documentazione ma finora sono stati provati solo su file MMD3.
+- **Import OctaMED**: hold/decay dei sample e gli altri elementi elencati nella sezione 13. I formati MMD0 e MMD2 seguono la documentazione ma finora non sono stati provati su file reali; MMD1 è stato provato su un modulo (traccia per traccia, spettro tra 0,96 e 0,99 rispetto a OpenMPT).
 
 ---
 

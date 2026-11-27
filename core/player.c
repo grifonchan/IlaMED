@@ -100,16 +100,19 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     if (!in || in->type == INST_EMPTY || !in->smp.length) { mixer_stop(p->mix, tr); return; }
     if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) return;  /* not frozen yet */
     {
-        int n = c->note + in->transpose;
+        int n = c->note + in->transpose, ft = in->finetune;
+        /* 15 xx: finetune of this note (-8..7), as ProTracker E5x */
+        if (c->cmd == 0x15) ft = (int8_t)c->arg;
+        else if (c->cmd2 == 0x15) ft = (int8_t)c->arg2;
         if (n < 1) n = 1;
         if (n > NOTE_MAX) n = NOTE_MAX;
         t->note = n;
         /* porta does not retrigger */
         if (c->cmd == 0x03 || c->cmd == 0x05) {
-            t->porta_target = player_note_period(n, in->finetune);
+            t->porta_target = player_note_period(n, ft);
             return;
         }
-        t->period = player_note_period(n, in->finetune);
+        t->period = player_note_period(n, ft);
     }
     t->vib_pos = 0;
     t->trem_pos = 0;

@@ -234,6 +234,7 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
         return 0;
     case 0x11: *fx = 0xE; *par = 0x10 | (arg > 15 ? 15 : arg); return 1;
     case 0x12: *fx = 0xE; *par = 0x20 | (arg > 15 ? 15 : arg); return 1;
+    case 0x15: *fx = 0xE; *par = 0x50 | (((int8_t)arg) & 0x0F); return 1;   /* finetune -8..7 -> E5x (PT nibble) */
     case 0x16: *fx = 0xE; *par = 0x60 | (arg > 15 ? 15 : arg); return 1;
     case 0x18: *fx = 0xE; *par = 0xC0 | (arg > 15 ? 15 : arg); return 1;
     case 0x19: *fx = 0x9; *par = arg; return 1;
