@@ -3,3 +3,4 @@ build/
 *.wav
 host/tests/out/
 testdata/
+deps/

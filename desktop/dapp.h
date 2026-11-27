@@ -1,0 +1,136 @@
+/*
+ * IlaMED desktop (Linux / Windows) - application state and UI toolkit.
+ *
+ * The desktop front end reuses core/ unchanged (song, player, mixer, file
+ * formats) and draws an OctaMED SoundStudio-like interface itself, into a
+ * software framebuffer that SDL3 shows scaled (UI zoom 1x-4x). Internal
+ * windows can be moved, resized and closed; their positions are saved.
+ *
+ * License: GPL-2.0-or-later
+ */
+#ifndef ILA_DAPP_H
+#define ILA_DAPP_H
+
+#include <SDL3/SDL.h>
+#include "song.h"
+#include "player.h"
+#include "mixer.h"
+#include "font_data.h"
+
+/* ---------------- palette (same as the Amiga version) ---------------- */
+enum {
+    PEN_BG, PEN_BLACK, PEN_WHITE, PEN_ACCENT, PEN_DARK, PEN_CURSOR, PEN_ED_BG, PEN_ED_TEXT,
+    PEN_ED_BEAT, PEN_ED_NOTE, PEN_ED_INSTR, PEN_ED_CMD, PEN_ED_PLAY, PEN_ED_MUTED, PEN_RED, PEN_GREEN,
+    PEN_TITLE, PEN_TITLE_OFF, NUM_PENS
+};
+
+/* ---------------- drawing (ui.c) ---------------- */
+typedef struct { int x, y, w, h; } Rect;
+
+void ui_init(int w, int h);                   /* (re)size the framebuffer */
+uint32_t *ui_pixels(void);
+int  ui_w(void);
+int  ui_h(void);
+void ui_clip(Rect r);                         /* drawing is clipped to r */
+void ui_noclip(void);
+void ui_fill(int x, int y, int w, int h, int pen);
+void ui_hline(int x, int y, int w, int pen);
+void ui_vline(int x, int y, int h, int pen);
+void ui_bevel(int x, int y, int w, int h, int recessed);
+void ui_text(int x, int y, int fg, int bg, const char *s);   /* bg < 0 = transparent */
+void ui_textn(int x, int y, int fg, int bg, const char *s, int n);
+void ui_set_font(int idx);
+int  ui_fw(void);
+int  ui_fh(void);
+void ui_text_center(Rect r, int fg, const char *s);
+
+/* ---------------- input state for immediate-mode widgets ---------------- */
+typedef struct {
+    int mx, my;             /* mouse in framebuffer pixels */
+    int down, pressed, released;   /* left button */
+    int rpressed;           /* right button pressed this frame */
+    int wheel;              /* +1 up / -1 down */
+    int consumed;           /* a widget took the click */
+} UiInput;
+extern UiInput ui_in;
+
+int  ui_hit(Rect r);
+int  ui_button(Rect r, const char *label);                  /* 1 when clicked */
+int  ui_toggle(Rect r, const char *label, int on);          /* returns new state */
+/* "label [-] value [+]": returns 1 when the value changed */
+int  ui_spin(int x, int y, const char *label, int lw, int *v, int vmin, int vmax, const char *fmt);
+
+/* ---------------- internal windows (win.c) ---------------- */
+typedef struct DWin DWin;
+struct DWin {
+    const char *id, *title;
+    int  x, y, w, h;          /* outer rect in framebuffer pixels (font cells for defaults) */
+    int  def_x, def_y, def_w, def_h, min_w, min_h;   /* in font cells */
+    int  open, resizable;
+    void (*draw)(DWin *w, Rect inner);
+    int  (*key)(DWin *w, const SDL_KeyboardEvent *e);        /* 1 = handled */
+};
+
+void win_register(DWin *w);
+void win_open(DWin *w);
+void win_close(DWin *w);
+void win_toggle(DWin *w);
+void win_front(DWin *w);
+DWin *win_active(void);
+void win_draw_all(void);
+int  win_mouse(void);               /* window frame interactions; 1 = handled */
+void win_reset_layout(void);
+void win_load_layout(const char *ini);
+void win_save_layout(FILE *f);
+
+/* ---------------- application ---------------- */
+typedef struct {
+    Song     *song;
+    Mixer     mix;
+    Player    player;
+    SDL_Mutex *lock;
+    SDL_AudioStream *audio;
+    int       audio_ok;
+    uint32_t  rate;
+
+    int  cur_block, cur_seq, cur_row, cur_track, cur_col;
+    int  octave, step, cur_instr;
+    int  edit_mode;
+    int  ext_cols;          /* 2nd effect + volume columns */
+    int  follow;            /* follow the play position */
+
+    char filename[1024];
+    int  modified;
+    int  quit;
+    char status[160];
+
+    int  font, zoom;        /* prefs */
+    char pref_path[1024];   /* settings file */
+} App;
+
+extern App app;
+extern DWin win_main, win_tracker, win_mixer;
+
+void app_lock(void);
+void app_unlock(void);
+void app_status(const char *fmt, ...);
+void app_set_modified(int m);
+void app_play(PlayMode m);
+void app_stop(void);
+void app_new_song(void);
+int  app_load_song(const char *path);
+int  app_save_song(const char *path);
+void app_request_load(void);
+void app_request_save(int ask);
+void app_request_export(void);
+void app_request_sample(void);
+void app_set_font(int idx);
+void app_set_zoom(int z);
+Block *app_block(void);
+
+/* editor.c */
+int  editor_key(const SDL_KeyboardEvent *e);
+void editor_key_up(const SDL_KeyboardEvent *e);
+int  tracker_ncols(void);
+
+#endif

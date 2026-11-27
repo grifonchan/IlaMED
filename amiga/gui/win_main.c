@@ -195,6 +195,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
 {
     Song *s = app.song;
     struct Gadget *g = (struct Gadget *)m->IAddress;
+    if (m->Class == IDCMP_NEWSIZE) { winmgr_rebuild(w); update(w); return; }
     if (m->Class == IDCMP_RAWKEY) { app_handle_key(m); return; }
     if (m->Class != IDCMP_GADGETUP) return;
     switch (g->GadgetID) {
@@ -291,7 +292,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
 
 IlaWin win_main = {
     "main", "IlaMED " ILA_VERSION_STR,
-    0, 12, 640, 156, 640, 156, FALSE,
+    0, 12, 640, 156, 640, 156, TRUE,     /* every IlaMED window can be resized */
     0,
     create, NULL, NULL, handle, update,
     NULL, NULL, NULL, NULL

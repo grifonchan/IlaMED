@@ -25,6 +25,7 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 15. [Menu e scorciatoie](#15-menu-e-scorciatoie)
 16. [Plugin](#16-plugin)
 17. [Limiti noti](#17-limiti-noti)
+18. [Versione Linux e Windows](#18-versione-linux-e-windows)
 
 ---
 
@@ -93,7 +94,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
   - Il requester mostra **solo font a larghezza fissa**, perché l'interfaccia è disegnata su una griglia di caratteri. Un font proporzionale, o un font che non si riesce a caricare, viene sostituito dal topaz 8.
   - Dopo la scelta lo schermo si riapre con il nuovo font. Le finestre restano dov'erano, ma tornano alla loro **dimensione di partenza**, riscalata sul nuovo font.
   - La scelta viene salvata subito nelle preferenze.
-- **Finestre**: si spostano e, dove ha senso, si ridimensionano. **Posizione e dimensione vengono ricordate**, insieme all'elenco delle finestre aperte.
+- **Finestre**: si spostano e si ridimensionano tutte, pannello principale compreso; non si possono rimpicciolire sotto la dimensione che serve ai loro gadget. **Posizione e dimensione vengono ricordate**, insieme all'elenco delle finestre aperte.
 - **Preferenze**: sono salvate in `ENVARC:IlaMED.prefs` all'uscita, oppure con **Settings ▸ Save settings**. Contengono:
   - modo schermo e font;
   - unità AHI, frequenza di mix e dimensione del buffer;
@@ -590,3 +591,73 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **MIDI**: non c'è; è previsto più avanti come plugin.
 - **Import OctaMED**: strumenti synth, hold/decay e gli altri elementi elencati nella sezione 13. I formati MMD0, MMD1 e MMD2 seguono la documentazione ma finora sono stati provati solo su file MMD3.
+
+---
+
+## 18. Versione Linux e Windows
+
+IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto, ma per ora è più ridotta: è in sviluppo, una finestra alla volta.
+
+### Avvio
+
+- **Linux**: `ilamed [brano]`. Serve la libreria SDL3.
+- **Windows**: `IlaMED.exe [brano]`. Tieni nella stessa cartella `SDL3.dll` e `libwinpthread-1.dll`.
+- Si può anche trascinare un file sulla finestra per aprirlo.
+
+### Finestre
+
+Le finestre sono interne alla finestra del programma, come sullo schermo Amiga:
+
+- si spostano trascinando la barra del titolo;
+- il quadratino a sinistra le chiude;
+- l'angolo in basso a destra le ridimensiona;
+- un clic le porta in primo piano.
+
+Posizione, dimensione e finestre aperte vengono salvate all'uscita.
+
+| Finestra | Contenuto |
+|---|---|
+| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
+| **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
+| **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. In basso le pagine **<** **>**, **Master** e **Gain%**. |
+
+I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore.
+
+### Font e zoom
+
+- **Font** sceglie uno dei font bitmap incorporati: 6x13, 8x13, 9x15 e 10x20. Sono i font "misc-fixed" di X11, di pubblico dominio. Cambiando font le finestre tornano alla dimensione di partenza.
+- **Zoom** (1x-4x, anche **Ctrl +** e **Ctrl -**) ingrandisce tutta l'interfaccia mantenendo i pixel netti. Su uno schermo 1920x1080 un buon punto di partenza è zoom 2x con il font 6x13 o 8x13, oppure zoom 1x con il 10x20.
+
+### Tastiera
+
+I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6) e vengono letti per **posizione**: sulla tastiera italiana le note stanno negli stessi punti di una tastiera americana. Differenze:
+
+| Tasto | Funzione |
+|---|---|
+| **Ctrl-C / Ctrl-X / Ctrl-V** | copia, taglia e incolla la traccia (con **Shift**: il blocco). Sull'Amiga si usa il tasto Amiga. |
+| **Ins** o **Return** | inserisce una riga; **Backspace** la cancella (con **Shift**: tutte le tracce) |
+| **PagSu / PagGiù**, **Home / Fine** | 16 righe su e giù, inizio e fine del blocco |
+| **Ctrl-O / Ctrl-S / Ctrl-Shift-S** | Load, Save, Save As |
+| **Ctrl-N / Ctrl-E / Ctrl-Q** | nuovo brano, export MOD, uscita |
+| **Ctrl-1 / Ctrl-2 / Ctrl-7** | pannello, Block Editor, Mixer |
+| **F11** | schermo intero |
+
+### File
+
+- **Load** apre i brani IlaMED (`.ilmd`), ProTracker (`.mod`) e OctaMED (`.med`). Dopo un import OctaMED compare il report di quello che non è stato importato.
+- **Save** salva in `.ilmd`. **Export MOD** salva un MOD: M.K. fino a 4 tracce, altrimenti multicanale.
+- **Sample..** carica un sample (WAV, IFF 8SVX, RAW) nello strumento corrente.
+
+Le impostazioni sono nel file `ilamed.ini`:
+- **Linux**: `~/.local/share/IlaMED/IlaMED/`;
+- **Windows**: `%APPDATA%\IlaMED\IlaMED\`.
+
+### Cosa manca ancora
+
+Rispetto alla versione Amiga mancano, per ora:
+- le finestre Strumenti, Sample Editor, Chip Sample Lab, VGM Editor e Sequence;
+- l'eco nel Mixer;
+- la scelta delle tracce nell'export MOD;
+- i plugin.
+
+Arriveranno una alla volta.

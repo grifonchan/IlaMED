@@ -35,7 +35,57 @@ HOST_OBJS  = $(patsubst %.c,$(H)/%.o,$(CORE_C)) $(patsubst %.cpp,$(H)/%.o,$(CORE
 AMIGA_CORE = $(patsubst %.c,$(A)/%.o,$(CORE_C)) $(patsubst %.cpp,$(A)/%.o,$(CORE_CXX))
 AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 
-.PHONY: all host amiga test clean
+.PHONY: all host amiga test clean linux windows
+
+# ---- desktop front end (SDL3): Linux and Windows ----
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/font_data.c
+L = build/linux
+linux: $(L)/ilamed
+
+$(L)/%.o: desktop/%.c desktop/dapp.h desktop/font_data.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_FLAGS) $(INC) -Idesktop $$(pkg-config --cflags sdl3) -c $< -o $@
+
+$(L)/ilamed: $(patsubst desktop/%.c,$(L)/%.o,$(DESKTOP_C)) $(H)/libilacore.a
+	$(HOST_CXX) $^ -o $@ $$(pkg-config --libs sdl3) -lm
+
+# Windows: cross-compiled with mingw-w64; SDL3 from the official mingw
+# development package unpacked in deps/ (see docs/BUILD.md)
+WIN_CC  = x86_64-w64-mingw32-gcc
+WIN_CXX = x86_64-w64-mingw32-g++
+WIN_AR  = x86_64-w64-mingw32-ar
+WIN_SDL ?= deps/sdl3-mingw/SDL3-3.4.20/x86_64-w64-mingw32
+WIN_FLAGS = -O2 -Wall -Wno-unused-function -MMD -MP
+W = build/windows
+WIN_CORE = $(patsubst %.c,$(W)/%.o,$(CORE_C)) $(patsubst %.cpp,$(W)/%.o,$(CORE_CXX))
+windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll
+
+$(W)/libwinpthread-1.dll: /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll
+	@mkdir -p $(dir $@)
+	cp $< $@
+
+$(W)/core/%.o: core/%.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_FLAGS) $(INC) -c $< -o $@
+$(W)/core/%.o: core/%.cpp
+	@mkdir -p $(dir $@)
+	$(WIN_CXX) $(WIN_FLAGS) -std=c++14 $(INC) -c $< -o $@
+$(W)/third_party/%.o: third_party/%.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_FLAGS) $(INC) -c $< -o $@
+$(W)/third_party/%.o: third_party/%.cpp
+	@mkdir -p $(dir $@)
+	$(WIN_CXX) $(WIN_FLAGS) -std=c++14 $(INC) -c $< -o $@
+$(W)/libilacore.a: $(WIN_CORE)
+	$(WIN_AR) rcs $@ $^
+$(W)/desktop/%.o: desktop/%.c desktop/dapp.h desktop/font_data.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_FLAGS) $(INC) -Idesktop -I$(WIN_SDL)/include -c $< -o $@
+$(W)/IlaMED.exe: $(patsubst desktop/%.c,$(W)/desktop/%.o,$(DESKTOP_C)) $(W)/libilacore.a
+	$(WIN_CXX) $^ -o $@ -L$(WIN_SDL)/lib -lSDL3 -mwindows -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+$(W)/SDL3.dll: $(WIN_SDL)/bin/SDL3.dll
+	@mkdir -p $(dir $@)
+	cp $< $@
 
 amiga: $(A)/IlaMED
 
