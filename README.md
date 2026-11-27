@@ -91,9 +91,27 @@ Test VGMs and ROMs go in `testdata/`, which is ignored by git.
 
 - [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles, BSD-3-Clause.
 - emu2149 and emu76489 by Mitsutaka Okazaki, MIT.
+- Desktop version: [SDL3](https://libsdl.org) (zlib license), linked dynamically. The Windows
+  package also contains `SDL3.dll` and `libwinpthread-1.dll` (MinGW-w64 runtime license);
+  their license texts are in the package's `licenses` folder.
+- The built-in desktop fonts are the X11 "misc-fixed" bitmap fonts, public domain.
 
 The license of each is in `third_party/`.
 
 ## License
 
 GPL-2.0-or-later. See `COPYING`.
+
+### Source code
+
+IlaMED is free software: whoever receives the programs is entitled to their
+complete source code. Every package built with `make dist` (Windows `.zip`,
+Linux `.tar.gz`, Amiga `.lha`) therefore contains, in its `source` folder,
+`IlaMED-<version>-src.tar.gz`: the source of exactly the version the programs
+were built from (`tools/dist.sh` creates it from the committed tree with
+`git archive` and warns if there are uncommitted changes). The same archive is
+also written next to the packages in `dist/`.
+
+If you pass the programs on, pass the source archive with them (GPL-2.0,
+section 3). Test files, ROMs and music in `testdata/` are not part of IlaMED
+and are not included.
