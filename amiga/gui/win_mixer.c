@@ -17,7 +17,7 @@
 #include <stdarg.h>
 
 #define MAX_COLS 16
-enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_QUAL, X_HALVE, X_MSEP, X_VOL = 12, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
+enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_QUAL, X_HALVE, X_MSEP, X_OMIX, X_VOL = 13, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
        X_SOLO = X_MUTE + MAX_COLS, X_COUNT = X_SOLO + MAX_COLS };
 
 static struct Gadget *gad[X_COUNT];
@@ -109,6 +109,8 @@ static BOOL create(IlaWin *w)
                GTCY_Labels, (ULONG)q_lab, GTCY_Active, app.mix.interp, TAG_END);
         g = mk(g, CHECKBOX_KIND, x0 + fw * 24, y, 26, gh, "Halve 5-8ch", X_HALVE, PLACETEXT_RIGHT,
                GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, GTCB_Scaled, TRUE, TAG_END);
+        g = mk(g, CHECKBOX_KIND, x0 + fw * 53, y, 26, gh, "OctaMED mix", X_OMIX, PLACETEXT_RIGHT,
+               GTCB_Checked, (app.song->flags & SONGF_MED_MIX) != 0, GTCB_Scaled, TRUE, TAG_END);
         g = mk(g, INTEGER_KIND, x0 + fw * 46, y, fw * 5, gh, "Sep", X_MSEP, PLACETEXT_LEFT,
                GTIN_Number, app.song->med_sep, GTIN_MaxChars, 2, TAG_END);
     }
@@ -199,6 +201,7 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[X_QUAL], w->win, NULL, GTCY_Active, app.mix.interp, TAG_END);
     GT_SetGadgetAttrs(gad[X_HALVE], w->win, NULL, GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, TAG_END);
     GT_SetGadgetAttrs(gad[X_MSEP], w->win, NULL, GTIN_Number, app.song->med_sep, TAG_END);
+    GT_SetGadgetAttrs(gad[X_OMIX], w->win, NULL, GTCB_Checked, (app.song->flags & SONGF_MED_MIX) != 0, TAG_END);
     draw_headers(w);
     mixer_win_vu();
 }
@@ -256,6 +259,11 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     } else if (id == X_HALVE) {
         app_lock();
         if (g->Flags & GFLG_SELECTED) app.song->flags |= SONGF_MED_HALVE; else app.song->flags &= ~SONGF_MED_HALVE;
+        app_unlock();
+        app_set_modified(TRUE);
+    } else if (id == X_OMIX) {
+        app_lock();
+        if (g->Flags & GFLG_SELECTED) app.song->flags |= SONGF_MED_MIX; else app.song->flags &= ~SONGF_MED_MIX;
         app_unlock();
         app_set_modified(TRUE);
     } else if (id == X_MSEP) {

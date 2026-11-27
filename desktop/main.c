@@ -610,7 +610,7 @@ static void mixer_draw(DWin *w, Rect r)
     {
         static const char *qn[] = { "Quality: Nearest", "Quality: Linear", "Quality: Cubic", "Quality: Sinc" };
         int y = r.y + r.h - 3 * (bh + 4), on;
-        Rect qb = { r.x + 4, y, 18 * fw, bh }, hb = { qb.x + qb.w + fw, y, 14 * fw, bh };
+        Rect qb = { r.x + 4, y, 18 * fw, bh }, hb = { qb.x + qb.w + fw, y, 14 * fw, bh }, ob = { hb.x + hb.w + fw, y, 13 * fw, bh };
         if (ui_button(qb, qn[app.interp & 3])) {
             app.interp = (app.interp + 1) % 4;
             app_lock(); app.mix.interp = app.interp; app_unlock();
@@ -619,6 +619,11 @@ static void mixer_draw(DWin *w, Rect r)
         on = ui_toggle(hb, "Halve 5-8ch", (s->flags & SONGF_MED_HALVE) != 0);
         if (on != ((s->flags & SONGF_MED_HALVE) != 0)) {
             app_lock(); if (on) s->flags |= SONGF_MED_HALVE; else s->flags &= ~SONGF_MED_HALVE; app_unlock();
+            app_set_modified(1);
+        }
+        on = ui_toggle(ob, "OctaMED mix", (s->flags & SONGF_MED_MIX) != 0);
+        if (on != ((s->flags & SONGF_MED_MIX) != 0)) {
+            app_lock(); if (on) s->flags |= SONGF_MED_MIX; else s->flags &= ~SONGF_MED_MIX; app_unlock();
             app_set_modified(1);
         }
     }

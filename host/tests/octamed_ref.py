@@ -3,9 +3,9 @@
 
 host/tests/octamed/omtest_main.med was built by OctaMED itself (ARexx) and
 recorded direct-to-disk in Mix mode, 44.1 kHz. The recording is not kept; its
-per-line measurements are: playback frequency of the single test tone (Hz,
-zero crossings) for the pitch / slide blocks, and the line where each note of
-the delay blocks starts.
+per-line measurements are kept here: playback frequency of the single test
+tone (Hz, zero crossings) for the pitch / slide / 0FFD blocks. omtest_echo.med
+checks the echo level after 2F E2 / E3 / E6.
 
 usage: octamed_ref.py ilarender         (renders and compares)
        octamed_ref.py --measure rec.aiff (prints the reference table)

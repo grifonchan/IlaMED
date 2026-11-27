@@ -282,9 +282,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             if (arg) mixer_seek_rel(p->mix, tr, (int32_t)(int8_t)arg * 256);
             break;
         case 0x2F:
-            /* E1..E6: echo depth; OctaMED (measured) uses shift 7 - x: E1 = 1/64 ... E6 = 1/2
-             * (its manual says the opposite). D0..D4 / DC..DF: stereo separation 0..4 / -4..-1 */
-            if (arg >= 0xE1 && arg <= 0xE6) mixer_set_echo_depth(p->mix, 7 - (arg - 0xE0));
+            /* E1..E6: echo depth. OctaMED's mix player (measured) uses shift 7 - x: E1 = 1/64 ... E6 = 1/2,
+             * the opposite of its manual: imported Mix songs (SONGF_MED_MIX) follow the program, the
+             * others the manual (E1 = 1/2). D0..D4 / DC..DF: stereo separation 0..4 / -4..-1 */
+            if (arg >= 0xE1 && arg <= 0xE6)
+                mixer_set_echo_depth(p->mix, (p->song->flags & SONGF_MED_MIX) ? 7 - (arg - 0xE0) : arg - 0xE0);
             else if ((arg >= 0xD0 && arg <= 0xD4) || (arg >= 0xDC && arg <= 0xDF)) mixer_set_med_sep(p->mix, ((arg & 15) ^ 8) - 8);
             break;
         }

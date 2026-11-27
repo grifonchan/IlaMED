@@ -116,6 +116,7 @@ void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
     v->pos = offset;
     v->frac = 0;
     v->rev = 0;
+    v->looped = 0;
     v->active = 1;
 }
 
@@ -193,7 +194,7 @@ static void skip_voice(MixVoice *v, uint32_t frames)
     uint64_t pos = v->pos + (adv >> 16);
     v->frac = (uint32_t)(adv & 0xffff);
     if (pos >= v->length) {
-        if (v->loop_len) pos = v->loop_start + (pos - v->loop_start) % v->loop_len;
+        if (v->loop_len) { pos = v->loop_start + (pos - v->loop_start) % v->loop_len; v->looped = 1; }
         else { v->active = 0; pos = 0; }
     }
     v->pos = (uint32_t)pos;
@@ -228,7 +229,7 @@ static void skip_voice_rev(MixVoice *v, uint32_t frames)
  * the data of a one-shot sample it is silence */
 static int32_t smp_at(const MixVoice *v, int64_t i)
 {
-    if (v->rev && v->loop_len && i < (int64_t)v->loop_start)
+    if ((v->rev || v->looped) && v->loop_len && i < (int64_t)v->loop_start)
         return v->data[v->loop_start + v->loop_len - 1 - (uint32_t)(((int64_t)v->loop_start - 1 - i) % v->loop_len)];
     if (i >= 0 && i < (int64_t)v->length) return v->data[i];
     if (i >= (int64_t)v->length && v->loop_len)
@@ -240,7 +241,8 @@ static int32_t smp_at(const MixVoice *v, int64_t i)
 static int32_t interp(const Mixer *m, const MixVoice *v, uint32_t ip, uint32_t f, int tab)
 {
     const int16_t *d = v->data;
-    int fast = ip >= MIX_SINC_HALF && ip + MIX_SINC_TAPS - MIX_SINC_HALF < v->length;
+    int fast = ip >= MIX_SINC_HALF && ip + MIX_SINC_TAPS - MIX_SINC_HALF < v->length &&
+               (!v->looped || ip >= v->loop_start + MIX_SINC_HALF);
     switch (m->interp == MIX_INTERP_SINC && !mix_sinc ? MIX_INTERP_CUBIC : m->interp) {
     case MIX_INTERP_NEAREST:
         return d[ip];
@@ -324,6 +326,7 @@ static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int 
         if (pos >= end) {
             if (v->loop_len) {
                 while (pos >= end) pos -= v->loop_len;
+                v->looped = 1;
             } else { v->active = 0; break; }
         }
     }

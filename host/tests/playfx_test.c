@@ -99,6 +99,7 @@ int main(void)
     /* 2FE3: echo depth 1/16 (OctaMED: shift 7 - 3), the delay line is kept */
     setup();
     s->echo_type = 1; s->echo_depth = 1; s->echo_ms = 100;
+    s->flags |= SONGF_MED_MIX;          /* an OctaMED Mix song: E3 = shift 4 */
     cell(0)->note = 13; cell(0)->instr = 1;
     cell(1)->cmd = 0x2F; cell(1)->arg = 0xE3;
     start();
@@ -156,6 +157,24 @@ int main(void)
             printf("%-8s error %6.1f dB  alias %6.1f dB\n", nm[mode], err[mode], alias[mode]);
         }
         CHECK(err[3] < err[2] && err[2] < err[1] && err[1] < err[0], "interpolation error: sinc < cubic < linear < nearest");
+        /* a short looped waveform (64 samples, one cycle): the taps across the loop point must wrap */
+        {
+            static int16_t cyc[64];
+            double e = 0, r = 0;
+            for (i = 0; i < 64; i++) cyc[i] = (int16_t)(16000 * sin(2 * M_PI * i / 64.0));
+            mixer_free(&mx); mixer_init(&mx, 44100, 2048);
+            mx.interp = MIX_INTERP_SINC; mx.master = 64; mx.gain = 100;
+            mixer_play(&mx, 0, cyc, 64, 0, 64, 0);
+            mx.v[0].step = 24248;
+            mixer_set_vol(&mx, 0, 64, 0);
+            mixer_render(&mx, out, 2048);
+            for (i = 200; i < 2048; i++) {       /* after the first wrap: every later wrap counts */
+                double ideal = 16000 * sin(2 * M_PI * (i * 24248 / 65536.0) / 64.0) / 4;
+                e += (out[2 * i] - ideal) * (out[2 * i] - ideal); r += ideal * ideal;
+            }
+            printf("looped 64-sample cycle, sinc error %.1f dB\n", 10 * log10(e / r));
+            CHECK(10 * log10(e / r) < -60, "sinc across loop wraps below -60 dB");
+        }
         CHECK(err[3] < -60, "sinc error below -60 dB");
         CHECK(alias[3] < -30 && alias[3] < alias[1] - 20, "sinc removes aliasing (>= 30 dB, 20 dB better than linear)");
     }

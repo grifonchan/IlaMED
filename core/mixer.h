@@ -33,6 +33,7 @@ typedef struct {
     int      active;
     int      rev;                   /* playing backwards (OctaMED 20) */
     int      half;                  /* 1 = half amplitude (OctaMED 5-8 channel "halved" samples) */
+    int      looped;                /* has wrapped at least once: before the loop start comes the loop end */
     int      lvol, rvol;            /* cached 0..1024 */
 } MixVoice;
 
