@@ -31,4 +31,25 @@ if command -v openmpt123 >/dev/null; then
   step "MOD export, 40 instruments (composites)"; $B/ilarender demo40 $O/d40.ilmd >/dev/null && $B/ilarender render $O/d40.ilmd $O/d40.wav 60 >/dev/null && $B/ilarender tomod $O/d40.ilmd $O/d40.mod mk4 >/dev/null && openmpt123 -q --render --no-float --samplerate 44100 --force $O/d40.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/d40.wav $O/d40.mod.wav 0.95 || fail=1
   step "8CHN export vs M.K. export";         python3 host/tests/compare_wav.py $O/demo8.mod.wav $O/demo.mod.wav 0.95 || fail=1
 fi
+# OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
+MED="testdata/med/OctaMED Soundstudio"
+if [ -d "$MED" ]; then
+  step "OctaMED import, every file in testdata/med"
+  n=0; bad=0
+  for f in "$MED"/*.med "$MED"/*/*.med; do
+    [ -f "$f" ] || continue
+    n=$((n+1))
+    $B/ilarender toilmd "$f" $O/med_rt.ilmd >/dev/null 2>&1 && $B/ilarender info $O/med_rt.ilmd >/dev/null 2>&1 || { bad=$((bad+1)); echo "  failed: $f" >>$O/med_fail.txt; }
+  done
+  [ $bad = 0 ] && echo "OK ($n files)" || ko "($bad of $n, see $O/med_fail.txt)"
+  if command -v openmpt123 >/dev/null; then
+    for t in "Ekg" "A Jig For Ben" "Hypno House"; do
+      cp "$MED/$t.med" $O/medref.med
+      step "OctaMED vs OpenMPT: $t"
+      $B/ilarender render $O/medref.med $O/medref_ila.wav 20 >/dev/null 2>&1
+      openmpt123 -q --render --no-float --samplerate 44100 --force --end-time 20 $O/medref.med >/dev/null 2>&1
+      python3 host/tests/compare_wav.py $O/medref_ila.wav $O/medref.med.wav 0.85 || fail=1
+    done
+  fi
+fi
 [ $fail = 0 ] && echo "ALL TESTS PASSED" || { echo "SOME TESTS FAILED"; exit 1; }

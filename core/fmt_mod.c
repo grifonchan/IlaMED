@@ -244,6 +244,18 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
     case 0x1F:
         if (arg >> 4) { *fx = 0xE; *par = 0xD0 | (arg >> 4); return 1; }
         *fx = 0xE; *par = 0x90 | (arg & 15); return 1;
+    case 0x2B: *fx = 0xF; *par = 0xFF; return 1;      /* above 255 BPM: as fast as PT goes */
+    case 0x2C: {                                      /* OctaMED SPD tempo */
+        int bpm = (arg * 1000 + 132) / 264;
+        if (arg < 8) return 0;
+        *fx = 0xF; *par = bpm > 255 ? 255 : bpm < 32 ? 32 : bpm; return 1;
+    }
+    case 0x2E: {                                      /* pan -16..16 -> 8xx 00..FF (not in original PT) */
+        int pn = (int8_t)arg;
+        if (pn < -16) pn = -16;
+        if (pn > 16) pn = 16;
+        *fx = 0x8; *par = (pn + 16) * 255 / 32; return 1;
+    }
     }
     return 0;
 }
@@ -313,7 +325,8 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
         for (c = 0; c < 4; c++) if (o->track_map[c] >= 0) kept++;
         warn(w, "M.K.: %d of %d tracks exported", kept, s->tracks);
     }
-    if (o->format == MODEXP_8CHN) warn(w, "%s: original ProTracker cannot load it", modexp_tag(s, o));
+    if (o->format == MODEXP_8CHN) if (s->bpm > 255) warn(w, "Tempo %d BPM: ProTracker stops at 255", s->bpm);
+    warn(w, "%s: original ProTracker cannot load it", modexp_tag(s, o));
     if (o->format == MODEXP_8CHN && s->tracks > MODEXP_MAX_CH) warn(w, "Only tracks 1-%d exported (of %d)", MODEXP_MAX_CH, s->tracks);
 
     /* ---- instruments actually used (on exported tracks), in order ---- */
@@ -612,7 +625,7 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
             ModCell *mc = &pats[(pat * 64) * nch + c];
             if (mc->has_fx) continue;
             if (need_speed) { mc->e[2] = (uint8_t)((mc->e[2] & 0xf0) | 0xF); mc->e[3] = (uint8_t)(s->tpl > 31 ? 31 : s->tpl); need_speed = 0; }
-            else { mc->e[2] = (uint8_t)((mc->e[2] & 0xf0) | 0xF); mc->e[3] = (uint8_t)(s->bpm < 32 ? 32 : s->bpm); need_bpm = 0; }
+            else { mc->e[2] = (uint8_t)((mc->e[2] & 0xf0) | 0xF); mc->e[3] = (uint8_t)(s->bpm < 32 ? 32 : s->bpm > 255 ? 255 : s->bpm); need_bpm = 0; }
             mc->has_fx = 1;
         }
         tempo_placed = !(need_speed || need_bpm);

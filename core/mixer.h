@@ -19,6 +19,7 @@ extern "C" {
 #define MIX_JAM      MIX_TRACK_VOICES   /* first of the 4 preview/jam voices */
 #define MIX_VOICES   (MIX_TRACK_VOICES + 4)
 #define MIX_STREAMS  4
+#define MIX_ECHO_MAX_MS 2000    /* OctaMED SoundStudio echo: up to 2 s */
 
 typedef struct {
     const int16_t *data;
@@ -30,6 +31,7 @@ typedef struct {
     int      vol;                   /* 0..64 */
     int      pan;                   /* -16..16 */
     int      active;
+    int      rev;                   /* playing backwards (OctaMED 20) */
     int      lvol, rvol;            /* cached 0..1024 */
 } MixVoice;
 
@@ -39,6 +41,7 @@ typedef void (*MixStreamFn)(void *ud, int32_t *acc, uint32_t frames);
 typedef struct {
     uint32_t  rate;
     int       master;               /* 0..64 */
+    int       gain;                 /* % (100 = unity), song mix gain */
     int       stereo_sep;           /* 0..16 (16 = full) */
     MixVoice  v[MIX_VOICES];
     MixStreamFn stream_fn[MIX_STREAMS];
@@ -47,6 +50,10 @@ typedef struct {
     uint32_t  acc_frames;
     /* peak meters (per voice, 0..32767), decayed by the GUI */
     int       peak[MIX_VOICES];
+    /* global echo on the voices (OctaMED): 0 off, 1 normal, 2 cross (sides swap at every repeat) */
+    int       echo_type, echo_depth;        /* each repeat is 1/2^depth of the previous one */
+    uint32_t  echo_len, echo_pos;           /* delay in frames */
+    int32_t  *echo_buf;                     /* stereo, MIX_ECHO_MAX_MS long (allocated by mixer_init) */
 } Mixer;
 
 int  mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames);
@@ -54,9 +61,13 @@ void mixer_free(Mixer *m);
 void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
                 uint32_t loop_start, uint32_t loop_len, uint32_t offset);
 void mixer_stop(Mixer *m, int voice);
+/* play backwards; a voice that has just started jumps to the sample end */
+void mixer_set_reverse(Mixer *m, int voice, int on);
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz_16_16);  /* playback rate in Hz (16.16, 64-bit) */
 void mixer_set_vol(Mixer *m, int voice, int vol, int pan);
 int  mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud);    /* returns slot or -1 */
+/* type 0 = off; depth 1..6; ms 1..2000. Clears the delay line when it changes. */
+void mixer_set_echo(Mixer *m, int type, int depth, int ms);
 void mixer_remove_stream(Mixer *m, MixStreamFn fn, void *ud);
 /* Mix 'frames' (<= max_frames) into interleaved stereo int16 */
 void mixer_render(Mixer *m, int16_t *out, uint32_t frames);

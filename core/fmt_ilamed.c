@@ -38,7 +38,7 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
     c = chunk_begin(b, "SONG");
     put_str(b, s->name, 64);
     put_str(b, s->author, 64);
-    buf_u8(b, (uint8_t)s->tracks); buf_u8(b, (uint8_t)s->bpm); buf_u8(b, (uint8_t)s->tpl);
+    buf_u8(b, (uint8_t)s->tracks); buf_u8(b, (uint8_t)(s->bpm > 255 ? 255 : s->bpm)); buf_u8(b, (uint8_t)s->tpl);
     buf_u8(b, (uint8_t)s->lpb); buf_u8(b, (uint8_t)s->master_vol); buf_u8(b, 0);
     buf_be16(b, (uint16_t)s->num_blocks);
     buf_be16(b, (uint16_t)s->seq_len);
@@ -48,6 +48,15 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
         buf_u8(b, (uint8_t)s->track[i].pan);
         buf_u8(b, s->track[i].mute);
     }
+    chunk_end(b, c);
+
+    /* XTRA: values that do not fit the version 1 SONG layout */
+    c = chunk_begin(b, "XTRA");
+    buf_be16(b, (uint16_t)s->bpm);
+    buf_be32(b, s->flags);
+    buf_u8(b, (uint8_t)s->bpm_frac);
+    buf_u8(b, s->echo_type); buf_u8(b, s->echo_depth); buf_be16(b, s->echo_ms);
+    buf_be16(b, s->mix_gain);
     chunk_end(b, c);
 
     for (i = 0; i < s->num_blocks; i++) {
@@ -207,6 +216,12 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
                 in->smp.length = slen;
             }
             if (in->smp.loop_start + in->smp.loop_len > in->smp.length) in->smp.loop_start = in->smp.loop_len = 0;
+        } else if (!memcmp(id, "XTRA", 4)) {
+            if (len >= 2) { int bpm = rd_be16(p); if (bpm >= BPM_MIN && bpm <= BPM_MAX) s->bpm = bpm; }
+            if (len >= 6) s->flags = rd_be32(p + 2);
+            if (len >= 7 && p[6] < 100) s->bpm_frac = p[6];
+            if (len >= 11) { s->echo_type = p[7] <= 2 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
+            if (len >= 13) { int g = rd_be16(p + 11); s->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g); }
         } else if (!memcmp(id, "VGMD", 4)) {
             free(s->vgm_data);
             s->vgm_data = (uint8_t *)malloc(len ? len : 1);

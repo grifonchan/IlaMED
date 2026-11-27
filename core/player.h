@@ -12,6 +12,8 @@
  *  16xx loop              18xx cut after xx ticks 19xx sample offset
  *  1Axx fine vol up       1Bxx fine vol down     1Dxx break to line xx
  *  1Exx repeat line       1Fxy delay x / retrigger y
+ *  2000 play backwards    2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
+ * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
  * License: GPL-2.0-or-later
  */
@@ -46,6 +48,7 @@ typedef struct {
     int      vib_out, trem_out;
     int      arp_out;        /* arpeggio: temporary period offset (1/16 units) */
     uint32_t last_offset;    /* 19xx / 9xx memory (19 00 reuses it) */
+    int      pan, pan_set;   /* 2E: pan -16..16 overrides the track pan */
 } PlayTrack;
 
 typedef struct {
@@ -58,6 +61,7 @@ typedef struct {
     int        tick;
     int        tpl;
     int        bpm;
+    int        bpm_frac;         /* hundredths */
     int        repeat_line;      /* 1E command */
     int        repeating;        /* current row is a repetition (no new notes) */
     int        next_row;         /* -1 none */

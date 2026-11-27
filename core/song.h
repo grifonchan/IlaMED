@@ -29,6 +29,11 @@ extern "C" {
 #define NOTE_BASE  13
 #define NOTE_TO_MIDI(n) ((n) + 35)
 
+#define BPM_MIN 32
+#define BPM_MAX 999
+/* Song flags */
+#define SONGF_MED_SLIDES 0x01   /* OctaMED slides: 01/02/03/05 and volume slides also act on tick 0 */
+
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
     uint8_t instr;      /* 0..255 */
@@ -82,10 +87,16 @@ typedef struct {
     char          name[64];
     char          author[64];
     int           tracks;           /* 1..MAX_TRACKS: change it with song_set_tracks() */
-    int           bpm;              /* 32..255 */
+    int           bpm;              /* 32..999 (ticks/s = bpm * 2 / 5, as ProTracker's CIA tempo) */
+    int           bpm_frac;         /* hundredths of BPM (OctaMED tempos are fractional) */
     int           tpl;              /* ticks per line 1..32 */
     int           lpb;              /* lines per beat (display only) */
     int           master_vol;       /* 0..64 */
+    uint32_t      flags;            /* SONGF_* */
+    uint8_t       echo_type;        /* 0 off, 1 normal, 2 cross (OctaMED mix echo) */
+    uint8_t       echo_depth;       /* 1..6: each repeat is 1/2^depth of the previous */
+    uint16_t      echo_ms;          /* delay 1..2000 ms */
+    uint16_t      mix_gain;         /* % applied to the whole mix (OctaMED "volume adjust"), 100 = unity */
     int           num_blocks;
     Block        *blocks[MAX_BLOCKS];
     int           seq_len;

@@ -159,6 +159,10 @@ void song_clear(Song *s)
     strcpy(s->name, "Untitled");
     s->tracks = 4;
     s->bpm = 125;
+    s->bpm_frac = 0;
+    s->flags = 0;
+    s->echo_type = 0; s->echo_depth = 2; s->echo_ms = 300;
+    s->mix_gain = 100;
     s->tpl = 6;
     s->lpb = 4;
     s->master_vol = 64;

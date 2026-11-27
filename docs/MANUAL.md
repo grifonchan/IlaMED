@@ -20,10 +20,11 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 10. [VGM Editor](#10-vgm-editor)
 11. [Conversione VGM → modulo](#11-conversione-vgm--modulo)
 12. [Export ProTracker (MOD)](#12-export-protracker-mod)
-13. [Formati di file](#13-formati-di-file)
-14. [Menu e scorciatoie](#14-menu-e-scorciatoie)
-15. [Plugin](#15-plugin)
-16. [Limiti noti](#16-limiti-noti)
+13. [Import OctaMED (MED)](#13-import-octamed-med)
+14. [Formati di file](#14-formati-di-file)
+15. [Menu e scorciatoie](#15-menu-e-scorciatoie)
+16. [Plugin](#16-plugin)
+17. [Limiti noti](#17-limiti-noti)
 
 ---
 
@@ -133,7 +134,7 @@ IlaMED segue la terminologia di OctaMED:
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
-| **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo. |
+| **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo (BPM 32-999). |
 | Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Name** il nome. |
 | Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
 | Riga **strumento** | `<` `>` scelgono lo strumento corrente; poi il nome e il bottone **Instruments...** |
@@ -235,11 +236,20 @@ Il **solo** serve solo per ascoltare: se almeno una traccia è in solo, le altre
 
 In basso ci sono **Master**, il volume generale del brano, e **Stereo**, la separazione stereo da 0 (mono) a 16 (tracce completamente a sinistra o a destra).
 
+Sopra a questi c'è la riga dell'**eco**, la stessa di OctaMED SoundStudio. Vale per tutto il brano e viene salvata con esso:
+
+| Controllo | Funzione |
+|---|---|
+| **Echo** | **Off**, **Normal** (ogni ripetizione resta sul suo lato) o **Cross** (le ripetizioni passano a ogni giro da sinistra a destra e viceversa). |
+| **Depth** | 1-6: ogni ripetizione ha 1/2^depth del volume della precedente (1 = metà, 2 = un quarto…). |
+| **ms** | Distanza tra le ripetizioni, da 1 a 2000 millisecondi. |
+| **Gain %** | Guadagno di tutto il mix, in percentuale (100 = normale, fino a 800). Corrisponde al "volume adjust" di OctaMED. Se il suono distorce, abbassalo. |
+
 ---
 
 ## 7. Comandi effetto
 
-Numerazione OctaMED, da 00 a 1F. L'argomento è esadecimale.
+Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2E). L'argomento è esadecimale.
 
 | Cmd | Effetto |
 |---|---|
@@ -264,8 +274,14 @@ Numerazione OctaMED, da 00 a 1F. L'argomento è esadecimale.
 | 1D xx | Va alla riga xx del blocco successivo. |
 | 1E xx | Ripete la riga xx volte. |
 | 1F xy | Ritarda la nota di x tick; y = retrigger ogni y tick. |
+| 20 00 | Suona la nota **al contrario**, dalla fine del sample (con il loop, gira all'indietro dentro il loop). Vale solo sulla riga con la nota. |
+| 2B xx | Tempo sopra i 240 BPM: BPM = 240 + xx (fino a 495). |
+| 2C xx | Tempo "SPD" di OctaMED: BPM = xx / 0,264 (xx da 08 in su), con i decimali. Lo scrive l'import MED. |
+| 2E xx | Pan della traccia: F0 = tutto a sinistra, 00 = centro, 10 = tutto a destra (valori con segno, da -16 a +16). Resta valido finché non cambia. |
 
 La **colonna volume** (00-40), se visibile, imposta il volume della traccia su quella riga, anche senza nota.
+
+**Slide alla OctaMED**: nei brani importati da OctaMED senza l'opzione "ST/NT/PT compatible slides", i comandi 01, 02, 03, 05, 06, 0A e 0D agiscono anche sul primo tick della riga, come in OctaMED. Nei brani nuovi e nei MOD si comportano come in ProTracker (dal secondo tick). L'impostazione è salvata nel brano.
 
 **Volume, come in ProTracker e OctaMED**: ogni nota con il numero dello strumento parte dal **volume dello strumento**. La colonna volume e il comando `0C` impostano un volume **assoluto** (00-40), che resta valido fino alla nota successiva con numero di strumento.
 
@@ -469,12 +485,43 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 ---
 
-## 13. Formati di file
+## 13. Import OctaMED (MED)
+
+**Project ▸ Load** apre anche i moduli di OctaMED, in tutte le versioni del formato: **MMD0** (MED e OctaMED 2), **MMD1** (OctaMED 4), **MMD2** (OctaMED 5) e **MMD3** (OctaMED SoundStudio). Il formato si riconosce dal contenuto, non dall'estensione. Dopo il caricamento una finestra elenca quello che non è stato possibile portare.
+
+### Cosa viene importato
+
+- **Tracce**: tutte, fino a 64. Volume e pan di ogni traccia.
+- **Blocchi** con i nomi. I blocchi più lunghi di 256 righe (OctaMED ne ammette fino a 3200) vengono divisi in più blocchi consecutivi, e la sequenza viene allungata di conseguenza.
+- **Sequenza**: le sezioni e le playing sequence di MMD2/MMD3 vengono messe una dopo l'altra in un'unica sequenza.
+- **Strumenti** (fino a 63): sample a 8 e 16 bit, loop, volume, finetune, nome. I sample **stereo** vengono mixati in mono. I loop **ping-pong** vengono "srotolati": dopo il loop viene aggiunta una sua copia al contrario.
+- **Tempo**: tutti i modi di OctaMED (SPD, BPM con righe per battuta, il modo a 8 canali), con i decimali.
+- **Comandi**: tradotti nei comandi IlaMED. Le "pagine" di comandi in più di SoundStudio vanno nella seconda colonna effetto; i comandi `0C` (volume) vanno nella colonna volume, che così lascia spazio agli altri.
+- **Volumi**: esadecimali o decimali, e i volumi a 7 bit di SoundStudio (0-127, dimezzati a 0-64).
+- **Eco** e **volume adjust** del mix (vedi Mixer, sezione 6).
+
+### Cosa si perde
+
+| Elemento | Cosa succede |
+|---|---|
+| Strumenti **synth** e **hybrid** | Si usa solo la prima forma d'onda (o il sample, per gli hybrid). Le tabelle di volume e di forma d'onda non vengono eseguite. |
+| Sample **packed** (ADPCM), strumenti MIDI | Non vengono caricati. |
+| Sample IFF a più ottave | Si tiene solo la prima ottava. |
+| Comando **08** (hold/decay), **15** (finetune), **0E** (synth jump), comandi MIDI, **21/22**, **2F** e altri rari | Non vengono eseguiti: il report dice quanti sono. |
+| Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
+| Più canzoni nello stesso file | Si importa solo la prima. |
+
+**Riproduzione**: il riferimento dei test è OpenMPT. Tutti i 700 moduli SoundStudio di prova si caricano. Su 60 di questi, scelti a caso tra quelli senza strumenti synth, lo spettro coincide in media al 99%. Nei brani che si scostavano di più, il confronto traccia per traccia dà quasi sempre una correlazione sopra 0,9. Una differenza nota: OpenMPT suona i moduli MED circa lo 0,1-0,4% più veloce del tempo scritto nel file; IlaMED segue il tempo del file.
+
+---
+
+## 14. Formati di file
 
 | Estensione | Formato | Lettura | Scrittura |
 |---|---|---|---|
 | `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip, VGM allegato) | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
+| `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13 | sì | — |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.wav` | Sample 8/16/24 bit | sì | sì |
 | `.8svx` / IFF | Sample Amiga | sì | sì |
@@ -484,7 +531,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 ---
 
-## 14. Menu e scorciatoie
+## 15. Menu e scorciatoie
 
 **Project**
 
@@ -521,7 +568,7 @@ Le scorciatoie di menu usano il tasto **Amiga destro**.
 
 ---
 
-## 15. Plugin
+## 16. Plugin
 
 IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` accanto all'eseguibile (`PROGDIR:plugins/`).
 
@@ -531,9 +578,10 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 
 ---
 
-## 16. Limiti noti
+## 17. Limiti noti
 
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **MIDI**: non c'è; è previsto più avanti come plugin.
+- **Import OctaMED**: strumenti synth, hold/decay e gli altri elementi elencati nella sezione 13. I formati MMD0, MMD1 e MMD2 seguono la documentazione ma finora sono stati provati solo su file MMD3.

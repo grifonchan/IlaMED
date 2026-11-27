@@ -17,7 +17,7 @@
 #include <stdarg.h>
 
 #define MAX_COLS 16
-enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_VOL = 10, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
+enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_VOL = 10, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
        X_SOLO = X_MUTE + MAX_COLS, X_COUNT = X_SOLO + MAX_COLS };
 
 static struct Gadget *gad[X_COUNT];
@@ -82,7 +82,7 @@ static BOOL create(IlaWin *w)
     hdr_y = y0;
     y = y0 + app.fh + 4;
     vu_y = y;
-    vu_h = bottom - y - 4 * (gh + 3) - 4;
+    vu_h = bottom - y - 5 * (gh + 3) - 4;
     if (vu_h < 24) vu_h = 24;
     for (c = 0; c < ncols; c++) {
         WORD x = x0 + c * colw;
@@ -99,6 +99,18 @@ static BOOL create(IlaWin *w)
                GTCB_Checked, user_mute[t], GTCB_Scaled, TRUE, TAG_END);
         g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + 2 * (gh + 2), 26, gh, "S", (UWORD)(X_SOLO + c), PLACETEXT_RIGHT,
                GTCB_Checked, SOLO(t), GTCB_Scaled, TRUE, TAG_END);
+    }
+    y = bottom - 2 * gh - 3;
+    {
+        static const char *echo_lab[] = { "Off", "Normal", "Cross", NULL };
+        g = mk(g, CYCLE_KIND, x0 + fw * 7, y, fw * 10, gh, "Echo", X_ECHO, PLACETEXT_LEFT,
+               GTCY_Labels, (ULONG)echo_lab, GTCY_Active, app.song->echo_type, TAG_END);
+        g = mk(g, INTEGER_KIND, x0 + fw * 24, y, fw * 4, gh, "Depth", X_EDEPTH, PLACETEXT_LEFT,
+               GTIN_Number, app.song->echo_depth, GTIN_MaxChars, 1, TAG_END);
+        g = mk(g, INTEGER_KIND, x0 + fw * 32, y, fw * 6, gh, "ms", X_EMS, PLACETEXT_LEFT,
+               GTIN_Number, app.song->echo_ms, GTIN_MaxChars, 4, TAG_END);
+        g = mk(g, INTEGER_KIND, x0 + fw * 46, y, fw * 5, gh, "Gain %", X_GAIN, PLACETEXT_LEFT,
+               GTIN_Number, app.song->mix_gain, GTIN_MaxChars, 3, TAG_END);
     }
     y = bottom - gh;
     g = mk(g, SLIDER_KIND, x0 + fw * 7, y, fw * 16, gh, "Master", X_MASTER, PLACETEXT_LEFT,
@@ -168,6 +180,10 @@ static void update(IlaWin *w)
         GT_SetGadgetAttrs(gad[X_SOLO + c], w->win, NULL, GTCB_Checked, SOLO(t), TAG_END);
     }
     GT_SetGadgetAttrs(gad[X_MASTER], w->win, NULL, GTSL_Level, app.song->master_vol, TAG_END);
+    GT_SetGadgetAttrs(gad[X_ECHO], w->win, NULL, GTCY_Active, app.song->echo_type, TAG_END);
+    GT_SetGadgetAttrs(gad[X_EDEPTH], w->win, NULL, GTIN_Number, app.song->echo_depth, TAG_END);
+    GT_SetGadgetAttrs(gad[X_EMS], w->win, NULL, GTIN_Number, app.song->echo_ms, TAG_END);
+    GT_SetGadgetAttrs(gad[X_GAIN], w->win, NULL, GTIN_Number, app.song->mix_gain, TAG_END);
     draw_headers(w);
     mixer_win_vu();
 }
@@ -208,6 +224,23 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         app_set_modified(TRUE);
     } else if (id == X_SEP) {
         app_lock(); app.mix.stereo_sep = m->Code; app_unlock();
+    } else if (id == X_ECHO || id == X_EDEPTH || id == X_EMS) {
+        Song *s = app.song;
+        if (id == X_ECHO) s->echo_type = (uint8_t)m->Code;
+        else {
+            LONG v = ((struct StringInfo *)g->SpecialInfo)->LongInt;
+            if (id == X_EDEPTH) s->echo_depth = (uint8_t)(v < 1 ? 1 : v > 6 ? 6 : v);
+            else s->echo_ms = (uint16_t)(v < 1 ? 1 : v > MIX_ECHO_MAX_MS ? MIX_ECHO_MAX_MS : v);
+        }
+        app_lock(); mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
+        app_set_modified(TRUE);
+        update(w);
+    } else if (id == X_GAIN) {
+        LONG v = ((struct StringInfo *)g->SpecialInfo)->LongInt;
+        app.song->mix_gain = (uint16_t)(v < 1 ? 1 : v > 800 ? 800 : v);
+        app_lock(); app.mix.gain = app.song->mix_gain; app_unlock();
+        app_set_modified(TRUE);
+        update(w);
     }
 }
 

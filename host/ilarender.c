@@ -15,6 +15,7 @@
 #include "player.h"
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
+#include "fmt_med.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,11 @@ static int load_any(Song *s, const char *path)
     if (!d) { fprintf(stderr, "cannot read %s\n", path); return 0; }
     if (ilmd_probe(d, size)) ok = ilmd_load_mem(s, d, size, err, sizeof err);
     else if (mod_probe(d, size)) ok = mod_import_mem(s, d, size, err, sizeof err);
+    else if (med_probe(d, size)) {
+        MedReport rep;
+        ok = med_import_mem(s, d, size, &rep, err, sizeof err);
+        if (ok && getenv("ILA_MED_REPORT")) { char t[1024]; med_report_text(&rep, t, sizeof t); fputs(t, stderr); }
+    }
     else strcpy(err, "unknown format");
     free(d);
     if (!ok) fprintf(stderr, "%s: %s\n", path, err);
@@ -223,9 +229,9 @@ static int cmd_dump(const char *in, int track, int rows)
         for (r = 0; r < b->rows && n < rows; r++) {
             Cell *c = block_cell(b, r, track);
             char nn[4];
-            if (!c->note && !c->instr && !c->cmd && !c->vol) continue;
+            if (!c->note && !c->instr && !c->cmd && !c->arg && !c->cmd2 && !c->arg2 && !c->vol) continue;
             note_name(c->note, nn);
-            printf("seq %3d row %3d  %s %02X %02X%02X vol %d\n", seqi, r, nn, c->instr, c->cmd, c->arg, c->vol ? c->vol - 1 : -1);
+            printf("seq %3d row %3d  %s %02X %02X%02X %02X%02X vol %d\n", seqi, r, nn, c->instr, c->cmd, c->arg, c->cmd2, c->arg2, c->vol ? c->vol - 1 : -1);
             n++;
         }
     }

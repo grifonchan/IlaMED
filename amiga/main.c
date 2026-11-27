@@ -13,6 +13,7 @@
 #include "vgm/vgmplay.h"
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
+#include "fmt_med.h"
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -164,12 +165,15 @@ void app_new_song(void)
     app_title_update();
 }
 
+static const char *pending_report;   /* import report waiting for the GUI */
+
 BOOL app_load_song(const char *path)
 {
     Song *n = song_new();
     uint32_t size;
     uint8_t *d;
     char err[128] = "";
+    const char *med_txt = NULL;
     BOOL ok = FALSE;
     if (!n) return FALSE;
     d = ila_load_file(path, &size);
@@ -184,6 +188,12 @@ BOOL app_load_song(const char *path)
     if (!d) strcpy(err, "Cannot read file");
     else if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof(err));
     else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof(err));
+    else if (med_probe(d, size)) {
+        static MedReport rep;
+        static char txt[1024];
+        ok = med_import_mem(n, d, size, &rep, err, sizeof(err));
+        if (ok) { med_report_text(&rep, txt, sizeof(txt)); med_txt = txt; }
+    }
     else strcpy(err, "Unknown file format");
     free(d);
     if (!ok) {
@@ -198,6 +208,11 @@ BOOL app_load_song(const char *path)
     app_status("Loaded %s", FilePart((STRPTR)path));
     winmgr_update_all();
     app_title_update();
+    if (med_txt) {
+        /* loaded from the command line: the windows are not open yet, show it later */
+        if (win_main.win) req_message("IlaMED - OctaMED import", "%s", med_txt);
+        else pending_report = med_txt;
+    }
     return TRUE;
 }
 
@@ -295,7 +310,7 @@ void app_handle_menu(UWORD code)
         case M_LOAD: {
             char path[512];
             strcpy(path, app.filename);
-            if (confirm_discard() && req_file("Load song (IlaMED, MOD)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+            if (confirm_discard() && req_file("Load song (IlaMED, MOD, MED, VGM)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
                 app_load_song(path);
             break;
         }
@@ -596,6 +611,7 @@ static int real_main(int argc, char **argv)
     winmgr_update_all();
     app_title_update();
     ila_log("gui up");
+    if (pending_report) { req_message("IlaMED - OctaMED import", "%s", pending_report); pending_report = NULL; }
 
     if (snap) {
         /* let Intuition finish drawing */

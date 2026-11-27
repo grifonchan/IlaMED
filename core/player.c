@@ -41,8 +41,9 @@ int32_t player_note_period(int note, int finetune)
 static void calc_tick_len(Player *p)
 {
     /* tick = 2.5 / BPM seconds (CIA timing), 24.8 fixed frames */
-    int bpm = p->bpm < 32 ? 32 : p->bpm;
-    p->tick_frames = (uint32_t)(((uint64_t)p->mix->rate * 5 * 256) / (2 * (uint32_t)bpm));
+    uint32_t b100 = (uint32_t)(p->bpm < BPM_MIN ? BPM_MIN : p->bpm > BPM_MAX ? BPM_MAX : p->bpm) * 100u;
+    if (p->bpm >= BPM_MIN && p->bpm < BPM_MAX && p->bpm_frac > 0 && p->bpm_frac < 100) b100 += (uint32_t)p->bpm_frac;
+    p->tick_frames = (uint32_t)(((uint64_t)p->mix->rate * 5 * 256 * 100) / (2 * (uint64_t)b100));
 }
 
 void player_init(Player *p, Song *s, Mixer *m)
@@ -52,8 +53,11 @@ void player_init(Player *p, Song *s, Mixer *m)
     p->mix = m;
     p->tpl = s->tpl;
     p->bpm = s->bpm;
+    p->bpm_frac = s->bpm_frac;
     p->next_row = p->next_seq = -1;
     m->master = s->master_vol;          /* song master volume */
+    m->gain = s->mix_gain ? s->mix_gain : 100;
+    mixer_set_echo(m, s->echo_type, s->echo_depth, s->echo_ms);
     if (!g_ptab_ok) build_ptab();
     calc_tick_len(p);
 }
@@ -76,7 +80,7 @@ static void apply_voice(Player *p, int tr)
     /* the volume is absolute (0-64), like ProTracker's Cxx and OctaMED's 0C */
     vol = vol * s->track[tr].volume / 64;
     if (s->track[tr].mute) vol = 0;
-    mixer_set_vol(p->mix, tr, vol, s->track[tr].pan);
+    mixer_set_vol(p->mix, tr, vol, t->pan_set ? t->pan : s->track[tr].pan);
 }
 
 static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
@@ -114,6 +118,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         offset = in->smp.loop_start;
     }
     mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, offset);
+    if ((c->cmd == 0x20 && !c->arg) || (c->cmd2 == 0x20 && !c->arg2)) mixer_set_reverse(p->mix, tr, 1);
 }
 
 static void do_volslide(PlayTrack *t, int arg)
@@ -164,7 +169,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         case 0x0C: t->vol = arg > 64 ? 64 : arg; break;
         case 0x0F:
             if (arg == 0x00) { p->next_row = 0; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; }
-            else if (arg <= 0xF0) { p->bpm = arg < 32 ? 32 : arg; calc_tick_len(p); }
+            else if (arg <= 0xF0) { p->bpm = arg < BPM_MIN ? BPM_MIN : arg; p->bpm_frac = 0; calc_tick_len(p); }
             else if (arg == 0xFE) { p->mode = PLAY_STOP; p->ended = 1; }
             else if (arg == 0xFF) mixer_stop(p->mix, tr);
             else if (arg == 0xF1) t->retrig = p->tpl / 2 ? p->tpl / 2 : 1;
@@ -186,6 +191,29 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         case 0x1D: p->next_row = arg; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; break;
         case 0x1E: if (!p->repeat_line) p->repeat_line = arg + 1; break;
         case 0x1F: if (arg & 15) t->retrig = arg & 15; break;
+        case 0x2B: p->bpm = 240 + arg; p->bpm_frac = 0; calc_tick_len(p); break;
+        case 0x2C:
+            if (arg >= 8) {
+                uint32_t b100 = ((uint32_t)arg * 100000u + 132u) / 264u;
+                p->bpm = (int)(b100 / 100); p->bpm_frac = (int)(b100 % 100);
+                calc_tick_len(p);
+            }
+            break;
+        case 0x2E: { int pn = (int8_t)arg; t->pan = pn < -16 ? -16 : pn > 16 ? 16 : pn; t->pan_set = 1; break; }
+        }
+    }
+    /* OctaMED (not ST-compatible) slides: they also act on the first tick */
+    if (p->song->flags & SONGF_MED_SLIDES) {
+        for (k = 0; k < 2; k++) {
+            int cmd = t->cmd[k], arg = t->arg[k];
+            switch (cmd) {
+            case 0x01: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
+            case 0x02: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+            case 0x03: do_porta(t); break;
+            case 0x05: do_porta(t); do_volslide(t, arg); break;
+            case 0x06: do_volslide(t, arg); break;
+            case 0x0A: case 0x0D: do_volslide(t, arg); break;
+            }
         }
     }
 }
@@ -336,7 +364,9 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     Song *s = p->song;
     int tr;
     for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; }
-    p->tpl = s->tpl; p->bpm = s->bpm;
+    p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
+    mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
+    p->mix->gain = s->mix_gain ? s->mix_gain : 100;
     calc_tick_len(p);
     p->seq_pos = seq_pos;
     p->block = mode == PLAY_SONG ? seq_block(p, seq_pos) : block;

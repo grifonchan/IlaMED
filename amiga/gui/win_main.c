@@ -175,7 +175,7 @@ static void file_load(void)
     char path[512];
     strcpy(path, app.filename);
     if (app.modified && !req_confirm("IlaMED", "Song modified. Discard changes?")) return;
-    if (req_file("Load song (IlaMED, MOD)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+    if (req_file("Load song (IlaMED, MOD, MED, VGM)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
         app_load_song(path);
 }
 
@@ -213,7 +213,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
         app_set_modified(TRUE);
         break;
-    case G_BPM: app_lock(); s->bpm = clampi(get_int(G_BPM), 32, 255); app.player.bpm = s->bpm; app_unlock(); app_set_modified(TRUE); break;
+    case G_BPM: app_lock(); s->bpm = clampi(get_int(G_BPM), BPM_MIN, BPM_MAX); s->bpm_frac = 0; app.player.bpm = s->bpm; app.player.bpm_frac = 0; app_unlock(); app_set_modified(TRUE); break;
     case G_TPL: app_lock(); s->tpl = clampi(get_int(G_TPL), 1, 32); app.player.tpl = s->tpl; app_unlock(); app_set_modified(TRUE); break;
     case G_LPB: s->lpb = clampi(get_int(G_LPB), 1, 32); app_set_modified(TRUE); break;
     case G_BLKPREV: if (app.cur_block > 0) { app.cur_block--; app.cur_row = 0; } break;
