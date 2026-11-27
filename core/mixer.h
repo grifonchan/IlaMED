@@ -76,7 +76,7 @@ void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t
 void mixer_set_reverse(Mixer *m, int voice, int on);
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz_16_16);  /* playback rate in Hz (16.16, 64-bit) */
 void mixer_set_vol(Mixer *m, int voice, int vol, int pan);
-/* play at half amplitude, exactly (OctaMED 5-8 channel mode halving, without touching the sample) */
+/* play at half amplitude, exactly (OctaMED "halve", without touching the sample) */
 void mixer_set_half(Mixer *m, int voice, int on);
 int  mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud);    /* returns slot or -1 */
 /* type 0 = off; depth 1..6; ms 1..2000. Clears the delay line when it changes. */

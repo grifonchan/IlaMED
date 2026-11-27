@@ -742,7 +742,7 @@ void med_report_text(const MedReport *r, char *out, int outlen)
 #define ADD(...) do { if (n < outlen) n += snprintf(out + n, (size_t)(outlen - n), __VA_ARGS__); } while (0)
     out[0] = 0;
     ADD("%s\n", r->msg);
-    if (r->chmode58) ADD("- OctaMED %d-channel mode: paired tracks; \"halve\" in the Mixer emulates OctaMED's halved samples\n", r->chmode58);
+    if (r->chmode58) ADD("- OctaMED %d-channel mode (samples loaded in that mode are stored halved)\n", r->chmode58);
     if (r->tracks_dropped) ADD("- %d tracks beyond %d dropped\n", r->tracks_dropped, MAX_TRACKS);
     if (r->blocks_split) ADD("- %d blocks longer than %d rows split\n", r->blocks_split, MAX_ROWS);
     if (r->synth) ADD("- %d synth/hybrid instruments (tables and waveforms imported)\n", r->synth);

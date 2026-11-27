@@ -237,11 +237,3 @@ void song_delete_block(Song *s, int idx)
     s->seq_len = j ? j : 1;
     if (!j) s->seq[0] = 0;
 }
-
-int song_med_paired(const Song *s, int track)
-{
-    int pairs = s->tracks - 4;
-    if (pairs < 1) return 0;
-    if (pairs > 4) pairs = 4;
-    return (track >= 0 && track < pairs) || (track >= 4 && track < 4 + pairs);
-}

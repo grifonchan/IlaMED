@@ -98,7 +98,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 - **Preferenze**: sono salvate in `ENVARC:IlaMED.prefs` all'uscita, oppure con **Settings ▸ Save settings**. Contengono:
   - modo schermo e font;
   - unità AHI, frequenza di mix e dimensione del buffer;
-  - qualità del mix (Mixer ▸ Quality) e dimezzamento automatico dei moduli OctaMED a 5-8 canali;
+  - qualità del mix (Mixer ▸ Quality);
   - posizioni delle finestre;
   - cartelle usate di recente.
 - **Finestre disponibili**, con le scorciatoie del menu *Windows*:
@@ -257,9 +257,9 @@ Sopra l'eco c'è la riga della **qualità**:
 | Controllo | Funzione |
 |---|---|
 | **Quality** | Come vengono ricampionati i sample quando suonano a un'altezza diversa da quella originale. **Sinc** (il default) è un filtro a 16 punti a banda limitata: le note basse restano pulite e quelle alte non producono aliasing (le frequenze "fantasma" che rendono metallico il suono). **Cubic** e **Linear** sono più leggere per la CPU, **Nearest** non interpola affatto, come il Mix mode di OctaMED. È un'impostazione del programma, non del brano: sull'Amiga si conserva con **Settings ▸ Save settings**. I sample non vengono mai modificati: cambia solo il modo di suonarli. |
-| **Halve (OctaMED 5-8 channels)** | Emula il dimezzamento dei sample del modo a 5-8 canali di OctaMED: le tracce che OctaMED accoppiava sullo stesso canale Paula (0 e 4, 1 e 5, 2 e 6, 3 e 7, secondo il numero di tracce) suonano a metà ampiezza, esattamente come i sample "halved". Il dimezzamento avviene nel mix, i dati del sample restano intatti. È un'opzione del brano, salvata con esso, e normalmente è spenta. |
+| **Halve 5-8ch** | Emula il "dimezzamento" di OctaMED: quando si passava un brano al modo a 5-8 canali, OctaMED dimezzava il volume dei sample (i dati stessi) per non distorcere mixando due tracce sullo stesso canale Paula. Qui il dimezzamento avviene nel mix, esatto, e i dati del sample restano intatti. È un'opzione del brano, salvata con esso, e normalmente è spenta. |
 
-Per accenderla da sola quando si carica un modulo OctaMED in modo 5-8 canali: **Settings ▸ Halve OctaMED 5-8 channel imports** (sul desktop, **Auto on import** nel Mixer). Il report d'import segnala comunque i moduli in quel modo.
+**Nota sui moduli vecchi**: verificato su OctaMED SoundStudio 1.03c, i sample caricati in modo 5-8 canali finiscono nel file **già dimezzati**. Per ascoltare un modulo vecchio come lo sentiva l'autore quindi non serve accendere Halve: farlo li porterebbe a un quarto. Halve serve per emulare la conversione di un brano a 4 canali (o di sample caricati in 4 canali) al modo a 5-8 canali. Il report d'import segnala i moduli in quel modo.
 
 ---
 
@@ -588,7 +588,6 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 - **Show 2nd effect + volume columns**
 - **Use Paula instead of AHI** (vale dal riavvio successivo)
-- **Halve OctaMED 5-8 channel imports** (sezione 6, Mixer)
 - **Screen font...** (sezione 3)
 - **Save settings**
 
@@ -642,7 +641,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 |---|---|
 | **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
-| **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**, **Auto on import**) e quella dell'eco (il bottone **Echo** passa da Off a Normal a Cross, poi **Depth** e **ms**), come sull'Amiga (sezione 6). La qualità e Auto on import si salvano nelle impostazioni. In fondo le pagine **<** **>**, **Master** e **Gain%**. |
+| **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal a Cross, poi **Depth**, **ms** e **Sep**), come sull'Amiga (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master** e **Gain%**. |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
 | **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |

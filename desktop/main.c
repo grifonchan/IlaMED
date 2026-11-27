@@ -159,7 +159,6 @@ int app_load_song(const char *path)
     else if (med_probe(d, size)) {
         static MedReport rep;
         ok = med_import_mem(n, d, size, &rep, err, sizeof err);
-        if (ok && rep.chmode58 && app.halve_import) n->flags |= SONGF_MED_HALVE;
         if (ok) med_report_text(&rep, pending_report, sizeof pending_report);
     } else snprintf(err, sizeof err, "unknown format");
     free(d);
@@ -349,7 +348,6 @@ static void prefs_load(void)
         else if (!strncmp(line, "ext_columns=", 12)) app.ext_cols = atoi(line + 12);
         else if (!strncmp(line, "follow=", 7)) app.follow = atoi(line + 7);
         else if (!strncmp(line, "interp=", 7)) app.interp = atoi(line + 7);
-        else if (!strncmp(line, "halve_import=", 13)) app.halve_import = atoi(line + 13);
     }
     fclose(f);
     if (app.font < 0 || app.font >= ila_num_fonts) app.font = 1;
@@ -375,8 +373,8 @@ static void prefs_save(void)
 {
     FILE *f = fopen(app.pref_path, "w");
     if (!f) return;
-    fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\ninterp=%d\nhalve_import=%d\n",
-            app.font, app.zoom, app.ext_cols, app.follow, app.interp, app.halve_import);
+    fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\ninterp=%d\n",
+            app.font, app.zoom, app.ext_cols, app.follow, app.interp);
     win_save_layout(f);
     fclose(f);
 }
@@ -612,7 +610,7 @@ static void mixer_draw(DWin *w, Rect r)
     {
         static const char *qn[] = { "Quality: Nearest", "Quality: Linear", "Quality: Cubic", "Quality: Sinc" };
         int y = r.y + r.h - 3 * (bh + 4), on;
-        Rect qb = { r.x + 4, y, 18 * fw, bh }, hb = { qb.x + qb.w + fw, y, 14 * fw, bh }, ib = { hb.x + hb.w + fw, y, 18 * fw, bh };
+        Rect qb = { r.x + 4, y, 18 * fw, bh }, hb = { qb.x + qb.w + fw, y, 14 * fw, bh };
         if (ui_button(qb, qn[app.interp & 3])) {
             app.interp = (app.interp + 1) % 4;
             app_lock(); app.mix.interp = app.interp; app_unlock();
@@ -623,8 +621,6 @@ static void mixer_draw(DWin *w, Rect r)
             app_lock(); if (on) s->flags |= SONGF_MED_HALVE; else s->flags &= ~SONGF_MED_HALVE; app_unlock();
             app_set_modified(1);
         }
-        on = ui_toggle(ib, "Auto on import", app.halve_import);
-        if (on != app.halve_import) { app.halve_import = on; prefs_save(); }
     }
     /* echo row (OctaMED SoundStudio mix echo, saved with the song) */
     {

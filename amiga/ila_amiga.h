@@ -42,7 +42,6 @@ typedef struct {
     BYTE    audio_paula;    /* 1 = force Paula fallback */
     BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
     BYTE    mix_interp;     /* mixer interpolation MIX_INTERP_* (default sinc) */
-    BYTE    halve_import;   /* OctaMED 5-8 channel modules: switch "halve" on when loading */
     char    font_name[32];  /* screen/GUI font, fixed width ("topaz.font") */
     UWORD   font_size;
     char    song_dir[256];

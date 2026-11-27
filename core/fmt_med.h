@@ -31,7 +31,7 @@ typedef struct {
     int  no_room;            /* commands lost: more than 2 per cell after the volume column */
     int  notes_clamped;      /* notes out of range */
     int  tempo_clamped;
-    int  chmode58;           /* 5..8: the file is in OctaMED's 5-8 channel mode (see SONGF_MED_HALVE) */
+    int  chmode58;           /* 5..8: the file is in OctaMED's 5-8 channel mode */
     uint32_t cmd_dropped[64];/* commands 00..3F that have no IlaMED equivalent */
     char msg[256];           /* one line summary */
 } MedReport;

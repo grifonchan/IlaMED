@@ -105,19 +105,22 @@ int main(void)
     run_to(1, 1);
     CHECK(mx.echo_type == 1 && mx.echo_depth == 4, "2FE3 sets echo depth 1/16 (shift 4, as OctaMED)");
 
-    /* OctaMED 5-8 channel halving: 6 tracks pair 0/4 and 1/5; tracks 2 and 3 stay whole */
+    /* "halve" (OctaMED 5-8 channel conversion): every sample at exactly half amplitude */
     setup();
     song_set_tracks(s, 6);
-    s->flags |= SONGF_MED_HALVE;
     for (i = 0; i < 6; i++) { block_cell(s->blocks[0], 0, i)->note = 13; block_cell(s->blocks[0], 0, i)->instr = 1; }
     start();
     run_to(0, 1);
 #define AMP(k) (mx.v[k].lvol + mx.v[k].rvol)
-    CHECK(AMP(0) * 2 == AMP(2) && AMP(1) * 2 == AMP(3) && AMP(4) * 2 == AMP(2) && AMP(5) * 2 == AMP(3) && !mx.v[2].half,
-          "halve: paired tracks 0,1,4,5 at half amplitude, 2,3 whole");
-    s->flags &= ~SONGF_MED_HALVE;
-    run_to(1, 1);
-    CHECK(AMP(0) == AMP(2) && AMP(5) == AMP(3), "halve off: all tracks whole");
+    {
+        int a0 = AMP(0), a3 = AMP(3);
+        s->flags |= SONGF_MED_HALVE;
+        run_to(1, 1);
+        CHECK(AMP(0) * 2 == a0 && AMP(3) * 2 == a3 && mx.v[5].half, "halve: all tracks at half amplitude");
+        s->flags &= ~SONGF_MED_HALVE;
+        run_to(2, 1);
+        CHECK(AMP(0) == a0 && !mx.v[5].half, "halve off: whole again");
+    }
 
     /* mixer interpolation quality: a sine sample played slower (step 0.37) and an
      * almost-Nyquist one played faster (step 1.8, would alias) */
