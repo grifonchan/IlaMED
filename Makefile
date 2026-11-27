@@ -106,7 +106,7 @@ $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -123,6 +123,9 @@ $(H)/chiplab_test: $(H)/host/tests/chiplab_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/sampleops_test: $(H)/host/tests/sampleops_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/playfx_test: $(H)/host/tests/playfx_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/vgm_test: $(H)/host/tests/vgm_test.o $(H)/libilacore.a

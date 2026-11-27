@@ -37,6 +37,31 @@ void mixer_set_echo(Mixer *m, int type, int depth, int ms)
     m->echo_type = type;
 }
 
+void mixer_set_echo_depth(Mixer *m, int depth)
+{
+    m->echo_depth = depth < 1 ? 1 : depth > 9 ? 9 : depth;
+}
+
+void mixer_seek_rel(Mixer *m, int voice, int32_t delta)
+{
+    MixVoice *v;
+    int64_t np;
+    if (voice < 0 || voice >= MIX_VOICES) return;
+    v = &m->v[voice];
+    if (!v->active) return;
+    np = (int64_t)v->pos + (v->rev ? -(int64_t)delta : delta);
+    if (np < 0) {
+        if (v->rev) { v->active = 0; return; }
+        np = 0;
+    }
+    if (np >= (int64_t)v->length) {
+        /* past the end: a looping sample continues in its loop (as 19 / PT 9xx) */
+        if (!v->loop_len) { v->active = 0; return; }
+        np = v->loop_start + (np - v->loop_start) % v->loop_len;
+    }
+    v->pos = (uint32_t)np;
+}
+
 /* y[n] = x[n] + y[n - D] / 2^depth (cross: the delayed sides are swapped) */
 static void apply_echo(Mixer *m, int32_t *acc, uint32_t n)
 {

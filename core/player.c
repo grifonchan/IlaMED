@@ -84,6 +84,12 @@ static void apply_voice(Player *p, int tr)
     mixer_set_vol(p->mix, tr, vol, t->pan_set ? t->pan : s->track[tr].pan);
 }
 
+/* is command cmd (with level arg, or any level when arg < 0) in one of the cell's columns? */
+static int cell_fx(const Cell *c, int cmd, int arg)
+{
+    return (c->cmd == cmd && (arg < 0 || c->arg == arg)) || (c->cmd2 == cmd && (arg < 0 || c->arg2 == arg));
+}
+
 static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
 {
     PlayTrack *t = &p->t[tr];
@@ -109,13 +115,18 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         t->note = n;
         /* OctaMED hold/decay (samples; synths do it in their volume table):
          * note + instrument, not with toneporta (rules of libxmp's MED player) */
-        if (c->instr && c->cmd != 0x03 && c->cmd != 0x05 && !in->synth) {
+        if (c->instr && c->cmd != 0x03 && c->cmd != 0x05 && !cell_fx(c, 0x0F, 0xFD) && !in->synth) {
             t->hold = in->hold > 0 ? in->hold : -1;
             t->decay = in->hold > 0 ? in->decay : -1;
         }
         /* porta does not retrigger */
         if (c->cmd == 0x03 || c->cmd == 0x05) {
             t->porta_target = player_note_period(n, ft);
+            return;
+        }
+        /* 0FFD: the pitch becomes the new note's, the sample is not replayed */
+        if (cell_fx(c, 0x0F, 0xFD)) {
+            t->period = t->porta_target = player_note_period(n, ft);
             return;
         }
         t->period = player_note_period(n, ft);
@@ -191,8 +202,8 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             else if (arg <= 0xF0) { p->bpm = arg < BPM_MIN ? BPM_MIN : arg; p->bpm_frac = 0; calc_tick_len(p); }
             else if (arg == 0xFE) { p->mode = PLAY_STOP; p->ended = 1; }
             else if (arg == 0xFF) mixer_stop(p->mix, tr);
-            else if (arg == 0xF1) t->retrig = p->tpl / 2 ? p->tpl / 2 : 1;
-            else if (arg == 0xF3) t->retrig = p->tpl / 3 ? p->tpl / 3 : 1;
+            else if (arg == 0xF1) t->retrig = 3;          /* = 1F03 (OctaMED manual, app. A) */
+            else if (arg == 0xF3) t->retrig = 2;          /* = 1F02 */
             break;
         case 0x11: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
         case 0x12: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
@@ -219,6 +230,12 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             }
             break;
         case 0x2E: { int pn = (int8_t)arg; t->pan = pn < -16 ? -16 : pn > 16 ? 16 : pn; t->pan_set = 1; break; }
+        case 0x20:                                    /* 20xx: move the sample position by xx*256 (signed) */
+            if (arg) mixer_seek_rel(p->mix, tr, (int32_t)(int8_t)arg * 256);
+            break;
+        case 0x2F:                                    /* 2FE1..E6: echo depth 50% .. 1.56% */
+            if (arg >= 0xE1 && arg <= 0xE6) mixer_set_echo_depth(p->mix, arg - 0xE0);
+            break;
         }
     }
     /* OctaMED (not ST-compatible) slides: they also act on the first tick */
@@ -308,8 +325,10 @@ static void play_row(Player *p)
             if (a) t->last_offset = (uint32_t)a * 256;
             offset = t->last_offset;
         }
-        if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd == 0x0F && c->arg == 0xF2)) {
-            t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : p->tpl / 2;
+        if ((c->cmd == 0x1F && (c->arg >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
+            /* 0FF2 = 1F30; 0FF4 / 0FF5: a third / two thirds of the line */
+            t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : cell_fx(c, 0x0F, 0xF2) ? 3 :
+                            cell_fx(c, 0x0F, 0xF4) ? p->tpl / 3 : p->tpl * 2 / 3;
             t->pending = *c;
         } else trigger(p, tr, c, offset);
         if (c->vol) t->vol = c->vol - 1;

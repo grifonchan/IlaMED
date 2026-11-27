@@ -231,6 +231,10 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
         if (arg == 0) { *fx = 0xD; *par = 0; return 1; }
         if (arg >= 0x20 && arg <= 0xF0) { *fx = 0xF; *par = arg; return 1; }
         if (arg == 0xFF) { *fx = 0xC; *par = 0; return 1; }
+        if (arg == 0xF1) { *fx = 0xE; *par = 0x93; return 1; }   /* = 1F03 */
+        if (arg == 0xF2) { *fx = 0xE; *par = 0xD3; return 1; }   /* = 1F30 */
+        if (arg == 0xF3) { *fx = 0xE; *par = 0x92; return 1; }   /* = 1F02 */
+        if (arg == 0xFD) { *fx = 0x3; *par = 0xFF; return 1; }   /* set pitch: fastest toneporta */
         return 0;
     case 0x11: *fx = 0xE; *par = 0x10 | (arg > 15 ? 15 : arg); return 1;
     case 0x12: *fx = 0xE; *par = 0x20 | (arg > 15 ? 15 : arg); return 1;

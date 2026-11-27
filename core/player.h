@@ -6,13 +6,16 @@
  *  06xy vibrato+volslide  07xy tremolo           08xy hold/decay
  *  09xx ticks per line    0Axy volume slide      0Bxx position jump
  *  0Cxx set volume (hex)  0Dxy volume slide
- *  0F00 pattern break     0F01-F0 tempo (BPM)    0FF1 play twice
- *  0FF2 delay half line   0FF3 play 3 times      0FFE stop  0FFF note off
+ *  0F00 pattern break     0F01-F0 tempo (BPM)    0FF1 retrigger 3 (=1F03)
+ *  0FF2 delay 3 (=1F30)   0FF3 retrigger 2 (=1F02)
+ *  0FF4 delay 1/3 line    0FF5 delay 2/3 line    0FFD set pitch, no replay
+ *  0FFE stop              0FFF note off
  *  11xx fine slide up     12xx fine slide down   14xy vibrato (fine)
  *  16xx loop              18xx cut after xx ticks 19xx sample offset
  *  1Axx fine vol up       1Bxx fine vol down     1Dxx break to line xx
  *  1Exx repeat line       1Fxy delay x / retrigger y
- *  2000 play backwards    2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
+ *  2000 play backwards    20xx move position xx*256 (signed)
+ *  2FE1-E6 echo depth     2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
  * License: GPL-2.0-or-later

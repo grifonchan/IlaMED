@@ -112,7 +112,7 @@ typedef struct { uint8_t cmd, arg; } Fx;
 static int is_global_fx(int cmd)
 {
     return cmd == 0x09 || cmd == 0x0B || cmd == 0x0F || cmd == 0x16 || cmd == 0x1D || cmd == 0x1E ||
-           cmd == 0x2B || cmd == 0x2C;
+           cmd == 0x2B || cmd == 0x2C || cmd == 0x2F;
 }
 
 static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx *fx, int *vol)
@@ -158,7 +158,8 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
             return 1;
         }
         switch (p) {
-        case 0xF1: case 0xF2: case 0xF3: case 0xFE: return 1;
+        case 0xF1: case 0xF2: case 0xF3: case 0xF4: case 0xF5: case 0xFE: return 1;
+        case 0xFD: return has_note ? 1 : 0;            /* set pitch without replaying */
         case 0xFF: return has_note ? 0 : 1;            /* note off */
         }
         return 0;                                      /* filter, MIDI pedal, set pitch */
@@ -177,7 +178,11 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         return 0;
     case 0x20:                                         /* 20 00 = play the note backwards */
         if (!p && !p2) { if (has_note) return 1; return 0; }
-        break;                                         /* 20 xx yy: skip samples (not supported) */
+        if (p) return 1;                               /* 20 xx: relative offset, xx*256 signed */
+        break;
+    case 0x2F:                                         /* E1..E6 echo depth; DC..D4 stereo separation (not supported) */
+        if (p >= 0xE1 && p <= 0xE6) return 1;
+        break;
     }
     if (cmd < 64) c->rep->cmd_dropped[cmd]++;
     return 0;
@@ -709,15 +714,15 @@ static const char *cmd_name(int c)
     case 0x08: return "hold/decay";
     case 0x0E: return "synth jump";
     case 0x10: return "MIDI";
-    case 0x13: return "13";
+    case 0x13: return "MIDI pitchbend";
     case 0x15: return "finetune";
-    case 0x17: return "17";
+    case 0x17: return "MIDI volume";
     case 0x1C: return "MIDI preset";
-    case 0x20: return "reverse";
+    case 0x20: return "20 00 yy";
     case 0x21: return "slide up const";
     case 0x22: return "slide down const";
     case 0x29: return "relative offset";
-    case 0x2F: return "echo";
+    case 0x2F: return "stereo separation";
     }
     return NULL;
 }
