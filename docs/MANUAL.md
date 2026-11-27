@@ -269,7 +269,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | Cmd | Effetto |
 |---|---|
 | 00 xy | Arpeggio: nota, +x, +y semitoni. |
-| 01 xx / 02 xx | Portamento su / giù. |
+| 01 xx / 02 xx | Portamento su / giù. Nei brani OctaMED in Mix mode si comporta come in OctaMED: il passo è calcolato su un periodo ricavato dalla frequenza reale della nota (3579545 / frequenza), quindi a parità di valore sale più lentamente delle slide ProTracker. |
 | 03 xx | Portamento verso la nota (xx = velocità, 00 = continua). |
 | 04 xy | Vibrato (x = velocità, y = profondità). |
 | 05 xy | Portamento verso la nota + slide del volume. |
@@ -280,8 +280,8 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 0A xy / 0D xy | Slide del volume (x = su, y = giù). |
 | 0B xx | Salta alla posizione xx della sequenza. |
 | 0C xx | Imposta il volume (00-40). |
-| 0F xx | 00 = fine blocco; 20-F0 = BPM; F1 = suona due volte (come 1F03); F2 = ritarda di 3 tick, mezza riga con TPL 6 (come 1F30); F3 = suona tre volte (come 1F02); F4 / F5 = ritarda la nota di un terzo / due terzi di riga (per le terzine; esatti quando il TPL è multiplo di 3); FD = cambia il pitch della nota che sta suonando nella nuova nota, senza farla ripartire (niente «clic» su sample lunghi o in loop); FE = fine brano; FF = ferma la nota. |
-| 11 xx / 12 xx | Portamento fine su / giù (solo al tick 0). |
+| 0F xx | 00 = fine blocco; 20-F0 = BPM; F1 = suona due volte (come 1F03); F2 = ritarda di 3 tick, mezza riga con TPL 6 (come 1F30); F3 = suona tre volte (come 1F02); F4 / F5 = ritarda la nota al tick TPL/3 / 2×(TPL/3), con la divisione intera come OctaMED (un terzo e due terzi di riga quando il TPL è multiplo di 3, per le terzine); FD = cambia il pitch della nota che sta suonando nella nuova nota, senza farla ripartire (niente «clic» su sample lunghi o in loop); FE = fine brano; FF = ferma la nota. |
+| 11 xx / 12 xx | Portamento fine su / giù (solo al tick 0; nei brani Mix come 01/02). |
 | 14 xy | Vibrato "alla ProTracker". |
 | 15 xx | Finetune di questa nota, da F8 (-8) a 07. |
 | 16 xx | Loop: 00 = inizio del loop, xx = ripeti xx volte. |
@@ -292,7 +292,8 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 1E xx | Ripete la riga xx volte. |
 | 1F xy | Ritarda la nota di x tick; y = retrigger ogni y tick. |
 | 20 00 | Suona la nota **al contrario**, dalla fine del sample (con il loop, gira all'indietro dentro il loop). Vale solo sulla riga con la nota. |
-| 20 xx | Sposta la posizione del sample che sta suonando di xx×256 byte, in avanti (01-7F) o indietro (80-FF = da -128 a -1). A differenza di 19, è relativo alla posizione corrente: si usa sulle righe dopo la nota. Oltre la fine, un sample in loop continua nel loop; uno senza loop si ferma. |
+| 20 xx | Sposta la posizione del sample che sta suonando di xx×256 byte, in avanti (01-7F) o indietro (80-FF = da -128 a -1). A differenza di 19, è relativo alla posizione corrente: si usa sulle righe dopo la nota. Se la nuova posizione cadrebbe prima dell'inizio o dopo la fine del sample, il comando viene ignorato (come in OctaMED). |
+| 21 xx / 22 xx | Slide di pitch su / giù "a velocità fissa": a ogni tick, anche il primo, la frequenza viene moltiplicata per (1 ± xx/2048), quindi la velocità in semitoni è la stessa a qualsiasi altezza. 00 non fa niente (nessuna memoria). |
 | 2B xx | Tempo sopra i 240 BPM: BPM = 240 + xx (fino a 495). |
 | 2C xx | Tempo "SPD" di OctaMED: BPM = xx / 0,264 (xx da 08 in su), con i decimali. Lo scrive l'import MED. |
 | 2E xx | Pan della traccia: F0 = tutto a sinistra, 00 = centro, 10 = tutto a destra (valori con segno, da -16 a +16). Resta valido finché non cambia. |
@@ -528,8 +529,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Sample IFF a più ottave | Si tiene solo la prima ottava. |
 | Comando **15** (finetune della nota) | Supportato, con valori da -8 a 7 (F8…07) su una riga con nota, come l'E5x di ProTracker. Valori fuori da questo intervallo vengono scartati e segnalati. Nell'export MOD diventa E5x. |
 | **Hold/decay** dei sample (valori dello strumento e comando **08**) | Supportato, con le regole di OctaMED descritte da libxmp: con nota e strumento (non con il toneporta 03) l'hold parte dal valore dello strumento, o dal comando 08 sulla stessa riga (cifra destra = hold, sinistra = decay); scende di uno a ogni tick; uno strumento senza nota, oppure una nota con 03, sulla riga successiva lo mantiene; finito l'hold il volume scende di "decay" a ogni tick, o si azzera subito se il decay è 0. Verificato con libxmp: dove il brano non usa altro che lo distingua, il risultato coincide (correlazione 1,00). |
-| Comandi **0FFD**, **0FF4/0FF5**, **20 xx**, **2F E1-E6** | Supportati come li descrive il manuale di OctaMED SoundStudio (sezione 7). OpenMPT e libxmp ignorano 0FFD e fanno ripartire la nota, quindi sui brani che lo usano molto il confronto con loro dà valori più bassi anche se IlaMED è più fedele. |
-| Comandi **21/22** (slide di pitch "a velocità fissa" del Mix mode) | Non vengono eseguiti: il manuale dice solo che la velocità non dipende dall'altezza della nota, senza dare l'unità di misura, e nessun player di riferimento li implementa. Il report dice quanti sono. |
+| Comandi **0FFD**, **0FF4/0FF5**, **20 xx**, **21/22**, **2F E1-E6** | Supportati come in OctaMED (sezione 7). OpenMPT e libxmp ignorano 0FFD e fanno ripartire la nota, e non eseguono 21/22: sui brani che li usano molto il confronto con loro dà valori più bassi anche se IlaMED è più fedele. |
+| **Verifica con OctaMED originale** | Il comportamento è stato misurato su OctaMED SoundStudio 1.03c (freeware), registrando su disco in Mix mode un brano di prova costruito da OctaMED stesso. Ne vengono: la frequenza esatta delle note in Mix mode (il Do di riferimento è 8372 Hz, non gli 8363 dei player Paula), le slide 01/02/11/12 e 21/22 calcolate sulla frequenza, i tempi di 0FF1-0FF5 e 1Fxy, 0FFD con hold/decay e il comportamento di 20xx ai bordi del sample. IlaMED coincide con la registrazione entro lo 0,1% di intonazione su tutte le righe misurate; il test resta nella suite (`host/tests/octamed_ref.py`). |
 | Comando **2F D0-DF** (separazione stereo) | Non eseguito: in OctaMED è un incrocio dei canali in controfase con un'intensità non documentata. |
 | Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) e **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: IlaMED non ha ancora il MIDI e non emula il filtro passa-basso. Il report dice quanti sono, tranne 0FF8/0FF9. |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |

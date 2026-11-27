@@ -32,6 +32,7 @@ if command -v openmpt123 >/dev/null; then
   step "MOD export, 40 instruments (composites)"; $B/ilarender demo40 $O/d40.ilmd >/dev/null && $B/ilarender render $O/d40.ilmd $O/d40.wav 60 >/dev/null && $B/ilarender tomod $O/d40.ilmd $O/d40.mod mk4 >/dev/null && openmpt123 -q --render --no-float --samplerate 44100 --force $O/d40.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/d40.wav $O/d40.mod.wav 0.95 || fail=1
   step "8CHN export vs M.K. export";         python3 host/tests/compare_wav.py $O/demo8.mod.wav $O/demo.mod.wav 0.95 || fail=1
 fi
+step "pitch and slides vs OctaMED 1.03c (measured)"; python3 host/tests/octamed_ref.py $B/ilarender || fail=1
 # OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
 MED="testdata/med/OctaMED Soundstudio"
 if [ -d "$MED" ]; then

@@ -76,6 +76,7 @@ static int cmd_render(const char *in, const char *out, int maxsec)
     }
     mixer_init(&m, rate, 1024);
     if (getenv("ILA_INTERP")) m.interp = atoi(getenv("ILA_INTERP"));   /* 0 nearest .. 3 sinc */
+    if (getenv("ILA_SEP")) m.stereo_sep = atoi(getenv("ILA_SEP"));     /* stereo separation 0..16 */
     player_init(&p, s, &m);
     pcm = (int16_t *)malloc(max * 4);
     player_start(&p, PLAY_SONG, 0, 0, 0);

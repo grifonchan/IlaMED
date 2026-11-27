@@ -36,6 +36,8 @@ extern "C" {
 #define SONGF_MED_SLIDES 0x01   /* OctaMED slides: 01/02/03/05 and volume slides also act on tick 0 */
 #define SONGF_MED_HALVE  0x02   /* OctaMED 5-8 channel mode: the paired tracks play at half amplitude, as
                                    OctaMED's "halved" samples (the sample data is not changed) */
+#define SONGF_MED_MIX    0x04   /* OctaMED Mix mode: pitch slides 01/02/11/12/21/22 work on the playback
+                                   frequency in Hz as OctaMED's mix player does (measured on 1.03c) */
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */

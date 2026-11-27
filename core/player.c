@@ -62,6 +62,45 @@ void player_init(Player *p, Song *s, Mixer *m)
     calc_tick_len(p);
 }
 
+/* playback frequency (16.16 Hz) of a period (1/16 units) for an instrument */
+static uint64_t per_hz16(const Instrument *in, int32_t per)
+{
+    return ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
+}
+
+static int32_t hz_per(const Instrument *in, int32_t hz)
+{
+    uint64_t d = (uint64_t)PT_C2_RATE * (uint64_t)(hz > 0 ? hz : 1);
+    uint64_t per = ((uint64_t)PAL_CLOCK * 16 * in->smp.base_rate + d / 2) / d;
+    return per < PERIOD_MIN ? PERIOD_MIN : per > PERIOD_MAX ? PERIOD_MAX : (int32_t)per;
+}
+
+/* OctaMED Mix mode pitch slides (Player_mix.code, checked by recording OctaMED 1.03c):
+ * the pitch is a frequency F in whole Hz (16 bits);
+ * 01/02 (and 11/12): P = 3579545 / F, P -= / += level, F = 3579545 / P;
+ * 21/22: F +/-= F * level >> 11 (a fixed ratio, the same speed at every pitch) */
+static void med_mix_slide(Player *p, PlayTrack *t, int cmd, int arg)
+{
+    const Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+    int32_t f;
+    if (!in || t->period <= 0 || !in->smp.base_rate) return;
+    if (t->freq_per != t->period) t->freq = (int32_t)(per_hz16(in, t->period) >> 16);
+    f = t->freq;
+    if (f < 1) f = 1;
+    switch (cmd) {
+    case 0x01: case 0x11: case 0x02: case 0x12: {
+        int32_t per = 3579545 / f + ((cmd == 0x01 || cmd == 0x11) ? -arg : arg);
+        if (per > 0) f = 3579545 / per;
+        break;
+    }
+    case 0x21: f += (int32_t)(((uint32_t)f * (uint32_t)arg) >> 11); if (f > 0xFFFF) f = 0xFFFF; break;
+    case 0x22: f -= (int32_t)(((uint32_t)f * (uint32_t)arg) >> 11); if (f < 1) f = 1; break;
+    }
+    t->freq = f;
+    t->period = hz_per(in, f);
+    t->freq_per = t->period;
+}
+
 static void apply_voice(Player *p, int tr)
 {
     PlayTrack *t = &p->t[tr];
@@ -75,8 +114,11 @@ static void apply_voice(Player *p, int tr)
     if (per < PERIOD_MIN) per = PERIOD_MIN;
     if (vol < 0) vol = 0;
     if (vol > 64) vol = 64;
-    /* hz(16.16) = PAL*16/per * base/8287 */
-    hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
+    /* hz(16.16) = PAL*16/per * base/8287; OctaMED Mix slides keep an exact whole-Hz frequency */
+    if ((s->flags & SONGF_MED_MIX) && t->freq_per == t->period && per == t->period && !(in->synth && t->syn.active))
+        hz = (uint64_t)t->freq << 16;
+    else
+        hz = per_hz16(in, per);
     mixer_set_rate(p->mix, tr, hz);
     /* the volume is absolute (0-64), like ProTracker's Cxx and OctaMED's 0C */
     vol = vol * s->track[tr].volume / 64;
@@ -206,8 +248,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             else if (arg == 0xF1) t->retrig = 3;          /* = 1F03 (OctaMED manual, app. A) */
             else if (arg == 0xF3) t->retrig = 2;          /* = 1F02 */
             break;
-        case 0x11: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
-        case 0x12: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+        case 0x11: case 0x12:
+            if (p->song->flags & SONGF_MED_MIX) { med_mix_slide(p, t, cmd, arg); break; }
+            if (cmd == 0x11) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
+            else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
+            break;
         case 0x16:
             if (!arg) t->loop_row = p->row;
             else {
@@ -231,6 +276,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             }
             break;
         case 0x2E: { int pn = (int8_t)arg; t->pan = pn < -16 ? -16 : pn > 16 ? 16 : pn; t->pan_set = 1; break; }
+        case 0x21: case 0x22: if (arg) med_mix_slide(p, t, cmd, arg); break;   /* also on tick 0 */
         case 0x20:                                    /* 20xx: move the sample position by xx*256 (signed) */
             if (arg) mixer_seek_rel(p->mix, tr, (int32_t)(int8_t)arg * 256);
             break;
@@ -244,8 +290,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         for (k = 0; k < 2; k++) {
             int cmd = t->cmd[k], arg = t->arg[k];
             switch (cmd) {
-            case 0x01: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
-            case 0x02: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+            case 0x01: case 0x02:
+                if (p->song->flags & SONGF_MED_MIX) { med_mix_slide(p, t, cmd, arg); break; }
+                if (cmd == 0x01) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
+                else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
+                break;
             case 0x03: do_porta(t); break;
             case 0x05: do_porta(t); do_volslide(t, arg); break;
             case 0x06: do_volslide(t, arg); break;
@@ -270,8 +319,12 @@ static void row_effects_tick(Player *p, int tr)
                 if (x) t->arp_out = (int32_t)((double)t->period / ila_exp2(x / 12.0) + 0.5) - t->period;
             }
             break;
-        case 0x01: t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; break;
-        case 0x02: t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; break;
+        case 0x01: case 0x02:
+            if (p->song->flags & SONGF_MED_MIX) { med_mix_slide(p, t, cmd, arg); break; }
+            if (cmd == 0x01) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
+            else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
+            break;
+        case 0x21: case 0x22: if (arg) med_mix_slide(p, t, cmd, arg); break;
         case 0x03: do_porta(t); break;
         case 0x04: do_vibrato(t, 0); break;
         case 0x14: do_vibrato(t, 1); break;
@@ -327,9 +380,9 @@ static void play_row(Player *p)
             offset = t->last_offset;
         }
         if ((c->cmd == 0x1F && (c->arg >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
-            /* 0FF2 = 1F30; 0FF4 / 0FF5: a third / two thirds of the line */
+            /* 0FF2 = 1F30; 0FF4 / 0FF5: tick TPL/3 and 2*(TPL/3), as OctaMED (integer division) */
             t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : cell_fx(c, 0x0F, 0xF2) ? 3 :
-                            cell_fx(c, 0x0F, 0xF4) ? p->tpl / 3 : p->tpl * 2 / 3;
+                            cell_fx(c, 0x0F, 0xF4) ? p->tpl / 3 : 2 * (p->tpl / 3);
             t->pending = *c;
         } else trigger(p, tr, c, offset);
         if (c->vol) t->vol = c->vol - 1;

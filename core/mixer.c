@@ -52,15 +52,8 @@ void mixer_seek_rel(Mixer *m, int voice, int32_t delta)
     v = &m->v[voice];
     if (!v->active) return;
     np = (int64_t)v->pos + (v->rev ? -(int64_t)delta : delta);
-    if (np < 0) {
-        if (v->rev) { v->active = 0; return; }
-        np = 0;
-    }
-    if (np >= (int64_t)v->length) {
-        /* past the end: a looping sample continues in its loop (as 19 / PT 9xx) */
-        if (!v->loop_len) { v->active = 0; return; }
-        np = v->loop_start + (np - v->loop_start) % v->loop_len;
-    }
+    /* outside the sample the command is ignored (OctaMED's mix player, checked by recording) */
+    if (np < 0 || np >= (int64_t)v->length) return;
     v->pos = (uint32_t)np;
 }
 

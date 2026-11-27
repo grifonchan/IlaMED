@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""IlaMED vs OctaMED SoundStudio 1.03c (the original program, measured).
+
+host/tests/octamed/omtest_main.med was built by OctaMED itself (ARexx) and
+recorded direct-to-disk in Mix mode, 44.1 kHz. The recording is not kept; its
+per-line measurements are: playback frequency of the single test tone (Hz,
+zero crossings) for the pitch / slide blocks, and the line where each note of
+the delay blocks starts.
+
+usage: octamed_ref.py ilarender         (renders and compares)
+       octamed_ref.py --measure rec.aiff (prints the reference table)
+"""
+import struct, subprocess, sys, os, tempfile, wave
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SONG = os.path.join(HERE, 'octamed', 'omtest_main.med')
+LINE = 0.12          # BPM 125, LPB 4
+BLOCKS = [0, 1, 2, 3, 4, 7, 8]   # ref, 01/02, 21/22 at two pitches, 21 memory, 0FFD + hold
+
+# frequency (Hz) per (block, line) measured on OctaMED's recording; 0 = silent
+REF = {
+    0: [np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.78), np.float64(130.82), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.82), np.float64(130.82), np.float64(130.78), np.float64(130.82), np.float64(130.77)],
+    1: [np.float64(65.65), np.float64(66.14), np.float64(66.62), np.float64(67.1), np.float64(67.59), np.float64(68.06), np.float64(68.58), np.float64(69.08), np.float64(69.61), np.float64(70.11), np.float64(70.61), np.float64(71.2), np.float64(71.71), np.float64(72.3), np.float64(72.87), np.float64(73.4), np.float64(65.12), np.float64(64.66), np.float64(64.21), np.float64(63.8), np.float64(63.32), np.float64(62.93), np.float64(62.49), np.float64(62.11), np.float64(61.68), np.float64(61.27), np.float64(60.88), np.float64(60.45), np.float64(60.08), np.float64(59.72), np.float64(59.31), np.float64(58.93)],
+    2: [np.float64(65.85), np.float64(66.57), np.float64(67.33), np.float64(68.08), np.float64(68.84), np.float64(69.58), np.float64(70.33), np.float64(71.08), np.float64(71.82), np.float64(72.58), np.float64(73.33), np.float64(74.09), np.float64(74.85), np.float64(75.59), np.float64(76.32), np.float64(77.07), np.float64(263.44), np.float64(266.35), np.float64(269.4), np.float64(272.38), np.float64(275.62), np.float64(278.78), np.float64(281.95), np.float64(285.19), np.float64(288.32), np.float64(291.7), np.float64(295.11), np.float64(298.41), np.float64(301.88), np.float64(305.24), np.float64(308.77), np.float64(312.4)],
+    3: [np.float64(129.94), np.float64(128.41), np.float64(127.05), np.float64(125.76), np.float64(124.42), np.float64(123.11), np.float64(121.79), np.float64(120.45), np.float64(119.15), np.float64(117.84), np.float64(116.56), np.float64(115.21), np.float64(113.95), np.float64(112.61), np.float64(111.4), np.float64(110.25), np.float64(134.37), np.float64(140.69), np.float64(147.22), np.float64(154.24), np.float64(161.59), np.float64(169.07), np.float64(177.16), np.float64(185.46), np.float64(194.27), np.float64(203.52), np.float64(213.17), np.float64(223.32), np.float64(233.84), np.float64(245.0), np.float64(256.63), np.float64(268.74)],
+    4: [np.float64(131.02), np.float64(131.38), np.float64(131.82), np.float64(132.15), np.float64(132.51), np.float64(132.87), np.float64(133.27), np.float64(133.64), np.float64(134.04), np.float64(134.41), np.float64(134.74), np.float64(135.14), np.float64(135.53), np.float64(135.9), np.float64(136.28), np.float64(136.66), np.float64(130.82), np.float64(131.42), np.float64(131.95), np.float64(131.96), np.float64(131.92), np.float64(131.92), np.float64(131.92), np.float64(131.9), np.float64(131.95), np.float64(131.96), np.float64(131.96), np.float64(131.96), np.float64(131.92), np.float64(131.9), np.float64(131.9), np.float64(131.92)],
+    7: [np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), np.float64(130.78), np.float64(164.84), np.float64(164.76), np.float64(164.76), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(164.81), np.float64(164.76), np.float64(196.0), np.float64(196.0), np.float64(195.94), np.float64(196.0), np.float64(196.0), np.float64(195.94), np.float64(196.0), np.float64(196.0), np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(130.78), 0.0],
+    8: [np.float64(130.78), np.float64(130.82), np.float64(130.77), np.float64(130.82), np.float64(164.81), np.float64(164.79), np.float64(164.81), np.float64(164.81), np.float64(164.81), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, np.float64(96.87), np.float64(123.11), np.float64(150.74), np.float64(177.01), np.float64(203.25), np.float64(230.69), np.float64(256.85), np.float64(283.21), np.float64(395.05), np.float64(437.41), np.float64(479.53), np.float64(522.25)],
+}
+
+
+def rd(fn):
+    w = wave.open(fn)
+    return np.frombuffer(w.readframes(w.getnframes()), '<i2').astype(float).reshape(-1, w.getnchannels())
+
+
+def zcf(x, rate=44100):
+    s = np.signbit(x)
+    idx = np.nonzero(s[:-1] & ~s[1:])[0]
+    if len(idx) < 3:
+        return 0.0
+    t = idx + x[idx] / (x[idx] - x[idx + 1])
+    return (len(t) - 1) / (t[-1] - t[0]) * rate
+
+
+def main():
+    exe = sys.argv[1]
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, 'o.wav')
+        subprocess.run([exe, 'render', SONG, out, '40'], check=True, capture_output=True,
+                       env=dict(os.environ, ILA_SEP='16'))
+        a = rd(out)
+    m = a.mean(1)
+    o = np.nonzero(np.abs(a).max(1) > 30)[0][0]
+    L = int(LINE * 44100)
+    worst, bad = 0.0, []
+    for bl, row in REF.items():
+        for l, f_ref in enumerate(row):
+            if bl == 8 and l >= 20:      # the chirp sample: its frequency moves within the window
+                continue
+            i0 = o + (bl * 32 + l) * L + L // 6
+            i1 = o + (bl * 32 + l + 1) * L - L // 6
+            f = zcf(m[i0:i1])
+            if f_ref < 20 or f < 20:
+                if (f_ref < 20) != (f < 20):
+                    bad.append((bl, l, f_ref, f))
+                continue
+            e = abs(f / f_ref - 1)
+            worst = max(worst, e)
+            if e > 0.003:
+                bad.append((bl, l, f_ref, f))
+    print(f'worst pitch error {worst * 100:.3f}%, {len(bad)} lines off', end='  ')
+    for b in bad[:5]:
+        print(f'\n  block {b[0]} line {b[1]}: OctaMED {b[2]:.2f} Hz, IlaMED {b[3]:.2f} Hz', end='')
+    print('  OK' if not bad else '  FAIL')
+    sys.exit(1 if bad else 0)
+
+
+main()

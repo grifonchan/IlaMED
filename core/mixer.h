@@ -80,7 +80,7 @@ int  mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud);    /* returns slot or
 void mixer_set_echo(Mixer *m, int type, int depth, int ms);
 /* change only the depth (player command 2F): the delay line is kept */
 void mixer_set_echo_depth(Mixer *m, int depth);
-/* move a playing voice by delta frames in its direction (player command 20xx) */
+/* move a playing voice by delta frames in its direction (player command 20xx); ignored if it would leave the sample */
 void mixer_seek_rel(Mixer *m, int voice, int32_t delta);
 void mixer_remove_stream(Mixer *m, MixStreamFn fn, void *ud);
 /* Mix 'frames' (<= max_frames) into interleaved stereo int16 */

@@ -15,6 +15,7 @@
  *  1Axx fine vol up       1Bxx fine vol down     1Dxx break to line xx
  *  1Exx repeat line       1Fxy delay x / retrigger y
  *  2000 play backwards    20xx move position xx*256 (signed)
+ *  21xx / 22xx slide up / down by a fixed ratio: frequency * (1 +- xx/2048) per tick
  *  2FE1-E6 echo depth     2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
@@ -55,6 +56,8 @@ typedef struct {
     MedSynState syn;         /* OctaMED synth / hybrid instrument state */
     int      hold, decay;    /* OctaMED hold/decay of samples: hold ticks left (-1 off), decay per tick */
     int      hold_sus;       /* the next row sustains the hold (hold symbol) */
+    int32_t  freq;           /* SONGF_MED_MIX: playback frequency in whole Hz, as OctaMED keeps it ... */
+    int32_t  freq_per;       /* ... valid while period == freq_per */
 } PlayTrack;
 
 typedef struct {

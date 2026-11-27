@@ -105,6 +105,10 @@ static int eff_note(const Ctx *c, int val, int ins, int vol7bit)
 }
 
 /* ---- effect translation: MED (cmd, p1, p2) -> IlaMED (cmd, arg) or volume ---- */
+/* OctaMED's Mix mode plays C at 1046.5 Hz x 2^octave (its note table: 68583572/65536 Hz), so the
+ * sample rate of our C-2 is 8372 Hz, not the 8363 of the Paula players (measured on OctaMED 1.03c) */
+#define MED_MIX_C2 8372u
+
 typedef struct { uint8_t cmd, arg; } Fx;
 
 /* returns 1 = effect in *fx, 2 = volume in *vol (0..64), 0 = dropped / nothing */
@@ -180,6 +184,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         if (!p && !p2) { if (has_note) return 1; return 0; }
         if (p) return 1;                               /* 20 xx: relative offset, xx*256 signed */
         break;
+    case 0x21: case 0x22: return p ? 1 : 0;            /* fixed-ratio slides (00 does nothing: no memory) */
     case 0x2F:                                         /* E1..E6 echo depth; DC..D4 stereo separation (not supported) */
         if (p >= 0xE1 && p <= 0xE6) return 1;
         break;
@@ -315,7 +320,7 @@ static void load_instruments(Ctx *c, Song *s, uint32_t smparr, int nsmp, uint32_
         int loop_on, pingpong = 0;
         if (xe && !in_range(r, xe, (uint32_t)iext_sz)) xe = 0;
         instr_clear(in);
-        in->smp.base_rate = 8363;
+        in->smp.base_rate = c->mix ? MED_MIX_C2 : 8363;
         if (iinfo && i < iinfo_n && iinfo_sz) rstr(r, iinfo + (uint32_t)i * iinfo_sz, (uint32_t)(iinfo_sz < 40 ? iinfo_sz : 40), in->name, sizeof(in->name));
         in->volume = (uint8_t)(u8(r, sm + 6) > 64 ? 64 : u8(r, sm + 6));
         ii->transpose = (int8_t)u8(r, sm + 7);
@@ -550,6 +555,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     }
     if (u8(r, sh + SG_MASTER)) s->master_vol = (int)(u8(r, sh + SG_MASTER) > 64 ? 64 : u8(r, sh + SG_MASTER));
     if (!(flags & F_STSLIDE)) s->flags |= SONGF_MED_SLIDES;
+    if (c->mix) s->flags |= SONGF_MED_MIX;
     /* track volume and pan */
     for (i = 0; i < MAX_TRACKS; i++) {
         s->track[i].pan = (int8_t)(((i & 3) == 0 || (i & 3) == 3) ? -16 : 16);   /* Amiga LRRL */
@@ -590,7 +596,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
                 InsInfo *ii = &c->ins[i];
                 if (!ii->used || ii->emin >= 1 || ii->emin > ii->emax) continue;
                 ii->octs = (1 - ii->emin + 11) / 12;
-                s->instr[i].smp.base_rate = (uint32_t)((8363u << 8) >> ii->octs) >> 8;
+                s->instr[i].smp.base_rate = (uint32_t)(((c->mix ? MED_MIX_C2 : 8363u) << 8) >> ii->octs) >> 8;
                 if (!s->instr[i].smp.base_rate) s->instr[i].smp.base_rate = 1;
             }
             for (b = 0; b < nparts; b++) {
