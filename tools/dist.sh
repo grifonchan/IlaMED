@@ -54,7 +54,7 @@ tar -C "$STAGE" -czf "$OUT/IlaMED-$VER-linux-x86_64.tar.gz" "IlaMED-$VER-linux-x
 # Amiga (LhA, as usual on Aminet)
 A="$STAGE/IlaMED"
 mkdir -p "$A/plugins"
-cp build/amiga/IlaMED "$A/"
+cp build/amiga/IlaMED amiga/IlaMED.info "$A/"
 cp build/amiga/plugins/*.ilp "$A/plugins/"
 docs "$A"
 rm -f "$OUT/IlaMED-$VER-amiga.lha"
