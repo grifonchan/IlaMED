@@ -162,7 +162,7 @@ void song_clear(Song *s)
     s->bpm = 125;
     s->bpm_frac = 0;
     s->flags = 0;
-    s->echo_type = 0; s->echo_depth = 2; s->echo_ms = 300;
+    s->echo_type = 0; s->echo_depth = 2; s->echo_ms = 300; s->med_sep = 0;
     s->mix_gain = 100;
     s->tpl = 6;
     s->lpb = 4;

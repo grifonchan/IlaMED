@@ -70,6 +70,18 @@ def main():
             worst = max(worst, e)
             if e > 0.003:
                 bad.append((bl, l, f_ref, f))
+    # echo: four short notes (depth 1, then 2F E2, E3, E6); first echo / note level, measured on OctaMED
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, 'e.wav')
+        subprocess.run([exe, 'render', os.path.join(HERE, 'octamed', 'omtest_echo.med'), out, '5'], check=True,
+                       capture_output=True, env=dict(os.environ, ILA_SEP='16'))
+        e = rd(out)
+    oe = np.nonzero(np.abs(e).max(1) > 30)[0][0]
+    for k, want in enumerate([1 / 2, 1 / 32, 1 / 16, 1 / 2]):
+        base = oe + int(k * 8 * LINE * 44100)
+        lv = [np.sqrt((e[base + int(j * 0.1 * 44100): base + int(j * 0.1 * 44100) + 1500, 0] ** 2).mean()) for j in (0, 1)]
+        if abs(lv[1] / lv[0] / want - 1) > 0.05:
+            bad.append(('echo', k, want, lv[1] / lv[0]))
     print(f'worst pitch error {worst * 100:.3f}%, {len(bad)} lines off', end='  ')
     for b in bad[:5]:
         print(f'\n  block {b[0]} line {b[1]}: OctaMED {b[2]:.2f} Hz, IlaMED {b[3]:.2f} Hz', end='')

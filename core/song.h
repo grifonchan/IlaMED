@@ -104,6 +104,7 @@ typedef struct {
     uint8_t       echo_type;        /* 0 off, 1 normal, 2 cross (OctaMED mix echo) */
     uint8_t       echo_depth;       /* 1..6: each repeat is 1/2^depth of the previous */
     uint16_t      echo_ms;          /* delay 1..2000 ms */
+    int8_t        med_sep;          /* OctaMED Mix stereo separation -4..4 (0 = none): crossfeed, see mixer.h */
     uint16_t      mix_gain;         /* % applied to the whole mix (OctaMED "volume adjust"), 100 = unity */
     int           num_blocks;
     Block        *blocks[MAX_BLOCKS];

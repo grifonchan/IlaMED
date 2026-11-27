@@ -39,6 +39,22 @@ void mixer_set_echo(Mixer *m, int type, int depth, int ms)
     m->echo_type = type;
 }
 
+void mixer_set_med_sep(Mixer *m, int sep)
+{
+    m->med_sep = sep < -4 ? -4 : sep > 4 ? 4 : sep;
+}
+
+static void apply_med_sep(Mixer *m, int32_t *acc, uint32_t n)
+{
+    int sep = m->med_sep, sh = 5 - (sep > 0 ? sep : -sep);
+    uint32_t i;
+    for (i = 0; i < n; i++, acc += 2) {
+        int32_t l = acc[0], r = acc[1];
+        if (sep > 0) { acc[0] = l - (r >> sh); acc[1] = r - (l >> sh); }
+        else { acc[0] = l + (r >> sh); acc[1] = r + (l >> sh); }
+    }
+}
+
 void mixer_set_echo_depth(Mixer *m, int depth)
 {
     m->echo_depth = depth < 1 ? 1 : depth > 9 ? 9 : depth;
@@ -332,6 +348,7 @@ void mixer_render(Mixer *m, int16_t *out, uint32_t frames)
                 else skip_voice(&m->v[i], n);
             }
         if (m->echo_type) apply_echo(m, acc, n);
+        if (m->med_sep) apply_med_sep(m, acc, n);
         for (i = 0; i < MIX_STREAMS; i++)
             if (m->stream_fn[i]) m->stream_fn[i](m->stream_ud[i], acc, n);
         for (i = 0; i < n * 2; i++) out[i] = clip16(((acc[i] >> 2) * k) >> 7);   /* master 64, gain 100: /2 */

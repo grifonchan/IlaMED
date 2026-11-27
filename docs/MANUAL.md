@@ -249,6 +249,7 @@ Sopra a questi c'è la riga dell'**eco**, la stessa di OctaMED SoundStudio. Vale
 | **Echo** | **Off**, **Normal** (ogni ripetizione resta sul suo lato) o **Cross** (le ripetizioni passano a ogni giro da sinistra a destra e viceversa). |
 | **Depth** | 1-6: ogni ripetizione ha 1/2^depth del volume della precedente (1 = metà, 2 = un quarto…). |
 | **ms** | Distanza tra le ripetizioni, da 1 a 2000 millisecondi. |
+| **Sep** | Separazione stereo di OctaMED, da -4 a +4 (0 = nessuna). Con valori positivi una parte del canale opposto viene sottratta in controfase (1/16, 1/8, 1/4, 1/2), allargando l'immagine stereo; con valori negativi viene aggiunta, restringendola. Si cambia anche durante il brano con il comando 2F Dx. È diversa dallo slider **Stereo**, che riduce il pan delle tracce. |
 | **Gain %** | Guadagno di tutto il mix, in percentuale (100 = normale, fino a 800). Corrisponde al "volume adjust" di OctaMED. Se il suono distorce, abbassalo. |
 
 Sopra l'eco c'è la riga della **qualità**:
@@ -297,7 +298,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 2B xx | Tempo sopra i 240 BPM: BPM = 240 + xx (fino a 495). |
 | 2C xx | Tempo "SPD" di OctaMED: BPM = xx / 0,264 (xx da 08 in su), con i decimali. Lo scrive l'import MED. |
 | 2E xx | Pan della traccia: F0 = tutto a sinistra, 00 = centro, 10 = tutto a destra (valori con segno, da -16 a +16). Resta valido finché non cambia. |
-| 2F xx | E1-E6 = profondità dell'eco del mix (E1 = 50%, E2 = 25%, … E6 = 1,56%), senza azzerare l'eco in corso. Ha effetto solo se l'eco è attiva (Mixer, sezione 6). D0-DF (separazione stereo di OctaMED) non è supportato. |
+| 2F xx | E1-E6 = profondità dell'eco del mix, senza azzerare l'eco in corso: E1 = 1/64 (1,56%), E2 = 1/32, E3 = 1/16, E4 = 1/8, E5 = 1/4, E6 = 1/2 (50%). Il manuale di OctaMED dice il contrario (E1 = 50%), ma OctaMED registrato fa così, e IlaMED segue l'originale. Ha effetto solo se l'eco è attiva (Mixer, sezione 6). D0-D4 / DC-DF = separazione stereo di OctaMED da 0 a +4 / da -4 a -1 (il campo **Sep** del Mixer). |
 
 La **colonna volume** (00-40), se visibile, imposta il volume della traccia su quella riga, anche senza nota.
 

@@ -185,8 +185,8 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         if (p) return 1;                               /* 20 xx: relative offset, xx*256 signed */
         break;
     case 0x21: case 0x22: return p ? 1 : 0;            /* fixed-ratio slides (00 does nothing: no memory) */
-    case 0x2F:                                         /* E1..E6 echo depth; DC..D4 stereo separation (not supported) */
-        if (p >= 0xE1 && p <= 0xE6) return 1;
+    case 0x2F:                                         /* E1..E6 echo depth; D0..D4 / DC..DF stereo separation */
+        if ((p >= 0xE1 && p <= 0xE6) || (p >= 0xD0 && p <= 0xD4) || (p >= 0xDC && p <= 0xDF)) return 1;
         break;
     }
     if (cmd < 64) c->rep->cmd_dropped[cmd]++;
@@ -576,6 +576,8 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
         }
         {   /* mix echo */
             unsigned et = u8(r, m2 + 28), ed = u8(r, m2 + 29), el = u16(r, m2 + 30);
+            int sep = (int8_t)u8(r, m2 + 32);
+            s->med_sep = (int8_t)(sep < -4 ? -4 : sep > 4 ? 4 : sep);
             if (et == 1 || et == 2) {
                 s->echo_type = (uint8_t)et;
                 s->echo_depth = (uint8_t)(ed ? (ed > 9 ? 9 : ed) : 1);
@@ -729,7 +731,7 @@ static const char *cmd_name(int c)
     case 0x21: return "slide up const";
     case 0x22: return "slide down const";
     case 0x29: return "relative offset";
-    case 0x2F: return "stereo separation";
+    case 0x2F: return "2F";
     }
     return NULL;
 }

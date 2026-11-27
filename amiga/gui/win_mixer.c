@@ -17,7 +17,7 @@
 #include <stdarg.h>
 
 #define MAX_COLS 16
-enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_QUAL, X_HALVE, X_VOL = 12, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
+enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_ECHO, X_EDEPTH, X_EMS, X_GAIN, X_QUAL, X_HALVE, X_MSEP, X_VOL = 12, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
        X_SOLO = X_MUTE + MAX_COLS, X_COUNT = X_SOLO + MAX_COLS };
 
 static struct Gadget *gad[X_COUNT];
@@ -107,8 +107,10 @@ static BOOL create(IlaWin *w)
         static const char *q_lab[] = { "Nearest", "Linear", "Cubic", "Sinc", NULL };
         g = mk(g, CYCLE_KIND, x0 + fw * 9, y, fw * 13, gh, "Quality", X_QUAL, PLACETEXT_LEFT,
                GTCY_Labels, (ULONG)q_lab, GTCY_Active, app.mix.interp, TAG_END);
-        g = mk(g, CHECKBOX_KIND, x0 + fw * 24, y, 26, gh, "Halve (OctaMED 5-8 channels)", X_HALVE, PLACETEXT_RIGHT,
+        g = mk(g, CHECKBOX_KIND, x0 + fw * 24, y, 26, gh, "Halve 5-8ch", X_HALVE, PLACETEXT_RIGHT,
                GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, GTCB_Scaled, TRUE, TAG_END);
+        g = mk(g, INTEGER_KIND, x0 + fw * 46, y, fw * 5, gh, "Sep", X_MSEP, PLACETEXT_LEFT,
+               GTIN_Number, app.song->med_sep, GTIN_MaxChars, 2, TAG_END);
     }
     y = bottom - 2 * gh - 3;
     {
@@ -196,6 +198,7 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[X_GAIN], w->win, NULL, GTIN_Number, app.song->mix_gain, TAG_END);
     GT_SetGadgetAttrs(gad[X_QUAL], w->win, NULL, GTCY_Active, app.mix.interp, TAG_END);
     GT_SetGadgetAttrs(gad[X_HALVE], w->win, NULL, GTCB_Checked, (app.song->flags & SONGF_MED_HALVE) != 0, TAG_END);
+    GT_SetGadgetAttrs(gad[X_MSEP], w->win, NULL, GTIN_Number, app.song->med_sep, TAG_END);
     draw_headers(w);
     mixer_win_vu();
 }
@@ -255,6 +258,12 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         if (g->Flags & GFLG_SELECTED) app.song->flags |= SONGF_MED_HALVE; else app.song->flags &= ~SONGF_MED_HALVE;
         app_unlock();
         app_set_modified(TRUE);
+    } else if (id == X_MSEP) {
+        LONG v = ((struct StringInfo *)g->SpecialInfo)->LongInt;
+        app.song->med_sep = (int8_t)(v < -4 ? -4 : v > 4 ? 4 : v);
+        app_lock(); mixer_set_med_sep(&app.mix, app.song->med_sep); app_unlock();
+        app_set_modified(TRUE);
+        update(w);
     } else if (id == X_GAIN) {
         LONG v = ((struct StringInfo *)g->SpecialInfo)->LongInt;
         app.song->mix_gain = (uint16_t)(v < 1 ? 1 : v > 800 ? 800 : v);

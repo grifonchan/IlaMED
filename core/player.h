@@ -16,7 +16,8 @@
  *  1Exx repeat line       1Fxy delay x / retrigger y
  *  2000 play backwards    20xx move position xx*256 (signed)
  *  21xx / 22xx slide up / down by a fixed ratio: frequency * (1 +- xx/2048) per tick
- *  2FE1-E6 echo depth     2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
+ *  2FE1-E6 echo depth (E1 = 1/64 .. E6 = 1/2, as OctaMED)   2FD0-D4/DC-DF OctaMED stereo separation
+ *  2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
  * License: GPL-2.0-or-later

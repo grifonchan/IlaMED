@@ -59,6 +59,9 @@ typedef struct {
     int       echo_type, echo_depth;        /* each repeat is 1/2^depth of the previous one */
     uint32_t  echo_len, echo_pos;           /* delay in frames */
     int32_t  *echo_buf;                     /* stereo, MIX_ECHO_MAX_MS long (allocated by mixer_init) */
+    /* OctaMED Mix "stereo separation" -4..4, after the echo: n > 0 subtracts the other side
+     * >> (5 - n) (wider), n < 0 adds it >> (5 + n) (narrower) */
+    int       med_sep;
 } Mixer;
 
 int  mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames);
@@ -78,6 +81,7 @@ void mixer_set_half(Mixer *m, int voice, int on);
 int  mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud);    /* returns slot or -1 */
 /* type 0 = off; depth 1..6; ms 1..2000. Clears the delay line when it changes. */
 void mixer_set_echo(Mixer *m, int type, int depth, int ms);
+void mixer_set_med_sep(Mixer *m, int sep);
 /* change only the depth (player command 2F): the delay line is kept */
 void mixer_set_echo_depth(Mixer *m, int depth);
 /* move a playing voice by delta frames in its direction (player command 20xx); ignored if it would leave the sample */

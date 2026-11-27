@@ -58,6 +58,7 @@ void player_init(Player *p, Song *s, Mixer *m)
     m->master = s->master_vol;          /* song master volume */
     m->gain = s->mix_gain ? s->mix_gain : 100;
     mixer_set_echo(m, s->echo_type, s->echo_depth, s->echo_ms);
+    mixer_set_med_sep(m, s->med_sep);
     if (!g_ptab_ok) build_ptab();
     calc_tick_len(p);
 }
@@ -280,8 +281,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         case 0x20:                                    /* 20xx: move the sample position by xx*256 (signed) */
             if (arg) mixer_seek_rel(p->mix, tr, (int32_t)(int8_t)arg * 256);
             break;
-        case 0x2F:                                    /* 2FE1..E6: echo depth 50% .. 1.56% */
-            if (arg >= 0xE1 && arg <= 0xE6) mixer_set_echo_depth(p->mix, arg - 0xE0);
+        case 0x2F:
+            /* E1..E6: echo depth; OctaMED (measured) uses shift 7 - x: E1 = 1/64 ... E6 = 1/2
+             * (its manual says the opposite). D0..D4 / DC..DF: stereo separation 0..4 / -4..-1 */
+            if (arg >= 0xE1 && arg <= 0xE6) mixer_set_echo_depth(p->mix, 7 - (arg - 0xE0));
+            else if ((arg >= 0xD0 && arg <= 0xD4) || (arg >= 0xDC && arg <= 0xDF)) mixer_set_med_sep(p->mix, ((arg & 15) ^ 8) - 8);
             break;
         }
     }
@@ -515,6 +519,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; p->t[tr].hold = p->t[tr].decay = -1; }
     p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
     mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
+    mixer_set_med_sep(p->mix, s->med_sep);
     p->mix->gain = s->mix_gain ? s->mix_gain : 100;
     calc_tick_len(p);
     p->seq_pos = seq_pos;

@@ -96,14 +96,14 @@ int main(void)
     run_to(2, 1);
     CHECK(v->pos + 4096 > pos && v->pos + 4096 < pos + 400, "20F0: 4096 bytes back");
 
-    /* 2FE3: echo depth 3 (12.5%), the delay line is kept */
+    /* 2FE3: echo depth 1/16 (OctaMED: shift 7 - 3), the delay line is kept */
     setup();
     s->echo_type = 1; s->echo_depth = 1; s->echo_ms = 100;
     cell(0)->note = 13; cell(0)->instr = 1;
     cell(1)->cmd = 0x2F; cell(1)->arg = 0xE3;
     start();
     run_to(1, 1);
-    CHECK(mx.echo_type == 1 && mx.echo_depth == 3, "2FE3 sets echo depth 3");
+    CHECK(mx.echo_type == 1 && mx.echo_depth == 4, "2FE3 sets echo depth 1/16 (shift 4, as OctaMED)");
 
     /* OctaMED 5-8 channel halving: 6 tracks pair 0/4 and 1/5; tracks 2 and 3 stay whole */
     setup();

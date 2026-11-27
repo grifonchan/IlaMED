@@ -639,6 +639,12 @@ static void mixer_draw(DWin *w, Rect r)
         if (ui_spin(eb.x + eb.w + fw, y, "Depth", 6, &v, 1, 6, NULL)) { s->echo_depth = (uint8_t)v; ch = 1; }
         ui_text(eb.x + eb.w + 24 * fw, y + 3, PEN_BLACK, -1, "ms");
         if (ui_int_field((Rect){ eb.x + eb.w + 27 * fw, y, 6 * fw, bh }, &ms_id, &ms, 1, MIX_ECHO_MAX_MS)) { s->echo_ms = (uint16_t)ms; ch = 1; }
+        v = s->med_sep;
+        if (ui_spin(eb.x + eb.w + 35 * fw, y, "Sep", 4, &v, -4, 4, "%+d")) {
+            s->med_sep = (int8_t)v;
+            app_lock(); mixer_set_med_sep(&app.mix, v); app_unlock();
+            app_set_modified(1);
+        }
         if (ch) {
             app_lock(); mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
             app_set_modified(1);
