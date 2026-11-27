@@ -108,6 +108,13 @@ static int eff_note(const Ctx *c, int val, int ins, int vol7bit)
 typedef struct { uint8_t cmd, arg; } Fx;
 
 /* returns 1 = effect in *fx, 2 = volume in *vol (0..64), 0 = dropped / nothing */
+/* commands that act on the whole song rather than on one track */
+static int is_global_fx(int cmd)
+{
+    return cmd == 0x09 || cmd == 0x0B || cmd == 0x0F || cmd == 0x16 || cmd == 0x1D || cmd == 0x1E ||
+           cmd == 0x2B || cmd == 0x2C;
+}
+
 static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx *fx, int *vol)
 {
     int lo = p > 15 ? 15 : p;
@@ -125,6 +132,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
     case 0x0A: case 0x0D: if (!p) return 0; fx->cmd = 0x0A; return 1;
     case 0x0B: return 1;
     case 0x0E: return 1;                               /* synth jump (waveform table) */
+    case 0x08: return has_note ? 1 : 0;                /* hold (low) / decay (high), beside a note */
     case 0x15: {                                       /* finetune of this note: -8..7 (F8..07) */
         int ft = (int8_t)p;
         if (ft < -8 || ft > 7) break;
@@ -639,7 +647,16 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
                                 int t = seq_map[f.arg];
                                 f.arg = (uint8_t)(t > 255 ? 255 : t);
                             }
-                            if (nfx < 2) fx[nfx++] = f; else rep->no_room++;
+                            if (nfx < 2) fx[nfx++] = f;
+                            else {
+                                /* full: commands that drive the whole song (tempo, jumps,
+                                 * loops) win over ones that only colour this track */
+                                int q, repl = -1;
+                                if (is_global_fx(f.cmd))
+                                    for (q = 0; q < 2; q++) if (!is_global_fx(fx[q].cmd)) { repl = q; break; }
+                                if (repl >= 0) fx[repl] = f;
+                                rep->no_room++;
+                            }
                         }
                         if (vol >= 0) ce->vol = (uint8_t)(vol + 1);
                         if (nfx > 0) { ce->cmd = fx[0].cmd; ce->arg = fx[0].arg; }

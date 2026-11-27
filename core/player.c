@@ -107,6 +107,12 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         if (n < 1) n = 1;
         if (n > NOTE_MAX) n = NOTE_MAX;
         t->note = n;
+        /* OctaMED hold/decay (samples; synths do it in their volume table):
+         * note + instrument, not with toneporta (rules of libxmp's MED player) */
+        if (c->instr && c->cmd != 0x03 && c->cmd != 0x05 && !in->synth) {
+            t->hold = in->hold > 0 ? in->hold : -1;
+            t->decay = in->hold > 0 ? in->decay : -1;
+        }
         /* porta does not retrigger */
         if (c->cmd == 0x03 || c->cmd == 0x05) {
             t->porta_target = player_note_period(n, ft);
@@ -160,6 +166,14 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         int arg = k ? c->arg2 : c->arg;
         t->cmd[k] = cmd; t->arg[k] = arg;
         switch (cmd) {
+        case 0x08: {                     /* OctaMED hold (low nibble) / decay (high), only beside note + instrument */
+            Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+            if (c->note && c->note != NOTE_OFF && c->instr && in && !in->synth) {
+                t->hold = (arg & 15) ? (arg & 15) : -1;
+                t->decay = (arg & 15) ? (arg >> 4) : -1;
+            }
+            break;
+        }
         case 0x03: if (arg) t->porta_speed = arg; break;
         case 0x04: case 0x14:
             if (arg >> 4) t->vib_speed = arg >> 4;
@@ -361,6 +375,33 @@ static void synth_tick(Player *p, int tr)
     apply_voice(p, tr);
 }
 
+/* OctaMED hold/decay, once per tick: the hold counts down, then the volume
+ * falls by 'decay' per tick (decay 0 = silence at once) */
+static void hold_tick(PlayTrack *t)
+{
+    if (t->hold == 0) {
+        int d = t->decay ? t->decay : t->vol;
+        t->vol -= d;
+        if (t->vol <= 0) { t->vol = 0; t->hold = t->decay = -1; }
+    }
+    if (t->hold > 0 && !t->hold_sus) t->hold--;
+}
+
+/* after a row: does the next row of this track sustain the hold?
+ * (instrument without note, or note with 03 toneporta) */
+static void hold_check_next(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    Block *b;
+    Cell *n;
+    t->hold_sus = 0;
+    if (t->hold <= 0 || p->block < 0 || p->block >= p->song->num_blocks) return;
+    b = p->song->blocks[p->block];
+    if (p->row + 1 >= b->rows) return;
+    n = block_cell(b, p->row + 1, tr);
+    if ((!n->note && n->instr) || (n->note && n->note != NOTE_OFF && (n->cmd == 0x03 || n->cmd2 == 0x03))) t->hold_sus = 1;
+}
+
 static void do_tick(Player *p)
 {
     int tr;
@@ -369,7 +410,11 @@ static void do_tick(Player *p)
     if (p->tick_hook) p->tick_hook(p->tick_ud, p->tick, p->row);
     if (p->tick == 0) {
         play_row(p);
-        for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) synth_tick(p, tr);
+        for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
+            if (!p->repeating) hold_check_next(p, tr);
+            if (p->t[tr].hold >= 0) { hold_tick(&p->t[tr]); apply_voice(p, tr); }
+            synth_tick(p, tr);
+        }
     } else {
         for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
             PlayTrack *t = &p->t[tr];
@@ -379,6 +424,7 @@ static void do_tick(Player *p)
                 t->delay_tick = -1;
             }
             row_effects_tick(p, tr);
+            if (p->t[tr].hold >= 0) hold_tick(&p->t[tr]);
             apply_voice(p, tr);
             synth_tick(p, tr);
         }
@@ -393,7 +439,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
 {
     Song *s = p->song;
     int tr;
-    for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; }
+    for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; p->t[tr].hold = p->t[tr].decay = -1; }
     p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
     mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
     p->mix->gain = s->mix_gain ? s->mix_gain : 100;

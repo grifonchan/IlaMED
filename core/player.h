@@ -50,6 +50,8 @@ typedef struct {
     uint32_t last_offset;    /* 19xx / 9xx memory (19 00 reuses it) */
     int      pan, pan_set;   /* 2E: pan -16..16 overrides the track pan */
     MedSynState syn;         /* OctaMED synth / hybrid instrument state */
+    int      hold, decay;    /* OctaMED hold/decay of samples: hold ticks left (-1 off), decay per tick */
+    int      hold_sus;       /* the next row sustains the hold (hold symbol) */
 } PlayTrack;
 
 typedef struct {

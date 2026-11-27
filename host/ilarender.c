@@ -82,6 +82,10 @@ static int cmd_render(const char *in, const char *out, int maxsec)
         uint32_t n = max - pos > 1024 ? 1024 : max - pos;
         player_render(&p, pcm + pos * 2, n);
         pos += n;
+        if (getenv("ILA_POS")) {                  /* debug: when each sequence position starts */
+            static int last = -1;
+            if (p.vis_seq != last) { last = p.vis_seq; fprintf(stderr, "%8.3f s  seq %3d  block %3d  bpm %d tpl %d\n", pos / (double)rate, p.vis_seq, p.vis_block, p.bpm, p.tpl); }
+        }
     }
     printf("rendered %u frames (%.2f s)\n", pos, pos / (double)rate);
     write_wav(out, pcm, pos, rate);
