@@ -52,11 +52,11 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
 
     for (i = 0; i < s->num_blocks; i++) {
         const Block *bl = s->blocks[i];
-        uint32_t ncell = (uint32_t)bl->rows * MAX_TRACKS, j;
+        uint32_t ncell = (uint32_t)bl->rows * bl->tracks, j;
         c = chunk_begin(b, "BLCK");
         buf_be16(b, bl->rows);
         put_str(b, bl->name, 32);
-        buf_u8(b, MAX_TRACKS);
+        buf_u8(b, (uint8_t)bl->tracks);
         buf_u8(b, sizeof(Cell));
         for (j = 0; j < ncell; j++) {
             const Cell *ce = &bl->cells[j];
@@ -133,7 +133,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (len >= 2 && rd_be16(p) > ILMD_VERSION) ERR("File needs a newer IlaMED (format %d)", rd_be16(p));
         } else if (!memcmp(id, "SONG", 4)) {
             uint32_t need;
-            int sl;
+            int sl, ntrs;
             if (len < 138) ERR("Bad SONG chunk");
             memcpy(s->name, p, 63); s->name[63] = 0;
             memcpy(s->author, p + 64, 63); s->author[63] = 0;
@@ -142,11 +142,14 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (s->tpl < 1) s->tpl = 6;
             if (s->bpm < 32) s->bpm = 125;
             sl = rd_be16(p + 136);
-            need = 138 + (uint32_t)sl * 2 + MAX_TRACKS * 3;
+            /* version 1 stored 8 track settings, version 2 stores MAX_TRACKS (64) */
+            need = 138 + (uint32_t)sl * 2 + 8 * 3;
             if (len < need || sl > MAX_SEQ) ERR("Bad sequence");
             s->seq_len = sl;
             for (i = 0; i < sl; i++) s->seq[i] = rd_be16(p + 138 + i * 2);
-            for (i = 0; i < MAX_TRACKS; i++) {
+            ntrs = (int)((len - 138 - (uint32_t)sl * 2) / 3);
+            if (ntrs > MAX_TRACKS) ntrs = MAX_TRACKS;
+            for (i = 0; i < ntrs; i++) {
                 const uint8_t *t = p + 138 + sl * 2 + i * 3;
                 s->track[i].volume = (int8_t)t[0]; s->track[i].pan = (int8_t)t[1]; s->track[i].mute = t[2];
             }
@@ -158,7 +161,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             rows = rd_be16(p);
             ntr = p[34]; csz = p[35];
             if (rows < 1 || rows > MAX_ROWS || ntr < 1 || csz < 7 || len < 36 + (uint32_t)rows * ntr * csz) ERR("Bad block data");
-            bl = block_new(rows);
+            bl = block_new(rows, ntr);
             if (!bl) ERR("Out of memory");
             memcpy(bl->name, p + 2, 31); bl->name[31] = 0;
             for (r = 0; r < rows; r++)
@@ -214,6 +217,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
         pos += 8 + len + (len & 1);
     }
     if (!got_song || !s->num_blocks) ERR("Missing song or blocks");
+    { int nt = s->tracks; if (!song_set_tracks(s, nt)) ERR("Out of memory"); }
     for (i = 0; i < s->seq_len; i++) if (s->seq[i] >= s->num_blocks) s->seq[i] = 0;
     if (!s->seq_len) { s->seq_len = 1; s->seq[0] = 0; }
     return 1;

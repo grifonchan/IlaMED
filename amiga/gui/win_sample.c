@@ -252,9 +252,9 @@ static void preview(BOOL range)
     sel_range(&a, &b);
     if (!range) { a = 0; b = s->length; }
     app_lock();
-    mixer_play(&app.mix, 8, s->data + a, b - a, range ? 0 : s->loop_start, range ? 0 : s->loop_len, 0);
-    mixer_set_rate(&app.mix, 8, (uint64_t)s->base_rate << 16);
-    mixer_set_vol(&app.mix, 8, 64, 0);
+    mixer_play(&app.mix, MIX_JAM, s->data + a, b - a, range ? 0 : s->loop_start, range ? 0 : s->loop_len, 0);
+    mixer_set_rate(&app.mix, MIX_JAM, (uint64_t)s->base_rate << 16);
+    mixer_set_vol(&app.mix, MIX_JAM, 64, 0);
     app_unlock();
 }
 
@@ -267,7 +267,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     switch (m->Class) {
     case IDCMP_NEWSIZE: winmgr_rebuild(w); return;
     case IDCMP_RAWKEY:
-        if (m->Code == 0x40) { app_lock(); mixer_stop(&app.mix, 8); app_unlock(); return; }
+        if (m->Code == 0x40) { app_lock(); mixer_stop(&app.mix, MIX_JAM); app_unlock(); return; }
         app_handle_key(m);
         return;
     case IDCMP_MOUSEBUTTONS:
@@ -304,7 +304,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case E_ZRANGE: if (sa != sb) { vs = a; vlen = b - a; } refresh(w); return;
     case E_PLAY: preview(FALSE); return;
     case E_PLAYR: preview(TRUE); return;
-    case E_STOP: app_lock(); mixer_stop(&app.mix, 8); app_unlock(); return;
+    case E_STOP: app_lock(); mixer_stop(&app.mix, MIX_JAM); app_unlock(); return;
     case E_COPY: if (smp_copy(s, a, b, &clip)) app_status("Copied %lu frames", (unsigned long)clip.len); return;
     case E_CUT: if (!begin_edit()) return; ok = smp_cut(smp(), a, b, &clip); sa = sb = a; end_edit(w, ok, "Cut"); return;
     case E_DELETE: if (!begin_edit()) return; ok = smp_delete(smp(), a, b); sa = sb = a; end_edit(w, ok, "Delete"); return;

@@ -4,16 +4,21 @@
 #include <string.h>
 #include "ila_math.h"
 
-Block *block_new(int rows)
+Cell block_cell_none;
+
+Block *block_new(int rows, int tracks)
 {
     Block *b;
     if (rows < 1) rows = 1;
     if (rows > MAX_ROWS) rows = MAX_ROWS;
+    if (tracks < 1) tracks = 1;
+    if (tracks > MAX_TRACKS) tracks = MAX_TRACKS;
     b = (Block *)calloc(1, sizeof(*b));
     if (!b) return NULL;
-    b->cells = (Cell *)calloc((size_t)rows * MAX_TRACKS, sizeof(Cell));
+    b->cells = (Cell *)calloc((size_t)rows * tracks, sizeof(Cell));
     if (!b->cells) { free(b); return NULL; }
     b->rows = (uint16_t)rows;
+    b->tracks = (uint16_t)tracks;
     return b;
 }
 
@@ -24,13 +29,42 @@ int block_resize(Block *b, int rows)
     Cell *n;
     if (rows < 1) rows = 1;
     if (rows > MAX_ROWS) rows = MAX_ROWS;
-    n = (Cell *)calloc((size_t)rows * MAX_TRACKS, sizeof(Cell));
+    n = (Cell *)calloc((size_t)rows * b->tracks, sizeof(Cell));
     if (!n) return 0;
-    memcpy(n, b->cells, (size_t)(rows < b->rows ? rows : b->rows) * MAX_TRACKS * sizeof(Cell));
+    memcpy(n, b->cells, (size_t)(rows < b->rows ? rows : b->rows) * b->tracks * sizeof(Cell));
     free(b->cells);
     b->cells = n;
     b->rows = (uint16_t)rows;
     return 1;
+}
+
+int block_set_tracks(Block *b, int tracks)
+{
+    Cell *n;
+    int r, keep;
+    if (tracks < 1) tracks = 1;
+    if (tracks > MAX_TRACKS) tracks = MAX_TRACKS;
+    if (tracks == b->tracks) return 1;
+    n = (Cell *)calloc((size_t)b->rows * tracks, sizeof(Cell));
+    if (!n) return 0;
+    keep = tracks < b->tracks ? tracks : b->tracks;
+    for (r = 0; r < b->rows; r++)
+        memcpy(n + r * tracks, b->cells + r * b->tracks, (size_t)keep * sizeof(Cell));
+    free(b->cells);
+    b->cells = n;
+    b->tracks = (uint16_t)tracks;
+    return 1;
+}
+
+int song_set_tracks(Song *s, int tracks)
+{
+    int i, ok = 1;
+    if (tracks < 1) tracks = 1;
+    if (tracks > MAX_TRACKS) tracks = MAX_TRACKS;
+    for (i = 0; i < s->num_blocks; i++)
+        if (s->blocks[i] && !block_set_tracks(s->blocks[i], tracks)) ok = 0;
+    if (ok) s->tracks = tracks;
+    return ok;
 }
 
 void instr_clear(Instrument *in)
@@ -162,7 +196,7 @@ int song_add_block(Song *s, int rows)
 {
     Block *b;
     if (s->num_blocks >= MAX_BLOCKS) return -1;
-    b = block_new(rows);
+    b = block_new(rows, s->tracks);
     if (!b) return -1;
     s->blocks[s->num_blocks] = b;
     return s->num_blocks++;
@@ -177,7 +211,8 @@ int song_clone_block(Song *s, int idx)
     n = song_add_block(s, src->rows);
     if (n < 0) return -1;
     dst = s->blocks[n];
-    memcpy(dst->cells, src->cells, (size_t)src->rows * MAX_TRACKS * sizeof(Cell));
+    if (!block_set_tracks(dst, src->tracks)) return n;
+    memcpy(dst->cells, src->cells, (size_t)src->rows * src->tracks * sizeof(Cell));
     memcpy(dst->name, src->name, sizeof(dst->name));
     return n;
 }

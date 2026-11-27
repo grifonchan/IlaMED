@@ -80,7 +80,7 @@ static BOOL create(IlaWin *w)
     /* row 1: song */
     x = x0 + fw * 6;
     g = mk(g, STRING_KIND, x, y, fw * 24, gh, "Song", G_SONGNAME, PLACETEXT_LEFT, GTST_String, (ULONG)app.song->name, GTST_MaxChars, 63, TAG_END); x += fw * 24 + fw * 8;
-    g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Trks", G_TRACKS, PLACETEXT_LEFT, GTIN_Number, app.song->tracks, GTIN_MaxChars, 1, TAG_END); x += fw * 4 + fw * 5;
+    g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Trks", G_TRACKS, PLACETEXT_LEFT, GTIN_Number, app.song->tracks, GTIN_MaxChars, 2, TAG_END); x += fw * 4 + fw * 5;
     g = mk(g, INTEGER_KIND, x, y, fw * 5, gh, "BPM", G_BPM, PLACETEXT_LEFT, GTIN_Number, app.song->bpm, GTIN_MaxChars, 3, TAG_END); x += fw * 5 + fw * 5;
     g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "TPL", G_TPL, PLACETEXT_LEFT, GTIN_Number, app.song->tpl, GTIN_MaxChars, 2, TAG_END); x += fw * 4 + fw * 5;
     g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "LPB", G_LPB, PLACETEXT_LEFT, GTIN_Number, app.song->lpb, GTIN_MaxChars, 2, TAG_END);
@@ -209,7 +209,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case G_STEP: app.step = clampi(get_int(G_STEP), 0, 64); break;
     case G_SONGNAME: strncpy(s->name, get_str(G_SONGNAME), 63); app_set_modified(TRUE); app_title_update(); break;
     case G_TRACKS:
-        app_lock(); s->tracks = clampi(get_int(G_TRACKS), 1, MAX_TRACKS); app_unlock();
+        app_lock(); song_set_tracks(s, clampi(get_int(G_TRACKS), 1, MAX_TRACKS)); app_unlock();
         if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
         app_set_modified(TRUE);
         break;

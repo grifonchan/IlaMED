@@ -1,6 +1,6 @@
 /*
  * IlaMED - ProTracker export: format choice (M.K. 4ch with track mapping,
- * or 8CHN), then a report of every lossy conversion.
+ * or multichannel 6CHN..32CH), then a report of every lossy conversion.
  * Implemented with requesters to keep it modal and simple.
  * License: GPL-2.0-or-later
  */
@@ -33,21 +33,29 @@ void export_mod_dialog(void)
 
     modexp_default_opts(&o, s);
     r = choose("Export ProTracker MOD",
-               "M.K. 4 channels|8CHN 8 channels|Cancel",
+               "M.K. 4 channels|Multichannel|Cancel",
                "Choose the MOD flavour.\n\n"
                "M.K.: loads in every ProTracker; with more than\n"
                "4 tracks you choose which 4 tracks to keep.\n"
-               "8CHN: keeps all 8 tracks, loads in OctaMED,\n"
-               "FastTracker, OpenMPT, but not in ProTracker.");
+               "Multichannel (6CHN, 8CHN ... 32CH): keeps up to\n"
+               "32 tracks, loads in OctaMED, FastTracker, OpenMPT,\n"
+               "but not in ProTracker.");
     if (r == 0) return;
     o.format = r == 1 ? MODEXP_MK4 : MODEXP_8CHN;
 
     if (o.format == MODEXP_MK4 && s->tracks > 4) {
         /* pick tracks: first 4, last 4, or the current track group */
-        LONG t = choose("Export ProTracker MOD", "Tracks 1-4|Tracks 5-8|Cancel",
-                        "The song has more than 4 tracks.\nWhich tracks go into the 4 MOD channels?");
+        int first = app.cur_track;
+        LONG t;
+        if (first > s->tracks - 4) first = s->tracks - 4;
+        if (first < 0) first = 0;
+        char q[160];
+        snprintf(q, sizeof(q), "The song has %d tracks.\nWhich tracks go into the 4 MOD channels?\n"
+                 "From cursor: tracks %d-%d.", s->tracks, first + 1, first + 4);
+        t = choose("Export ProTracker MOD", "Tracks 1-4|From cursor|Cancel", q);
         if (t == 0) return;
-        for (i = 0; i < 4; i++) o.track_map[i] = (t == 1 ? i : 4 + i) < s->tracks ? (t == 1 ? i : 4 + i) : -1;
+        if (t == 1) first = 0;
+        for (i = 0; i < 4; i++) o.track_map[i] = first + i < s->tracks ? first + i : -1;
     }
 
     snprintf(path, sizeof(path), "mod.%s", s->name);

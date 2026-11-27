@@ -9,12 +9,12 @@ chips of classic arcade boards into instruments.
 ## Features (work in progress)
 
 - **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Windows can be moved, and their positions are remembered.
-- **Editing**: up to 8 tracks and blocks of 1–256 rows. Keys and effect commands follow OctaMED.
+- **Editing**: up to 64 tracks and blocks of 1–256 rows. Keys and effect commands follow OctaMED.
 - **Audio output**: AHI, or Paula (8-bit) when AHI is not available.
 - **Formats**:
   - The native format `.ilmd` is an IFF `FORM ILMD` file.
   - MOD files can be imported.
-  - ProTracker export offers M.K. with 4 channels or 8CHN, with a report of what was lost in the conversion.
+  - ProTracker export offers M.K. with 4 channels or multichannel (6CHN … 32CH), with a report of what was lost in the conversion.
 - **Chip Sample Lab**: chip patches can be edited and played live, then frozen into samples.
   - Yamaha FM: YM2151, YM2612, YM2203, YM2610, YM3812.
   - PSG: AY-3-8910, SN76489.

@@ -32,7 +32,11 @@ static int mod_channels(const uint8_t *tag)
 {
     if (!memcmp(tag, "M.K.", 4) || !memcmp(tag, "M!K!", 4) || !memcmp(tag, "FLT4", 4) || !memcmp(tag, "4CHN", 4)) return 4;
     if (!memcmp(tag, "8CHN", 4) || !memcmp(tag, "CD81", 4) || !memcmp(tag, "OKTA", 4) || !memcmp(tag, "OCTA", 4)) return 8;
-    if (tag[0] >= '1' && tag[0] <= '8' && !memcmp(tag + 1, "CHN", 3)) return tag[0] - '0';
+    if (tag[0] >= '1' && tag[0] <= '9' && !memcmp(tag + 1, "CHN", 3)) return tag[0] - '0';
+    if (tag[0] >= '1' && tag[0] <= '3' && tag[1] >= '0' && tag[1] <= '9' && tag[2] == 'C' && (tag[3] == 'H' || tag[3] == 'N')) {
+        int n = (tag[0] - '0') * 10 + tag[1] - '0';
+        return n <= 32 ? n : 0;
+    }
     return 0;
 }
 
@@ -175,12 +179,32 @@ int mod_import(Song *s, const char *path, char *err, int errlen)
 /* ================================================================== */
 /* Export                                                              */
 /* ================================================================== */
+int modexp_channels(const Song *s, const ModExportOpts *o)
+{
+    int n;
+    if (o->format == MODEXP_MK4) return 4;
+    n = (s->tracks + 1) & ~1;            /* trackers expect an even count */
+    if (n < 4) n = 4;
+    if (n > MODEXP_MAX_CH) n = MODEXP_MAX_CH;
+    return n;
+}
+
+const char *modexp_tag(const Song *s, const ModExportOpts *o)
+{
+    static char tag[5];
+    int n = modexp_channels(s, o);
+    if (o->format == MODEXP_MK4) return "M.K.";
+    if (n < 10) snprintf(tag, sizeof(tag), "%dCHN", n);
+    else snprintf(tag, sizeof(tag), "%dCH", n);
+    return tag;
+}
+
 void modexp_default_opts(ModExportOpts *o, const Song *s)
 {
     int i;
     memset(o, 0, sizeof(*o));
     o->format = s->tracks > 4 ? MODEXP_8CHN : MODEXP_MK4;
-    for (i = 0; i < 8; i++) o->track_map[i] = i < s->tracks ? i : -1;
+    for (i = 0; i < 4; i++) o->track_map[i] = i < s->tracks ? i : -1;
     o->dither = 1;
     o->chip_render_rate = 16574;   /* PT C-3 */
 }
@@ -261,7 +285,7 @@ static int slot_try(const ModSlot *sl, const uint32_t *elen, int add, uint32_t *
 
 int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
-    int nch = o->format == MODEXP_8CHN ? 8 : 4;
+    int nch = modexp_channels(s, o);
     static int smap[MAX_INSTR + 1];      /* song instr -> mod slot 1..31, -1 dropped */
     static uint32_t moff[MAX_INSTR + 1]; /* member byte offset inside its slot */
     static int shift[MAX_INSTR + 1], oct[MAX_INSTR + 1], used[MAX_INSTR + 1];
@@ -289,7 +313,8 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
         for (c = 0; c < 4; c++) if (o->track_map[c] >= 0) kept++;
         warn(w, "M.K.: %d of %d tracks exported", kept, s->tracks);
     }
-    if (o->format == MODEXP_8CHN) warn(w, "8CHN: original ProTracker cannot load it");
+    if (o->format == MODEXP_8CHN) warn(w, "%s: original ProTracker cannot load it", modexp_tag(s, o));
+    if (o->format == MODEXP_8CHN && s->tracks > MODEXP_MAX_CH) warn(w, "Only tracks 1-%d exported (of %d)", MODEXP_MAX_CH, s->tracks);
 
     /* ---- instruments actually used (on exported tracks), in order ---- */
     for (seqi = 0; seqi < s->seq_len; seqi++) {
@@ -479,12 +504,12 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
     if (!pats) goto fail;
 
     {
-    int carry_row[8], carry_tick[8];
-    for (c = 0; c < 8; c++) carry_row[c] = -1;
+    int carry_row[MODEXP_MAX_CH], carry_tick[MODEXP_MAX_CH];
+    for (c = 0; c < MODEXP_MAX_CH; c++) carry_row[c] = -1;
     for (i = 0; i < s->num_blocks; i++) {
         Block *bl = s->blocks[i];
-        int stop_row[8], stop_tick[8], next_ok = 1, q, last_in[8];
-        for (c = 0; c < 8; c++) { stop_row[c] = carry_row[c]; stop_tick[c] = carry_tick[c]; carry_row[c] = -1; last_in[c] = 0; }
+        int stop_row[MODEXP_MAX_CH], stop_tick[MODEXP_MAX_CH], next_ok = 1, q, last_in[MODEXP_MAX_CH];
+        for (c = 0; c < nch; c++) { stop_row[c] = carry_row[c]; stop_tick[c] = carry_tick[c]; carry_row[c] = -1; last_in[c] = 0; }
         /* stops may continue into block i+1 only if it always follows block i */
         for (q = 0; q < s->seq_len; q++) if (s->seq[q] == i && (q + 1 >= s->seq_len || s->seq[q + 1] != i + 1)) next_ok = 0;
         for (r = 0; r < bl->rows; r++) {
@@ -645,7 +670,7 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
     buf_u8(b, (uint8_t)(nord ? nord : 1));
     buf_u8(b, 127);
     buf_put(b, orders, 128);
-    buf_put(b, nch == 8 ? "8CHN" : (npat > 64 ? "M!K!" : "M.K."), 4);
+    buf_put(b, nch != 4 || o->format == MODEXP_8CHN ? modexp_tag(s, o) : (npat > 64 ? "M!K!" : "M.K."), 4);
     for (i = 0; i < npat * 64 * nch; i++) buf_put(b, pats[i].e, 4);
     free(pats);
 

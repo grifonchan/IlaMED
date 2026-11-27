@@ -77,7 +77,7 @@ typedef struct {
 void player_init(Player *p, Song *s, Mixer *m);
 void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row);
 void player_stop(Player *p);
-/* jam a note (keyboard input / preview), voice = 8..11 recommended */
+/* jam a note (keyboard input / preview), voice = MIX_JAM..MIX_JAM+3 */
 void player_jam(Player *p, int voice, int instr, int note);
 void player_jam_off(Player *p, int voice);
 /* Render audio, running the sequencer */

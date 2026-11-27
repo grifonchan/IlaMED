@@ -113,7 +113,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 
 IlaMED segue la terminologia di OctaMED:
 
-- **Blocco**: un pattern da 1 a 256 righe, con fino a 8 tracce.
+- **Blocco**: un pattern da 1 a 256 righe, con fino a 64 tracce (come OctaMED SoundStudio). Tutti i blocchi del brano hanno lo stesso numero di tracce: cambiandolo nel pannello (**Trks**) si allargano o si stringono tutti, e le tracce tolte vanno perse.
 - **Sequenza**: l'ordine in cui i blocchi vengono suonati, fino a 999 posizioni.
 - **Strumento**: fino a **255**, numerati da 01 a FF. Uno strumento può essere:
   - **sample**: un campione caricato (WAV, IFF 8SVX o RAW) oppure estratto da un VGM;
@@ -133,7 +133,7 @@ IlaMED segue la terminologia di OctaMED:
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
-| **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-8) e tempo. |
+| **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo. |
 | Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Name** il nome. |
 | Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
 | Riga **strumento** | `<` `>` scelgono lo strumento corrente; poi il nome e il bottone **Instruments...** |
@@ -228,6 +228,8 @@ Ogni traccia ha:
 - **slider verticale del volume** della traccia (0-64);
 - **slider del pan** (sinistra … destra);
 - **M** (mute) e **S** (solo).
+
+Con molte tracce la finestra ne mostra una pagina, quante ce ne stanno in larghezza (al massimo 16). I bottoni **<** e **>** in basso a destra passano alla pagina precedente o successiva; allargando la finestra si vedono più tracce insieme.
 
 Il **solo** serve solo per ascoltare: se almeno una traccia è in solo, le altre tacciono, ma lo stato non viene salvato nel brano. Il **mute** invece fa parte del brano.
 
@@ -425,7 +427,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 | Elemento | Funzione |
 |---|---|
-| Lista dei canali | Canali trovati con il numero di note. `[x]` = diventa una traccia. Un clic include o esclude un canale; il massimo è 8. Gli 8 più attivi sono già scelti. |
+| Lista dei canali | Canali trovati con il numero di note. `[x]` = diventa una traccia. Un clic include o esclude un canale; il massimo è 64. All'apertura sono scelti tutti i canali che suonano almeno una nota. |
 | **Row (0.1ms)** | Durata di una riga in decimi di millisecondo. Viene rilevata da sola; puoi correggerla se il ritmo risulta sbagliato. |
 | **Detect** | Rileva di nuovo la griglia. |
 | **A-B only** | Converte solo l'intervallo marcato nel VGM Editor. |
@@ -447,7 +449,9 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 **Export MOD** (pannello, oppure **Project ▸ Export ProTracker MOD...**, Amiga-E):
 
-- **Formato**: **M.K.** a 4 canali (scegli quali tracce tenere) oppure **8CHN** a 8 canali.
+- **Formato**: **M.K.** a 4 canali oppure **Multichannel**.
+  - **M.K.**: se il brano ha più di 4 tracce, scegli se esportare le tracce 1-4 o le quattro che partono da quella del cursore.
+  - **Multichannel**: tiene tutte le tracce fino a 32 (il massimo dei MOD), con la sigla adatta: `6CHN`, `8CHN`, `10CH` … `32CH`. Un numero dispari di tracce viene arrotondato al pari. Le tracce oltre la 32ª vengono scartate e il report lo dice. Questi file si aprono in OctaMED, FastTracker e OpenMPT, ma non nel ProTracker originale.
 - **Strumenti chip**: vengono renderizzati in sample a 8 bit.
 - **Sample a 16 bit**: convertiti a 8 bit con dither.
 - **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati di ottave in modo che le note rientrino.
@@ -470,7 +474,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Estensione | Formato | Lettura | Scrittura |
 |---|---|---|---|
 | `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip, VGM allegato) | sì | sì |
-| `.mod` | ProTracker / NoiseTracker (M.K., 4–8 canali) | sì | sì (export) |
+| `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.wav` | Sample 8/16/24 bit | sì | sì |
 | `.8svx` / IFF | Sample Amiga | sì | sì |

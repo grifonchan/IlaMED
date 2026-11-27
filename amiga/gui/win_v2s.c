@@ -2,7 +2,7 @@
  * IlaMED - "VGM to module" dialog (opened from the VGM Editor)
  *
  * Lists the channels found in the VGM with their note count; click a line
- * to include/exclude it (up to 8 tracks). The row length is detected
+ * to include/exclude it (up to 64 tracks). The row length is detected
  * (editable, in milliseconds). "Convert" replaces the current song with
  * the converted one; the VGM stays embedded in the project.
  *

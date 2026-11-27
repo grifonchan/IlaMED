@@ -965,7 +965,7 @@ void v2s_defaults(V2SOptions *o)
 {
     memset(o, 0, sizeof(*o));
     o->lpb = 4;
-    o->max_tracks = 8;
+    o->max_tracks = MAX_TRACKS;
     o->render_rate = 22050;
 }
 
@@ -1078,7 +1078,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     song_clear(song);
     snprintf(song->name, sizeof(song->name), "%s", v->title[0] ? v->title : "VGM conversion");
     snprintf(song->author, sizeof(song->author), "%s", v->author);
-    song->tracks = tracks;
+    song_set_tracks(song, tracks);
     song->lpb = o->lpb > 0 ? o->lpb : 4;
     /* tempo: tick = 2.5 / BPM s, row = TPL ticks; pick the TPL whose BPM is closest to an integer */
     row_sec = u / 44100.0;

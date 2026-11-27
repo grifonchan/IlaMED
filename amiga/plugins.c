@@ -23,15 +23,15 @@ static void h_note_on(int voice, int instr, int note, int volume)
 {
     if (voice < 0 || voice > 3) return;
     ObtainSemaphore(&app.lock);              /* exec semaphores nest: fine from on_tick too */
-    player_jam(&app.player, 8 + voice, instr, note);
-    mixer_set_vol(&app.mix, 8 + voice, volume < 0 ? 0 : volume > 64 ? 64 : volume, 0);
+    player_jam(&app.player, MIX_JAM + voice, instr, note);
+    mixer_set_vol(&app.mix, MIX_JAM + voice, volume < 0 ? 0 : volume > 64 ? 64 : volume, 0);
     ReleaseSemaphore(&app.lock);
 }
 static void h_note_off(int voice)
 {
     if (voice < 0 || voice > 3) return;
     ObtainSemaphore(&app.lock);
-    player_jam_off(&app.player, 8 + voice);
+    player_jam_off(&app.player, MIX_JAM + voice);
     ReleaseSemaphore(&app.lock);
 }
 static void h_status(const char *t) { app_status("%s", t); }

@@ -168,7 +168,7 @@ void editor_key_up(UWORD code)
     if (jam_key >= 0 && (int)(code & 0x7f) == jam_key) {
         if (app.player.mode == PLAY_STOP) {
             app_lock();
-            player_jam_off(&app.player, 8);
+            player_jam_off(&app.player, MIX_JAM);
             app_unlock();
         }
         jam_key = -1;
@@ -266,7 +266,7 @@ void app_handle_key(struct IntuiMessage *m)
                 if (!(q & IEQUALIFIER_REPEAT)) {
                     app_lock();
                     if (app.player.mode == PLAY_STOP || !app.edit_mode)
-                        player_jam(&app.player, 8, app.cur_instr, note);
+                        player_jam(&app.player, MIX_JAM, app.cur_instr, note);
                     app_unlock();
                     jam_key = code;
                 }

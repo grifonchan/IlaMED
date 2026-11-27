@@ -2,6 +2,8 @@
  * IlaMED - Mixer window: per track volume (vertical slider), pan, mute,
  * solo and a VU meter; master volume and stereo separation.
  * Solo is a listening aid (not saved); mute is part of the song.
+ * With many tracks the window shows a page of columns (as many as fit,
+ * at most 16); "<" and ">" scroll the page.
  *
  * License: GPL-2.0-or-later
  */
@@ -14,12 +16,17 @@
 #include <string.h>
 #include <stdarg.h>
 
-enum { X_MASTER = 1, X_SEP, X_VOL = 10, X_PAN = 20, X_MUTE = 30, X_SOLO = 40, X_COUNT = 50 };
+#define MAX_COLS 16
+enum { X_MASTER = 1, X_SEP, X_PREV, X_NEXT, X_VOL = 10, X_PAN = X_VOL + MAX_COLS, X_MUTE = X_PAN + MAX_COLS,
+       X_SOLO = X_MUTE + MAX_COLS, X_COUNT = X_SOLO + MAX_COLS };
 
 static struct Gadget *gad[X_COUNT];
-static uint8_t solo_mask, user_mute[MAX_TRACKS];
-static WORD vu_x[MAX_TRACKS], vu_y, vu_h, hdr_y;
-static int vu_last[MAX_TRACKS];
+static uint64_t solo_mask;
+static uint8_t user_mute[MAX_TRACKS];
+static WORD vu_x[MAX_COLS], vu_y, vu_h, hdr_y;
+static int vu_last[MAX_COLS];
+static int first_col, ncols;     /* page of tracks shown */
+#define SOLO(t) ((int)((solo_mask >> (t)) & 1))
 
 static struct Gadget *mk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w, WORD h,
                          const char *label, UWORD id, ULONG flags, ULONG tag1, ...)
@@ -49,7 +56,7 @@ static void apply_mutes(void)
     int t;
     app_lock();
     for (t = 0; t < MAX_TRACKS; t++)
-        app.song->track[t].mute = solo_mask ? !((solo_mask >> t) & 1) : user_mute[t];
+        app.song->track[t].mute = solo_mask ? !SOLO(t) : user_mute[t];
     app_unlock();
 }
 
@@ -59,9 +66,16 @@ static BOOL create(IlaWin *w)
     WORD fw = app.fw, gh = app.fh + 6;
     WORD x0 = w->win->BorderLeft + 6, y0 = w->win->BorderTop + 4;
     WORD right = w->win->Width - w->win->BorderRight - 6;
-    WORD colw = (right - x0) / MAX_TRACKS, y, bottom = w->win->Height - w->win->BorderBottom - 4;
-    int t;
+    WORD colw, y, bottom = w->win->Height - w->win->BorderBottom - 4;
+    int t, c;
     memset(gad, 0, sizeof(gad));
+    ncols = (right - x0) / (fw * 7);
+    if (ncols > MAX_COLS) ncols = MAX_COLS;
+    if (ncols > app.song->tracks) ncols = app.song->tracks;
+    if (ncols < 1) ncols = 1;
+    colw = (right - x0) / ncols;
+    if (first_col > app.song->tracks - ncols) first_col = app.song->tracks - ncols;
+    if (first_col < 0) first_col = 0;
     if (!solo_mask) for (t = 0; t < MAX_TRACKS; t++) user_mute[t] = app.song->track[t].mute;
     g = CreateContext(&w->glist);
     if (!g) return FALSE;
@@ -70,19 +84,21 @@ static BOOL create(IlaWin *w)
     vu_y = y;
     vu_h = bottom - y - 4 * (gh + 3) - 4;
     if (vu_h < 24) vu_h = 24;
-    for (t = 0; t < MAX_TRACKS; t++) {
-        WORD x = x0 + t * colw;
-        TrackSettings *ts = &app.song->track[t];
-        vu_x[t] = x;
-        g = mk(g, SLIDER_KIND, x + 10, y, 14, vu_h, NULL, (UWORD)(X_VOL + t), 0,
+    for (c = 0; c < ncols; c++) {
+        WORD x = x0 + c * colw;
+        TrackSettings *ts;
+        t = first_col + c;
+        ts = &app.song->track[t];
+        vu_x[c] = x;
+        g = mk(g, SLIDER_KIND, x + 10, y, 14, vu_h, NULL, (UWORD)(X_VOL + c), 0,
                GTSL_Min, 0, GTSL_Max, 64, GTSL_Level, 64 - ts->volume, PGA_Freedom, LORIENT_VERT,
                GA_RelVerify, TRUE, GA_Immediate, TRUE, TAG_END);
-        g = mk(g, SLIDER_KIND, x, y + vu_h + 4, colw - 6, gh - 2, NULL, (UWORD)(X_PAN + t), 0,
+        g = mk(g, SLIDER_KIND, x, y + vu_h + 4, colw - 6, gh - 2, NULL, (UWORD)(X_PAN + c), 0,
                GTSL_Min, -16, GTSL_Max, 16, GTSL_Level, ts->pan, GA_RelVerify, TRUE, TAG_END);
-        g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + gh + 2, 26, gh, "M", (UWORD)(X_MUTE + t), PLACETEXT_RIGHT,
+        g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + gh + 2, 26, gh, "M", (UWORD)(X_MUTE + c), PLACETEXT_RIGHT,
                GTCB_Checked, user_mute[t], GTCB_Scaled, TRUE, TAG_END);
-        g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + 2 * (gh + 2), 26, gh, "S", (UWORD)(X_SOLO + t), PLACETEXT_RIGHT,
-               GTCB_Checked, (solo_mask >> t) & 1, GTCB_Scaled, TRUE, TAG_END);
+        g = mk(g, CHECKBOX_KIND, x, y + vu_h + 4 + 2 * (gh + 2), 26, gh, "S", (UWORD)(X_SOLO + c), PLACETEXT_RIGHT,
+               GTCB_Checked, SOLO(t), GTCB_Scaled, TRUE, TAG_END);
     }
     y = bottom - gh;
     g = mk(g, SLIDER_KIND, x0 + fw * 7, y, fw * 16, gh, "Master", X_MASTER, PLACETEXT_LEFT,
@@ -91,18 +107,23 @@ static BOOL create(IlaWin *w)
     g = mk(g, SLIDER_KIND, x0 + fw * 35, y, fw * 16, gh, "Stereo", X_SEP, PLACETEXT_LEFT,
            GTSL_Min, 0, GTSL_Max, 16, GTSL_Level, app.mix.stereo_sep, GTSL_LevelFormat, (ULONG)"%2ld",
            GTSL_MaxLevelLen, 2, GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_END);
+    if (app.song->tracks > ncols) {
+        g = mk(g, BUTTON_KIND, right - fw * 8, y, fw * 3 + 4, gh, "<", X_PREV, PLACETEXT_IN, TAG_END);
+        g = mk(g, BUTTON_KIND, right - fw * 4, y, fw * 3 + 4, gh, ">", X_NEXT, PLACETEXT_IN, TAG_END);
+    }
     return g != NULL;
 }
 
 static void draw_headers(IlaWin *w)
 {
-    int t;
-    for (t = 0; t < MAX_TRACKS; t++) {
+    int c;
+    for (c = 0; c < ncols; c++) {
         char s[8];
+        int t = first_col + c;
         BOOL active = t < app.song->tracks;
-        snprintf(s, sizeof(s), "Trk %d", t + 1);
-        draw_text(w->win->RPort, vu_x[t], hdr_y, active ? PEN_BLACK : PEN_DARK, PEN_BG, s, (int)strlen(s));
-        vu_last[t] = -1;
+        snprintf(s, sizeof(s), "Trk%-2d", t + 1);
+        draw_text(w->win->RPort, vu_x[c], hdr_y, active ? PEN_BLACK : PEN_DARK, PEN_BG, s, (int)strlen(s));
+        vu_last[c] = -1;
     }
 }
 
@@ -110,34 +131,41 @@ static void draw_headers(IlaWin *w)
 void mixer_win_vu(void)
 {
     struct RastPort *rp;
-    int t;
+    int c;
     if (!win_mixer.win) return;
     rp = win_mixer.win->RPort;
-    for (t = 0; t < MAX_TRACKS; t++) {
-        int h = app.mix.peak[t] * (vu_h - 2) / 32768;
+    for (c = 0; c < ncols; c++) {
+        int h = app.mix.peak[first_col + c] * (vu_h - 2) / 32768;
         if (h > vu_h - 2) h = vu_h - 2;
-        if (h == vu_last[t]) continue;
-        vu_last[t] = h;
+        if (h == vu_last[c]) continue;
+        vu_last[c] = h;
         SetAPen(rp, PEN_ED_BG);
-        RectFill(rp, vu_x[t], vu_y, vu_x[t] + 7, vu_y + vu_h - 1);
+        RectFill(rp, vu_x[c], vu_y, vu_x[c] + 7, vu_y + vu_h - 1);
         if (h > 0) {
             SetAPen(rp, h > (vu_h * 7) / 8 ? PEN_RED : PEN_GREEN);
-            RectFill(rp, vu_x[t] + 1, vu_y + vu_h - 1 - h, vu_x[t] + 6, vu_y + vu_h - 2);
+            RectFill(rp, vu_x[c] + 1, vu_y + vu_h - 1 - h, vu_x[c] + 6, vu_y + vu_h - 2);
         }
     }
 }
 
 static void update(IlaWin *w)
 {
-    int t;
+    int t, c;
     if (!w->win) return;
-    for (t = 0; t < MAX_TRACKS; t++) {
-        TrackSettings *ts = &app.song->track[t];
-        if (!solo_mask) user_mute[t] = ts->mute;
-        GT_SetGadgetAttrs(gad[X_VOL + t], w->win, NULL, GTSL_Level, 64 - ts->volume, TAG_END);
-        GT_SetGadgetAttrs(gad[X_PAN + t], w->win, NULL, GTSL_Level, ts->pan, TAG_END);
-        GT_SetGadgetAttrs(gad[X_MUTE + t], w->win, NULL, GTCB_Checked, user_mute[t], TAG_END);
-        GT_SetGadgetAttrs(gad[X_SOLO + t], w->win, NULL, GTCB_Checked, (solo_mask >> t) & 1, TAG_END);
+    /* track count changed: the page layout depends on it */
+    if ((app.song->tracks < first_col + ncols) || (ncols < MAX_COLS && app.song->tracks > ncols && !gad[X_NEXT])) {
+        winmgr_rebuild(w);
+        return;
+    }
+    if (!solo_mask) for (t = 0; t < MAX_TRACKS; t++) user_mute[t] = app.song->track[t].mute;
+    for (c = 0; c < ncols; c++) {
+        TrackSettings *ts;
+        t = first_col + c;
+        ts = &app.song->track[t];
+        GT_SetGadgetAttrs(gad[X_VOL + c], w->win, NULL, GTSL_Level, 64 - ts->volume, TAG_END);
+        GT_SetGadgetAttrs(gad[X_PAN + c], w->win, NULL, GTSL_Level, ts->pan, TAG_END);
+        GT_SetGadgetAttrs(gad[X_MUTE + c], w->win, NULL, GTCB_Checked, user_mute[t], TAG_END);
+        GT_SetGadgetAttrs(gad[X_SOLO + c], w->win, NULL, GTCB_Checked, SOLO(t), TAG_END);
     }
     GT_SetGadgetAttrs(gad[X_MASTER], w->win, NULL, GTSL_Level, app.song->master_vol, TAG_END);
     draw_headers(w);
@@ -153,22 +181,25 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     if (m->Class != IDCMP_GADGETUP && m->Class != IDCMP_MOUSEMOVE && m->Class != IDCMP_GADGETDOWN) return;
     if (!g || (m->Class == IDCMP_MOUSEMOVE && (APTR)g == (APTR)w->win)) return;
     id = g->GadgetID;
-    if (id >= X_VOL && id < X_VOL + MAX_TRACKS) {
-        t = id - X_VOL;
+    if (id == X_PREV || id == X_NEXT) {
+        first_col += id == X_NEXT ? ncols : -ncols;
+        winmgr_rebuild(w);
+    } else if (id >= X_VOL && id < X_VOL + MAX_COLS) {
+        t = first_col + id - X_VOL;
         app.song->track[t].volume = (int8_t)(64 - (WORD)m->Code);
         app_set_modified(TRUE);
-    } else if (id >= X_PAN && id < X_PAN + MAX_TRACKS) {
-        t = id - X_PAN;
+    } else if (id >= X_PAN && id < X_PAN + MAX_COLS) {
+        t = first_col + id - X_PAN;
         app.song->track[t].pan = (int8_t)(WORD)m->Code;
         app_set_modified(TRUE);
-    } else if (id >= X_MUTE && id < X_MUTE + MAX_TRACKS) {
-        t = id - X_MUTE;
+    } else if (id >= X_MUTE && id < X_MUTE + MAX_COLS) {
+        t = first_col + id - X_MUTE;
         user_mute[t] = (g->Flags & GFLG_SELECTED) != 0;
         apply_mutes();
         if (win_tracker.win) win_tracker.render(&win_tracker);
-    } else if (id >= X_SOLO && id < X_SOLO + MAX_TRACKS) {
-        t = id - X_SOLO;
-        if (g->Flags & GFLG_SELECTED) solo_mask |= (uint8_t)(1 << t); else solo_mask &= (uint8_t)~(1 << t);
+    } else if (id >= X_SOLO && id < X_SOLO + MAX_COLS) {
+        t = first_col + id - X_SOLO;
+        if (g->Flags & GFLG_SELECTED) solo_mask |= (uint64_t)1 << t; else solo_mask &= ~((uint64_t)1 << t);
         apply_mutes();
         if (win_tracker.win) win_tracker.render(&win_tracker);
     } else if (id == X_MASTER) {

@@ -1,6 +1,6 @@
 /*
  * IlaMED - song model (OctaMED-style: blocks of variable length, playing
- * sequence, up to 8 tracks, 255 instruments).
+ * sequence, up to 64 tracks, 255 instruments).
  * License: GPL-2.0-or-later
  */
 #ifndef ILA_SONG_H
@@ -8,12 +8,13 @@
 
 #include "ila_types.h"
 #include "chips/chippatch.h"
+#include "mixer.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define MAX_TRACKS   8
+#define MAX_TRACKS   MIX_TRACK_VOICES   /* 64, OctaMED SoundStudio limit; MOD export: up to 32 */
 #define MAX_INSTR    255     /* instruments 01..FF, 0 = none (MOD export: 31, see fmt_mod.c) */
 #define MAX_BLOCKS   256
 #define MAX_ROWS     256
@@ -39,8 +40,9 @@ typedef struct {
 
 typedef struct {
     uint16_t rows;      /* 1..256 */
+    uint16_t tracks;    /* width of the cell array (kept equal to Song.tracks) */
     char     name[32];
-    Cell    *cells;     /* rows * MAX_TRACKS */
+    Cell    *cells;     /* rows * tracks */
 } Block;
 
 typedef enum { INST_EMPTY = 0, INST_SAMPLE = 1, INST_CHIP = 2 } InstType;
@@ -79,7 +81,7 @@ typedef struct {
 typedef struct {
     char          name[64];
     char          author[64];
-    int           tracks;           /* 1..8 */
+    int           tracks;           /* 1..MAX_TRACKS: change it with song_set_tracks() */
     int           bpm;              /* 32..255 */
     int           tpl;              /* ticks per line 1..32 */
     int           lpb;              /* lines per beat (display only) */
@@ -98,10 +100,19 @@ typedef struct {
 Song   *song_new(void);
 void    song_free(Song *s);
 void    song_clear(Song *s);           /* reset to an empty song with 1 block */
-Block  *block_new(int rows);
+Block  *block_new(int rows, int tracks);
 void    block_free(Block *b);
 int     block_resize(Block *b, int rows);
-static inline Cell *block_cell(Block *b, int row, int track) { return &b->cells[row * MAX_TRACKS + track]; }
+int     block_set_tracks(Block *b, int tracks);
+/* A track outside the block reads as an empty cell (scratch, never stored) */
+extern Cell block_cell_none;
+static inline Cell *block_cell(Block *b, int row, int track)
+{
+    if ((unsigned)track >= b->tracks || (unsigned)row >= b->rows) { Cell z = { 0 }; block_cell_none = z; return &block_cell_none; }
+    return &b->cells[row * b->tracks + track];
+}
+/* Change the number of tracks of the song and of every block (keeps data) */
+int     song_set_tracks(Song *s, int tracks);
 int     song_add_block(Song *s, int rows);           /* returns index or -1 */
 int     song_clone_block(Song *s, int idx);          /* copy appended at the end, returns index or -1 */
 void    song_delete_block(Song *s, int idx);         /* fixes up sequence */

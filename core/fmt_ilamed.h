@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define ILMD_VERSION 1
+#define ILMD_VERSION 2   /* 2: up to 64 tracks, blocks store their own width */
 
 int  ilmd_save_mem(const Song *s, IlaBuf *out);
 int  ilmd_load_mem(Song *s, const uint8_t *data, uint32_t size, char *err, int errlen);

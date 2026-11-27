@@ -15,7 +15,9 @@
 extern "C" {
 #endif
 
-#define MIX_VOICES   12      /* 8 tracks + 4 preview/jam voices */
+#define MIX_TRACK_VOICES 64  /* one per track (song.h MAX_TRACKS) */
+#define MIX_JAM      MIX_TRACK_VOICES   /* first of the 4 preview/jam voices */
+#define MIX_VOICES   (MIX_TRACK_VOICES + 4)
 #define MIX_STREAMS  4
 
 typedef struct {

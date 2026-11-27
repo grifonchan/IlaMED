@@ -30,7 +30,7 @@ extern "C" {
 typedef struct {
     uint32_t row_samples;     /* 44.1 kHz samples per row, 0 = detect */
     int      lpb;             /* rows per beat (display/tempo), default 4 */
-    int      max_tracks;      /* 1..8 */
+    int      max_tracks;      /* 1..MAX_TRACKS (64) */
     uint8_t  pick[V2S_MAX_CHAN]; /* if any set: use exactly these channels (index into report) */
     int      use_pick;
     uint32_t render_rate;     /* sample rate for chip instruments, default 22050 */
