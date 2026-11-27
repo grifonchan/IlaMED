@@ -43,7 +43,7 @@ if [ -d "$MED" ]; then
   done
   [ $bad = 0 ] && echo "OK ($n files)" || ko "($bad of $n, see $O/med_fail.txt)"
   if command -v openmpt123 >/dev/null; then
-    for t in "Ekg" "A Jig For Ben" "Hypno House"; do
+    for t in "Ekg" "A Jig For Ben" "Hypno House" "Space Station" "Moods-Yeah" "Ready For Release"; do   # the last three: synth and hybrid instruments
       cp "$MED/$t.med" $O/medref.med
       step "OctaMED vs OpenMPT: $t"
       $B/ilarender render $O/medref.med $O/medref_ila.wav 20 >/dev/null 2>&1

@@ -9,6 +9,7 @@
 #include "ila_types.h"
 #include "chips/chippatch.h"
 #include "mixer.h"
+#include "medsynth.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,6 +76,9 @@ typedef struct {
     uint16_t  chip_hold_ms;
     uint16_t  chip_rel_ms;
     uint8_t   chip_dirty;     /* patch changed, needs re-render */
+    /* OctaMED synth / hybrid: tables + extra waveforms (NULL for plain samples);
+     * waveform 0 is smp. Owned by the instrument (freed by instr_clear) */
+    MedSynth *synth;
 } Instrument;
 
 typedef struct {

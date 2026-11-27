@@ -70,6 +70,7 @@ int song_set_tracks(Song *s, int tracks)
 void instr_clear(Instrument *in)
 {
     free(in->smp.data);
+    medsynth_free(in->synth);
     memset(in, 0, sizeof(*in));
     in->volume = 64;
     in->smp.base_rate = 8287;
@@ -191,7 +192,7 @@ void song_free(Song *s)
     int i;
     if (!s) return;
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
-    for (i = 0; i <= MAX_INSTR; i++) free(s->instr[i].smp.data);
+    for (i = 0; i <= MAX_INSTR; i++) { free(s->instr[i].smp.data); medsynth_free(s->instr[i].synth); }
     free(s->vgm_data);
     free(s);
 }

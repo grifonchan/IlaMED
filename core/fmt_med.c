@@ -124,6 +124,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
     case 0x09: if (p > 0 && p <= 0x20) return 1; return 0;
     case 0x0A: case 0x0D: if (!p) return 0; fx->cmd = 0x0A; return 1;
     case 0x0B: return 1;
+    case 0x0E: return 1;                               /* synth jump (waveform table) */
     case 0x0C:
         if (!c->volhex) { if (p >= 0x99) return 0; *vol = (p >> 4) * 10 + (p & 15); }
         else if (!vol7bit) *vol = p & 0x7F;
@@ -312,12 +313,32 @@ static void load_instruments(Ctx *c, Song *s, uint32_t smparr, int nsmp, uint32_
         if (!io || !in_range(r, io, 6)) continue;
         len = u32(r, io);
         type = (int16_t)u16(r, io + 4);
-        if (type == -1 || type == -2) {          /* synth / hybrid: first waveform */
-            uint32_t sy = io + 6, nw, w0;
+        if (type == -1 || type == -2) {          /* synth / hybrid: tables + all waveforms */
+            uint32_t sy = io + 6, nw, w0, k;
+            MedSynth *ms;
             c->rep->synth++;
             if (!in_range(r, sy, 272)) { c->rep->skipped_instr++; continue; }
             nw = u16(r, sy + 14);
-            if (nw == 0 || nw > 64 || !in_range(r, sy + 272, 4)) { c->rep->skipped_instr++; continue; }
+            if (nw == 0 || nw > 64 || !in_range(r, sy + 272, 4 * nw)) { c->rep->skipped_instr++; continue; }
+            /* MMDSynthInstr: decay, 3 reserved, loop start/len (words), vol/wf table len, vol/wf speed, waveforms */
+            if (u16(r, sy + 8) > 128 || u16(r, sy + 10) > 128) { c->rep->skipped_instr++; continue; }
+            ms = medsynth_new();
+            if (!ms) { c->rep->skipped_instr++; continue; }
+            ms->vol_len = (uint8_t)u16(r, sy + 8); ms->wf_len = (uint8_t)u16(r, sy + 10);
+            ms->vol_speed = u8(r, sy + 12); ms->wf_speed = u8(r, sy + 13);
+            ms->hybrid = type == -2;
+            ms->nwaves = (uint8_t)nw;
+            for (k = 0; k < 128; k++) { ms->vol_tbl[k] = u8(r, sy + 16 + k); ms->wf_tbl[k] = u8(r, sy + 144 + k); }
+            for (k = 1; k < nw; k++) {          /* waveforms 1..n-1: word length + 8-bit data, looped */
+                uint32_t wo = u32(r, sy + 272 + 4 * k), wl;
+                if (wo <= 6 + 272 || !in_range(r, io + wo, 2)) continue;
+                wl = u16(r, io + wo) * 2u;
+                if (!wl || !in_range(r, io + wo + 2, wl)) continue;
+                ms->wave[k] = read_pcm(r, io + wo + 2, wl, 0, 0, 0, 0);
+                if (ms->wave[k]) ms->wlen[k] = wl;
+            }
+            medsynth_build(ms, in->hold, in->decay);
+            in->synth = ms;
             w0 = u32(r, sy + 272);
             if (w0 <= 6 + 272 || !in_range(r, io + w0, 6)) { c->rep->skipped_instr++; continue; }
             if (type == -1) {
@@ -366,6 +387,11 @@ static void load_instruments(Ctx *c, Song *s, uint32_t smparr, int nsmp, uint32_
         if (glob < 64) {                         /* instrument volume (0-127 in SoundStudio) into the data */
             uint32_t k;
             for (k = 0; k < in->smp.length; k++) in->smp.data[k] = (int16_t)(in->smp.data[k] * glob / 64);
+            if (in->synth) {
+                int w;
+                for (w = 1; w < in->synth->nwaves; w++)
+                    for (k = 0; k < in->synth->wlen[w]; k++) in->synth->wave[w][k] = (int16_t)(in->synth->wave[w][k] * glob / 64);
+            }
         }
         if (pingpong && in->smp.loop_len > 2) {  /* unroll: loop forward then backward */
             uint32_t le = in->smp.loop_start + in->smp.loop_len, nl = le + in->smp.loop_len - 2, k;
@@ -681,7 +707,7 @@ void med_report_text(const MedReport *r, char *out, int outlen)
     ADD("%s\n", r->msg);
     if (r->tracks_dropped) ADD("- %d tracks beyond %d dropped\n", r->tracks_dropped, MAX_TRACKS);
     if (r->blocks_split) ADD("- %d blocks longer than %d rows split\n", r->blocks_split, MAX_ROWS);
-    if (r->synth) ADD("- %d synth/hybrid instruments: first waveform only\n", r->synth);
+    if (r->synth) ADD("- %d synth/hybrid instruments (tables and waveforms imported)\n", r->synth);
     if (r->stereo) ADD("- %d stereo samples mixed to mono\n", r->stereo);
     if (r->pingpong) ADD("- %d ping-pong loops unrolled\n", r->pingpong);
     if (r->skipped_instr) ADD("- %d instruments not loaded (packed, MIDI or broken)\n", r->skipped_instr);

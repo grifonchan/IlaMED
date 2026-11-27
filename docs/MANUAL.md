@@ -509,14 +509,14 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 | Elemento | Cosa succede |
 |---|---|
-| Strumenti **synth** e **hybrid** | Si usa solo la prima forma d'onda (o il sample, per gli hybrid). Le tabelle di volume e di forma d'onda non vengono eseguite. |
+| Strumenti **synth** e **hybrid** | Importati per intero e suonati come in OctaMED: tutte le forme d'onda e le due tabelle (volume e forma d'onda) eseguite a ogni tick, con velocità, attese, salti, arpeggi, vibrato (anche con forma d'onda presa da un'onda dello strumento), slide di volume e di pitch, inviluppi e hold/decay. Il comando **0E** (synth jump) è supportato. Nella finestra Instruments il tipo compare come "OctaMED synth" o "hybrid" con il numero di forme d'onda. Le tabelle per ora non si possono modificare in IlaMED; l'anteprima dalla tastiera suona solo la prima forma d'onda. |
 | Sample **packed** (ADPCM), strumenti MIDI | Non vengono caricati. |
 | Sample IFF a più ottave | Si tiene solo la prima ottava. |
-| Comando **08** (hold/decay), **15** (finetune), **0E** (synth jump), comandi MIDI, **21/22**, **2F** e altri rari | Non vengono eseguiti: il report dice quanti sono. |
+| Comando **08** (hold/decay dei sample), **15** (finetune), comandi MIDI, **21/22**, **2F** e altri rari | Non vengono eseguiti: il report dice quanti sono. |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
 | Più canzoni nello stesso file | Si importa solo la prima. |
 
-**Riproduzione**: il riferimento dei test è OpenMPT. Tutti i 700 moduli SoundStudio di prova si caricano. Su 60 di questi, scelti a caso tra quelli senza strumenti synth, lo spettro coincide in media al 99%. Nei brani che si scostavano di più, il confronto traccia per traccia dà quasi sempre una correlazione sopra 0,9. Una differenza nota: OpenMPT suona i moduli MED circa lo 0,1-0,4% più veloce del tempo scritto nel file; IlaMED segue il tempo del file.
+**Riproduzione**: il riferimento dei test è OpenMPT. Tutti i 700 moduli SoundStudio di prova si caricano. Su 60 di questi, scelti a caso tra quelli senza strumenti synth, lo spettro coincide in media al 99%. Nei brani che si scostavano di più, il confronto traccia per traccia dà quasi sempre una correlazione sopra 0,9. Sui brani con strumenti synth (per esempio Space Station, Moods-Yeah, Synthese) l'andamento del volume coincide con OpenMPT tra 0,9 e 0,99. Una differenza nota: OpenMPT suona i moduli MED circa lo 0,1-0,4% più veloce del tempo scritto nel file; IlaMED segue il tempo del file.
 
 ---
 
@@ -591,7 +591,7 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **MIDI**: non c'è; è previsto più avanti come plugin.
-- **Import OctaMED**: strumenti synth, hold/decay e gli altri elementi elencati nella sezione 13. I formati MMD0, MMD1 e MMD2 seguono la documentazione ma finora sono stati provati solo su file MMD3.
+- **Import OctaMED**: hold/decay dei sample e gli altri elementi elencati nella sezione 13. I formati MMD0, MMD1 e MMD2 seguono la documentazione ma finora sono stati provati solo su file MMD3.
 
 ---
 

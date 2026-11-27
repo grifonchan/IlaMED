@@ -23,7 +23,7 @@ typedef struct {
     int  tracks_dropped;     /* beyond MAX_TRACKS */
     int  blocks, blocks_split;
     int  instruments;
-    int  synth;              /* synth / hybrid instruments: first waveform only */
+    int  synth;              /* synth / hybrid instruments */
     int  stereo;             /* stereo samples mixed to mono */
     int  pingpong;           /* ping-pong loops unrolled */
     int  skipped_instr;      /* packed / MIDI-only / unreadable */

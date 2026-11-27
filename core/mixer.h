@@ -61,6 +61,9 @@ void mixer_free(Mixer *m);
 void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
                 uint32_t loop_start, uint32_t loop_len, uint32_t offset);
 void mixer_stop(Mixer *m, int voice);
+/* change the sample of a playing voice without restarting it (OctaMED synth
+ * waveforms): the position is kept, or restarts at 0 past the new end */
+void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len);
 /* play backwards; a voice that has just started jumps to the sample end */
 void mixer_set_reverse(Mixer *m, int voice, int on);
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz_16_16);  /* playback rate in Hz (16.16, 64-bit) */

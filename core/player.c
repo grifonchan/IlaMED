@@ -71,6 +71,7 @@ static void apply_voice(Player *p, int tr)
     int vol = t->vol + t->trem_out;
     uint64_t hz;
     if (!in || per <= 0) return;
+    if (in->synth && t->syn.active) { per = medsynth_period(&t->syn, per); vol = medsynth_volume(&t->syn, vol < 0 ? 0 : vol); }
     if (per < PERIOD_MIN) per = PERIOD_MIN;
     if (vol < 0) vol = 0;
     if (vol > 64) vol = 64;
@@ -112,6 +113,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     }
     t->vib_pos = 0;
     t->trem_pos = 0;
+    if (in->synth) medsynth_trigger(&t->syn); else t->syn.active = 0;
     /* offset past the end: a looping sample continues in its loop (PT) */
     if (offset >= in->smp.length) {
         if (!in->smp.loop_len) { mixer_stop(p->mix, tr); return; }
@@ -334,14 +336,38 @@ static void advance_row(Player *p)
     }
 }
 
+/* OctaMED synth: run the tables for this tick, swap the waveform if asked */
+static void synth_tick(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+    MedSynth *m;
+    if (!in || !(m = in->synth) || !t->syn.active) return;
+    if (p->tick == 0 && !p->repeating) {               /* 0E xx: jump in the waveform table */
+        int k;
+        for (k = 0; k < 2; k++)
+            if (t->cmd[k] == 0x0E) medsynth_jump(m, &t->syn, t->arg[k], t->syn.sc[1].next == 0);
+    }
+    medsynth_tick(m, &t->syn, in->smp.data, in->smp.length);
+    if (t->syn.wave_changed) {
+        int w = t->syn.wave;
+        t->syn.wave_changed = 0;
+        if (w == 0) mixer_swap(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len);
+        else if (w > 0 && w < m->nwaves && m->wave[w]) mixer_swap(p->mix, tr, m->wave[w], m->wlen[w], 0, m->wlen[w]);
+    }
+    apply_voice(p, tr);
+}
+
 static void do_tick(Player *p)
 {
     int tr;
     Song *s = p->song;
     if (p->mode == PLAY_STOP) return;
     if (p->tick_hook) p->tick_hook(p->tick_ud, p->tick, p->row);
-    if (p->tick == 0) play_row(p);
-    else {
+    if (p->tick == 0) {
+        play_row(p);
+        for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) synth_tick(p, tr);
+    } else {
         for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
             PlayTrack *t = &p->t[tr];
             if (t->delay_tick > 0 && p->tick == t->delay_tick) {
@@ -351,6 +377,7 @@ static void do_tick(Player *p)
             }
             row_effects_tick(p, tr);
             apply_voice(p, tr);
+            synth_tick(p, tr);
         }
     }
     if (++p->tick >= p->tpl) {

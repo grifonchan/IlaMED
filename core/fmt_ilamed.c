@@ -102,6 +102,12 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             b->size += in->smp.length * 2;
         }
         chunk_end(b, c);
+        if (in->synth) {                     /* OctaMED synth tables and waveforms (after its INST) */
+            c = chunk_begin(b, "MSYN");
+            buf_u8(b, (uint8_t)i);
+            medsynth_save(in->synth, b);
+            chunk_end(b, c);
+        }
     }
 
     if (s->vgm_data && s->vgm_size) {
@@ -216,6 +222,13 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
                 in->smp.length = slen;
             }
             if (in->smp.loop_start + in->smp.loop_len > in->smp.length) in->smp.loop_start = in->smp.loop_len = 0;
+        } else if (!memcmp(id, "MSYN", 4)) {
+            Instrument *in;
+            if (len < 1 || p[0] < 1) ERR("Bad MSYN chunk");
+            in = &s->instr[p[0]];
+            medsynth_free(in->synth);
+            in->synth = medsynth_load(p + 1, len - 1, in->hold, in->decay);
+            if (!in->synth) ERR("Bad synth instrument %d", p[0]);
         } else if (!memcmp(id, "XTRA", 4)) {
             if (len >= 2) { int bpm = rd_be16(p); if (bpm >= BPM_MIN && bpm <= BPM_MAX) s->bpm = bpm; }
             if (len >= 6) s->flags = rd_be32(p + 2);

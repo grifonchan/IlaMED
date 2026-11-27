@@ -13,7 +13,7 @@ same windows, drawn in the same style (see the manual, section 18).
 
 - **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Windows can be moved, and their positions are remembered.
 - **Editing**: up to 64 tracks and blocks of 1–256 rows. Keys and effect commands follow OctaMED.
-- **OctaMED import**: MMD0–MMD3 modules (MED, OctaMED, OctaMED SoundStudio), with tempo modes, echo, 16-bit and stereo samples; synth instruments keep only their first waveform.
+- **OctaMED import**: MMD0–MMD3 modules (MED, OctaMED, OctaMED SoundStudio), with tempo modes, echo, 16-bit and stereo samples, and synth/hybrid instruments (waveforms and volume/waveform tables).
 - **Audio output**: AHI, or Paula (8-bit) when AHI is not available.
 - **Formats**:
   - The native format `.ilmd` is an IFF `FORM ILMD` file.

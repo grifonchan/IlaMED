@@ -153,6 +153,7 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[I_LIST], win, NULL, GTLV_Labels, (ULONG)&ilist, GTLV_Selected, app.cur_instr - 1,
                       GTLV_MakeVisible, app.cur_instr - 1, TAG_END);
     if (in->type == INST_CHIP) snprintf(type_txt, sizeof(type_txt), "Chip: %s", chip_info(in->patch.chip)->name);
+    else if (in->synth) snprintf(type_txt, sizeof(type_txt), "MED %s, %d waves", in->synth->hybrid ? "hybrid" : "synth", in->synth->nwaves);
     else if (in->type == INST_SAMPLE) snprintf(type_txt, sizeof(type_txt), "Sample %lu fr, %d bit", (unsigned long)in->smp.length, in->smp.bits);
     else strcpy(type_txt, "Empty");
     GT_SetGadgetAttrs(gad[I_NAME], win, NULL, GTST_String, (ULONG)in->name, TAG_END);

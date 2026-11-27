@@ -92,6 +92,19 @@ void mixer_set_reverse(Mixer *m, int voice, int on)
     v->rev = on;
 }
 
+void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len)
+{
+    MixVoice *v;
+    if (voice < 0 || voice >= MIX_VOICES || !data || !len) return;
+    v = &m->v[voice];
+    if (!v->active) return;
+    v->data = data;
+    v->length = len;
+    v->loop_start = loop_start;
+    v->loop_len = loop_len;
+    if (v->pos >= len) { v->pos = 0; v->frac = 0; }
+}
+
 void mixer_stop(Mixer *m, int voice) { if (voice >= 0 && voice < MIX_VOICES) m->v[voice].active = 0; }
 
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz)

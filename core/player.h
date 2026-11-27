@@ -49,6 +49,7 @@ typedef struct {
     int      arp_out;        /* arpeggio: temporary period offset (1/16 units) */
     uint32_t last_offset;    /* 19xx / 9xx memory (19 00 reuses it) */
     int      pan, pan_set;   /* 2E: pan -16..16 overrides the track pan */
+    MedSynState syn;         /* OctaMED synth / hybrid instrument state */
 } PlayTrack;
 
 typedef struct {
