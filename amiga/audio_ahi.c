@@ -20,8 +20,18 @@ void paula_stop(void);
 /* Diagnostics for the log (LOG=): about once a second while playing, the
  * peak of the output and how many voices are sounding. The audio process
  * only fills diag_line: the main task writes it (no DOS I/O from here). */
-static char diag_line[2][160];
-static volatile int diag_ready[2];
+static char diag_line[3][160];
+static volatile int diag_ready[3];
+extern ULONG paula_late;
+
+/* a one-off note from an audio process (written by the main task) */
+void ila_diag_note(const char *s)
+{
+    if (diag_ready[2]) return;
+    strncpy(diag_line[2], s, sizeof(diag_line[0]) - 1);
+    diag_line[2][sizeof(diag_line[0]) - 1] = 0;
+    diag_ready[2] = 1;
+}
 
 static void diag_put(int slot, const char *s)
 {
@@ -50,8 +60,8 @@ void audio_diag(const int16_t *buf, ULONG frames, ULONG rate)
     acc_frames += frames;
     if (acc_frames < rate) return;
     for (v = 0; v < MIX_VOICES; v++) if (app.mix.v[v].active) { active++; if (app.mix.v[v].vol > vmax) vmax = app.mix.v[v].vol; }
-    snprintf(s, sizeof(s), "audio diag: out peak %lu, voices %ld (max vol %ld), row %ld block %ld",
-             (unsigned long)peak, (long)active, (long)vmax, (long)app.player.vis_row, (long)app.player.vis_block);
+    snprintf(s, sizeof(s), "audio diag: out peak %lu, voices %ld (max vol %ld), row %ld block %ld, paula late %lu",
+             (unsigned long)peak, (long)active, (long)vmax, (long)app.player.vis_row, (long)app.player.vis_block, (unsigned long)paula_late);
     diag_put(1, s);
     acc_frames = 0; peak = 0;
 }
@@ -60,7 +70,7 @@ void audio_diag(const int16_t *buf, ULONG frames, ULONG rate)
 void audio_diag_flush(void)
 {
     int k;
-    for (k = 0; k < 2; k++) if (diag_ready[k]) { ila_log("%s", diag_line[k]); diag_ready[k] = 0; }
+    for (k = 0; k < 3; k++) if (diag_ready[k]) { ila_log("%s", diag_line[k]); diag_ready[k] = 0; }
 }
 
 static struct Process *audio_proc;

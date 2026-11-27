@@ -65,15 +65,16 @@ static int cmd_render(const char *in, const char *out, int maxsec)
     Mixer m;
     Player p;
     int16_t *pcm;
-    uint32_t max = (uint32_t)maxsec * RATE, pos = 0;
+    uint32_t rate = getenv("ILA_RATE") ? (uint32_t)atoi(getenv("ILA_RATE")) : RATE;   /* debug: other mix rates */
+    uint32_t max = (uint32_t)maxsec * rate, pos = 0;
     int i;
     if (!load_any(s, in)) return 1;
-    for (i = 1; i <= MAX_INSTR; i++) if (s->instr[i].type == INST_CHIP) instr_render_chip(&s->instr[i], RATE, 0);
+    for (i = 1; i <= MAX_INSTR; i++) if (s->instr[i].type == INST_CHIP) instr_render_chip(&s->instr[i], rate, 0);
     if (getenv("ILA_SOLO")) {                 /* debug: hear one track only */
         int solo = atoi(getenv("ILA_SOLO"));
         for (i = 0; i < MAX_TRACKS; i++) s->track[i].mute = i != solo;
     }
-    mixer_init(&m, RATE, 1024);
+    mixer_init(&m, rate, 1024);
     player_init(&p, s, &m);
     pcm = (int16_t *)malloc(max * 4);
     player_start(&p, PLAY_SONG, 0, 0, 0);
@@ -82,8 +83,8 @@ static int cmd_render(const char *in, const char *out, int maxsec)
         player_render(&p, pcm + pos * 2, n);
         pos += n;
     }
-    printf("rendered %u frames (%.2f s)\n", pos, pos / (double)RATE);
-    write_wav(out, pcm, pos, RATE);
+    printf("rendered %u frames (%.2f s)\n", pos, pos / (double)rate);
+    write_wav(out, pcm, pos, rate);
     free(pcm);
     mixer_free(&m);
     song_free(s);

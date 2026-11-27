@@ -21,6 +21,7 @@ static struct Process *proc;
 static struct Task *main_task;
 static volatile int state;
 static BYTE sig_ready = -1;
+ULONG paula_late;                     /* buffers that finished before we got to them */
 
 static void paula_entry_body(void)
 {
@@ -71,19 +72,15 @@ static void paula_entry_body(void)
             last_row = app.player.vis_row; last_blk = app.player.vis_block;
             Signal(main_task, 1UL << app.sig_pos);
         } else if (app.vgm_tick) Signal(main_task, 1UL << app.sig_pos);
-        /* wait until this buffer pair is free again */
+        /* wait until this buffer pair is free again: WaitIO blocks on the
+         * reply (at most one buffer, ~36 ms), so this process always sleeps
+         * while Paula plays the other buffer */
         if (pending[cur]) {
-            for (c = 0; c < 2; c++) {
-                while (!CheckIO((struct IORequest *)io[cur][c])) {
-                    ULONG s = Wait(SIGBREAKF_CTRL_C | (1UL << port->mp_SigBit));
-                    if (s & SIGBREAKF_CTRL_C) goto stop;
-                }
-                if (WaitIO((struct IORequest *)io[cur][c])) {
-                    pending[cur] = FALSE;
-                    goto stop;
-                }
-            }
+            BOOL err = FALSE;
+            if (CheckIO((struct IORequest *)io[cur][0])) paula_late++;   /* already played: we are late */
+            for (c = 0; c < 2; c++) if (WaitIO((struct IORequest *)io[cur][c])) err = TRUE;
             pending[cur] = FALSE;
+            if (err) { ila_diag_note("paula: CMD_WRITE error, stopping"); goto stop; }
         }
         for (i = 0; i < frames; i++) {
             chip[cur][0][i] = (UBYTE)(BYTE)(mixbuf[i * 2] >> 8);
@@ -141,7 +138,7 @@ BOOL paula_start(void)
     state = 0;
     SetSignal(0, 1UL << sig_ready);
     proc = CreateNewProcTags(NP_Entry, (ULONG)paula_entry, NP_Name, (ULONG)"IlaMED paula",
-                             NP_Priority, 20, NP_StackSize, 32768, TAG_END);
+                             NP_Priority, 10, NP_StackSize, 32768, TAG_END);
     if (!proc) { FreeSignal(sig_ready); sig_ready = -1; return FALSE; }
     while (state == 0) Wait(1UL << sig_ready);
     ila_log("paula_start: state=%ld", (long)state);
