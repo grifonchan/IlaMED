@@ -60,7 +60,7 @@ void win_open(DWin *w)
     win_front(w);
 }
 
-void win_close(DWin *w) { w->open = 0; remove_order(w); }
+void win_close(DWin *w) { if (w->open && w->on_close) w->on_close(w); w->open = 0; remove_order(w); }
 void win_toggle(DWin *w) { if (w->open && nwin && order[nwin - 1] == w) win_close(w); else win_open(w); }
 DWin *win_active(void) { return nwin ? order[nwin - 1] : NULL; }
 

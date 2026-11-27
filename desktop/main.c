@@ -167,7 +167,7 @@ int app_save_song(const char *path)
 }
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
-enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE };
+enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE };
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -200,6 +200,12 @@ void app_request_save(int ask)
 void app_request_export(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL); }
 static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
 void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
+static const SDL_DialogFileFilter patch_filters[] = { { "Chip patches (IlaMED, TFI)", "ilpatch;tfi" }, { "All files", "*" } };
+void app_request_patch(int save)
+{
+    if (save) SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_SAVE, window, patch_filters, 1, NULL);
+    else SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_LOAD, window, patch_filters, 2, NULL, false);
+}
 void app_request_sample(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE, window, smp_filters, 2, NULL, false); }
 
 static void export_mod(const char *path)
@@ -269,6 +275,8 @@ static void handle_requests(void)
     case REQ_EXPORT: export_mod(p); break;
     case REQ_SAMPLE: load_sample(p); break;
     case REQ_SAMPLE_SAVE: save_sample(p); break;
+    case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
+    case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
     }
 }
 
@@ -468,6 +476,8 @@ static void main_draw(DWin *w, Rect r)
         if (ui_button(lr, "Seq")) win_toggle(&win_seq);
         lr.x += lr.w + gap; lr.w = 8 * fw + 8;
         if (ui_button(lr, "Sample")) win_toggle(&win_sample);
+        lr.x += lr.w + gap; lr.w = 9 * fw + 8;
+        if (ui_button(lr, "Chip Lab")) win_toggle(&win_chiplab);
     }
 
     /* status */
@@ -481,7 +491,7 @@ static void main_draw(DWin *w, Rect r)
 #undef NEXT
 }
 
-DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 14, 60, 6, 0, 1, main_draw, NULL };
+DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 14, 60, 6, 0, 1, main_draw, NULL, NULL, NULL };
 
 /* ---------------- mixer ---------------- */
 static int mixer_first;
@@ -597,7 +607,7 @@ static void mixer_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_mixer = { "mixer", "Mixer", 0, 0, 0, 0, 30, 54, 70, 24, 56, 15, 0, 1, mixer_draw, NULL };
+DWin win_mixer = { "mixer", "Mixer", 0, 0, 0, 0, 30, 54, 70, 24, 56, 15, 0, 1, mixer_draw, NULL, NULL, NULL };
 
 /* ---------------- main loop ---------------- */
 static int global_key(const SDL_KeyboardEvent *e)
@@ -617,6 +627,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_1: win_toggle(&win_main); return 1;
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
     case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
+    case SDL_SCANCODE_4: win_toggle(&win_chiplab); return 1;
     case SDL_SCANCODE_6: win_toggle(&win_seq); return 1;
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
     case SDL_SCANCODE_8: win_toggle(&win_sample); return 1;
@@ -690,6 +701,7 @@ int main(int argc, char **argv)
     win_register(&win_seq);
     win_register(&win_sample);
     win_register(&win_export);
+    win_register(&win_chiplab);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
@@ -723,12 +735,17 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_KEY_DOWN:
                 if (ui_text_focused()) ui_text_key(&ev.key);
-                else if (!global_key(&ev.key)) editor_key(&ev.key);
+                else if (!global_key(&ev.key)) {
+                    DWin *a = win_active();
+                    if (!(a && a->key && a->key(a, &ev.key))) editor_key(&ev.key);
+                }
                 break;
             case SDL_EVENT_TEXT_INPUT:
                 ui_text_input(ev.text.text);
                 break;
             case SDL_EVENT_KEY_UP:
+                /* the Chip Lab hears every release: the active window may have changed meanwhile */
+                if (win_chiplab.keyup) win_chiplab.keyup(&win_chiplab, &ev.key);
                 editor_key_up(&ev.key);
                 break;
             case SDL_EVENT_DROP_FILE:

@@ -132,8 +132,7 @@ static void instr_draw(DWin *w, Rect r)
     }
 }
 
-static int instr_key(DWin *w, const SDL_KeyboardEvent *e) { (void)w; return editor_key(e); }
-DWin win_instr = { "instr", "Instruments", 0, 0, 0, 0, 20, 8, 90, 26, 60, 14, 0, 1, instr_draw, instr_key };
+DWin win_instr = { "instr", "Instruments", 0, 0, 0, 0, 20, 8, 90, 26, 60, 14, 0, 1, instr_draw, NULL, NULL, NULL };
 
 /* ---------------- Sequence & Blocks ---------------- */
 static int seq_scroll, blk_scroll;
@@ -249,5 +248,4 @@ static void seq_draw(DWin *w, Rect r)
     }
 }
 
-static int seq_key(DWin *w, const SDL_KeyboardEvent *e) { (void)w; return editor_key(e); }
-DWin win_seq = { "seq", "Sequence & Blocks", 0, 0, 0, 0, 60, 8, 64, 24, 44, 12, 0, 1, seq_draw, seq_key };
+DWin win_seq = { "seq", "Sequence & Blocks", 0, 0, 0, 0, 60, 8, 64, 24, 44, 12, 0, 1, seq_draw, NULL, NULL, NULL };

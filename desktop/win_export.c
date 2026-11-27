@@ -102,4 +102,4 @@ static void export_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_export = { "export", "Export ProTracker MOD", 0, 0, 0, 0, 16, 14, 90, 22, 60, 12, 0, 1, export_draw, NULL };
+DWin win_export = { "export", "Export ProTracker MOD", 0, 0, 0, 0, 16, 14, 90, 22, 60, 12, 0, 1, export_draw, NULL, NULL, NULL };

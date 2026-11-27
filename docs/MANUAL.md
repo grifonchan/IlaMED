@@ -622,6 +622,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga dell'eco: il bottone **Echo** passa da Off a Normal a Cross, poi **Depth** e **ms**, come sull'Amiga (sezione 6). In fondo le pagine **<** **>**, **Master** e **Gain%**. |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
+| **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
 | **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**) oppure **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati). **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
@@ -643,7 +644,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 | **PagSu / PagGiù**, **Home / Fine** | 16 righe su e giù, inizio e fine del blocco |
 | **Ctrl-O / Ctrl-S / Ctrl-Shift-S** | Load, Save, Save As |
 | **Ctrl-N / Ctrl-E / Ctrl-Q** | nuovo brano, export MOD, uscita |
-| **Ctrl-1 / Ctrl-2 / Ctrl-3 / Ctrl-6 / Ctrl-7 / Ctrl-8** | pannello, Block Editor, Instruments, Sequence & Blocks, Mixer, Sample Editor |
+| **Ctrl-1 / Ctrl-2 / Ctrl-3 / Ctrl-4 / Ctrl-6 / Ctrl-7 / Ctrl-8** | pannello, Block Editor, Instruments, Chip Sample Lab, Sequence & Blocks, Mixer, Sample Editor |
 | **F11** | schermo intero |
 
 ### File
@@ -659,7 +660,7 @@ Le impostazioni sono nel file `ilamed.ini`:
 ### Cosa manca ancora
 
 Rispetto alla versione Amiga mancano, per ora:
-- le finestre Chip Sample Lab e VGM Editor;
+- il VGM Editor e la conversione VGM → modulo;
 - i plugin.
 
 Arriveranno una alla volta.

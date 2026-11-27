@@ -79,7 +79,9 @@ struct DWin {
     int  def_x, def_y, def_w, def_h, min_w, min_h;   /* in font cells */
     int  open, resizable;
     void (*draw)(DWin *w, Rect inner);
-    int  (*key)(DWin *w, const SDL_KeyboardEvent *e);        /* 1 = handled */
+    int  (*key)(DWin *w, const SDL_KeyboardEvent *e);        /* active window first; 1 = handled */
+    void (*keyup)(DWin *w, const SDL_KeyboardEvent *e);
+    void (*on_close)(DWin *w);
 };
 
 void win_register(DWin *w);
@@ -120,7 +122,7 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab;
 
 void app_lock(void);
 void app_unlock(void);
@@ -136,6 +138,9 @@ void app_request_save(int ask);
 void app_request_export(void);
 void app_request_sample(void);
 void app_request_sample_save(void);
+void app_request_patch(int save);            /* Chip Lab patch files */
+void chiplab_load_patch(const char *path);   /* win_chiplab.c */
+void chiplab_save_patch(const char *path);
 void app_set_font(int idx);
 void app_set_zoom(int z);
 Block *app_block(void);

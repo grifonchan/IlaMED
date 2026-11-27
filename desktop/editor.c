@@ -392,6 +392,5 @@ static void tracker_draw(DWin *w, Rect r)
     }
 }
 
-static int tracker_key(DWin *w, const SDL_KeyboardEvent *e) { (void)w; return editor_key(e); }
 
-DWin win_tracker = { "tracker", "Block Editor", 0, 0, 0, 0, 1, 17, 100, 36, 40, 8, 0, 1, tracker_draw, tracker_key };
+DWin win_tracker = { "tracker", "Block Editor", 0, 0, 0, 0, 1, 17, 100, 36, 40, 8, 0, 1, tracker_draw, NULL, NULL, NULL };

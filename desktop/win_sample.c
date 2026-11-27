@@ -254,5 +254,4 @@ static void sample_draw(DWin *w, Rect r)
     if (flow_button(&fl, "Zoom rng", 8)) { if (sa != sb) { vs = a; vlen = b - a; } }
 }
 
-static int sample_key(DWin *w, const SDL_KeyboardEvent *e) { (void)w; return editor_key(e); }
-DWin win_sample = { "sample", "Sample Editor", 0, 0, 0, 0, 10, 20, 96, 26, 60, 16, 0, 1, sample_draw, sample_key };
+DWin win_sample = { "sample", "Sample Editor", 0, 0, 0, 0, 10, 20, 96, 26, 60, 16, 0, 1, sample_draw, NULL, NULL, NULL };
