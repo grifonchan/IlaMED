@@ -9,6 +9,9 @@
 #include "fmt_mod.h"
 #include "fmt_med.h"
 #include "fmt_sample.h"
+
+void export_get_opts(ModExportOpts *o);                       /* win_export.c */
+void export_set_result(const char *msg, const ModWarnings *w);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,20 +210,18 @@ static void export_mod(const char *path)
     size_t n = strlen(path);
     int ok;
     snprintf(p, sizeof(p), "%s%s", path, (n < 4 || SDL_strcasecmp(path + n - 4, ".mod")) ? ".mod" : "");
+    char msg[1100];
+    app_stop();
     app_lock();
-    modexp_default_opts(&o, app.song);
-    if (app.song->tracks > 4) o.format = MODEXP_8CHN;
+    export_get_opts(&o);
     memset(&w, 0, sizeof(w));
     ok = mod_export(app.song, &o, p, &w);
     app_unlock();
-    if (!ok) { app_status("Export failed: %s", p); return; }
-    app_status("Exported %s (%s, %d warnings)", p, modexp_tag(app.song, &o), w.count);
-    if (w.count) {
-        int i; size_t len = 0;
-        pending_report[0] = 0;
-        for (i = 0; i < w.count && len < sizeof(pending_report) - 100; i++)
-            len += (size_t)snprintf(pending_report + len, sizeof(pending_report) - len, "%s\n", w.msg[i]);
-    }
+    if (!ok) snprintf(msg, sizeof(msg), "Export failed: %s", p);
+    else snprintf(msg, sizeof(msg), "Exported %s (%s)", p, modexp_tag(app.song, &o));
+    export_set_result(msg, &w);
+    app_status("%s", msg);
+    win_open(&win_export);
 }
 
 static void load_sample(const char *path)
@@ -374,7 +375,7 @@ static void main_draw(DWin *w, Rect r)
     NEXT(6);
     if (ui_button(BTN(8), "Save As")) app_request_save(1);
     NEXT(8);
-    if (ui_button(BTN(10), "Export MOD")) app_request_export();
+    if (ui_button(BTN(10), "Export MOD")) win_open(&win_export);
     NEXT(10);
     if (ui_button(BTN(8), "Sample..")) app_request_sample();
     NEXT(8);
@@ -611,7 +612,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_O: app_request_load(); return 1;
     case SDL_SCANCODE_S: app_request_save(shift); return 1;
     case SDL_SCANCODE_N: app_new_song(); return 1;
-    case SDL_SCANCODE_E: app_request_export(); return 1;
+    case SDL_SCANCODE_E: win_open(&win_export); return 1;
     case SDL_SCANCODE_Q: app.quit = 1; return 1;
     case SDL_SCANCODE_1: win_toggle(&win_main); return 1;
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
@@ -688,6 +689,7 @@ int main(int argc, char **argv)
     win_register(&win_instr);
     win_register(&win_seq);
     win_register(&win_sample);
+    win_register(&win_export);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);

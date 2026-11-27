@@ -1,0 +1,105 @@
+/*
+ * IlaMED desktop - Export ProTracker MOD window: format (M.K. 4 channels
+ * with track mapping, or multichannel 6CHN..32CH), dither, and the notes
+ * of the last export (every lossy conversion).
+ * License: GPL-2.0-or-later
+ */
+#include "dapp.h"
+#include "fmt_mod.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fmt_mk = -1;              /* -1 = choose from the track count */
+static int map[4] = { 1, 2, 3, 4 };  /* 1-based tracks, 0 = silent */
+static int dither = 1;
+static ModWarnings last_w;
+static char last_msg[1100];
+static int notes_sel = -1, notes_scroll;
+
+void export_get_opts(ModExportOpts *o)
+{
+    int i;
+    modexp_default_opts(o, app.song);
+    o->format = (fmt_mk == 1 || (fmt_mk < 0 && app.song->tracks <= 4)) ? MODEXP_MK4 : MODEXP_8CHN;
+    for (i = 0; i < 4; i++) o->track_map[i] = map[i] > 0 && map[i] <= app.song->tracks ? map[i] - 1 : -1;
+    o->dither = dither;
+}
+
+void export_set_result(const char *msg, const ModWarnings *w)
+{
+    snprintf(last_msg, sizeof(last_msg), "%s", msg);
+    if (w) last_w = *w; else last_w.count = 0;
+    notes_sel = -1; notes_scroll = 0;
+}
+
+static void note_label(int i, char *buf, int n) { snprintf(buf, (size_t)n, "%s", last_w.msg[i]); }
+
+static void export_draw(DWin *w, Rect r)
+{
+    Song *s = app.song;
+    ModExportOpts o;
+    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y = r.y + 6, i, mk;
+    char buf[160];
+    (void)w;
+    if (fmt_mk < 0) fmt_mk = s->tracks <= 4;
+    mk = fmt_mk;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Format");
+    {
+        Rect b = { x + 8 * fw, y, 16 * fw, bh };
+        if (ui_toggle(b, "M.K. 4 channels", mk) && !mk) fmt_mk = 1;
+        b.x += b.w + gap;
+        if (ui_toggle(b, "Multichannel", !mk) && mk) fmt_mk = 0;
+    }
+    y += bh + gap;
+    export_get_opts(&o);
+    if (o.format == MODEXP_MK4) {
+        ui_text(x, y + 3, PEN_BLACK, -1, "Loads in every ProTracker. Track in each channel (0 = silent):");
+        y += bh;
+        for (i = 0; i < 4; i++) {
+            char l[8];
+            snprintf(l, sizeof(l), "Ch%d", i + 1);
+            ui_spin(x + i * 20 * fw, y, l, 4, &map[i], 0, s->tracks, NULL);
+        }
+        y += bh + gap;
+        {
+            Rect b = { x, y, 12 * fw, bh };
+            if (ui_button(b, "Tracks 1-4")) for (i = 0; i < 4; i++) map[i] = i + 1 <= s->tracks ? i + 1 : 0;
+            b.x += b.w + gap; b.w = 13 * fw;
+            if (ui_button(b, "From cursor")) {
+                int f = app.cur_track;
+                if (f > s->tracks - 4) f = s->tracks - 4;
+                if (f < 0) f = 0;
+                for (i = 0; i < 4; i++) map[i] = f + i + 1 <= s->tracks ? f + i + 1 : 0;
+            }
+        }
+    } else {
+        snprintf(buf, sizeof(buf), "%s: %d channels. Loads in OctaMED, FastTracker, OpenMPT, not in ProTracker.",
+                 modexp_tag(s, &o), modexp_channels(s, &o));
+        ui_text(x, y + 3, PEN_BLACK, -1, buf);
+        if (s->tracks > MODEXP_MAX_CH) {
+            y += bh;
+            snprintf(buf, sizeof(buf), "Tracks %d-%d are dropped (MOD maximum: %d).", MODEXP_MAX_CH + 1, s->tracks, MODEXP_MAX_CH);
+            ui_text(x, y + 3, PEN_RED, -1, buf);
+        }
+    }
+    y += bh + gap;
+    {
+        Rect b = { x, y, 22 * fw, bh };
+        dither = ui_toggle(b, "Dither 16 -> 8 bit", dither);
+        b.x += b.w + gap * 3; b.w = 12 * fw;
+        if (ui_button(b, "Export...")) app_request_export();
+    }
+    y += bh + gap * 2;
+    if (last_msg[0]) {
+        ui_text(x, y, PEN_BLACK, -1, last_msg);
+        y += fh + 4;
+        if (last_w.count) {
+            ui_text(x, y, PEN_BLACK, -1, "Conversion notes:");
+            y += fh + 4;
+            if (r.y + r.h - 6 - y > fh)
+                ui_list((Rect){ x, y, r.w - 12, r.y + r.h - 6 - y }, last_w.count, &notes_sel, &notes_scroll, note_label);
+        }
+    }
+}
+
+DWin win_export = { "export", "Export ProTracker MOD", 0, 0, 0, 0, 16, 14, 90, 22, 60, 12, 0, 1, export_draw, NULL };

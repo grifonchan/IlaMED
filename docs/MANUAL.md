@@ -622,6 +622,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga dell'eco: il bottone **Echo** passa da Off a Normal a Cross, poi **Depth** e **ms**, come sull'Amiga (sezione 6). In fondo le pagine **<** **>**, **Master** e **Gain%**. |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
+| **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**) oppure **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati). **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
 I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore. Nei campi di testo (nomi, Loop, C-2 Hz, ms...) si clicca e si scrive: **Return** o **Tab** confermano, così come un clic fuori dal campo; **Esc** annulla. Mentre un campo è in modifica, la tastiera non suona note.
@@ -648,7 +649,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 ### File
 
 - **Load** apre i brani IlaMED (`.ilmd`), ProTracker (`.mod`) e OctaMED (`.med`). Dopo un import OctaMED compare il report di quello che non è stato importato.
-- **Save** salva in `.ilmd`. **Export MOD** salva un MOD: M.K. fino a 4 tracce, altrimenti multicanale.
+- **Save** salva in `.ilmd`. **Export MOD** apre la finestra di export descritta sopra.
 - **Sample..** carica un sample (WAV, IFF 8SVX, RAW) nello strumento corrente.
 
 Le impostazioni sono nel file `ilamed.ini`:
@@ -659,7 +660,6 @@ Le impostazioni sono nel file `ilamed.ini`:
 
 Rispetto alla versione Amiga mancano, per ora:
 - le finestre Chip Sample Lab e VGM Editor;
-- la scelta delle tracce nell'export MOD;
 - i plugin.
 
 Arriveranno una alla volta.
