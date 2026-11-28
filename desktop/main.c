@@ -18,7 +18,7 @@ void export_set_result(const char *msg, const ModWarnings *w);
 #include <string.h>
 #include <stdarg.h>
 
-#define ILA_DESKTOP_VERSION "0.1"
+#define ILA_DESKTOP_VERSION ILA_VERSION_STR
 
 App app;
 static SDL_Window *window;
