@@ -741,7 +741,7 @@ I parametri sono nella finestra **Instruments** (sezione 8): **MIDICh**, **Prese
 
 | Voce | Funzione |
 |---|---|
-| **Input Active** | Le note dalla tastiera MIDI suonano lo strumento corrente. In **Edit** vengono inserite: al cursore (che avanza di Step), oppure, mentre il blocco suona, sulla riga che sta suonando (registrazione dal vivo). La nota MIDI n diventa la nota n + 1 del tracker (MIDI 60 = C-6). Fino a tre note insieme. Attivo per default. |
+| **Input Active** | Le note dalla tastiera MIDI suonano lo strumento corrente se è un sample (uno strumento MIDI non viene suonato, come in OctaMED: per sentire la tastiera sul modulo c'è **Send Out Input**). In **Edit** vengono inserite: al cursore (che avanza di Step), oppure, mentre il blocco suona, sulla riga che sta suonando (registrazione dal vivo). La nota MIDI n diventa la nota n + 1 del tracker (MIDI 60 = C-6). Fino a tre note insieme. Attivo per default. |
 | **Input Channel** | Accetta le note di un solo canale (1-16), oppure di tutti (**All**). |
 | **Read Volume** | La velocity viene inserita come `0C` ((velocity + 1) / 2, il contrario dell'uscita) e regola il volume dell'anteprima. |
 | **Read Key-Up's** | Durante la registrazione dal vivo, il rilascio del tasto inserisce `0FFF` sulla riga che sta suonando, se lì non c'è una nota. |
@@ -763,7 +763,7 @@ Controller e messaggi vengono salvati nel brano `.ilmd` e importati dai file Oct
 
 ### Verifica con OctaMED originale
 
-Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Amiberry con l'uscita MIDI collegata ad ALSA e registrata con `aseqdump`. Il test usa 7 brani di prova costruiti da OctaMED stesso via ARexx, per un totale di 182 messaggi: altezze, velocity, volume di traccia e master, preset e `1C`, note off, hold, NoOff, transpose, stop, e tutti i comandi della tabella tranne `10` e `31-3F`. IlaMED manda gli stessi byte, nello stesso ordine e con gli stessi tempi entro 3 ms (`host/tests/midi_ref.py`). Con la stessa cattura è stato provato anche il percorso completo. Sul desktop: IlaMED, plugin ALSA, porta MIDI. Sull'Amiga (OS 3.2 in Amiberry): IlaMED, plugin camd, camd.library originale, porta seriale. In entrambi i casi i messaggi sono gli stessi di OctaMED e le righe arrivano a tempo. In emulazione gli intervalli tra i tick del pitchbend variano di qualche decina di millisecondi; sull'hardware vero va ancora verificato.
+Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Amiberry con l'uscita MIDI collegata ad ALSA e registrata con `aseqdump`. Il test usa 7 brani di prova costruiti da OctaMED stesso via ARexx, per un totale di 182 messaggi: altezze, velocity, volume di traccia e master, preset e `1C`, note off, hold, NoOff, transpose, stop, e tutti i comandi della tabella tranne `10` e `31-3F`. IlaMED manda gli stessi byte, nello stesso ordine e con gli stessi tempi entro 3 ms (`host/tests/midi_ref.py`). Anche l'**ingresso** è stato misurato: OctaMED, con Input Active, Read Volume ed Edit, inserisce la nota MIDI n come nota n + 1 e la velocity come `0C` (velocity + 1) / 2, su ogni canale con Input Channel su All, e non suona lo strumento MIDI corrente. IlaMED fa lo stesso. Con la stessa cattura è stato provato anche il percorso completo. Sul desktop: IlaMED, plugin ALSA, porta MIDI. Sull'Amiga (OS 3.2 in Amiberry): IlaMED, plugin camd, camd.library originale, porta seriale. In entrambi i casi i messaggi sono gli stessi di OctaMED e le righe arrivano a tempo. In emulazione gli intervalli tra i tick del pitchbend variano di qualche decina di millisecondi; sull'hardware vero va ancora verificato.
 
 ### Differenze e punti non verificati
 
@@ -773,7 +773,6 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
   - la codifica dei tipi dei controller 31-3F nei file MED (si assume l'ordine del menu della finestra di OctaMED) e la sequenza RPN/NRPN;
   - l'invio di `10xx`;
   - i preset estesi sopra 100;
-  - l'ingresso MIDI: altezze e `0C` sono assunti come l'inverso dell'uscita;
   - la latenza stimata su hardware vero (un buffer audio con AHI e Paula).
 - **Non presenti**: Slave mode, sincronizzazione (Send Sync, Ext Sync), active sensing, input map, cattura dei messaggi dalla tastiera nel MIDI Message Editor (i messaggi si caricano da file), salvataggio come Standard MIDI File.
 

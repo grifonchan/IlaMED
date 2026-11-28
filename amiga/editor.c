@@ -186,6 +186,9 @@ void editor_midi_note(int note, int vol, BOOL on)
         }
         return;
     }
+    /* OctaMED (measured) does not play a MIDI instrument for notes from MIDI in: "Send Out Input"
+     * is the way to hear them; samples are heard */
+    if (app.cur_instr > 0 && app.song->instr[app.cur_instr].midi_ch) goto enter;
     for (v = 0; v < 3 && midi_jam[v] >= 0; v++) ;
     if (v == 3) { v = 0; }
     app_lock();                                  /* heard also while recording */
@@ -193,6 +196,7 @@ void editor_midi_note(int note, int vol, BOOL on)
     if (app.prefs.midi_read_vol) mixer_set_vol(&app.mix, MIX_JAM + 1 + v, vol, 0);
     midi_jam[v] = (int8_t)note;
     app_unlock();
+enter:
     if (!app.edit_mode) return;
     row = playing ? app.player.vis_row : app.cur_row;
     if (row < 0 || row >= b->rows) return;
