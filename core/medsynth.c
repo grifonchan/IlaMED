@@ -46,62 +46,111 @@ static void add(MedSynth *m, int s, uint8_t type, uint8_t u8, uint16_t u16, int1
 
 static int is_jump(uint8_t t) { return t == EV_JUMP || t == EV_HOLDDECAY; }
 
+/* ---------------- table bytes ---------------- */
+int medsynth_cmd_has_arg(int b, int vol)
+{
+    switch (b) {
+    case 0xFE: case 0xFA: case 0xF5: case 0xF4: case 0xF3: case 0xF2: case 0xF1: case 0xF0: return 1;
+    case 0xF7: return !vol;
+    }
+    return 0;
+}
+
+const char *medsynth_cmd_name(int b, int vol)
+{
+    switch (b) {
+    case 0xFF: return "END";
+    case 0xFE: return "JMP";
+    case 0xFD: return "ARE";
+    case 0xFC: return "ARP";
+    case 0xFB: return "HLT";
+    case 0xFA: return vol ? "JWS" : "JVS";
+    case 0xF7: return vol ? NULL : "VWF";
+    case 0xF6: return vol ? NULL : "RES";
+    case 0xF5: return vol ? "EN2" : "VBS";
+    case 0xF4: return vol ? "EN1" : "VBD";
+    case 0xF3: return "CHU";
+    case 0xF2: return "CHD";
+    case 0xF1: return "WAI";
+    case 0xF0: return "SPD";
+    }
+    return NULL;
+}
+
+int medsynth_roles(const uint8_t *tbl, int n, int vol, uint8_t *role)
+{
+    int pos = 0, end = n;
+    while (pos < n) {
+        uint8_t b = tbl[pos];
+        if (b == 0xFC) {                        /* ARP: notes up to (and eating) the first byte >= 0x80 */
+            role[pos++] = MSR_CMD;
+            while (pos < n) {
+                if (tbl[pos] >= 0x80) { role[pos++] = MSR_ARPEND; break; }
+                role[pos++] = MSR_ARPVAL;
+            }
+            continue;
+        }
+        if (medsynth_cmd_name(b, vol) || b == 0xF7 || b == 0xF6) {
+            if (b == 0xFF && end == n) end = pos;
+            role[pos++] = MSR_CMD;
+            if (medsynth_cmd_has_arg(b, vol) && pos < n) role[pos++] = MSR_ARG;
+            continue;
+        }
+        role[pos++] = MSR_VALUE;
+    }
+    return end;
+}
+
 static void translate(MedSynth *m, int s, const uint8_t *tbl, int n, int speed, int hold, int decay)
 {
     int vol = s == 0, pos = 0, i;
     uint16_t marker_of[129];
+    uint8_t role[128];
     m->nev[s] = 0;
     add(m, s, EV_SPEED, (uint8_t)speed, 0, 0, 1, 0);
     if (hold && vol) add(m, s, EV_HOLDDECAY, (uint8_t)hold, (uint16_t)decay, 0, 0, 0);
     for (i = 0; i <= 128; i++) marker_of[i] = MEDSYN_STOP;
+    medsynth_roles(tbl, n, vol, role);
     while (pos < n) {
-        uint8_t b;
+        uint8_t b = tbl[pos];
+        int arg = pos + 1 < n ? tbl[pos + 1] : 0;      /* a level past the table end reads as 0 */
         marker_of[pos] = m->nev[s];
         add(m, s, EV_MARKER, 0, (uint16_t)pos, 0, 0, 0);
-        b = tbl[pos++];
-        switch (b) {
-        case 0xFF: case 0xFB: add(m, s, EV_STOP, 0, 0, 0, 0, 0); break;
-        case 0xFE: add(m, s, EV_JUMP, 0, pos < n ? tbl[pos] : 0, 0, 0, 0); pos++; break;
-        case 0xFD: break;
-        case 0xFC: {
-            int first = m->nev[s], cnt = 0;
-            while (pos < n) {
-                b = tbl[pos++];
-                if (b >= 0x80) break;
-                add(m, s, EV_ARPDEF, b, 0, 0, 0, 0);
-                cnt++;
-            }
-            if (cnt) m->ev[s][first].u16 = (uint16_t)cnt;
-            break;
-        }
-        case 0xFA: add(m, s, EV_JSCRIPT, (uint8_t)(vol ? 1 : 0), pos < n ? tbl[pos] : 0, 0, 0, 0); pos++; break;
-        case 0xF7: if (!vol) add(m, s, EV_ENV, pos < n ? tbl[pos] : 0, 0, 0, 1, 0); if (!vol) pos++; break;
-        case 0xF6: if (!vol) add(m, s, EV_PITCHRESET, 0, 0, 0, 0, 0); break;
-        case 0xF5:
-            if (vol) add(m, s, EV_ENV, pos < n ? tbl[pos] : 0, 0, 0, 1, 1);
-            else add(m, s, EV_VIBSPEED, pos < n ? tbl[pos] : 0, 0, 0, 0, 0);
-            pos++;
-            break;
-        case 0xF4:
-            if (vol) add(m, s, EV_ENV, pos < n ? tbl[pos] : 0, 0, 0, 0, 1);
-            else add(m, s, EV_VIBDEPTH, pos < n ? tbl[pos] : 0, 0, 0, 0, 0);
-            pos++;
-            break;
-        case 0xF3:
-            add(m, s, vol ? EV_VOLSTEP : EV_PERSTEP, 0, 0, (int16_t)(pos < n ? tbl[pos] : 0), 0, 0);
-            pos++;
-            break;
-        case 0xF2:
-            add(m, s, vol ? EV_VOLSTEP : EV_PERSTEP, 0, 0, (int16_t)-(pos < n ? tbl[pos] : 0), 0, 0);
-            pos++;
-            break;
-        case 0xF1: { int d = pos < n ? tbl[pos] : 0; add(m, s, EV_DELAY, 0, (uint16_t)((d > 1 ? d : 1) - 1), 0, 0, 0); pos++; break; }
-        case 0xF0: add(m, s, EV_SPEED, pos < n ? tbl[pos] : 0, 0, 0, 0, 0); pos++; break;
-        default:
+        if (role[pos] == MSR_VALUE) {
             if (vol && b <= 64) add(m, s, EV_VOL, b, 0, 0, 0, 0);
             else if (!vol) add(m, s, EV_WAVE, b, 0, 0, 0, 0);
-            break;
+            pos++;
+            continue;
         }
+        /* a command */
+        switch (b) {
+        case 0xFF: case 0xFB: add(m, s, EV_STOP, 0, 0, 0, 0, 0); break;
+        case 0xFE: add(m, s, EV_JUMP, 0, (uint16_t)arg, 0, 0, 0); break;
+        case 0xFC: {
+            int first = m->nev[s], cnt = 0;
+            pos++;
+            while (pos < n && role[pos] == MSR_ARPVAL) { add(m, s, EV_ARPDEF, tbl[pos], 0, 0, 0, 0); cnt++; pos++; }
+            if (pos < n) pos++;                        /* the byte that ended the list */
+            if (cnt) m->ev[s][first].u16 = (uint16_t)cnt;
+            continue;
+        }
+        case 0xFA: add(m, s, EV_JSCRIPT, (uint8_t)(vol ? 1 : 0), (uint16_t)arg, 0, 0, 0); break;
+        case 0xF7: if (!vol) add(m, s, EV_ENV, (uint8_t)arg, 0, 0, 1, 0); break;
+        case 0xF6: if (!vol) add(m, s, EV_PITCHRESET, 0, 0, 0, 0, 0); break;
+        case 0xF5:
+            if (vol) add(m, s, EV_ENV, (uint8_t)arg, 0, 0, 1, 1);
+            else add(m, s, EV_VIBSPEED, (uint8_t)arg, 0, 0, 0, 0);
+            break;
+        case 0xF4:
+            if (vol) add(m, s, EV_ENV, (uint8_t)arg, 0, 0, 0, 1);
+            else add(m, s, EV_VIBDEPTH, (uint8_t)arg, 0, 0, 0, 0);
+            break;
+        case 0xF3: add(m, s, vol ? EV_VOLSTEP : EV_PERSTEP, 0, 0, (int16_t)arg, 0, 0); break;
+        case 0xF2: add(m, s, vol ? EV_VOLSTEP : EV_PERSTEP, 0, 0, (int16_t)-arg, 0, 0); break;
+        case 0xF1: add(m, s, EV_DELAY, 0, (uint16_t)((arg > 1 ? arg : 1) - 1), 0, 0, 0); break;
+        case 0xF0: add(m, s, EV_SPEED, (uint8_t)arg, 0, 0, 0, 0); break;
+        }
+        pos += medsynth_cmd_has_arg(b, vol) ? 2 : 1;
     }
     /* jump targets: byte position -> first marker at or after it */
     for (i = 0; i < m->nev[s]; i++) {

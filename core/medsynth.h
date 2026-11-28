@@ -73,6 +73,19 @@ typedef struct {
     int      wave_changed;            /* set by a tick: the player swaps the sample */
 } MedSynState;
 
+/* Table bytes: what each byte of a volume (vol = 1) or waveform table is. One line of
+ * OctaMED's script editor is one byte. The same rules drive the player (medsynth_build). */
+enum { MSR_VALUE = 0,   /* set volume / play waveform */
+       MSR_CMD,         /* a command (FB HLT, FE JMP ...) */
+       MSR_ARG,         /* the level of the command before it */
+       MSR_ARPVAL,      /* a note of an ARP list */
+       MSR_ARPEND };    /* the byte that ends an ARP list (normally FD ARE) */
+/* fills role[0..n) and returns the byte position of END (the first FF command), or n */
+int  medsynth_roles(const uint8_t *tbl, int n, int vol, uint8_t *role);
+/* 3-letter name of a command byte in a volume / waveform table, NULL for a plain value */
+const char *medsynth_cmd_name(int b, int vol);
+int  medsynth_cmd_has_arg(int b, int vol);
+
 /* allocate / free; medsynth_build() after the tables change */
 MedSynth *medsynth_new(void);
 void      medsynth_free(MedSynth *m);

@@ -539,6 +539,8 @@ static void hold_check_next(Player *p, int tr)
     if ((!n->note && n->instr) || (n->note && n->note != NOTE_OFF && (n->cmd == 0x03 || n->cmd2 == 0x03))) t->hold_sus = 1;
 }
 
+static void jam_tick(Player *p);
+
 static void do_tick(Player *p)
 {
     int tr;
@@ -566,6 +568,7 @@ static void do_tick(Player *p)
             synth_tick(p, tr);
         }
     }
+    if (p->jam_syn) jam_tick(p);
     if (++p->tick >= p->tpl) {
         p->tick = 0;
         if (p->mode != PLAY_STOP) advance_row(p);
@@ -620,15 +623,77 @@ void player_jam(Player *p, int voice, int instr, int note)
     mixer_play(p->mix, voice, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
     mixer_set_rate(p->mix, voice, hz);
     mixer_set_vol(p->mix, voice, in->volume, 0);
+    if (voice >= MIX_JAM && voice < MIX_JAM + 4) {
+        int v = voice - MIX_JAM;
+        PlayTrack *j = &p->jam[v];
+        j->instr = instr;
+        j->period = per;
+        j->vol = in->volume > 64 ? 64 : in->volume;
+        if (in->synth) { medsynth_trigger(&j->syn); p->jam_syn |= 1 << v; }
+        else { j->syn.active = 0; p->jam_syn &= ~(1 << v); }
+    }
 }
 
-void player_jam_off(Player *p, int voice) { mixer_stop(p->mix, voice); }
+void player_jam_off(Player *p, int voice)
+{
+    mixer_stop(p->mix, voice);
+    if (voice >= MIX_JAM && voice < MIX_JAM + 4) p->jam_syn &= ~(1 << (voice - MIX_JAM));
+}
+
+void player_stop_instr(Player *p, int instr)
+{
+    int tr, v;
+    for (tr = 0; tr < MAX_TRACKS; tr++)
+        if (p->t[tr].instr == instr) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; }
+    for (v = 0; v < 4; v++)
+        if (p->jam[v].instr == instr) { mixer_stop(p->mix, MIX_JAM + v); p->jam[v].syn.active = 0; p->jam_syn &= ~(1 << v); }
+}
+
+/* one tick of the synth scripts of the jam voices (keyboard preview) */
+static void jam_tick(Player *p)
+{
+    int v;
+    for (v = 0; v < 4; v++) {
+        PlayTrack *j = &p->jam[v];
+        Instrument *in;
+        MedSynth *m;
+        int32_t per;
+        int vol;
+        if (!(p->jam_syn & (1 << v))) continue;
+        in = (j->instr > 0 && j->instr <= MAX_INSTR) ? &p->song->instr[j->instr] : NULL;
+        if (!in || !(m = in->synth) || !j->syn.active || !in->smp.data) { p->jam_syn &= ~(1 << v); continue; }
+        medsynth_tick(m, &j->syn, in->smp.data, in->smp.length);
+        if (j->syn.wave_changed) {
+            int w = j->syn.wave;
+            j->syn.wave_changed = 0;
+            if (w == 0) mixer_swap(p->mix, MIX_JAM + v, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len);
+            else if (w > 0 && w < m->nwaves && m->wave[w]) mixer_swap(p->mix, MIX_JAM + v, m->wave[w], m->wlen[w], 0, m->wlen[w]);
+        }
+        per = medsynth_period(&j->syn, j->period);
+        vol = medsynth_volume(&j->syn, j->vol);
+        if (per < PERIOD_MIN) per = PERIOD_MIN;
+        mixer_set_rate(p->mix, MIX_JAM + v, per_hz16(in, per));
+        mixer_set_vol(p->mix, MIX_JAM + v, vol < 0 ? 0 : vol > 64 ? 64 : vol, 0);
+    }
+}
 
 void player_render(Player *p, int16_t *out, uint32_t frames)
 {
     while (frames) {
         uint32_t n;
-        if (p->mode == PLAY_STOP) { mixer_render(p->mix, out, frames); return; }
+        if (p->mode == PLAY_STOP) {
+            /* stopped: only the jam voices' synth scripts need a tick clock */
+            if (!p->jam_syn || !p->tick_frames) { mixer_render(p->mix, out, frames); return; }
+            if (p->jam_frames_left < 256) { jam_tick(p); p->jam_frames_left += p->tick_frames; }
+            n = p->jam_frames_left >> 8;
+            if (n > frames) n = frames;
+            if (!n) continue;
+            mixer_render(p->mix, out, n);
+            p->jam_frames_left -= n << 8;
+            out += n * 2;
+            frames -= n;
+            continue;
+        }
         if (p->frames_left < 256) { do_tick(p); p->frames_left += p->tick_frames; }
         n = p->frames_left >> 8;
         if (n > frames) n = frames;

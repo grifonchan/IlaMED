@@ -13,6 +13,7 @@ step "chip smoke (pitch of 9 synth chips)";  $B/chip_smoke >$O/chip_smoke.txt &&
 step "chip lab live preview (pitch, chords)"; $B/chiplab_test >$O/chiplab.txt && ok || ko "(see $O/chiplab.txt)"
 step "sample editing operations";              $B/sampleops_test >$O/sampleops.txt && ok || ko "(see $O/sampleops.txt)"
 step "player commands (0FFx, 20xx, 2F)";      $B/playfx_test >$O/playfx.txt && ok || ko "(see $O/playfx.txt)"
+step "synth editor and synth preview";        $B/synthed_test >$O/synthed.txt && ok || ko "(see $O/synthed.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
 if ls testdata/vgm/x/*/*.vg[mz] >/dev/null 2>&1; then
   step "VGM real files round trip (testdata)"; $B/vgm_test testdata/vgm/x/*/*.vg[mz] >$O/vgm_real.txt && ok || ko "(see $O/vgm_real.txt)"

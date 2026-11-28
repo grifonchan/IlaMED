@@ -87,6 +87,10 @@ typedef struct {
     void      *tick_ud;
     /* playback position callback hint for GUI */
     volatile int  vis_row, vis_block, vis_seq;
+    /* keyboard preview: synth / hybrid instruments run their tables on these */
+    PlayTrack  jam[4];
+    int        jam_syn;          /* bit v: jam voice v runs a synth script */
+    uint32_t   jam_frames_left;  /* 24.8: tick clock of the jam voices while the song is stopped */
 } Player;
 
 void player_init(Player *p, Song *s, Mixer *m);
@@ -95,6 +99,9 @@ void player_stop(Player *p);
 /* jam a note (keyboard input / preview), voice = MIX_JAM..MIX_JAM+3 */
 void player_jam(Player *p, int voice, int instr, int note);
 void player_jam_off(Player *p, int voice);
+/* stop every voice (tracks and jam) that plays instrument instr: call it, under the lock, before
+ * changing the instrument's memory (synth editor) */
+void player_stop_instr(Player *p, int instr);
 /* Render audio, running the sequencer */
 void player_render(Player *p, int16_t *out, uint32_t frames);
 /* Period helpers (also used by MOD export) */
