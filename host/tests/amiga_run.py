@@ -93,7 +93,7 @@ def main():
     env.pop('AMIBERRY_CONFIG_DIR', None)
     if snd:
         env['SDL_AUDIO_DRIVER'] = env['SDL_AUDIODRIVER'] = 'disk'
-        env['SDL_DISKAUDIOFILE'] = os.path.join(work, 'audio.raw')
+        env['SDL_DISKAUDIOFILE'] = env['SDL_AUDIO_DISK_OUTPUT_FILE'] = os.path.join(work, 'audio.raw')   # SDL2 / SDL3 names
     xvfb = None
     if a.xvfb or a.os32:
         # private virtual X server: invisible, but with real display modes
