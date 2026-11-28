@@ -123,7 +123,7 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins, win_synth;
 
 /* plugins.c */
 void plugins_load(void);

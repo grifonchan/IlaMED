@@ -17,7 +17,7 @@
 
 enum {
     I_LIST = 1, I_NAME, I_VOL, I_TRANS, I_FINE, I_RATE, I_LSTART, I_LLEN,
-    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_COUNT
+    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_SYNTH, I_COUNT
 };
 
 static struct Gadget *gad[I_COUNT];
@@ -92,6 +92,7 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x + fw * 11 + 4, y, fw * 11, gh, "Save...", I_SAVE, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 22 + 8, y, fw * 8, gh, "Clear", I_CLEAR, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 30 + 12, y, fw * 8, gh, "Edit...", I_EDIT, PLACETEXT_IN, TAG_END);
+    g = mk(g, BUTTON_KIND, x + fw * 38 + 16, y, fw * 9, gh, "Synth...", I_SYNTH, PLACETEXT_IN, TAG_END);
     y += gh + 6;
     wave_x = x; wave_y = y;
     wave_w = w->win->Width - w->win->BorderRight - 6 - x;
@@ -220,10 +221,11 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         break;
     }
     case I_EDIT: winmgr_open(&win_sample); return;
+    case I_SYNTH: winmgr_open(&win_synth); return;
     case I_CLEAR:
         if (req_confirm("IlaMED", "Clear instrument %02X?", app.cur_instr)) {
             app_stop();
-            app_lock(); instr_clear(in); app_unlock();
+            app_lock(); player_stop_instr(&app.player, app.cur_instr); instr_clear(in); app_unlock();
             app_set_modified(TRUE);
         }
         break;

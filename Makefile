@@ -27,7 +27,7 @@ CORE_CXX = core/chips/chip_ymfm.cpp \
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c \
-          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c amiga/gui/win_synth.c
 
 H = build/host
 A = build/amiga
@@ -42,7 +42,7 @@ dist: amiga plugins linux windows
 	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
 L = build/linux
 linux: $(L)/ilamed $(L)/plugins/metronome.so
 

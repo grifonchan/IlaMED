@@ -504,7 +504,7 @@ static void main_draw(DWin *w, Rect r)
     {
         static const struct { const char *label; DWin *w; } wb[] = {
             { "Editor", &win_tracker }, { "Instr", &win_instr }, { "Chip Lab", &win_chiplab }, { "VGM", &win_vgm },
-            { "Seq", &win_seq }, { "Mixer", &win_mixer }, { "Sample", &win_sample }, { "Export", &win_export },
+            { "Seq", &win_seq }, { "Mixer", &win_mixer }, { "Sample", &win_sample }, { "Synth", &win_synth }, { "Export", &win_export },
             { "Plugins", &win_plugins } };
         int i, bx = x;
         for (i = 0; i < (int)(sizeof(wb) / sizeof(wb[0])); i++) {
@@ -696,6 +696,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_6: win_toggle(&win_seq); return 1;
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
     case SDL_SCANCODE_8: win_toggle(&win_sample); return 1;
+    case SDL_SCANCODE_9: win_toggle(&win_synth); return 1;
     case SDL_SCANCODE_EQUALS: app_set_zoom(app.zoom + 1); return 1;
     case SDL_SCANCODE_MINUS: app_set_zoom(app.zoom - 1); return 1;
     default: return 0;
@@ -766,6 +767,7 @@ int main(int argc, char **argv)
     win_register(&win_instr);
     win_register(&win_seq);
     win_register(&win_sample);
+    win_register(&win_synth);
     win_register(&win_export);
     win_register(&win_chiplab);
     win_register(&win_vgm);

@@ -121,11 +121,13 @@ static void instr_draw(DWin *w, Rect r)
             if (ui_button(b, "Save...")) { if (in->smp.length) app_request_sample_save(); }
             b.x += b.w + gap; b.w = 7 * fw + 8;
             if (ui_button(b, "Edit...")) win_open(&win_sample);
+            b.x += b.w + gap; b.w = 8 * fw + 8;
+            if (ui_button(b, "Synth...")) win_open(&win_synth);
             b.x += b.w + gap; b.w = 7 * fw + 8;
             if (ui_button(b, "Clear") && in->type != INST_EMPTY) {
                 char q[64];
                 snprintf(q, sizeof(q), "Clear instrument %02X?", app.cur_instr);
-                if (ui_confirm(q)) { app_stop(); app_lock(); instr_clear(in); app_unlock(); app_set_modified(1); }
+                if (ui_confirm(q)) { app_stop(); app_lock(); player_stop_instr(&app.player, app.cur_instr); instr_clear(in); app_unlock(); app_set_modified(1); }
             }
         }
         y += bh + gap * 2;

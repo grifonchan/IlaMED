@@ -113,6 +113,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 | Sequence & Blocks | Amiga-6 |
 | Mixer | Amiga-7 |
 | Sample Editor | Amiga-8 |
+| Synth Editor | Amiga-9 |
 
 ---
 
@@ -362,6 +363,56 @@ Modifica il sample dello strumento corrente. Se modifichi uno strumento chip, di
 
 I loop vengono spostati o accorciati automaticamente quando tagli o inserisci.
 
+### Synth Editor (Amiga-9)
+
+Crea e modifica gli strumenti **synth** e **hybrid** di OctaMED. Si apre dal menu Windows, con Amiga-9, o con **Synth...** nella finestra Instruments, e lavora sullo strumento corrente.
+
+- **Synth**: uno strumento fatto di forme d'onda brevi (da 2 a 128 byte, 8 bit), suonate e trasformate da uno *script*.
+- **Hybrid**: un sample normale guidato dallo stesso script. Il sample è la forma d'onda 0.
+
+In alto ci sono lo strumento (**<** **>**), il tipo e le due velocità:
+- **Type**: **Sample**, **Synth** o **Hybrid**. Passando a Synth il sample viene sostituito da una forma d'onda sinusoidale di 32 byte (IlaMED chiede conferma). Passando a Hybrid serve un sample già caricato. Tornando a Sample, tabelle e forme d'onda vengono tolte.
+- **Vol spd / Wave spd**: ogni quanti tick avanza ciascuna sequenza (1 = a ogni tick).
+
+**Forme d'onda (a sinistra)**
+
+- Si disegnano col mouse sul riquadro.
+- **<** **>** scelgono la forma d'onda; il numero è in esadecimale, come nello script.
+- **Len**: la lunghezza, un numero pari da 2 a 128 byte. Più corta vuol dire più acuta; per restare intonati con gli altri strumenti conviene 2, 4, 8, 16, 32, 64 o 128.
+- **Add** aggiunge una forma d'onda vuota, **Copy** una copia di quella corrente, **Del** toglie quella corrente (non la 0). Al massimo 64. I numeri delle forme d'onda successive scendono di uno, ma lo script non viene corretto da solo.
+- **Sine, Saw, Ramp, Square, Tri, Noise, Clear**: forme già pronte.
+
+**Script (a destra)**
+
+Due colonne, come in OctaMED: **Vol** (la sequenza del volume) e **Wave** (la sequenza della forma d'onda e del pitch). Ogni riga è un byte. I comandi a tre lettere che vogliono un valore lo hanno sulla riga successiva. **END** chiude ogni sequenza, che può avere al massimo 127 righe. Tutti i valori sono **esadecimali**. Un valore da solo, senza comando, imposta il volume (00–40) nella colonna Vol, e fa suonare quella forma d'onda nella colonna Wave.
+
+Con **Edit** attivo la tastiera modifica lo script; con Edit spento i tasti delle note suonano lo strumento, script compreso.
+
+| Tasto | Azione |
+|---|---|
+| Frecce | Muovono il cursore. Ogni colonna ha tre posizioni: il comando e le due cifre del valore. **Tab** passa all'altra colonna. |
+| **Return** | Inserisce una riga 00 prima del cursore. |
+| **Del**, **Backspace** | Toglie la riga (un comando se ne va insieme al suo valore). END non si può togliere. |
+| 0–9, A–F | Sulle cifre: cambiano il valore. |
+| Lettere | Sulla posizione del comando: inseriscono un comando (A, D ed E qui sono comandi, non cifre). |
+
+| Comando | Tasto | Colonna | Effetto |
+|---|---|---|---|
+| **HLT** | H | entrambe | Ferma la sequenza (si può continuare con un salto). |
+| **JMP** xx | J | entrambe | Salta alla riga xx della stessa sequenza. |
+| **WAI** xx | W | entrambe | Aspetta xx passi. |
+| **SPD** xx | S | entrambe | Cambia la velocità della sequenza. |
+| **CHD** xx / **CHU** xx | D / U | entrambe | Nel volume: abbassa / alza il volume di xx a ogni passo. Nella Wave: abbassa / alza il pitch. 00 ferma. |
+| **JWS** xx | Shift+J | Vol | Fa saltare la sequenza Wave alla riga xx. |
+| **EN1** xx / **EN2** xx | E / Shift+E | Vol | Inviluppo di volume preso dalla forma d'onda xx, una volta / ripetuto. |
+| **JVS** xx | Shift+J | Wave | Fa saltare la sequenza Vol alla riga xx. |
+| **RES** | R | Wave | Riporta il pitch al valore della nota. |
+| **ARP** … **ARE** | A … E | Wave | Arpeggio: i valori tra i due comandi sono i semitoni sopra la nota. |
+| **VBD** xx / **VBS** xx | V / Shift+V | Wave | Profondità / velocità del vibrato. |
+| **VWF** xx | Shift+W | Wave | Forma del vibrato presa dalla forma d'onda xx. |
+
+Quando inserisci o togli righe, i salti (JMP, e JWS / JVS dall'altra colonna) che puntano dopo quel punto vengono spostati con le righe, così continuano a puntare alla stessa riga. I comandi **0E** (synth jump) nei blocchi del brano invece non vengono corretti. Lo script viene eseguito con le regole del player di IlaMED. Le regole sono quelle di OctaMED come le descrive OpenMPT, ma a differenza dei comandi dei blocchi non sono ancora state misurate sul programma originale.
+
 ---
 
 ## 9. Chip Sample Lab
@@ -526,7 +577,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 | Elemento | Cosa succede |
 |---|---|
-| Strumenti **synth** e **hybrid** | Importati per intero e suonati come in OctaMED: tutte le forme d'onda e le due tabelle (volume e forma d'onda) eseguite a ogni tick, con velocità, attese, salti, arpeggi, vibrato (anche con forma d'onda presa da un'onda dello strumento), slide di volume e di pitch, inviluppi e hold/decay. Il comando **0E** (synth jump) è supportato. Nella finestra Instruments il tipo compare come "OctaMED synth" o "hybrid" con il numero di forme d'onda. Le tabelle per ora non si possono modificare in IlaMED; l'anteprima dalla tastiera suona solo la prima forma d'onda. |
+| Strumenti **synth** e **hybrid** | Importati per intero e suonati come in OctaMED: tutte le forme d'onda e le due tabelle (volume e forma d'onda) eseguite a ogni tick, con velocità, attese, salti, arpeggi, vibrato (anche con forma d'onda presa da un'onda dello strumento), slide di volume e di pitch, inviluppi e hold/decay. Il comando **0E** (synth jump) è supportato. Nella finestra Instruments il tipo compare come "OctaMED synth" o "hybrid" con il numero di forme d'onda. Tabelle e forme d'onda si modificano nel **Synth Editor** (sezione 8), e l'anteprima dalla tastiera esegue lo script anche a brano fermo. |
 | Sample **packed** (ADPCM), strumenti MIDI | Non vengono caricati. |
 | Sample IFF a più ottave | Si tiene solo la prima ottava. |
 | Comando **15** (finetune della nota) | Supportato, con valori da -8 a 7 (F8…07) su una riga con nota, come l'E5x di ProTracker. Valori fuori da questo intervallo vengono scartati e segnalati. Nell'export MOD diventa E5x. |
@@ -584,6 +635,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | VGM Editor | Amiga-5 |
 | Sequence & Blocks | Amiga-6 |
 | Mixer | Amiga-7 |
+| Sample Editor | Amiga-8 |
+| Synth Editor | Amiga-9 |
 
 **Settings**
 
@@ -645,6 +698,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal a Cross, poi **Depth**, **ms** e **Sep**), come sull'Amiga (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
+| **Synth Editor** | Come sull'Amiga (sezione 8, Synth Editor): strumento, **Sample / Synth / Hybrid**, velocità delle sequenze, **Edit**; a sinistra la forma d'onda da disegnare con **Wave**, **Len**, **Add / Copy / Del** e i preset, a destra lo script (clic per spostare il cursore, rotella per scorrere). Si apre con il bottone **Synth** del pannello, con **Ctrl-9** o con **Synth...** nella finestra Instruments. |
 | **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
 | **VGM Editor** | Come sull'Amiga (sezione 10). Bottoni **Load...**, **Save...** (VGM non compresso), **Play**, **Play cur**, **Play A-B**, **Stop**, **Follow**, **To module...**; filtro per chip (**<** **>**) e, scelto un chip, per canale; **Hide waits** quando sono mostrati tutti i chip; **Value** modifica il valore dell'evento selezionato. Sotto la lista, con un chip scelto, i bottoni per mettere in mute i suoi canali. Con la finestra attiva valgono i tasti della sezione 10: frecce, **PagSu/PagGiù**, **Home/Fine**, **Sinistra/Destra** (valore -1/+1, con Shift ±16), **Canc**, **Return**, **M**, **A**, **S**, **C**, **L**, **Spazio**. Un file VGM/VGZ aperto con **Load** o trascinato sulla finestra si apre qui. |
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
@@ -670,7 +724,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 | **PagSu / PagGiù**, **Home / Fine** | 16 righe su e giù, inizio e fine del blocco |
 | **Ctrl-O / Ctrl-S / Ctrl-Shift-S** | Load, Save, Save As |
 | **Ctrl-N / Ctrl-E / Ctrl-Q** | nuovo brano, export MOD, uscita |
-| **Ctrl-1 … Ctrl-8** | pannello, Block Editor, Instruments, Chip Sample Lab, VGM Editor, Sequence & Blocks, Mixer, Sample Editor (come Amiga-1 … Amiga-8) |
+| **Ctrl-1 … Ctrl-9** | pannello, Block Editor, Instruments, Chip Sample Lab, VGM Editor, Sequence & Blocks, Mixer, Sample Editor, Synth Editor (come Amiga-1 … Amiga-9) |
 | **F11** | schermo intero |
 
 ### File
