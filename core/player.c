@@ -61,6 +61,12 @@ void player_init(Player *p, Song *s, Mixer *m)
     mixer_set_med_sep(m, s->med_sep);
     if (!g_ptab_ok) build_ptab();
     calc_tick_len(p);
+    {
+        int i;
+        for (i = 0; i < MAX_TRACKS; i++) { p->t[i].midi_ch = p->t[i].midi_note = p->t[i].midi_pending = -1; p->t[i].midi_hold = -1; }
+        for (i = 0; i < 16; i++) p->midi_prog[i] = -1;
+        for (i = 0; i < 4; i++) p->jam_midi[i][0] = p->jam_midi[i][1] = -1;
+    }
 }
 
 /* playback frequency (16.16 Hz) of a period (1/16 units) for an instrument */
@@ -134,6 +140,192 @@ static int cell_fx(const Cell *c, int cmd, int arg)
     return (c->cmd == cmd && (arg < 0 || c->arg == arg)) || (c->cmd2 == cmd && (arg < 0 || c->arg2 == arg));
 }
 
+/* ---------------- MIDI (OctaMED's MIDI instruments, measured on SoundStudio 1.03c) ---------------- */
+static const Instrument *track_instr(const Player *p, const PlayTrack *t)
+{
+    return (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+}
+static int track_midi(const Player *p, const PlayTrack *t)
+{
+    const Instrument *in = track_instr(p, t);
+    return in && in->midi_ch;
+}
+static void midi_send(Player *p, int st, int d1, int d2, int len)
+{
+    uint8_t m[3];
+    if (!p->midi_out) return;
+    m[0] = (uint8_t)st; m[1] = (uint8_t)(d1 & 0x7F); m[2] = (uint8_t)(d2 & 0x7F);
+    p->midi_out(p->midi_ud, m, len, p->render_pos);
+}
+static void midi_cc(Player *p, int ch, int cc, int v) { midi_send(p, 0xB0 | ch, cc, v, 3); }
+static void midi_bend(Player *p, int ch, int v)
+{
+    v = v < -8192 ? -8192 : v > 8191 ? 8191 : v;
+    p->midi_bend[ch] = (int16_t)v;
+    v += 8192;
+    midi_send(p, 0xE0 | ch, v & 0x7F, v >> 7, 3);
+}
+
+int player_midi_note(const Instrument *in, int note)
+{
+    int n = note - 1 + (in ? in->transpose : 0);   /* C-1 = MIDI note 0 */
+    return n < 0 ? 0 : n > 127 ? 127 : n;
+}
+
+/* the track's MIDI note stops (next note, 0FFF, hold, stop): as OctaMED, a note on with velocity 0 */
+static void midi_track_off(Player *p, PlayTrack *t)
+{
+    /* OctaMED never sends the note off of MIDI note 0 (C-1); IlaMED does, rather than leave it hanging */
+    if (t->midi_note >= 0 && t->midi_ch >= 0 && !t->midi_nooff) midi_send(p, 0x90 | t->midi_ch, t->midi_note, 0, 3);
+    t->midi_note = -1;
+    t->midi_hold = -1;
+}
+
+/* MIDI sink: drop what was produced but not sent yet */
+static void midi_discard(Player *p) { if (p->midi_out) p->midi_out(p->midi_ud, NULL, 0, 0); }
+
+/* every MIDI note of the song stops now (0FFE, end of a played block...) */
+static void midi_all_off(Player *p)
+{
+    int i;
+    for (i = 0; i < MAX_TRACKS; i++) midi_track_off(p, &p->t[i]);
+}
+
+/* program change for instrument i on channel ch if the channel plays another one.
+ * Extended presets above 100 go as two program changes, hundreds then the rest (OctaMED's manual) */
+static void midi_program(Player *p, int instr, int ch)
+{
+    const Instrument *in = &p->song->instr[instr];
+    int pr = p->midi_preset[instr];
+    if (!pr || p->midi_prog[ch] == pr) return;
+    p->midi_prog[ch] = (int16_t)pr;
+    if ((in->midi_flags & MIDIF_EXT_PRESET) && pr > 100) {
+        midi_send(p, 0xC0 | ch, pr / 100, 0, 2);
+        midi_send(p, 0xC0 | ch, pr % 100, 0, 2);
+    } else midi_send(p, 0xC0 | ch, pr - 1, 0, 2);
+}
+
+/* velocity: 2 * volume - 1, the volume scaled by the track and the master volume (64 -> 127, 1 -> 1) */
+static int midi_velocity(Player *p, int tr, int vol)
+{
+    int v = vol > 64 ? 64 : vol;
+    if (tr >= 0) {
+        if (p->song->track[tr].mute) return 0;
+        v = v * p->song->track[tr].volume / 64;
+    }
+    v = v * (p->mix ? p->mix->master : p->song->master_vol) / 64;
+    return v > 0 ? 2 * v - 1 : 0;
+}
+
+/* the note of this row starts, after the row's commands (they may set the volume, the
+ * pitchbend or the preset first) */
+static void midi_note_start(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    const Instrument *in = track_instr(p, t);
+    int vel, ch;
+    if (t->midi_pending < 0) return;
+    if (!in || !in->midi_ch) { t->midi_pending = -1; return; }
+    ch = in->midi_ch - 1;
+    vel = midi_velocity(p, tr, t->vol);
+    if (vel) {
+        midi_program(p, t->instr, ch);
+        midi_send(p, 0x90 | ch, t->midi_pending, vel, 3);
+        t->midi_note = t->midi_pending;
+        t->midi_ch = (int8_t)ch;
+        t->midi_nooff = (in->midi_flags & MIDIF_NO_NOTEOFF) != 0;
+        if (t->midi_hold < 0 && in->hold) t->midi_hold = in->hold;
+    }
+    t->midi_pending = -1;
+}
+
+/* a note on a MIDI track: the old note stops now, the new one starts after the commands */
+static void midi_trigger(Player *p, int tr, const Cell *c, const Instrument *in)
+{
+    PlayTrack *t = &p->t[tr];
+    if (c->note == NOTE_OFF) { midi_track_off(p, t); return; }
+    if (cell_fx(c, 0x03, -1)) return;                   /* (03 is the pitchbender: no new note) */
+    midi_track_off(p, t);
+    t->midi_pending = (int8_t)player_midi_note(in, c->note);
+    t->midi_hold = -1;
+}
+
+static void midi_send_msg(Player *p, int n)
+{
+    const MidiMsg *m;
+    if (!p->midi_out || n >= p->song->midi_nmsg) return;
+    m = &p->song->midi_msg[n];
+    if (m->len && m->data) p->midi_out(p->midi_ud, m->data, (int)m->len, p->render_pos);
+}
+
+/* 31-3F: the song's controller definitions; 14-bit RPN / NRPN values take an LSB command, then the MSB */
+static void midi_user_ctl(Player *p, int ch, const MidiCtlDef *d, int v)
+{
+    int n = d->num;
+    switch (d->type) {
+    case MIDICTL_CC: midi_cc(p, ch, n & 0x7F, v); break;
+    case MIDICTL_CC_LSB: midi_cc(p, ch, (n & 0x7F) < 32 ? (n & 0x1F) + 32 : n & 0x7F, v); break;
+    case MIDICTL_RPN_MSB: case MIDICTL_RPN_LSB: case MIDICTL_NRPN_MSB: case MIDICTL_NRPN_LSB: {
+        int rpn = d->type <= MIDICTL_RPN_LSB;
+        midi_cc(p, ch, rpn ? 101 : 99, n >> 7);
+        midi_cc(p, ch, rpn ? 100 : 98, n & 0x7F);
+        midi_cc(p, ch, (d->type == MIDICTL_RPN_LSB || d->type == MIDICTL_NRPN_LSB) ? 38 : 6, v);
+        break;
+    }
+    }
+}
+
+/* tick 0 commands of a MIDI track; returns 0 for the ones that act as usual (tempo, jumps...) */
+static int midi_fx0(Player *p, int tr, const Cell *c, int cmd, int arg)
+{
+    PlayTrack *t = &p->t[tr];
+    const Instrument *in = track_instr(p, t);
+    int ch = in && in->midi_ch ? in->midi_ch - 1 : 0;
+    switch (cmd) {
+    case 0x00: if (arg) midi_cc(p, ch, p->midi_ctl[ch], arg == 0x80 ? 0 : arg); return 1;
+    case 0x05: p->midi_ctl[ch] = (uint8_t)(arg & 0x7F); return 1;
+    case 0x01: case 0x02:
+        if (!arg) { if (cmd == 0x01) midi_bend(p, ch, 0); return 1; }     /* 0100 centres the pitchbender */
+        midi_bend(p, ch, p->midi_bend[ch] + (cmd == 0x01 ? 8 : -8) * arg);
+        return 1;
+    case 0x03: if (!c->note) midi_bend(p, ch, (int8_t)arg * 64); return 1;
+    case 0x13: midi_bend(p, ch, (int8_t)arg * 64); return 1;
+    case 0x04: midi_cc(p, ch, 1, arg); return 1;
+    case 0x08: if (c->note && c->note != NOTE_OFF) t->midi_hold = arg ? arg : -1; return 1;
+    case 0x0A: if (t->midi_note >= 0 || t->midi_pending >= 0)
+                   midi_send(p, 0xA0 | ch, t->midi_pending >= 0 ? t->midi_pending : t->midi_note, arg, 3);
+               return 1;
+    case 0x0D: midi_send(p, 0xD0 | ch, arg, 0, 2); return 1;
+    case 0x0E: midi_cc(p, ch, 10, arg); return 1;
+    case 0x0C: t->vol = arg > 64 ? 64 : arg; return 1;   /* the volume of the next note */
+    case 0x10: midi_send_msg(p, arg); return 1;
+    case 0x17: midi_cc(p, ch, 7, arg); return 1;
+    case 0x1C: if (t->instr > 0) p->midi_preset[t->instr] = (uint16_t)arg; return 1;
+    case 0x0F:
+        if (arg == 0xFA || arg == 0xFB) { midi_cc(p, ch, 64, arg == 0xFA ? 127 : 0); return 1; }
+        if (arg == 0xFF) { midi_track_off(p, t); return 1; }
+        if (arg == 0xFD) return 1;
+        return 0;
+    case 0x06: case 0x07: return 1;
+    case 0x11: case 0x12: case 0x14: case 0x15: case 0x18: case 0x19: case 0x1A: case 0x1B:
+    case 0x20: case 0x21: case 0x22: case 0x2E: return 1;
+    }
+    if (cmd >= 0x31 && cmd <= 0x3F) { midi_user_ctl(p, ch, &p->song->midi_ctl[cmd - 0x31], arg); return 1; }
+    return 0;
+}
+
+static void midi_tick(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    const Instrument *in = track_instr(p, t);
+    int k, ch = in && in->midi_ch ? in->midi_ch - 1 : 0;
+    for (k = 0; k < 2; k++) {
+        int cmd = t->cmd[k], arg = t->arg[k];
+        if ((cmd == 0x01 || cmd == 0x02) && arg) midi_bend(p, ch, p->midi_bend[ch] + (cmd == 0x01 ? 8 : -8) * arg);
+    }
+    if (t->midi_hold > 0 && --t->midi_hold == 0) midi_track_off(p, t);
+}
+
 static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
 {
     PlayTrack *t = &p->t[tr];
@@ -144,9 +336,14 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         in = &s->instr[t->instr];
         t->vol = in->volume > 64 ? 64 : in->volume;   /* default volume of the note (as PT/MED) */
     }
+    in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
+    if (in && in->midi_ch) {
+        if (c->note) { mixer_stop(p->mix, tr); midi_trigger(p, tr, c, in); }
+        return;
+    }
+    if (t->midi_note >= 0 && (c->note || c->instr)) midi_track_off(p, t);   /* a sample after a MIDI note */
     if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); t->syn.active = 0; return; }   /* the synth script stops too */
     if (!c->note) return;
-    in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
     if (!in || in->type == INST_EMPTY || !in->smp.length) { mixer_stop(p->mix, tr); return; }
     if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) return;  /* not frozen yet */
     {
@@ -278,10 +475,12 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
 {
     PlayTrack *t = &p->t[tr];
     int k;
+    int midi = track_midi(p, t);
     for (k = 0; k < 2; k++) {
         int cmd = k ? c->cmd2 : c->cmd;
         int arg = k ? c->arg2 : c->arg;
         t->cmd[k] = cmd; t->arg[k] = arg;
+        if (midi && midi_fx0(p, tr, c, cmd, arg)) continue;
         switch (cmd) {
         case 0x08: {                     /* OctaMED hold (low nibble) / decay (high), only beside note + instrument */
             Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
@@ -353,6 +552,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             break;
         }
     }
+    if (midi) return;                    /* the note starts after every track's row (play_row) */
     if (p->song->flags & SONGF_MED_MIX)
         for (k = 0; k < 2; k++) {
             if (t->cmd[k] == 0x04 || t->cmd[k] == 0x06) med_mix_vibrato(p, t, 0);
@@ -384,6 +584,16 @@ static void row_effects_tick(Player *p, int tr)
     PlayTrack *t = &p->t[tr];
     int k, mix = (p->song->flags & SONGF_MED_MIX) != 0;
     t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
+    if (track_midi(p, t)) {
+        midi_tick(p, tr);
+        if (((t->retrig && p->tick % t->retrig == 0) || (t->retrig_at && p->tick == t->retrig_at)) && t->midi_note >= 0) {
+            int8_t n = t->midi_note;                  /* 1Fxy / 0FF1 / 0FF3: the note again */
+            midi_track_off(p, t);
+            t->midi_pending = n;
+            midi_note_start(p, tr);
+        }
+        return;
+    }
     for (k = 0; k < 2; k++) {
         int cmd = t->cmd[k], arg = t->arg[k];
         switch (cmd) {
@@ -453,6 +663,10 @@ static void play_row(Player *p)
         row_effects_tick0(p, tr, c);
         apply_voice(p, tr);
     }
+    /* MIDI: the notes start once every track has stopped its old note and sent its commands
+     * (OctaMED: all note offs of the row, then the note ons) */
+    for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++)
+        if (p->t[tr].midi_pending >= 0) midi_note_start(p, tr);
 }
 
 static void advance_row(Player *p)
@@ -551,6 +765,7 @@ static void do_tick(Player *p)
         play_row(p);
         for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
             if (!p->repeating) hold_check_next(p, tr);
+            if (track_midi(p, &p->t[tr])) continue;
             if (p->t[tr].hold >= 0) { hold_tick(&p->t[tr]); apply_voice(p, tr); }
             synth_tick(p, tr);
         }
@@ -561,6 +776,7 @@ static void do_tick(Player *p)
                 trigger(p, tr, &t->pending, 0);
                 if (t->pending.vol) t->vol = t->pending.vol - 1;
                 t->delay_tick = -1;
+                if (t->midi_pending >= 0) midi_note_start(p, tr);
             }
             row_effects_tick(p, tr);
             if (p->t[tr].hold >= 0) hold_tick(&p->t[tr]);
@@ -579,7 +795,14 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
 {
     Song *s = p->song;
     int tr;
-    for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack)); p->t[tr].vol = 64; p->t[tr].delay_tick = -1; p->t[tr].hold = p->t[tr].decay = -1; }
+    player_midi_silence(p, 0);
+    for (tr = 0; tr < MAX_TRACKS; tr++) {
+        mixer_stop(p->mix, tr); memset(&p->t[tr], 0, sizeof(PlayTrack));
+        p->t[tr].vol = 64; p->t[tr].delay_tick = -1; p->t[tr].hold = p->t[tr].decay = -1;
+        p->t[tr].midi_ch = p->t[tr].midi_note = p->t[tr].midi_pending = -1; p->t[tr].midi_hold = -1;
+    }
+    for (tr = 0; tr < 16; tr++) p->midi_prog[tr] = -1;     /* the first note of each instrument sends its program */
+    for (tr = 1; tr <= MAX_INSTR; tr++) p->midi_preset[tr] = s->instr[tr].midi_preset;
     p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
     mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
     mixer_set_med_sep(p->mix, s->med_sep);
@@ -603,7 +826,24 @@ void player_stop(Player *p)
 {
     int tr;
     p->mode = PLAY_STOP;
-    for (tr = 0; tr < MAX_TRACKS; tr++) mixer_stop(p->mix, tr);
+    p->render_pos = 0;
+    midi_discard(p);
+    for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); midi_track_off(p, &p->t[tr]); }
+}
+
+void player_midi_silence(Player *p, int reset)
+{
+    int i;
+    p->render_pos = 0;
+    midi_discard(p);
+    for (i = 0; i < MAX_TRACKS; i++) midi_track_off(p, &p->t[i]);
+    for (i = 0; i < 4; i++)
+        if (p->jam_midi[i][1] >= 0) { midi_send(p, 0x90 | p->jam_midi[i][0], p->jam_midi[i][1], 0, 3); p->jam_midi[i][1] = -1; }
+    if (reset)
+        for (i = 0; i < 16; i++) {
+            if (p->midi_bend[i]) midi_bend(p, i, 0);
+            p->midi_prog[i] = -1;
+        }
 }
 
 void player_jam(Player *p, int voice, int instr, int note)
@@ -614,6 +854,21 @@ void player_jam(Player *p, int voice, int instr, int note)
     uint64_t hz;
     if (instr < 1 || instr > MAX_INSTR || note < 1 || note > NOTE_MAX) return;
     in = &s->instr[instr];
+    if (voice >= MIX_JAM && voice < MIX_JAM + 4) {
+        int8_t *jm = p->jam_midi[voice - MIX_JAM];
+        if (jm[1] >= 0) { midi_send(p, 0x90 | jm[0], jm[1], 0, 3); jm[1] = -1; }
+        if (in->midi_ch) {
+            int ch = in->midi_ch - 1, vel = midi_velocity(p, -1, in->volume);
+            p->render_pos = 0;
+            if (!vel) return;
+            if (!p->midi_preset[instr]) p->midi_preset[instr] = in->midi_preset;
+            midi_program(p, instr, ch);
+            jm[0] = (int8_t)ch; jm[1] = (int8_t)player_midi_note(in, note);
+            midi_send(p, 0x90 | ch, jm[1], vel, 3);
+            if (in->midi_flags & MIDIF_NO_NOTEOFF) jm[1] = -1;
+            return;
+        }
+    }
     if (!in->smp.data) return;
     note += in->transpose;
     if (note < 1) note = 1;
@@ -637,6 +892,11 @@ void player_jam(Player *p, int voice, int instr, int note)
 void player_jam_off(Player *p, int voice)
 {
     mixer_stop(p->mix, voice);
+    if (voice >= MIX_JAM && voice < MIX_JAM + 4) {
+        int8_t *jm = p->jam_midi[voice - MIX_JAM];
+        p->render_pos = 0;
+        if (jm[1] >= 0) { midi_send(p, 0x90 | jm[0], jm[1], 0, 3); jm[1] = -1; }
+    }
     if (voice >= MIX_JAM && voice < MIX_JAM + 4) p->jam_syn &= ~(1 << (voice - MIX_JAM));
 }
 
@@ -644,7 +904,7 @@ void player_stop_instr(Player *p, int instr)
 {
     int tr, v;
     for (tr = 0; tr < MAX_TRACKS; tr++)
-        if (p->t[tr].instr == instr) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; }
+        if (p->t[tr].instr == instr) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; midi_track_off(p, &p->t[tr]); }
     for (v = 0; v < 4; v++)
         if (p->jam[v].instr == instr) { mixer_stop(p->mix, MIX_JAM + v); p->jam[v].syn.active = 0; p->jam_syn &= ~(1 << v); }
 }
@@ -679,8 +939,10 @@ static void jam_tick(Player *p)
 
 void player_render(Player *p, int16_t *out, uint32_t frames)
 {
+    uint32_t done = 0;
     while (frames) {
         uint32_t n;
+        p->render_pos = done;
         if (p->mode == PLAY_STOP) {
             /* stopped: only the jam voices' synth scripts need a tick clock */
             if (!p->jam_syn || !p->tick_frames) { mixer_render(p->mix, out, frames); return; }
@@ -692,9 +954,14 @@ void player_render(Player *p, int16_t *out, uint32_t frames)
             p->jam_frames_left -= n << 8;
             out += n * 2;
             frames -= n;
+            done += n;
             continue;
         }
-        if (p->frames_left < 256) { do_tick(p); p->frames_left += p->tick_frames; }
+        if (p->frames_left < 256) {
+            do_tick(p);
+            p->frames_left += p->tick_frames;
+            if (p->mode == PLAY_STOP) { midi_all_off(p); continue; }   /* 0FFE or the end: MIDI notes stop */
+        }
         n = p->frames_left >> 8;
         if (n > frames) n = frames;
         if (!n) continue;
@@ -702,5 +969,7 @@ void player_render(Player *p, int16_t *out, uint32_t frames)
         p->frames_left -= n << 8;
         out += n * 2;
         frames -= n;
+        done += n;
     }
+    p->render_pos = 0;
 }

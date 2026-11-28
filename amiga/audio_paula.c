@@ -65,7 +65,9 @@ static void paula_entry_body(void)
     for (;;) {
         ULONG i;
         ObtainSemaphore(&app.lock);
+        midi_render_begin(frames);                   /* heard after the buffer now playing */
         player_render(&app.player, mixbuf, frames);
+        midi_render_end();
         ReleaseSemaphore(&app.lock);
         audio_diag(mixbuf, frames, PAULA_CLOCK / PAULA_PERIOD);
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {

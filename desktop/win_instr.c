@@ -14,7 +14,8 @@ static int ins_scroll;
 static void ins_label(int i, char *buf, int n)
 {
     Instrument *x = &app.song->instr[i + 1];
-    snprintf(buf, (size_t)n, "%02X %s %s", i + 1, x->type == INST_CHIP ? "C" : x->type == INST_SAMPLE ? "S" : " ", x->name);
+    if (x->midi_ch) snprintf(buf, (size_t)n, "%02X M C%02d %s", i + 1, x->midi_ch, x->name);   /* OctaMED: "M Cxx" */
+    else snprintf(buf, (size_t)n, "%02X %s %s", i + 1, x->type == INST_CHIP ? "C" : x->type == INST_SAMPLE ? "S" : " ", x->name);
 }
 
 static void draw_wave(Rect r, const Instrument *in)
@@ -69,7 +70,8 @@ static void instr_draw(DWin *w, Rect r)
         ui_text(x, y + 3, PEN_BLACK, -1, "Name");
         if (ui_text_field((Rect){ x + lab, y, fwid, bh }, &name_id, in->name, 39)) app_set_modified(1);
         y += bh + gap;
-        if (in->type == INST_CHIP) snprintf(buf, sizeof(buf), "Chip: %s", chip_info(in->patch.chip)->name);
+        if (in->midi_ch) snprintf(buf, sizeof(buf), "MIDI, channel %d%s", in->midi_ch, midi_active() ? "" : " (no MIDI plugin)");
+        else if (in->type == INST_CHIP) snprintf(buf, sizeof(buf), "Chip: %s", chip_info(in->patch.chip)->name);
         else if (in->synth) snprintf(buf, sizeof(buf), "OctaMED %s, %d waveforms", in->synth->hybrid ? "hybrid" : "synth", in->synth->nwaves);
         else if (in->type == INST_SAMPLE) snprintf(buf, sizeof(buf), "Sample, %lu frames, %d bit", (unsigned long)in->smp.length, in->smp.bits);
         else snprintf(buf, sizeof(buf), "Empty");
@@ -113,6 +115,26 @@ static void instr_draw(DWin *w, Rect r)
                 app_set_modified(1);
             }
         }
+        y += bh + gap;
+        {   /* MIDI: channel 0 = not MIDI; preset 0 = the device's default */
+            int ch = in->midi_ch, pr = in->midi_preset, mx = (in->midi_flags & MIDIF_EXT_PRESET) ? 2800 : 128, f;
+            if (ui_spin(x, y, "MIDICh", 7, &ch, 0, 16, NULL)) {          /* spin: (label + 8) chars + 10 px */
+                app_lock(); player_stop_instr(&app.player, app.cur_instr); in->midi_ch = (uint8_t)ch; app_unlock();
+                app_set_modified(1);
+            }
+            if (ui_spin(x + 17 * fw, y, "Preset", 7, &pr, 0, mx, NULL)) {
+                app_lock(); in->midi_preset = (uint16_t)pr; app.player.midi_preset[app.cur_instr] = in->midi_preset; app_unlock();
+                app_set_modified(1);
+            }
+            f = ui_toggle((Rect){ x + 34 * fw, y, 7 * fw + 8, bh }, "NoOff", (in->midi_flags & MIDIF_NO_NOTEOFF) != 0);
+            if (f != ((in->midi_flags & MIDIF_NO_NOTEOFF) != 0)) { in->midi_flags ^= MIDIF_NO_NOTEOFF; app_set_modified(1); }
+            f = ui_toggle((Rect){ x + 42 * fw, y, 5 * fw + 8, bh }, "Ext", (in->midi_flags & MIDIF_EXT_PRESET) != 0);
+            if (f != ((in->midi_flags & MIDIF_EXT_PRESET) != 0)) {
+                in->midi_flags ^= MIDIF_EXT_PRESET;
+                if (!(in->midi_flags & MIDIF_EXT_PRESET) && in->midi_preset > 128) in->midi_preset = 128;
+                app_set_modified(1);
+            }
+        }
         y += bh + gap * 2;
         {
             Rect b = { x, y, 9 * fw + 8, bh };
@@ -135,7 +157,7 @@ static void instr_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_instr = { "instr", "Instruments", 0, 0, 0, 0, 20, 8, 90, 26, 60, 14, 0, 1, instr_draw, NULL, NULL, NULL };
+DWin win_instr = { "instr", "Instruments", 0, 0, 0, 0, 20, 8, 90, 28, 60, 16, 0, 1, instr_draw, NULL, NULL, NULL };
 
 /* ---------------- Sequence & Blocks ---------------- */
 static int seq_scroll, blk_scroll;

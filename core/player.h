@@ -20,6 +20,17 @@
  *  2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
+ * On a track whose instrument has a MIDI channel the note goes to MIDI out
+ * and the commands take OctaMED's MIDI meanings (manual appendix A.2, timing
+ * and values measured on OctaMED SoundStudio 1.03c):
+ *  05xx controller number, 00xx its value (80 = 0)   01xx / 02xx pitchbend +- 8*xx per tick (0100 centres)
+ *  03xx / 13xx set pitchbend (signed xx * 64; 13 beside a note, before it)
+ *  04xx modulation (CC 1)   08xx hold xx ticks, then note off   0Axx polyphonic aftertouch
+ *  0Dxx channel aftertouch  0Exx pan (CC 10)   10xx send MIDI message xx   17xx volume (CC 7)
+ *  1Cxx instrument preset xx (program change on its next note)   0FFA / 0FFB hold pedal on / off
+ *  31-3F the song's controller commands (Song.midi_ctl)
+ * 0B 0F 16 1D 1E 1F act as usual; 15 18 19 1A 1B do nothing.
+ *
  * License: GPL-2.0-or-later
  */
 #ifndef ILA_PLAYER_H
@@ -60,6 +71,12 @@ typedef struct {
     int      hold_sus;       /* the next row sustains the hold (hold symbol) */
     int32_t  freq;           /* SONGF_MED_MIX: playback frequency in whole Hz, as OctaMED keeps it ... */
     int32_t  freq_per;       /* ... valid while period == freq_per */
+    /* MIDI */
+    int8_t   midi_ch;        /* channel of the sounding note (0-15), -1 none */
+    int8_t   midi_note;      /* sounding MIDI note, -1 none */
+    uint8_t  midi_nooff;     /* its instrument suppresses note off */
+    int8_t   midi_pending;   /* note to start after this row's commands (-1 none) */
+    int16_t  midi_hold;      /* ticks until the hold sends note off (-1 off) */
 } PlayTrack;
 
 typedef struct {
@@ -91,6 +108,19 @@ typedef struct {
     PlayTrack  jam[4];
     int        jam_syn;          /* bit v: jam voice v runs a synth script */
     uint32_t   jam_frames_left;  /* 24.8: tick clock of the jam voices while the song is stopped */
+    /* MIDI out: called inside player_render() (and from player_stop / player_jam...) with one
+     * message; frame = its position in the buffer being rendered (0 outside player_render).
+     * Long messages (10xx) come whole, SysEx included. msg NULL, len 0: drop what was produced
+     * but not sent yet (stop / start / silence, before their note offs; the sink still sends the
+     * note offs among it). NULL = MIDI instruments are silent. */
+    void     (*midi_out)(void *ud, const uint8_t *msg, int len, uint32_t frame);
+    void      *midi_ud;
+    uint32_t   render_pos;
+    int16_t    midi_prog[16];    /* program last sent on each channel (-1 none) */
+    int16_t    midi_bend[16];    /* pitchbend -8192..8191 */
+    uint8_t    midi_ctl[16];     /* 05xx controller number */
+    uint16_t   midi_preset[MAX_INSTR + 1];   /* 1Cxx: the instruments' presets while playing */
+    int8_t     jam_midi[4][2];   /* keyboard preview on MIDI: channel, note (-1 none) */
 } Player;
 
 void player_init(Player *p, Song *s, Mixer *m);
@@ -102,6 +132,11 @@ void player_jam_off(Player *p, int voice);
 /* stop every voice (tracks and jam) that plays instrument instr: call it, under the lock, before
  * changing the instrument's memory (synth editor) */
 void player_stop_instr(Player *p, int instr);
+/* MIDI: all notes still sounding (song and preview) get their note off now; reset = also centre
+ * the pitchbenders and forget the programs sent (OctaMED's Reset Pitch/Presets) */
+void player_midi_silence(Player *p, int reset);
+/* the MIDI note of a tracker note (1 = C-1 = MIDI 0), with the instrument's transpose */
+int  player_midi_note(const Instrument *in, int note);
 /* Render audio, running the sequencer */
 void player_render(Player *p, int16_t *out, uint32_t frames);
 /* Period helpers (also used by MOD export) */

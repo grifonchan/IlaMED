@@ -163,6 +163,50 @@ static void clip_paste(void)
     app_status("Pasted");
 }
 
+/* a note from MIDI in (midi.c), as OctaMED's Input Active: the current instrument plays it; in
+ * edit mode it is entered at the cursor, or at the playing line while the block plays (real-time
+ * recording), with the velocity as 0C (Read Volume) and key releases as 0FFF (Read Key-Up's) */
+static int8_t midi_jam[3] = { -1, -1, -1 };      /* MIDI preview voices MIX_JAM+1..3: their notes */
+void editor_midi_note(int note, int vol, BOOL on)
+{
+    int v, row, playing = app.player.mode != PLAY_STOP && app.player.vis_block == app.cur_block;
+    Block *b = app_block();
+    Cell *c;
+    if (note < 1 || note > NOTE_MAX) return;
+    if (!on) {
+        for (v = 0; v < 3; v++)
+            if (midi_jam[v] == note) { app_lock(); player_jam_off(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
+        if (app.edit_mode && playing && app.prefs.midi_read_keyups) {
+            c = block_cell(b, app.player.vis_row, app.cur_track);
+            if (!c->note) {
+                app_lock(); c->cmd = 0x0F; c->arg = 0xFF; app_unlock();
+                app_set_modified(TRUE);
+                tracker_redraw_rows();
+            }
+        }
+        return;
+    }
+    for (v = 0; v < 3 && midi_jam[v] >= 0; v++) ;
+    if (v == 3) { v = 0; }
+    app_lock();                                  /* heard also while recording */
+    player_jam(&app.player, MIX_JAM + 1 + v, app.cur_instr, note);
+    if (app.prefs.midi_read_vol) mixer_set_vol(&app.mix, MIX_JAM + 1 + v, vol, 0);
+    midi_jam[v] = (int8_t)note;
+    app_unlock();
+    if (!app.edit_mode) return;
+    row = playing ? app.player.vis_row : app.cur_row;
+    if (row < 0 || row >= b->rows) return;
+    c = block_cell(b, row, app.cur_track);
+    app_lock();
+    c->note = (uint8_t)note;
+    if (app.cur_instr) c->instr = (uint8_t)app.cur_instr;
+    if (app.prefs.midi_read_vol) { c->cmd = 0x0C; c->arg = (uint8_t)vol; }
+    app_unlock();
+    if (!playing) advance();
+    app_set_modified(TRUE);
+    tracker_redraw_rows();
+}
+
 void editor_key_up(UWORD code)
 {
     if (jam_key >= 0 && (int)(code & 0x7f) == jam_key) {
@@ -286,9 +330,9 @@ void app_handle_key(struct IntuiMessage *m)
                 if (c->instr > MAX_INSTR) c->instr = (uint8_t)v;
                 break;
             }
-            case 3: case 4: set_nibble(&c->cmd, col == 3, nib); if (c->cmd > 0x1F) c->cmd &= 0x1F; break;
+            case 3: case 4: set_nibble(&c->cmd, col == 3, nib); if (c->cmd > 0x3F) c->cmd &= 0x3F; break;
             case 5: case 6: set_nibble(&c->arg, col == 5, nib); break;
-            case 7: case 8: set_nibble(&c->cmd2, col == 7, nib); if (c->cmd2 > 0x1F) c->cmd2 &= 0x1F; break;
+            case 7: case 8: set_nibble(&c->cmd2, col == 7, nib); if (c->cmd2 > 0x3F) c->cmd2 &= 0x3F; break;
             case 9: case 10: set_nibble(&c->arg2, col == 9, nib); break;
             case 11: case 12: {
                 uint8_t v = c->vol ? (uint8_t)(c->vol - 1) : 0;

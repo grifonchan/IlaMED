@@ -38,7 +38,7 @@ enum {                                        /* MMD2Song inside song[256] */
 };
 enum {                                        /* MMD0Exp */
     EX_NEXTMOD = 0, EX_IEXT = 4, EX_IEXT_N = 8, EX_IEXT_SZ = 10, EX_IINFO = 20, EX_IINFO_N = 24,
-    EX_IINFO_SZ = 26, EX_SONGNAME = 44, EX_SONGNAMELEN = 48
+    EX_IINFO_SZ = 26, EX_SONGNAME = 44, EX_SONGNAMELEN = 48, EX_DUMPS = 52, EX_CMD3X = 64
 };
 #define F_VOLHEX   0x10
 #define F_STSLIDE  0x20
@@ -48,6 +48,7 @@ enum {                                        /* MMD0Exp */
 #define F2_MIX     0x80
 #define F3_FREEPAN 0x02
 #define IFLG_LOOP     0x01
+#define IFLG_EXTPRESET 0x02
 #define IFLG_PINGPONG 0x08
 
 /* ---- tempo (OctaMED tempo modes to ProTracker-style BPM) ---- */
@@ -194,6 +195,65 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
     return 0;
 }
 
+/* MIDI messages (MMDDumpData, sent by 10xx) and the 31-3F controller settings (MMDMIDICmd3x).
+ * The controller types are taken in the order of OctaMED's cycle gadget (Standard MSB / LSB,
+ * RPN MSB / LSB, NRPN MSB / LSB): not checked against the program */
+static void load_midi(Ctx *c, Song *s, uint32_t ext)
+{
+    const Rd *r = &c->r;
+    uint32_t d = in_range(r, ext + EX_DUMPS, 4) ? u32(r, ext + EX_DUMPS) : 0;
+    uint32_t x = in_range(r, ext + EX_CMD3X, 4) ? u32(r, ext + EX_CMD3X) : 0;
+    if (d && in_range(r, d, 8)) {
+        int n = (int)u16(r, d), k;
+        if (n > MIDI_MSG_MAX) n = MIDI_MSG_MAX;
+        if (n > 0 && in_range(r, d + 8, (uint32_t)n * 4) && (s->midi_msg = (MidiMsg *)calloc((size_t)n, sizeof(MidiMsg))) != NULL) {
+            for (k = 0; k < n; k++) {
+                uint32_t mo = u32(r, d + 8 + 4 * (uint32_t)k), ml, mp;
+                MidiMsg *m = &s->midi_msg[k];
+                s->midi_nmsg = k + 1;
+                if (!mo || !in_range(r, mo, 10)) continue;
+                ml = u32(r, mo); mp = u32(r, mo + 4);
+                if (u16(r, mo + 8) >= 20 && in_range(r, mo + 10, 20)) rstr(r, mo + 10, 20, m->name, sizeof(m->name));
+                if (!ml || ml > (1u << 20) || !in_range(r, mp, ml) || !(m->data = (uint8_t *)malloc(ml))) continue;
+                memcpy(m->data, r->d + mp, ml);
+                m->len = ml;
+            }
+            c->rep->midi_msgs = s->midi_nmsg;
+        }
+    }
+    if (x && in_range(r, x, 12) && u8(r, x) == 0) {     /* struct_vers 0 */
+        int n = (int)u16(r, x + 2), k;
+        uint32_t ty = u32(r, x + 4), nu = u32(r, x + 8);
+        if (n > 15) n = 15;
+        if (ty && nu && in_range(r, ty, (uint32_t)n) && in_range(r, nu, (uint32_t)n * 2))
+            for (k = 0; k < n; k++) {
+                unsigned t = u8(r, ty + k);
+                s->midi_ctl[k].type = (uint8_t)(t <= 5 ? MIDICTL_CC + t : MIDICTL_NONE);
+                s->midi_ctl[k].num = (uint16_t)(u16(r, nu + 2 * (uint32_t)k) & 0x3FFF);
+            }
+    }
+}
+
+/* a command on a track playing a MIDI instrument: OctaMED gives most numbers a MIDI meaning
+ * (manual appendix A.2), the player interprets them so; the others are converted as usual */
+static int conv_midi_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx *fx, int *vol)
+{
+    switch (cmd) {
+    case 0x00: case 0x05: case 0x01: case 0x02: case 0x03: case 0x04: case 0x0A: case 0x0D: case 0x0E:
+    case 0x10: case 0x13: case 0x17: case 0x1C:
+        fx->cmd = (uint8_t)cmd; fx->arg = (uint8_t)p;
+        return 1;
+    case 0x08: fx->cmd = 0x08; fx->arg = (uint8_t)p; return has_note ? 1 : 0;   /* hold only, both digits */
+    case 0x0F:
+        if (p == 0xFA || p == 0xFB) { fx->cmd = 0x0F; fx->arg = (uint8_t)p; return 1; }   /* hold pedal */
+        break;
+    case 0x15: case 0x18: case 0x19: case 0x1A: case 0x1B: return 0;        /* no effect with MIDI */
+    default:
+        if (cmd >= 0x31 && cmd <= 0x3F) { fx->cmd = (uint8_t)cmd; fx->arg = (uint8_t)p; c->rep->midi_ctrl_cmds++; return 1; }
+    }
+    return conv_fx(c, cmd, p, p2, has_note, vol7bit, fx, vol);
+}
+
 /* ---- blocks ---- */
 typedef struct {
     uint32_t off;              /* block header */
@@ -335,6 +395,14 @@ static void load_instruments(Ctx *c, Song *s, uint32_t smparr, int nsmp, uint32_
             if (iext_sz > 18) glob = ((int)u8(r, xe + 18) + 1) / 2;
             if (glob > 64) glob = 64;
         }
+        in->midi_ch = (uint8_t)(u8(r, sm + 4) <= 16 ? u8(r, sm + 4) : 0);
+        in->midi_preset = u8(r, sm + 5);
+        if (xe && iext_sz >= 4 && u8(r, xe + 2)) in->midi_flags |= MIDIF_NO_NOTEOFF;
+        if (xe && iext_sz >= 8) {                /* V5: 16-bit preset, extended-preset flag */
+            if (u16(r, xe + 6)) in->midi_preset = u16(r, xe + 6);
+            if (u8(r, xe + 5) & IFLG_EXTPRESET) in->midi_flags |= MIDIF_EXT_PRESET;
+        }
+        if (in->midi_ch) c->rep->midi_instr++;
         if (!io || !in_range(r, io, 6)) continue;
         len = u32(r, io);
         type = (int16_t)u16(r, io + 4);
@@ -453,7 +521,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     Ctx *c = &cx;
     const Rd *r;
     uint32_t so, sh, blkarr, smparr, ext;
-    int nblocks, nsmp, tracks = 1, b, i, nseq = 0, nparts = 0, pass, flags, flags2;
+    int nblocks, nsmp, tracks = 1, b, i, nseq = 0, nparts = 0, pass, flags, flags2, carry_ins[MAX_TRACKS];
 
     if (!rep) rep = &dummy;
     memset(rep, 0, sizeof(*rep));
@@ -590,6 +658,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     }
 
     load_instruments(c, s, smparr, nsmp, sh, ext);
+    if (ext) load_midi(c, s, ext);
 
     /* blocks: pass 0 measures the note range of each instrument, pass 1 writes */
     for (pass = 0; pass < 2; pass++) {
@@ -606,6 +675,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
                 if (song_add_block(s, 64) < 0) ERR("Out of memory");
             }
         }
+        for (i = 0; i < MAX_TRACKS; i++) carry_ins[i] = 0;
         for (b = 0; b < nblocks; b++) {
             BlkInfo *k = &bi[b];
             int row, tr, last_ins[MAX_TRACKS];
@@ -625,11 +695,23 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
             for (row = 0; row < k->rows; row++)
                 for (tr = 0; tr < k->tracks && tr < MAX_TRACKS; tr++) {
                     MedCell m;
-                    int e = 0, j, nfx = 0, vol = -1;
+                    int e = 0, j, nfx = 0, vol = -1, midi;
                     Fx fx[2];
                     read_cell(c, k, row, tr, &m);
-                    if (m.ins) last_ins[tr] = m.ins;
-                    if (m.note > 0) {
+                    if (m.ins) last_ins[tr] = carry_ins[tr] = m.ins;
+                    /* MIDI track? A track without an instrument yet in this block goes on with the
+                     * previous block's (in file order: a guess, but MIDI songs keep their
+                     * instruments on their tracks) */
+                    {
+                        int mi = last_ins[tr] ? last_ins[tr] : carry_ins[tr];
+                        midi = mi > 0 && mi < 64 && s->instr[mi].midi_ch;
+                    }
+                    if (m.note > 0 && midi) {
+                        /* MIDI: the MED note as it is (1 = C-1 = MIDI note 0), with the song's and the
+                         * instrument's transpose (measured) */
+                        e = m.note + c->transpose + c->ins[last_ins[tr] ? last_ins[tr] & 63 : carry_ins[tr] & 63].transpose;
+                        if (pass == 0) continue;
+                    } else if (m.note > 0) {
                         e = eff_note(c, m.note, last_ins[tr], k->vol7bit);
                         if (pass == 0) {
                             InsInfo *ii = &c->ins[last_ins[tr] & 63];
@@ -642,7 +724,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
                         Block *bl = s->blocks[part_first[b] + row / MAX_ROWS];
                         Cell *ce = block_cell(bl, row % MAX_ROWS, tr);
                         if (m.note > 0 && e > -1000) {
-                            int n = e + 12 * c->ins[last_ins[tr] & 63].octs;
+                            int n = e + (midi ? 0 : 12 * c->ins[last_ins[tr] & 63].octs);
                             if (n < 1 || n > NOTE_MAX) { rep->notes_clamped++; n = n < 1 ? 1 : NOTE_MAX; }
                             ce->note = (uint8_t)n;
                         } else if (m.note < 0) ce->note = NOTE_OFF;
@@ -651,7 +733,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
                             Fx f;
                             int v = -1, res;
                             if (!m.cmd[j] && !m.p1[j]) continue;
-                            res = conv_fx(c, m.cmd[j], m.p1[j], m.p2[j], m.note != 0, k->vol7bit, &f, &v);
+                            res = (midi ? conv_midi_fx : conv_fx)(c, m.cmd[j], m.p1[j], m.p2[j], m.note != 0, k->vol7bit, &f, &v);
                             if (res == 2) {
                                 if (vol < 0) { vol = v; continue; }
                                 f.cmd = 0x0C; f.arg = (uint8_t)v;   /* second volume: as a command */
@@ -749,7 +831,9 @@ void med_report_text(const MedReport *r, char *out, int outlen)
     if (r->synth) ADD("- %d synth/hybrid instruments (tables and waveforms imported)\n", r->synth);
     if (r->stereo) ADD("- %d stereo samples mixed to mono\n", r->stereo);
     if (r->pingpong) ADD("- %d ping-pong loops unrolled\n", r->pingpong);
-    if (r->skipped_instr) ADD("- %d instruments not loaded (packed, MIDI or broken)\n", r->skipped_instr);
+    if (r->skipped_instr) ADD("- %d instruments not loaded (packed or broken)\n", r->skipped_instr);
+    if (r->midi_instr) ADD("- %d MIDI instruments (played on MIDI out)\n", r->midi_instr);
+    if (r->midi_msgs) ADD("- %d MIDI messages (command 10)\n", r->midi_msgs);
     if (r->extra_songs) ADD("- only the first of %d songs imported\n", r->extra_songs + 1);
     if (r->no_room) ADD("- %d commands lost (more than 2 in one cell)\n", r->no_room);
     if (r->notes_clamped) ADD("- %d notes out of range\n", r->notes_clamped);

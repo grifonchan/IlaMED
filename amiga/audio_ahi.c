@@ -111,7 +111,9 @@ static void audio_entry_body(void)
     for (;;) {
         ULONG sigs;
         ObtainSemaphore(&app.lock);
+        midi_render_begin(frames);                   /* heard after the buffer now playing */
         player_render(&app.player, buf[cur], frames);
+        midi_render_end();
         ReleaseSemaphore(&app.lock);
         audio_diag(buf[cur], frames, app.mix.rate);
         if (app.player.mode != PLAY_STOP && (app.player.vis_row != last_row || app.player.vis_block != last_blk)) {

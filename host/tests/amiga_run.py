@@ -81,6 +81,8 @@ def main():
     snd = os.environ.get('ILA_SOUND')
     if snd:
         opts = [o for o in opts if not o.startswith('sound_output=')] + [f'sound_output={snd}']
+    # ILA_UAE_OPTS="key=val;key=val": extra emulator options (e.g. amiberry.midiout_device_name=aseqdump)
+    opts += [o for o in os.environ.get('ILA_UAE_OPTS', '').split(';') if o]
     with open(cfg, 'w') as f:
         f.write('\n'.join(opts) + '\n')
     env = dict(os.environ)

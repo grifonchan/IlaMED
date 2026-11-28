@@ -78,7 +78,7 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
 
     for (i = 1; i <= MAX_INSTR; i++) {
         const Instrument *in = &s->instr[i];
-        if (in->type == INST_EMPTY && !in->smp.length) continue;
+        if (in->type == INST_EMPTY && !in->smp.length && !in->midi_ch) continue;
         c = chunk_begin(b, "INST");
         buf_u8(b, (uint8_t)i);
         buf_u8(b, (uint8_t)in->type);
@@ -102,11 +102,30 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             for (k = 0; k < (int)in->smp.length; k++) wr_be16(b->data + b->size + k * 2, (uint16_t)in->smp.data[k]);
             b->size += in->smp.length * 2;
         }
+        if (in->midi_ch) {                   /* MIDI, after the sample data (older readers stop before it) */
+            buf_u8(b, in->midi_ch); buf_be16(b, in->midi_preset); buf_u8(b, in->midi_flags);
+        }
         chunk_end(b, c);
         if (in->synth) {                     /* OctaMED synth tables and waveforms (after its INST) */
             c = chunk_begin(b, "MSYN");
             buf_u8(b, (uint8_t)i);
             medsynth_save(in->synth, b);
+            chunk_end(b, c);
+        }
+    }
+
+    {   /* MIDI controller commands 31-3F and messages (10xx) */
+        int used = s->midi_nmsg > 0;
+        for (i = 0; i < 15; i++) if (s->midi_ctl[i].type) used = 1;
+        if (used) {
+            c = chunk_begin(b, "MIDI");
+            for (i = 0; i < 15; i++) { buf_u8(b, s->midi_ctl[i].type); buf_be16(b, s->midi_ctl[i].num); }
+            buf_be16(b, (uint16_t)s->midi_nmsg);
+            for (i = 0; i < s->midi_nmsg; i++) {
+                put_str(b, s->midi_msg[i].name, 24);
+                buf_be32(b, s->midi_msg[i].len);
+                if (s->midi_msg[i].len) buf_put(b, s->midi_msg[i].data, s->midi_msg[i].len);
+            }
             chunk_end(b, c);
         }
     }
@@ -223,6 +242,10 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
                 in->smp.length = slen;
             }
             if (in->smp.loop_start + in->smp.loop_len > in->smp.length) in->smp.loop_start = in->smp.loop_len = 0;
+            off += slen * 2;
+            if (len >= off + 4 && p[off] >= 1 && p[off] <= 16) {
+                in->midi_ch = p[off]; in->midi_preset = rd_be16(p + off + 1); in->midi_flags = p[off + 3];
+            }
         } else if (!memcmp(id, "MSYN", 4)) {
             Instrument *in;
             if (len < 1 || p[0] < 1) ERR("Bad MSYN chunk");
@@ -237,6 +260,38 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (len >= 11) { s->echo_type = p[7] <= 2 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
             if (len >= 13) { int g = rd_be16(p + 11); s->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g); }
             if (len >= 14) { int v = (int8_t)p[13]; s->med_sep = (int8_t)(v < -4 ? -4 : v > 4 ? 4 : v); }
+        } else if (!memcmp(id, "MIDI", 4)) {
+            uint32_t q = 47;
+            int n, k;
+            if (len < 47) ERR("Bad MIDI chunk");
+            for (k = 0; k < 15; k++) {
+                s->midi_ctl[k].type = p[k * 3] <= MIDICTL_NRPN_LSB ? p[k * 3] : 0;
+                s->midi_ctl[k].num = (uint16_t)(rd_be16(p + k * 3 + 1) & 0x3FFF);
+            }
+            n = rd_be16(p + 45);
+            if (n > MIDI_MSG_MAX) ERR("Bad MIDI chunk");
+            song_free_midi_msgs(s);
+            if (n) {
+                s->midi_msg = (MidiMsg *)calloc((size_t)n, sizeof(MidiMsg));
+                if (!s->midi_msg) ERR("Out of memory");
+            }
+            for (k = 0; k < n; k++) {
+                MidiMsg *m = &s->midi_msg[k];
+                uint32_t ml;
+                if (q + 28 > len) ERR("Bad MIDI chunk");
+                memcpy(m->name, p + q, 23); m->name[23] = 0;
+                ml = rd_be32(p + q + 24);
+                q += 28;
+                if (ml > len - q) ERR("Bad MIDI chunk");
+                if (ml) {
+                    m->data = (uint8_t *)malloc(ml);
+                    if (!m->data) ERR("Out of memory");
+                    memcpy(m->data, p + q, ml);
+                    m->len = ml;
+                }
+                q += ml;
+                s->midi_nmsg = k + 1;
+            }
         } else if (!memcmp(id, "VGMD", 4)) {
             free(s->vgm_data);
             s->vgm_data = (uint8_t *)malloc(len ? len : 1);

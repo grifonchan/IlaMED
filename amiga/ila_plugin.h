@@ -1,5 +1,5 @@
 /*
- * IlaMED plugin API (version 1)
+ * IlaMED plugin API (version 2)
  *
  * A plugin is an AmigaOS executable placed in PROGDIR:plugins/ with the
  * extension ".ilp". IlaMED loads it with LoadSeg() and calls the function
@@ -24,9 +24,17 @@
  * (ILA_PLUGIN_EXPORT). There on_tick() runs in the SDL audio thread and
  * signals/on_signal are not used.
  *
- * This is the base for the planned MIDI support (a MIDI plugin turns
- * camd.library input into note_on/note_off and writes notes while
- * recording).
+ * MIDI (version 2): IlaMED itself plays MIDI instruments and handles MIDI
+ * input (note entry, recording, Read Volume / Key-Up's, input channel); a
+ * MIDI plugin is only the driver that moves bytes:
+ *  - midi_out(msg, len): IlaMED calls it with one complete MIDI message
+ *    (running status never used) at the time it must be sent. It runs in
+ *    IlaMED's MIDI clock process / thread (not the GUI task, not the audio
+ *    process): send the bytes and return, no windows, no DOS.
+ *  - host->midi_in(msg, len): the plugin passes each received message
+ *    (any task or thread; IlaMED queues it for the GUI task).
+ * plugins/camdmidi.c (Amiga, camd.library) and plugins/hostmidi.c (Linux
+ * ALSA sequencer, Windows winmm) are the drivers shipped with IlaMED.
  *
  * License: GPL-2.0-or-later (plugins are separate programs; they may use
  * any license compatible with being loaded by a GPL host)
@@ -39,15 +47,16 @@
 #define ILA_PLUGIN_EXPORT
 #else
 #include <stdint.h>
-typedef uint32_t ULONG;
 #if defined(_WIN32)
+typedef unsigned long ULONG;               /* 32 bits, the same as <windows.h> (plugins may include it) */
 #define ILA_PLUGIN_EXPORT __declspec(dllexport)
 #else
+typedef uint32_t ULONG;
 #define ILA_PLUGIN_EXPORT __attribute__((visibility("default")))
 #endif
 #endif
 
-#define ILA_PLUGIN_API 1
+#define ILA_PLUGIN_API 2
 #define ILA_PLUGIN_MAGIC 0x494C5047UL      /* 'ILPG' */
 
 struct IlaSongInfo {                       /* read-only snapshot */
@@ -72,6 +81,10 @@ typedef struct IlaHost {
     void (*refresh)(void);                 /* redraw the editor after put_note */
     void (*play)(int song);                /* 1 = song, 0 = block */
     void (*stop)(void);
+    /* ---- version 2 ---- */
+    /* [any task] a message received from MIDI in (note on/off, controllers...;
+     * system messages are ignored) */
+    void (*midi_in)(const unsigned char *msg, int len);
 } IlaHost;
 
 typedef struct IlaPlugin {
@@ -85,6 +98,10 @@ typedef struct IlaPlugin {
     void (*on_tick)(int tick, int row);    /* AUDIO process: every player tick while playing */
     ULONG signals;                         /* optional signal mask the GUI task should wait on */
     void (*on_signal)(ULONG sigs);         /* called by the GUI task when one of them arrives */
+    /* ---- version 2 (read only if api_version >= 2) ---- */
+    /* MIDI clock process / thread: send one MIDI message now; NULL = no MIDI out */
+    void (*midi_out)(const unsigned char *msg, int len);
+    const char *(*midi_port)(void);        /* GUI task: name of the port in use (shown in the MIDI window), may be NULL */
 } IlaPlugin;
 
 typedef const IlaPlugin *(*IlaPluginEntry)(const IlaHost *host);

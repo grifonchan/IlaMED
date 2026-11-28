@@ -112,6 +112,8 @@ typedef struct {
     int  ext_cols;          /* 2nd effect + volume columns */
     int  interp;            /* mixer interpolation MIX_INTERP_* (default sinc) */
     int  follow;            /* follow the play position */
+    /* MIDI menu (OctaMED's names), saved in the settings */
+    int  midi_in_active, midi_read_vol, midi_read_keyups, midi_thru, midi_kill_cc, midi_in_ch;
 
     char filename[1024];
     int  modified;
@@ -123,12 +125,33 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins, win_synth;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins, win_synth, win_midi;
 
 /* plugins.c */
 void plugins_load(void);
 void plugins_attach(void);   /* after every player_init() */
 void plugins_unload(void);
+int  plugins_midi_count(void);
+void plugins_midi_out(const uint8_t *msg, int len);
+const char *plugins_midi_port(void);
+
+/* midi.c */
+void midi_init(void);
+void midi_shutdown(void);
+void midi_attach(void);
+void midi_render_begin(uint32_t latency_frames);
+void midi_render_end(void);
+void midi_sync(int drop);
+void midi_stop_notes(void);
+void midi_reset(int full);
+void midi_send_now(const uint8_t *data, int len);
+int  midi_active(void);
+void midi_in_put(const unsigned char *msg, int len);
+void midi_in_handle(void);
+void editor_midi_note(int note, int vol, int on);   /* editor.c */
+void app_request_midimsg(int save);                 /* main.c: file dialog for the MIDI window */
+void midiwin_load_msg(const char *path);            /* win_midi.c */
+void midiwin_save_msg(const char *path);
 
 /* win_vgm.c */
 int      vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);

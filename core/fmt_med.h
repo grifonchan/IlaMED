@@ -26,7 +26,10 @@ typedef struct {
     int  synth;              /* synth / hybrid instruments */
     int  stereo;             /* stereo samples mixed to mono */
     int  pingpong;           /* ping-pong loops unrolled */
-    int  skipped_instr;      /* packed / MIDI-only / unreadable */
+    int  midi_instr;         /* instruments with a MIDI channel */
+    int  midi_ctrl_cmds;     /* 31-3F commands on MIDI tracks */
+    int  midi_msgs;          /* MIDI messages (10xx) */
+    int  skipped_instr;      /* packed / unreadable */
     int  extra_songs;        /* songs after the first (not imported) */
     int  no_room;            /* commands lost: more than 2 per cell after the volume column */
     int  notes_clamped;      /* notes out of range */

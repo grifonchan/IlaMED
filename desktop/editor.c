@@ -153,6 +153,45 @@ static void clip_paste(void)
     app_status("Pasted");
 }
 
+/* a note from MIDI in (midi.c), as OctaMED's Input Active: the current instrument plays it; in
+ * edit mode it is entered at the cursor, or at the playing line while the block plays (real-time
+ * recording), with the velocity as 0C (Read Volume) and key releases as 0FFF (Read Key-Up's) */
+static int midi_jam[3] = { -1, -1, -1 };          /* MIDI preview voices MIX_JAM+1..3: their notes */
+void editor_midi_note(int note, int vol, int on)
+{
+    int v, row, playing = app.player.mode != PLAY_STOP && app.player.vis_block == app.cur_block;
+    Block *b = app_block();
+    Cell *c;
+    if (note < 1 || note > NOTE_MAX) return;
+    if (!on) {
+        for (v = 0; v < 3; v++)
+            if (midi_jam[v] == note) { app_lock(); player_jam_off(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
+        if (app.edit_mode && playing && app.midi_read_keyups) {
+            c = block_cell(b, app.player.vis_row, app.cur_track);
+            if (!c->note) { app_lock(); c->cmd = 0x0F; c->arg = 0xFF; app_unlock(); app_set_modified(1); }
+        }
+        return;
+    }
+    for (v = 0; v < 3 && midi_jam[v] >= 0; v++) ;
+    if (v == 3) v = 0;
+    app_lock();                                  /* heard also while recording */
+    player_jam(&app.player, MIX_JAM + 1 + v, app.cur_instr, note);
+    if (app.midi_read_vol) mixer_set_vol(&app.mix, MIX_JAM + 1 + v, vol, 0);
+    midi_jam[v] = note;
+    app_unlock();
+    if (!app.edit_mode) return;
+    row = playing ? app.player.vis_row : app.cur_row;
+    if (row < 0 || row >= b->rows) return;
+    c = block_cell(b, row, app.cur_track);
+    app_lock();
+    c->note = (uint8_t)note;
+    if (app.cur_instr) c->instr = (uint8_t)app.cur_instr;
+    if (app.midi_read_vol) { c->cmd = 0x0C; c->arg = (uint8_t)vol; }
+    app_unlock();
+    if (!playing) advance();
+    app_set_modified(1);
+}
+
 void editor_key_up(const SDL_KeyboardEvent *e)
 {
     if (jam_key != SDL_SCANCODE_UNKNOWN && e->scancode == jam_key) {

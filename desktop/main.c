@@ -52,16 +52,21 @@ static void update_title(void)
 void app_set_modified(int m) { if (app.modified != m) { app.modified = m; update_title(); } }
 
 /* ---------------- audio ---------------- */
+static int dev_frames = 1024;     /* the audio device's buffer, in frames */
+
 static void SDLCALL audio_cb(void *ud, SDL_AudioStream *st, int additional, int total)
 {
     static int16_t buf[1024 * 2];
     (void)ud; (void)total;
     while (additional > 0) {
-        int frames = additional / 4;
+        int frames = additional / 4, q = SDL_GetAudioStreamQueued(st);
         if (frames > 1024) frames = 1024;
         if (frames <= 0) frames = 1;
         SDL_LockMutex(app.lock);
+        /* MIDI: this buffer is heard after what is queued and the device's own buffer */
+        midi_render_begin((uint32_t)(q > 0 ? q / 4 : 0) + (uint32_t)dev_frames);
         player_render(&app.player, buf, (uint32_t)frames);
+        midi_render_end();
         SDL_UnlockMutex(app.lock);
         SDL_PutAudioStreamData(st, buf, frames * 4);
         additional -= frames * 4;
@@ -76,6 +81,11 @@ static void audio_open(void)
     spec.freq = (int)app.rate;
     app.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_cb, NULL);
     if (!app.audio) { app_status("No audio: %s", SDL_GetError()); return; }
+    {
+        SDL_AudioSpec ds;
+        int sf = 0;
+        if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(app.audio), &ds, &sf) && sf > 0) dev_frames = sf;
+    }
     SDL_ResumeAudioStreamDevice(app.audio);
     app.audio_ok = 1;
 }
@@ -93,8 +103,9 @@ void app_play(PlayMode mode)
 void app_stop(void)
 {
     app_lock();
-    player_stop(&app.player);
+    player_stop(&app.player);        /* MIDI messages not sent yet: dropped (their note offs sent) */
     app_unlock();
+    midi_stop_notes();
     app_status("Stopped");
 }
 
@@ -108,6 +119,7 @@ static void swap_song(Song *n)
     player_init(&app.player, app.song, &app.mix);
     app_unlock();
     plugins_attach();
+    midi_sync(0);                    /* the MIDI clock no longer points into the old song */
     song_free(old);
     app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
     app.cur_instr = 1;
@@ -191,7 +203,8 @@ int app_save_song(const char *path)
 }
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
-enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE };
+enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE };
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -233,6 +246,12 @@ void app_request_patch(int save)
 static const SDL_DialogFileFilter vgm_filter[] = { { "VGM", "vgm" } };
 void app_request_vgm_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_VGM_SAVE, window, vgm_filter, 1, NULL); }
 void app_request_sample(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE, window, smp_filters, 2, NULL, false); }
+static const SDL_DialogFileFilter syx_filters[] = { { "MIDI messages (SysEx)", "syx;mid;bin" }, { "All files", "*" } };
+void app_request_midimsg(int save)
+{
+    if (save) SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_MIDIMSG_SAVE, window, syx_filters, 1, NULL);
+    else SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_MIDIMSG_LOAD, window, syx_filters, 2, NULL, false);
+}
 
 static void export_mod(const char *path)
 {
@@ -304,6 +323,8 @@ static void handle_requests(void)
     case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
     case REQ_VGM_SAVE: vgmed_save_file(p); break;
+    case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
+    case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }
 }
 
@@ -338,6 +359,7 @@ static void prefs_load(void)
     FILE *f;
     char line[512];
     app.interp = MIX_INTERP_SINC;
+    app.midi_in_active = 1;
     f = fopen(app.pref_path, "r");
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
@@ -348,6 +370,12 @@ static void prefs_load(void)
         else if (!strncmp(line, "ext_columns=", 12)) app.ext_cols = atoi(line + 12);
         else if (!strncmp(line, "follow=", 7)) app.follow = atoi(line + 7);
         else if (!strncmp(line, "interp=", 7)) app.interp = atoi(line + 7);
+        else if (!strncmp(line, "midi_in=", 8)) app.midi_in_active = atoi(line + 8);
+        else if (!strncmp(line, "midi_read_volume=", 17)) app.midi_read_vol = atoi(line + 17);
+        else if (!strncmp(line, "midi_read_keyups=", 17)) app.midi_read_keyups = atoi(line + 17);
+        else if (!strncmp(line, "midi_thru=", 10)) app.midi_thru = atoi(line + 10);
+        else if (!strncmp(line, "midi_kill_cc=", 13)) app.midi_kill_cc = atoi(line + 13);
+        else if (!strncmp(line, "midi_in_channel=", 16)) { app.midi_in_ch = atoi(line + 16); if (app.midi_in_ch < 0 || app.midi_in_ch > 16) app.midi_in_ch = 0; }
     }
     fclose(f);
     if (app.font < 0 || app.font >= ila_num_fonts) app.font = 1;
@@ -375,6 +403,8 @@ static void prefs_save(void)
     if (!f) return;
     fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\ninterp=%d\n",
             app.font, app.zoom, app.ext_cols, app.follow, app.interp);
+    fprintf(f, "midi_in=%d\nmidi_read_volume=%d\nmidi_read_keyups=%d\nmidi_thru=%d\nmidi_kill_cc=%d\nmidi_in_channel=%d\n",
+            app.midi_in_active, app.midi_read_vol, app.midi_read_keyups, app.midi_thru, app.midi_kill_cc, app.midi_in_ch);
     win_save_layout(f);
     fclose(f);
 }
@@ -505,7 +535,7 @@ static void main_draw(DWin *w, Rect r)
         static const struct { const char *label; DWin *w; } wb[] = {
             { "Editor", &win_tracker }, { "Instr", &win_instr }, { "Chip Lab", &win_chiplab }, { "VGM", &win_vgm },
             { "Seq", &win_seq }, { "Mixer", &win_mixer }, { "Sample", &win_sample }, { "Synth", &win_synth }, { "Export", &win_export },
-            { "Plugins", &win_plugins } };
+            { "MIDI", &win_midi }, { "Plugins", &win_plugins } };
         int i, bx = x;
         for (i = 0; i < (int)(sizeof(wb) / sizeof(wb[0])); i++) {
             Rect b = { bx, y, (int)strlen(wb[i].label) * fw + 10, bh };
@@ -697,6 +727,7 @@ static int global_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_7: win_toggle(&win_mixer); return 1;
     case SDL_SCANCODE_8: win_toggle(&win_sample); return 1;
     case SDL_SCANCODE_9: win_toggle(&win_synth); return 1;
+    case SDL_SCANCODE_0: win_toggle(&win_midi); return 1;
     case SDL_SCANCODE_EQUALS: app_set_zoom(app.zoom + 1); return 1;
     case SDL_SCANCODE_MINUS: app_set_zoom(app.zoom - 1); return 1;
     default: return 0;
@@ -730,6 +761,8 @@ static void frame(void)
     ui_in.wheel = 0;
     ui_in.consumed = 0;
 }
+
+static Uint64 playstop_end;
 
 int main(int argc, char **argv)
 {
@@ -768,6 +801,7 @@ int main(int argc, char **argv)
     win_register(&win_seq);
     win_register(&win_sample);
     win_register(&win_synth);
+    win_register(&win_midi);
     win_register(&win_export);
     win_register(&win_chiplab);
     win_register(&win_vgm);
@@ -793,10 +827,13 @@ int main(int argc, char **argv)
         SDL_free(pref);
     }
     plugins_load();
+    midi_init();
     audio_open();
     app_status("Ready");
     if (song_arg) app_load_song(song_arg);
     update_title();
+    /* automated tests: ILA_PLAYSTOP=seconds plays the song, stops, quits a second later */
+    if (getenv("ILA_PLAYSTOP")) { playstop_end = SDL_GetTicks() + (Uint64)(atof(getenv("ILA_PLAYSTOP")) * 1000); app_play(PLAY_SONG); }
 
     while (!app.quit) {
         SDL_Event ev;
@@ -844,6 +881,11 @@ int main(int argc, char **argv)
             got = SDL_PollEvent(&ev);
         }
         handle_requests();
+        midi_in_handle();
+        if (playstop_end && SDL_GetTicks() >= playstop_end) {
+            if (app.player.mode != PLAY_STOP) { app_stop(); playstop_end += 1000; }
+            else app.quit = 1;
+        }
         frame();
         if (getenv("ILA_SNAPSHOT") && ++snap_frames == 20) {
             /* automated tests: dump our own framebuffer (PPM) and quit */
@@ -864,6 +906,7 @@ int main(int argc, char **argv)
     }
 
     if (app.audio) SDL_DestroyAudioStream(app.audio);
+    midi_shutdown();
     plugins_unload();
     vgmed_shutdown();
     prefs_save();

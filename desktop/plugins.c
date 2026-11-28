@@ -59,9 +59,35 @@ static void h_refresh(void) { }                 /* the desktop GUI redraws every
 static void h_play(int song) { app_play(song ? PLAY_SONG : PLAY_BLOCK); }
 static void h_stop(void) { app_stop(); }
 
+static void h_midi_in(const unsigned char *msg, int len) { midi_in_put(msg, len); }
+
 static const IlaHost host = {
-    ILA_PLUGIN_API, h_note_on, h_note_off, h_status, h_song_info, h_put_note, h_refresh, h_play, h_stop
+    ILA_PLUGIN_API, h_note_on, h_note_off, h_status, h_song_info, h_put_note, h_refresh, h_play, h_stop, h_midi_in
 };
+
+/* a plugin built for API 1 has no MIDI fields */
+static int has_midi_out(const IlaPlugin *p) { return p->api_version >= 2 && p->midi_out; }
+
+int plugins_midi_count(void)
+{
+    int i, n = 0;
+    for (i = 0; i < npl; i++) if (has_midi_out(pl[i].p)) n++;
+    return n;
+}
+
+void plugins_midi_out(const uint8_t *msg, int len)
+{
+    int i;
+    for (i = 0; i < npl; i++) if (has_midi_out(pl[i].p)) pl[i].p->midi_out(msg, len);
+}
+
+const char *plugins_midi_port(void)
+{
+    int i;
+    for (i = 0; i < npl; i++)
+        if (has_midi_out(pl[i].p)) return pl[i].p->midi_port ? pl[i].p->midi_port() : pl[i].p->name;
+    return NULL;
+}
 
 static void tick_hook(void *ud, int tick, int row)
 {
@@ -73,10 +99,9 @@ static void tick_hook(void *ud, int tick, int row)
 /* (re)attach the tick hook: player_init() clears it */
 void plugins_attach(void)
 {
-    if (!npl) return;
     app_lock();
-    app.player.tick_ud = NULL;
-    app.player.tick_hook = tick_hook;
+    midi_attach();
+    if (npl) { app.player.tick_ud = NULL; app.player.tick_hook = tick_hook; }
     app_unlock();
 }
 

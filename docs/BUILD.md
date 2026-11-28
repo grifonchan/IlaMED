@@ -10,7 +10,7 @@
 ## Requirements
 
 - Amiga: bebbo's `m68k-amigaos-gcc` in `/opt/amiga` (`AMIGA_PREFIX`).
-- Linux: gcc/g++ and SDL3 development files (`pkg-config sdl3`).
+- Linux: gcc/g++ and SDL3 development files (`pkg-config sdl3`); ALSA development files (`alsa/asoundlib.h`, libasound) for the MIDI plugin `hostmidi.so`.
 - Windows: `x86_64-w64-mingw32-gcc/g++` and the official SDL3 mingw development package
   unpacked in `deps/sdl3-mingw/` (git-ignored):
 

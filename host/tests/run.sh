@@ -14,6 +14,7 @@ step "chip lab live preview (pitch, chords)"; $B/chiplab_test >$O/chiplab.txt &&
 step "sample editing operations";              $B/sampleops_test >$O/sampleops.txt && ok || ko "(see $O/sampleops.txt)"
 step "player commands (0FFx, 20xx, 2F)";      $B/playfx_test >$O/playfx.txt && ok || ko "(see $O/playfx.txt)"
 step "synth editor and synth preview";        $B/synthed_test >$O/synthed.txt && ok || ko "(see $O/synthed.txt)"
+step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
 if ls testdata/vgm/x/*/*.vg[mz] >/dev/null 2>&1; then
   step "VGM real files round trip (testdata)"; $B/vgm_test testdata/vgm/x/*/*.vg[mz] >$O/vgm_real.txt && ok || ko "(see $O/vgm_real.txt)"
@@ -34,6 +35,7 @@ if command -v openmpt123 >/dev/null; then
   step "8CHN export vs M.K. export";         python3 host/tests/compare_wav.py $O/demo8.mod.wav $O/demo.mod.wav 0.95 || fail=1
 fi
 step "pitch and slides vs OctaMED 1.03c (measured)"; python3 host/tests/octamed_ref.py $B/ilarender || fail=1
+step "MIDI out vs OctaMED 1.03c (captured)"; python3 host/tests/midi_ref.py $B/ilarender || fail=1
 # OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
 MED="testdata/med/OctaMED Soundstudio"
 if [ -d "$MED" ]; then

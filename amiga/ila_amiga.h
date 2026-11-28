@@ -42,6 +42,13 @@ typedef struct {
     BYTE    audio_paula;    /* 1 = force Paula fallback */
     BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
     BYTE    mix_interp;     /* mixer interpolation MIX_INTERP_* (default sinc) */
+    /* MIDI menu (OctaMED's names) */
+    BYTE    midi_in_active; /* Input Active: notes from MIDI in are played / entered */
+    BYTE    midi_read_vol;  /* Read Volume: velocity entered as 0C */
+    BYTE    midi_read_keyups; /* Read Key-Up's: key releases entered as 0FFF while playing */
+    BYTE    midi_thru;      /* Send Out Input: MIDI in echoed to MIDI out */
+    BYTE    midi_kill_cc;   /* Note Killing: also $Bx 7B 00 on every channel at stop */
+    BYTE    midi_in_ch;     /* Input Channel 1-16, 0 = all */
     char    font_name[32];  /* screen/GUI font, fixed width ("topaz.font") */
     UWORD   font_size;
     char    song_dir[256];
@@ -127,7 +134,7 @@ extern App app;
 extern struct Menu *app_menu;
 
 /* windows (defined in gui/ *.c) */
-extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_seq, win_mixer, win_sample, win_synth;
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_seq, win_mixer, win_sample, win_synth, win_midi;
 void mixer_win_vu(void);                     /* gui/win_mixer.c */
 
 /* plugins (plugins.c) */
@@ -139,6 +146,24 @@ const char *plugins_name(int i);
 void plugins_activate(int i);
 ULONG plugins_signals(void);
 void plugins_signal(ULONG sigs);
+int  plugins_midi_count(void);                /* plugins with MIDI out */
+void plugins_midi_out(const uint8_t *msg, int len);   /* MIDI clock process */
+const char *plugins_midi_port(void);
+
+/* midi.c */
+void midi_init(void);
+void midi_shutdown(void);
+void midi_attach(void);                       /* after every player_init() (plugins_attach does it) */
+void midi_render_begin(ULONG latency_frames); /* audio process, around player_render */
+void midi_render_end(void);
+void midi_sync(BOOL drop);                    /* before freeing a song (drop: also what is queued) */
+void midi_stop_notes(void);
+void midi_reset(BOOL full);
+void midi_send_now(const uint8_t *data, int len);
+void midi_in_put(const unsigned char *msg, int len);
+ULONG midi_in_signal(void);
+void midi_in_handle(void);
+void editor_midi_note(int note, int vol, BOOL on);   /* editor.c: a note from MIDI in */
 
 /* VGM editor (gui/win_vgm.c) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);

@@ -23,6 +23,7 @@ void prefs_defaults(IlaPrefs *p)
     p->buffer_frames = 1024;
     p->show_ext_cols = 0;
     p->mix_interp = 3;          /* MIX_INTERP_SINC */
+    p->midi_in_active = 1;      /* notes from a MIDI keyboard are played / entered */
     strcpy(p->font_name, "topaz.font");
     p->font_size = 8;
     strcpy(p->song_dir, "");
@@ -73,6 +74,12 @@ static void parse_line(IlaPrefs *p, char *line)
     else if (!strcmp(line, "audio_paula")) p->audio_paula = (BYTE)atoi(v);
     else if (!strcmp(line, "ext_columns")) p->show_ext_cols = (BYTE)atoi(v);
     else if (!strcmp(line, "mix_interp")) p->mix_interp = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_in")) p->midi_in_active = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_read_volume")) p->midi_read_vol = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_read_keyups")) p->midi_read_keyups = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_thru")) p->midi_thru = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_kill_cc")) p->midi_kill_cc = (BYTE)atoi(v);
+    else if (!strcmp(line, "midi_in_channel")) { int c = atoi(v); p->midi_in_ch = (BYTE)(c < 0 || c > 16 ? 0 : c); }
     else if (!strcmp(line, "font")) {
         char *c = strrchr(v, ',');
         if (c && c > v && c - v < (int)sizeof(p->font_name)) {
@@ -133,6 +140,8 @@ static void write_to(const IlaPrefs *p, const char *path)
     fprintf(f, "audio_paula=%d\n", p->audio_paula);
     fprintf(f, "ext_columns=%d\n", p->show_ext_cols);
     fprintf(f, "mix_interp=%d\n", p->mix_interp);
+    fprintf(f, "midi_in=%d\nmidi_read_volume=%d\nmidi_read_keyups=%d\nmidi_thru=%d\nmidi_kill_cc=%d\nmidi_in_channel=%d\n",
+            p->midi_in_active, p->midi_read_vol, p->midi_read_keyups, p->midi_thru, p->midi_kill_cc, p->midi_in_ch);
     fprintf(f, "font=%s,%u\n", p->font_name, p->font_size);
     fprintf(f, "song_dir=%s\n", p->song_dir);
     fprintf(f, "sample_dir=%s\n", p->sample_dir);

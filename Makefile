@@ -16,7 +16,7 @@ HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MM
 
 INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489
 
-CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/medsynth.c core/synthedit.c core/fmt_sample.c \
+CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
          core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
@@ -26,8 +26,8 @@ CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_ssg.cpp third_party/ymfm/src/ymfm_misc.cpp third_party/ymfm/src/ymfm_pcm.cpp
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
-          amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c \
-          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c amiga/gui/win_synth.c
+          amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c amiga/midi.c \
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c amiga/gui/win_synth.c amiga/gui/win_midi.c
 
 H = build/host
 A = build/amiga
@@ -42,9 +42,13 @@ dist: amiga plugins linux windows
 	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
 L = build/linux
-linux: $(L)/ilamed $(L)/plugins/metronome.so
+linux: $(L)/ilamed $(L)/plugins/metronome.so $(L)/plugins/hostmidi.so
+
+$(L)/plugins/hostmidi.so: plugins/hostmidi.c amiga/ila_plugin.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -O2 -Wall -fPIC -shared -fvisibility=hidden -o $@ $< -lasound -lpthread
 
 $(L)/plugins/metronome.so: plugins/metronome.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
@@ -66,7 +70,11 @@ WIN_SDL ?= deps/sdl3-mingw/SDL3-3.4.20/x86_64-w64-mingw32
 WIN_FLAGS = -O2 -Wall -Wno-unused-function -MMD -MP
 W = build/windows
 WIN_CORE = $(patsubst %.c,$(W)/%.o,$(CORE_C)) $(patsubst %.cpp,$(W)/%.o,$(CORE_CXX))
-windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll $(W)/plugins/metronome.dll
+windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll $(W)/plugins/metronome.dll $(W)/plugins/hostmidi.dll
+
+$(W)/plugins/hostmidi.dll: plugins/hostmidi.c amiga/ila_plugin.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -Wall -shared -static-libgcc -o $@ $< -lwinmm
 
 $(W)/plugins/metronome.dll: plugins/metronome.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
@@ -106,7 +114,7 @@ $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -131,6 +139,9 @@ $(H)/synthed_test: $(H)/host/tests/synthed_test.o $(H)/libilacore.a
 $(H)/playfx_test: $(H)/host/tests/playfx_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
+$(H)/midi_test: $(H)/host/tests/midi_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
 $(H)/vgm_test: $(H)/host/tests/vgm_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
@@ -146,9 +157,13 @@ $(A)/%.o: %.cpp
 $(A)/libilacore.a: $(AMIGA_CORE)
 	$(AMIGA_PREFIX)/bin/m68k-amigaos-ar rcs $@ $^
 
-plugins: $(A)/plugins/metronome.ilp
+plugins: $(A)/plugins/metronome.ilp $(A)/plugins/camdmidi.ilp
 
 $(A)/plugins/metronome.ilp: plugins/metronome.c amiga/ila_plugin.h
+	@mkdir -p $(dir $@)
+	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_CPU) -o $@ $< -lgcc
+
+$(A)/plugins/camdmidi.ilp: plugins/camdmidi.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
 	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_CPU) -o $@ $< -lgcc
 

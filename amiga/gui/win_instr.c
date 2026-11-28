@@ -1,6 +1,7 @@
 /*
  * IlaMED - instrument parameters window: instrument list, name, volume,
- * transpose, finetune, base rate, loop, sample load/save, waveform view.
+ * transpose, finetune, base rate, loop, MIDI channel / preset / suppress note off,
+ * sample load/save, waveform view.
  * License: GPL-2.0-or-later
  */
 #include "../ila_amiga.h"
@@ -17,7 +18,7 @@
 
 enum {
     I_LIST = 1, I_NAME, I_VOL, I_TRANS, I_FINE, I_RATE, I_LSTART, I_LLEN,
-    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_SYNTH, I_COUNT
+    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_SYNTH, I_MIDICH, I_PRESET, I_NOOFF, I_EXTPR, I_COUNT
 };
 
 static struct Gadget *gad[I_COUNT];
@@ -49,14 +50,21 @@ static struct Gadget *mk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w
     return g;
 }
 
+/* list label: OctaMED shows MIDI instruments as "M Cxx" (their channel) */
+static void label(int i)
+{
+    Instrument *in = &app.song->instr[i + 1];
+    if (in->midi_ch) snprintf(ilabels[i], sizeof(ilabels[i]), "%02X M C%02d %s", i + 1, in->midi_ch, in->name);
+    else snprintf(ilabels[i], sizeof(ilabels[i]), "%02X %s %s", i + 1,
+                  in->type == INST_CHIP ? "C" : in->type == INST_SAMPLE ? "S" : " ", in->name);
+}
+
 static void build_list(void)
 {
     int i;
     NewList(&ilist);
     for (i = 0; i < MAX_INSTR; i++) {
-        Instrument *in = &app.song->instr[i + 1];
-        const char *t = in->type == INST_CHIP ? "C" : in->type == INST_SAMPLE ? "S" : " ";
-        snprintf(ilabels[i], sizeof(ilabels[i]), "%02X %s %s", i + 1, t, in->name);
+        label(i);
         inodes[i].ln_Name = ilabels[i];
         AddTail(&ilist, &inodes[i]);
     }
@@ -86,7 +94,11 @@ static BOOL create(IlaWin *w)
            GTSL_LevelFormat, (ULONG)"%2ld", GTSL_MaxLevelLen, 2, GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_END); y += gh + 3;
     g = mk(g, INTEGER_KIND, x, y, fw * 8, gh, "C-2 Hz", I_RATE, PLACETEXT_LEFT, GTIN_MaxChars, 7, TAG_END); y += gh + 3;
     g = mk(g, INTEGER_KIND, x, y, fw * 9, gh, "Loop", I_LSTART, PLACETEXT_LEFT, GTIN_MaxChars, 8, TAG_END);
-    g = mk(g, INTEGER_KIND, x + fw * 15, y, fw * 9, gh, "Len", I_LLEN, PLACETEXT_LEFT, GTIN_MaxChars, 8, TAG_END); y += gh + 6;
+    g = mk(g, INTEGER_KIND, x + fw * 15, y, fw * 9, gh, "Len", I_LLEN, PLACETEXT_LEFT, GTIN_MaxChars, 8, TAG_END); y += gh + 3;
+    g = mk(g, INTEGER_KIND, x, y, fw * 5, gh, "MIDICh", I_MIDICH, PLACETEXT_LEFT, GTIN_MaxChars, 2, TAG_END);
+    g = mk(g, INTEGER_KIND, x + fw * 13, y, fw * 6, gh, "Preset", I_PRESET, PLACETEXT_LEFT, GTIN_MaxChars, 4, TAG_END);
+    g = mk(g, CHECKBOX_KIND, x + fw * 20, y, gh, gh, "NoOff", I_NOOFF, PLACETEXT_RIGHT, TAG_END);
+    g = mk(g, CHECKBOX_KIND, x + fw * 30, y, gh, gh, "Ext", I_EXTPR, PLACETEXT_RIGHT, TAG_END); y += gh + 6;
     x = x0 + lw + 6;
     g = mk(g, BUTTON_KIND, x, y, fw * 11, gh, "Load...", I_LOAD, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 11 + 4, y, fw * 11, gh, "Save...", I_SAVE, PLACETEXT_IN, TAG_END);
@@ -146,14 +158,11 @@ static void update(IlaWin *w)
     if (!win) return;
     /* refresh labels */
     GT_SetGadgetAttrs(gad[I_LIST], win, NULL, GTLV_Labels, ~0, TAG_END);
-    for (i = 0; i < MAX_INSTR; i++) {
-        Instrument *x = &app.song->instr[i + 1];
-        snprintf(ilabels[i], sizeof(ilabels[i]), "%02X %s %s", i + 1,
-                 x->type == INST_CHIP ? "C" : x->type == INST_SAMPLE ? "S" : " ", x->name);
-    }
+    for (i = 0; i < MAX_INSTR; i++) label(i);
     GT_SetGadgetAttrs(gad[I_LIST], win, NULL, GTLV_Labels, (ULONG)&ilist, GTLV_Selected, app.cur_instr - 1,
                       GTLV_MakeVisible, app.cur_instr - 1, TAG_END);
-    if (in->type == INST_CHIP) snprintf(type_txt, sizeof(type_txt), "Chip: %s", chip_info(in->patch.chip)->name);
+    if (in->midi_ch) snprintf(type_txt, sizeof(type_txt), "MIDI, channel %d", in->midi_ch);
+    else if (in->type == INST_CHIP) snprintf(type_txt, sizeof(type_txt), "Chip: %s", chip_info(in->patch.chip)->name);
     else if (in->synth) snprintf(type_txt, sizeof(type_txt), "MED %s, %d waves", in->synth->hybrid ? "hybrid" : "synth", in->synth->nwaves);
     else if (in->type == INST_SAMPLE) snprintf(type_txt, sizeof(type_txt), "Sample %lu fr, %d bit", (unsigned long)in->smp.length, in->smp.bits);
     else strcpy(type_txt, "Empty");
@@ -165,6 +174,10 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[I_RATE], win, NULL, GTIN_Number, in->smp.base_rate, TAG_END);
     GT_SetGadgetAttrs(gad[I_LSTART], win, NULL, GTIN_Number, in->smp.loop_start, TAG_END);
     GT_SetGadgetAttrs(gad[I_LLEN], win, NULL, GTIN_Number, in->smp.loop_len, TAG_END);
+    GT_SetGadgetAttrs(gad[I_MIDICH], win, NULL, GTIN_Number, in->midi_ch, TAG_END);
+    GT_SetGadgetAttrs(gad[I_PRESET], win, NULL, GTIN_Number, in->midi_preset, TAG_END);
+    GT_SetGadgetAttrs(gad[I_NOOFF], win, NULL, GTCB_Checked, (in->midi_flags & MIDIF_NO_NOTEOFF) != 0, TAG_END);
+    GT_SetGadgetAttrs(gad[I_EXTPR], win, NULL, GTCB_Checked, (in->midi_flags & MIDIF_EXT_PRESET) != 0, TAG_END);
     draw_wave(w);
 }
 
@@ -220,6 +233,27 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         }
         break;
     }
+    case I_MIDICH: {                             /* 0 = not MIDI; 1-16 */
+        long v = get_int(I_MIDICH);
+        v = v < 0 ? 0 : v > 16 ? 16 : v;
+        app_lock(); player_stop_instr(&app.player, app.cur_instr); in->midi_ch = (uint8_t)v; app_unlock();
+        app_set_modified(TRUE);
+        break;
+    }
+    case I_PRESET: {                             /* 0 = the device's default; 1-128, 2800 with Ext */
+        long v = get_int(I_PRESET), mx = (in->midi_flags & MIDIF_EXT_PRESET) ? 2800 : 128;
+        in->midi_preset = (uint16_t)(v < 0 ? 0 : v > mx ? mx : v);
+        app_lock(); app.player.midi_preset[app.cur_instr] = in->midi_preset; app_unlock();
+        app_set_modified(TRUE);
+        break;
+    }
+    case I_NOOFF: case I_EXTPR: {
+        uint8_t f = g->GadgetID == I_NOOFF ? MIDIF_NO_NOTEOFF : MIDIF_EXT_PRESET;
+        if (g->Flags & GFLG_SELECTED) in->midi_flags |= f; else in->midi_flags &= (uint8_t)~f;
+        if (!(in->midi_flags & MIDIF_EXT_PRESET) && in->midi_preset > 128) in->midi_preset = 128;
+        app_set_modified(TRUE);
+        break;
+    }
     case I_EDIT: winmgr_open(&win_sample); return;
     case I_SYNTH: winmgr_open(&win_synth); return;
     case I_CLEAR:
@@ -237,7 +271,7 @@ static void render(IlaWin *w) { update(w); }
 
 IlaWin win_instr = {
     "instr", "IlaMED - Instruments",
-    40, 160, 620, 240, 540, 200, TRUE,
+    40, 160, 660, 262, 560, 220, TRUE,
     IDCMP_MOUSEBUTTONS,
     create, NULL, render, handle, update,
     NULL, NULL, NULL, NULL

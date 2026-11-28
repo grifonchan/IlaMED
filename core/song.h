@@ -56,6 +56,9 @@ typedef struct {
     Cell    *cells;     /* rows * tracks */
 } Block;
 
+#define MIDIF_NO_NOTEOFF 0x01   /* OctaMED "Suppress NoteOff" */
+#define MIDIF_EXT_PRESET 0x02   /* OctaMED "Extended Preset" (presets above 100 sent as hundreds + rest) */
+
 typedef enum { INST_EMPTY = 0, INST_SAMPLE = 1, INST_CHIP = 2 } InstType;
 
 typedef struct {
@@ -74,6 +77,11 @@ typedef struct {
     int8_t    transpose;  /* semitones */
     int8_t    finetune;   /* -8..7 (1/8 semitone) */
     uint8_t   hold, decay;/* OctaMED hold/decay (0 = off) */
+    /* MIDI: an instrument with a MIDI channel is played on MIDI out instead of
+     * its sample (as OctaMED's MIDI instruments) */
+    uint8_t   midi_ch;    /* 0 = none, 1..16 */
+    uint16_t  midi_preset;/* 0 = the device's default, 1..128 (program change preset-1) */
+    uint8_t   midi_flags; /* MIDIF_* */
     Sample    smp;
     /* chip instruments: the patch is rendered ("frozen") into smp */
     ChipPatch patch;
@@ -85,6 +93,21 @@ typedef struct {
      * waveform 0 is smp. Owned by the instrument (freed by instr_clear) */
     MedSynth *synth;
 } Instrument;
+
+/* MIDI controller commands 31-3F (OctaMED's MIDI Controllers window) */
+enum { MIDICTL_NONE = 0, MIDICTL_CC, MIDICTL_CC_LSB, MIDICTL_RPN_MSB, MIDICTL_RPN_LSB, MIDICTL_NRPN_MSB, MIDICTL_NRPN_LSB };
+typedef struct {
+    uint8_t  type;       /* MIDICTL_* */
+    uint16_t num;        /* controller 0-127, RPN / NRPN 0-16383 */
+} MidiCtlDef;
+
+/* MIDI messages sent by 10xx (OctaMED's MIDI Message Editor "dumps"), SysEx included */
+#define MIDI_MSG_MAX 256
+typedef struct {
+    char      name[24];
+    uint32_t  len;
+    uint8_t  *data;
+} MidiMsg;
 
 typedef struct {
     int8_t  volume;      /* 0..64 */
@@ -113,6 +136,9 @@ typedef struct {
     uint16_t      seq[MAX_SEQ];
     Instrument    instr[MAX_INSTR + 1];  /* index 1..255 used */
     TrackSettings track[MAX_TRACKS];
+    MidiCtlDef    midi_ctl[15];     /* commands 31..3F */
+    int           midi_nmsg;
+    MidiMsg      *midi_msg;         /* midi_nmsg messages (10xx), may be NULL */
     /* embedded raw VGM project data (VGM editor mode), may be NULL */
     uint8_t      *vgm_data;
     uint32_t      vgm_size;
@@ -121,6 +147,7 @@ typedef struct {
 Song   *song_new(void);
 void    song_free(Song *s);
 void    song_clear(Song *s);           /* reset to an empty song with 1 block */
+void    song_free_midi_msgs(Song *s);
 Block  *block_new(int rows, int tracks);
 void    block_free(Block *b);
 int     block_resize(Block *b, int rows);

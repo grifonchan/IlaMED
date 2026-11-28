@@ -59,6 +59,40 @@ static int write_wav(const char *fn, const int16_t *s, uint32_t frames, uint32_t
     return ok;
 }
 
+/* midi: play block 0 (looping, as OctaMED's Play Block) and print the MIDI messages with their time */
+static uint64_t midi_base;
+static uint32_t midi_rate;
+static void midi_print(void *ud, const uint8_t *msg, int len, uint32_t frame)
+{
+    int i;
+    (void)ud;
+    printf("%.4f", (double)(midi_base + frame) / midi_rate);
+    for (i = 0; i < len; i++) printf(" %02X", msg[i]);
+    printf("\n");
+}
+
+static int cmd_midi(const char *in, double secs)
+{
+    Song *s = song_new();
+    Mixer m;
+    Player p;
+    static int16_t pcm[2 * 512];
+    if (!load_any(s, in)) return 1;
+    midi_rate = RATE;
+    mixer_init(&m, RATE, 1024);
+    player_init(&p, s, &m);
+    p.midi_out = midi_print;
+    player_start(&p, PLAY_BLOCK, 0, 0, 0);
+    {   /* 64-frame steps: the stop lands within 1.5 ms of secs */
+        uint64_t end = (uint64_t)(secs * RATE);
+        for (midi_base = 0; midi_base + 64 <= end; midi_base += 64) player_render(&p, pcm, 64);
+    }
+    player_stop(&p);
+    mixer_free(&m);
+    song_free(s);
+    return 0;
+}
+
 static int cmd_render(const char *in, const char *out, int maxsec)
 {
     Song *s = song_new();
@@ -308,6 +342,7 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
+    if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);

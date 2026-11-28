@@ -24,8 +24,9 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 14. [Formati di file](#14-formati-di-file)
 15. [Menu e scorciatoie](#15-menu-e-scorciatoie)
 16. [Plugin](#16-plugin)
-17. [Limiti noti](#17-limiti-noti)
-18. [Versione Linux e Windows](#18-versione-linux-e-windows)
+17. [MIDI](#17-midi)
+18. [Limiti noti](#18-limiti-noti)
+19. [Versione Linux e Windows](#19-versione-linux-e-windows)
 
 ---
 
@@ -99,6 +100,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
   - modo schermo e font;
   - unità AHI, frequenza di mix e dimensione del buffer;
   - qualità del mix (Mixer ▸ Quality);
+  - opzioni del menu MIDI;
   - posizioni delle finestre;
   - cartelle usate di recente.
 - **Finestre disponibili**, con le scorciatoie del menu *Windows*:
@@ -114,6 +116,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 | Mixer | Amiga-7 |
 | Sample Editor | Amiga-8 |
 | Synth Editor | Amiga-9 |
+| MIDI (menu *MIDI*) | Amiga-0 |
 
 ---
 
@@ -304,6 +307,8 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 
 La **colonna volume** (00-40), se visibile, imposta il volume della traccia su quella riga, anche senza nota.
 
+**Tracce MIDI**: su una traccia che suona uno strumento MIDI (con un canale MIDI, sezione 8) molti numeri hanno il significato MIDI di OctaMED: 00/05 controller, 01/02/03/13 pitchbender, 04 modulazione, 0A/0D aftertouch, 0E pan, 10 messaggi, 17 volume, 1C preset, 0FFA/0FFB pedale, 31-3F controller definiti. La tabella è nella sezione 17.
+
 **Slide alla OctaMED**: nei brani importati da OctaMED senza l'opzione "ST/NT/PT compatible slides", i comandi 01, 02, 03, 05, 06, 0A e 0D agiscono anche sul primo tick della riga, come in OctaMED. Nei brani nuovi e nei MOD si comportano come in ProTracker (dal secondo tick). L'impostazione è salvata nel brano.
 
 **Volume, come in ProTracker e OctaMED**: ogni nota con il numero dello strumento parte dal **volume dello strumento**. La colonna volume e il comando `0C` impostano un volume **assoluto** (00-40), che resta valido fino alla nota successiva con numero di strumento.
@@ -316,7 +321,7 @@ Finestra **Instruments** (Amiga-3 oppure **Instruments...**):
 
 | Elemento | Funzione |
 |---|---|
-| Lista | Strumenti 01-FF. `S` = sample, `C` = chip. Un clic sceglie lo strumento corrente. |
+| Lista | Strumenti 01-FF. `S` = sample, `C` = chip, `M Cxx` = strumento MIDI sul canale xx (come in OctaMED). Un clic sceglie lo strumento corrente. |
 | **Name** | Nome. |
 | **Type** | Tipo e informazioni (lunghezza, bit, chip). |
 | **Volume** | 0-64. |
@@ -324,6 +329,10 @@ Finestra **Instruments** (Amiga-3 oppure **Instruments...**):
 | **Fine** | Intonazione fine (−8…+7 ottavi di semitono). |
 | **C-2 Hz** | Frequenza di campionamento a cui il sample suona sulla nota C-2. |
 | **Loop / Len** | Inizio e lunghezza del loop in frame (Len 0 = niente loop). |
+| **MIDICh** | Canale MIDI 1-16: lo strumento diventa uno **strumento MIDI**, le sue note vanno all'uscita MIDI invece di suonare il sample (0 = strumento normale). Sezione 17. |
+| **Preset** | Preset (programma) MIDI 1-128, inviato prima della nota quando il canale ne ha un altro; 0 = il preset del dispositivo. Con **Ext** fino a 2800. |
+| **NoOff** | "Suppress NoteOff" di OctaMED: le note di questo strumento non ricevono mai il note-off (per le percussioni). |
+| **Ext** | "Extended Preset": i preset sopra 100 vengono inviati come due program change, centinaia e resto (1156 = 11, poi 56). |
 | **Load...** | Carica un sample WAV (8/16/24 bit), IFF 8SVX o RAW. |
 | **Save...** | Salva il sample come IFF 8SVX. |
 | **Clear** | Svuota lo strumento. |
@@ -578,14 +587,16 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Elemento | Cosa succede |
 |---|---|
 | Strumenti **synth** e **hybrid** | Importati per intero e suonati come in OctaMED: tutte le forme d'onda e le due tabelle (volume e forma d'onda) eseguite a ogni tick, con velocità, attese, salti, arpeggi, vibrato (anche con forma d'onda presa da un'onda dello strumento), slide di volume e di pitch, inviluppi e hold/decay. Il comando **0E** (synth jump) è supportato. Nella finestra Instruments il tipo compare come "OctaMED synth" o "hybrid" con il numero di forme d'onda. Tabelle e forme d'onda si modificano nel **Synth Editor** (sezione 8), e l'anteprima dalla tastiera esegue lo script anche a brano fermo. |
-| Sample **packed** (ADPCM), strumenti MIDI | Non vengono caricati. |
+| Sample **packed** (ADPCM) | Non vengono caricati. |
+| **Strumenti MIDI** | Importati: canale, preset (anche esteso), Suppress NoteOff, volume e transpose. I comandi sulle tracce MIDI mantengono il significato MIDI (sezione 17), i **messaggi MIDI** del brano (comando 10) e le definizioni dei controller **31-3F** vengono importati. Il report dice quanti strumenti e messaggi MIDI ci sono. Una traccia senza numero di strumento all'inizio di un blocco prende quello che aveva alla fine del blocco precedente nel file (di solito i brani MIDI tengono lo stesso strumento sulla stessa traccia). |
 | Sample IFF a più ottave | Si tiene solo la prima ottava. |
 | Comando **15** (finetune della nota) | Supportato, con valori da -8 a 7 (F8…07) su una riga con nota, come l'E5x di ProTracker. Valori fuori da questo intervallo vengono scartati e segnalati. Nell'export MOD diventa E5x. |
 | **Hold/decay** dei sample (valori dello strumento e comando **08**) | Supportato, con le regole di OctaMED descritte da libxmp: con nota e strumento (non con il toneporta 03) l'hold parte dal valore dello strumento, o dal comando 08 sulla stessa riga (cifra destra = hold, sinistra = decay); scende di uno a ogni tick; uno strumento senza nota, oppure una nota con 03, sulla riga successiva lo mantiene; finito l'hold il volume scende di "decay" a ogni tick, o si azzera subito se il decay è 0. Verificato con libxmp: dove il brano non usa altro che lo distingua, il risultato coincide (correlazione 1,00). |
 | Comandi **0FFD**, **0FF4/0FF5**, **20 xx**, **21/22**, **2F E1-E6** | Supportati come in OctaMED (sezione 7). OpenMPT e libxmp ignorano 0FFD e fanno ripartire la nota, e non eseguono 21/22: sui brani che li usano molto il confronto con loro dà valori più bassi anche se IlaMED è più fedele. |
 | **Verifica con OctaMED originale** | Il comportamento è stato misurato su OctaMED SoundStudio 1.03c (freeware), registrando su disco in Mix mode un brano di prova costruito da OctaMED stesso. Misurati: la frequenza esatta delle note in Mix mode (il Do di riferimento è 8372 Hz, non gli 8363 dei player Paula), le slide 01/02 e 21/22 calcolate sulla frequenza, i ritardi e i retrigger 0FF1-0FF5 e 1Fxy (con TPL 6, 7 e 8), portamento 03 e vibrato 04/14 (calcolati sulla frequenza come le slide, e il vibrato senza ritornare al centro a ogni riga), le slide fini 11/12, 0FFD con hold/decay, 20xx (anche ai bordi del sample), il pan 2E, l'eco e 2F E1-E6, la separazione stereo 2F Dx. Registrati anche 05/06 e le slide di volume 0A/0D (uguali a ProTracker), il tremolo 07 (in OctaMED molto meno profondo: circa 1/4 di quello ProTracker, e continuo tra le righe) e l'arpeggio 00 (in OctaMED l'ordine è +x, +y, nota, invece di nota, +x, +y). IlaMED coincide con la registrazione entro lo 0,1% di intonazione su tutte le righe misurate; il test resta nella suite (`host/tests/octamed_ref.py`). |
 | Comando **2F D0-DF** (separazione stereo) | Non eseguito: in OctaMED è un incrocio dei canali in controfase con un'intensità non documentata. |
-| Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) e **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: IlaMED non ha ancora il MIDI e non emula il filtro passa-basso. Il report dice quanti sono, tranne 0FF8/0FF9. |
+| Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) su tracce **non** MIDI | Non hanno effetto (come in OctaMED) e vengono scartati; il report dice quanti sono. |
+| **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: IlaMED non emula il filtro passa-basso. |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
 | Più canzoni nello stesso file | Si importa solo la prima. |
 
@@ -597,7 +608,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 | Estensione | Formato | Lettura | Scrittura |
 |---|---|---|---|
-| `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip, VGM allegato) | sì | sì |
+| `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip e parametri MIDI, controller 31-3F e messaggi MIDI, VGM allegato) | sì | sì |
+| `.syx` (o qualunque file) | Messaggio MIDI grezzo, per la finestra MIDI | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13 | sì | — |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
@@ -638,6 +650,20 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Sample Editor | Amiga-8 |
 | Synth Editor | Amiga-9 |
 
+**MIDI** (sezione 17)
+
+| Voce | Scorciatoia |
+|---|---|
+| Input Active | — |
+| Input Channel ▸ All, 1-16 | — |
+| Read Volume | — |
+| Read Key-Up's | — |
+| Send Out Input | — |
+| Note Killing: also $Bx 7B 00 | — |
+| Reset Pitch/Presets | — |
+| Send MIDI Reset | — |
+| Controllers & Messages... | Amiga-0 |
+
 **Settings**
 
 - **Show 2nd effect + volume columns**
@@ -655,22 +681,115 @@ IlaMED si può estendere con **plugin**: file `.ilp` nel cassetto `plugins` acca
 
 - **Caricamento**: avviene all'avvio, e ogni plugin compare nel menu **Plugins**. Scegliere la voce attiva il plugin, oppure lo disattiva, o apre la sua finestra, secondo il plugin.
 - **Esempio incluso, Metronome**: durante la riproduzione suona un clic a ogni battuta (ogni LPB righe) con lo strumento corrente, con l'accento sulla prima battuta di ogni gruppo di 4. Si attiva e disattiva dal menu.
-- **Scrivere un plugin**: le istruzioni sono in `docs/PLUGINS.md`. Il supporto MIDI arriverà come plugin.
-- **Linux e Windows**: gli stessi plugin, compilati come librerie native (`.so` su Linux, `.dll` su Windows), nella cartella `plugins` accanto al programma o nella cartella delle impostazioni. Al posto del menu c'è la finestra **Plugins** (sezione 18), con un bottone **Activate** per ogni plugin. Il Metronome è incluso anche lì.
+- **camd MIDI** (`camdmidi.ilp`): il driver MIDI per Amiga, sezione 17.
+- **Scrivere un plugin**: le istruzioni sono in `docs/PLUGINS.md` (API versione 2, con l'uscita e l'ingresso MIDI).
+- **Linux e Windows**: gli stessi plugin, compilati come librerie native (`.so` su Linux, `.dll` su Windows), nella cartella `plugins` accanto al programma o nella cartella delle impostazioni. Al posto del menu c'è la finestra **Plugins** (sezione 19), con un bottone **Activate** per ogni plugin. Il Metronome è incluso anche lì.
 
 ---
 
-## 17. Limiti noti
+## 17. MIDI
+
+Come in OctaMED, uno strumento con un **canale MIDI** non suona un sample: le sue note e i comandi della sua traccia vanno all'**uscita MIDI**, verso un sintetizzatore o un modulo sonoro. IlaMED decide che cosa mandare e quando; un **plugin** si limita a trasportare i byte fino all'interfaccia MIDI.
+
+### Collegamento
+
+- **Amiga**: il plugin **camd MIDI** (`camdmidi.ilp`, nel cassetto `plugins`). Serve la **camd.library** (Aminet `mus/midi/camd` o `mus/midi/camd40`, oppure quella dell'interfaccia MIDI). L'uscita va al cluster camd `out.0`, l'ingresso viene da `in.0`: con la camd.library originale senza preferenze sono la **porta seriale** interna, dove si collega l'interfaccia MIDI. Altri cluster: `SetEnv SAVE IlaMED/camd_out out.1` e `SetEnv SAVE IlaMED/camd_in in.1`. **Plugins ▸ camd MIDI** mostra i collegamenti in uso.
+- **Linux**: il plugin `hostmidi.so`. Nel sequencer ALSA compaiono i client **IlaMED** (porta "MIDI out") e **IlaMED in** (porta "MIDI in"). All'avvio l'uscita viene collegata al primo sintetizzatore o porta MIDI trovati (escluso "Midi Through") e tutti gli ingressi MIDI hardware all'ingresso; si cambia con `aconnect` o qpwgraph, oppure con **Activate** nella finestra Plugins, che passa alla porta successiva.
+- **Windows**: il plugin `hostmidi.dll`. L'uscita è il primo dispositivo MIDI (**Activate** passa al successivo); tutti gli ingressi MIDI vengono aperti.
+- **Senza plugin** gli strumenti MIDI non suonano, e lo stesso vale nel render WAV e nell'export MOD.
+- **Tempi**: il player calcola il suono un buffer audio in anticipo. Ogni messaggio MIDI riceve l'istante in cui quel punto del buffer verrà sentito, e un processo ad alta priorità lo spedisce in quel momento: sull'Amiga è "IlaMED MIDI clock" (priorità 21, timer.device), sul desktop un thread. Così MIDI e audio restano allineati anche con buffer lunghi.
+
+### Strumenti MIDI
+
+I parametri sono nella finestra **Instruments** (sezione 8): **MIDICh**, **Preset**, **NoOff**, **Ext**. Nella lista uno strumento MIDI compare come `M Cxx`. Regole, misurate su OctaMED SoundStudio 1.03c:
+
+- **Altezza**: C-1 è la nota MIDI 0, C-2 la 12 e così via; il Do centrale (MIDI 60) è C-6. La **Transp** dello strumento si somma. In IlaMED le note arrivano a B-8, cioè MIDI 95.
+  - **Consiglio**: con le ottave che si usano per i sample (C-1…C-3) uno strumento MIDI suona 3-5 ottave più grave del previsto. Per le parti MIDI usa le ottave 5-7 (**F5**, **Shift-F1**, **Shift-F2**), oppure metti nella **Transp** dello strumento, per esempio, +48.
+- **Velocity**: 2 × volume − 1, quindi 64 dà 127, 32 dà 63 e 1 dà 1. Il volume è quello della nota (strumento, `0C` o colonna volume) × volume della traccia / 64 × volume master / 64. Con volume 0 la nota non viene mandata. Un `0C` senza nota non cambia una nota che sta già suonando.
+- **Program change**: viene mandato preset − 1, solo se il canale sta suonando un altro programma. Dopo ogni Play la prima nota di ogni strumento lo rimanda. Preset 0 = nessun program change.
+- **Note off**: OctaMED lo manda come note on con velocity 0 (`9n nn 00`), e IlaMED fa lo stesso. Parte alla nota successiva sulla stessa traccia, con `0FFF` o `===`, allo stop (una per traccia) e alla fine dell'hold. Con **NoOff** non parte mai.
+- **Hold**: con l'hold dello strumento, o con `08xx` sulla riga della nota (entrambe le cifre, in tick), il note off parte dopo quel numero di tick. Il decay non ha effetto sul MIDI.
+- **Ordine sulla riga**: prima i note off di tutte le tracce, poi i comandi (anche `13` e `1C`, quindi pitchbend e preset arrivano prima della nota), infine program change e note on.
+- Un **sample** sulla stessa traccia ferma la nota MIDI che stava suonando.
+- I **tasti delle note** suonano lo strumento MIDI sul suo canale, come l'anteprima dei sample.
+
+### Comandi sulle tracce MIDI
+
+| Cmd | Effetto MIDI |
+|---|---|
+| 05 xx | Sceglie il numero di controller (00-7F) per il canale; non manda niente. |
+| 00 xx | Manda il valore xx al controller scelto con 05 (`Bn cc xx`); 80 = valore 0, 0000 non fa niente. |
+| 01 xx / 02 xx | Pitchbender su / giù di 8 × xx a ogni tick, anche il primo; resta dov'è finché un altro comando lo cambia. **0100** lo riporta al centro. |
+| 03 xx | Pitchbender a xx con segno × 64 (00 = centro, 7F = massimo, 80 = minimo). Non si usa con una nota. |
+| 13 xx | Come 03, ma insieme a una nota: il pitchbend parte prima della nota. |
+| 04 xx | Modulazione (controller 1), 00-7F. |
+| 08 xx | Hold di xx tick (entrambe le cifre), poi note off. |
+| 0A xx | Aftertouch polifonico sulla nota della traccia. |
+| 0C xx | Volume (velocity) della nota successiva. |
+| 0D xx | Aftertouch di canale. |
+| 0E xx | Pan (controller 10): 00 = sinistra, 3F = centro, 7F = destra. |
+| 0F FA / 0F FB | Pedale di sustain on / off (controller 64 = 127 / 0). |
+| 0F FF | Note off. |
+| 10 xx | Manda il messaggio MIDI xx del brano (00 = il primo), anche SysEx. |
+| 17 xx | Volume del canale (controller 7). |
+| 1C xx | Cambia il preset dello strumento in xx; il program change parte con la sua nota successiva (o con la nota sulla stessa riga). |
+| 31-3F xx | Manda xx al controller definito nella finestra MIDI (sotto). |
+
+0B, 0F (tempo e salti), 16, 1D, 1E e 1F funzionano come sulle tracce normali. 1F e 0FF1/0FF3 ripetono la nota MIDI. 15, 18, 19, 1A e 1B non hanno effetto, come in OctaMED.
+
+### Menu MIDI
+
+| Voce | Funzione |
+|---|---|
+| **Input Active** | Le note dalla tastiera MIDI suonano lo strumento corrente. In **Edit** vengono inserite: al cursore (che avanza di Step), oppure, mentre il blocco suona, sulla riga che sta suonando (registrazione dal vivo). La nota MIDI n diventa la nota n + 1 del tracker (MIDI 60 = C-6). Fino a tre note insieme. Attivo per default. |
+| **Input Channel** | Accetta le note di un solo canale (1-16), oppure di tutti (**All**). |
+| **Read Volume** | La velocity viene inserita come `0C` ((velocity + 1) / 2, il contrario dell'uscita) e regola il volume dell'anteprima. |
+| **Read Key-Up's** | Durante la registrazione dal vivo, il rilascio del tasto inserisce `0FFF` sulla riga che sta suonando, se lì non c'è una nota. |
+| **Send Out Input** | Rimanda all'uscita tutto quello che arriva all'ingresso. |
+| **Note Killing: also $Bx 7B 00** | Allo stop, oltre ai note off delle tracce, manda "all notes off" su tutti i 16 canali. |
+| **Reset Pitch/Presets** | Riporta al centro i pitchbender e fa rimandare i program change alla nota successiva. |
+| **Send MIDI Reset** | Manda il messaggio di reset `FF`. |
+| **Controllers & Messages...** (Amiga-0) | Apre la finestra MIDI. |
+
+Le scelte vengono salvate nelle preferenze.
+
+### Finestra MIDI (Amiga-0, sul desktop Ctrl-0)
+
+- **Port**: la porta del plugin in uso.
+- **Controller commands 31-3F**: per ogni comando, **Type** (Standard MSB, Standard LSB, RPN MSB, RPN LSB, NRPN MSB, NRPN LSB, come nella finestra MIDI Controllers di OctaMED) e **Number** (0-127 per i controller standard, fino a 16383 per RPN e NRPN). Standard LSB vale per i controller 0-31 e manda il controller + 32. RPN e NRPN mandano il numero (controller 101/100 o 99/98), poi il valore su 6 (MSB) o 38 (LSB). Per i valori a 14 bit si usa prima il comando LSB, poi quello MSB.
+- **Messages (10xx)**: i messaggi del brano, con nome e lunghezza. **Load...** aggiunge un messaggio da un file di byte MIDI grezzi (per esempio un `.syx`) dopo quello selezionato. **Save...** lo salva, **Delete** lo toglie (i `10xx` successivi mandano allora il messaggio dopo), **Send** lo manda subito. Il nome si cambia nel campo **Name**.
+
+Controller e messaggi vengono salvati nel brano `.ilmd` e importati dai file OctaMED.
+
+### Verifica con OctaMED originale
+
+Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Amiberry con l'uscita MIDI collegata ad ALSA e registrata con `aseqdump`. Il test usa 7 brani di prova costruiti da OctaMED stesso via ARexx, per un totale di 182 messaggi: altezze, velocity, volume di traccia e master, preset e `1C`, note off, hold, NoOff, transpose, stop, e tutti i comandi della tabella tranne `10` e `31-3F`. IlaMED manda gli stessi byte, nello stesso ordine e con gli stessi tempi entro 3 ms (`host/tests/midi_ref.py`). Con la stessa cattura è stato provato anche il percorso completo. Sul desktop: IlaMED, plugin ALSA, porta MIDI. Sull'Amiga (OS 3.2 in Amiberry): IlaMED, plugin camd, camd.library originale, porta seriale. In entrambi i casi i messaggi sono gli stessi di OctaMED e le righe arrivano a tempo. In emulazione gli intervalli tra i tick del pitchbend variano di qualche decina di millisecondi; sull'hardware vero va ancora verificato.
+
+### Differenze e punti non verificati
+
+- **Nota MIDI 0 (C-1)**: OctaMED non le manda mai il note off, quindi la nota resta accesa sul sintetizzatore. IlaMED glielo manda.
+- **Note sopra B-8** (MIDI 96-127): IlaMED non le ha. Nell'import vengono riportate a B-8, e il report le conta.
+- **Non verificati sul programma originale** (seguono il manuale di OctaMED o la logica):
+  - la codifica dei tipi dei controller 31-3F nei file MED (si assume l'ordine del menu della finestra di OctaMED) e la sequenza RPN/NRPN;
+  - l'invio di `10xx`;
+  - i preset estesi sopra 100;
+  - l'ingresso MIDI: altezze e `0C` sono assunti come l'inverso dell'uscita;
+  - la latenza stimata su hardware vero (un buffer audio con AHI e Paula).
+- **Non presenti**: Slave mode, sincronizzazione (Send Sync, Ext Sync), active sensing, input map, cattura dei messaggi dalla tastiera nel MIDI Message Editor (i messaggi si caricano da file), salvataggio come Standard MIDI File.
+
+---
+
+## 18. Limiti noti
 
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
-- **MIDI**: non c'è; è previsto più avanti come plugin.
+- **MIDI**: vedi i punti non verificati alla fine della sezione 17.
 - **Import OctaMED**: gli elementi elencati nella sezione 13. I formati MMD0 e MMD2 seguono la documentazione ma finora non sono stati provati su file reali; MMD1 è stato provato su un modulo (traccia per traccia, spettro tra 0,96 e 0,99 rispetto a OpenMPT).
 
 ---
 
-## 18. Versione Linux e Windows
+## 19. Versione Linux e Windows
 
 IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Amiga (player, mixer, formati di file), quindi un brano suona e si salva allo stesso modo. L'interfaccia ha lo stesso aspetto e le stesse finestre.
 
@@ -696,13 +815,14 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal a Cross, poi **Depth**, **ms** e **Sep**), come sull'Amiga (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
-| **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
+| **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip, M Cxx = MIDI). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, **MIDICh**, **Preset**, **NoOff** ed **Ext** (sezione 17), i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
 | **Synth Editor** | Come sull'Amiga (sezione 8, Synth Editor): strumento, **Sample / Synth / Hybrid**, velocità delle sequenze, **Edit**; a sinistra la forma d'onda da disegnare con **Wave**, **Len**, **Add / Copy / Del** e i preset, a destra lo script (clic per spostare il cursore, rotella per scorrere). Si apre con il bottone **Synth** del pannello, con **Ctrl-9** o con **Synth...** nella finestra Instruments. |
 | **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
 | **VGM Editor** | Come sull'Amiga (sezione 10). Bottoni **Load...**, **Save...** (VGM non compresso), **Play**, **Play cur**, **Play A-B**, **Stop**, **Follow**, **To module...**; filtro per chip (**<** **>**) e, scelto un chip, per canale; **Hide waits** quando sono mostrati tutti i chip; **Value** modifica il valore dell'evento selezionato. Sotto la lista, con un chip scelto, i bottoni per mettere in mute i suoi canali. Con la finestra attiva valgono i tasti della sezione 10: frecce, **PagSu/PagGiù**, **Home/Fine**, **Sinistra/Destra** (valore -1/+1, con Shift ±16), **Canc**, **Return**, **M**, **A**, **S**, **C**, **L**, **Spazio**. Un file VGM/VGZ aperto con **Load** o trascinato sulla finestra si apre qui. |
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
 | **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |
+| **MIDI** | Si apre con il bottone **MIDI** o **Ctrl-0**. In alto la porta, poi le voci del menu MIDI dell'Amiga come interruttori (**Input Active**, **Read Volume**, **Read Key-Up's**, **Send Out Input**, **In chan**, **Kill: Bx 7B 00**, **Reset pitch**, **MIDI reset**), sotto i controller 31-3F e i messaggi, come la finestra MIDI dell'Amiga (sezione 17). |
 | **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**) oppure **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati). **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
@@ -725,6 +845,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 | **Ctrl-O / Ctrl-S / Ctrl-Shift-S** | Load, Save, Save As |
 | **Ctrl-N / Ctrl-E / Ctrl-Q** | nuovo brano, export MOD, uscita |
 | **Ctrl-1 … Ctrl-9** | pannello, Block Editor, Instruments, Chip Sample Lab, VGM Editor, Sequence & Blocks, Mixer, Sample Editor, Synth Editor (come Amiga-1 … Amiga-9) |
+| **Ctrl-0** | finestra MIDI (come Amiga-0) |
 | **F11** | schermo intero |
 
 ### File
@@ -740,4 +861,4 @@ Le impostazioni sono nel file `ilamed.ini`:
 
 ### Cosa manca ancora
 
-I plugin ci sono anche qui, come librerie native: vedi la sezione 16.
+I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).

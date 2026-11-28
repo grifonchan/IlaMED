@@ -148,9 +148,19 @@ void note_name(int note, char out[4])
     out[3] = 0;
 }
 
+void song_free_midi_msgs(Song *s)
+{
+    int i;
+    for (i = 0; i < s->midi_nmsg; i++) free(s->midi_msg[i].data);
+    free(s->midi_msg);
+    s->midi_msg = NULL; s->midi_nmsg = 0;
+}
+
 void song_clear(Song *s)
 {
     int i;
+    song_free_midi_msgs(s);
+    memset(s->midi_ctl, 0, sizeof(s->midi_ctl));
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
     for (i = 0; i <= MAX_INSTR; i++) instr_clear(&s->instr[i]);
     free(s->vgm_data);
@@ -193,6 +203,7 @@ void song_free(Song *s)
     if (!s) return;
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
     for (i = 0; i <= MAX_INSTR; i++) { free(s->instr[i].smp.data); medsynth_free(s->instr[i].synth); }
+    song_free_midi_msgs(s);
     free(s->vgm_data);
     free(s);
 }

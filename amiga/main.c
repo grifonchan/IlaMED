@@ -116,8 +116,9 @@ void app_play(PlayMode mode)
 void app_stop(void)
 {
     app_lock();
-    player_stop(&app.player);
+    player_stop(&app.player);        /* MIDI messages not sent yet: dropped (their note offs sent) */
     app_unlock();
+    midi_stop_notes();
     app_status("Stopped");
     winmgr_update_all();
 }
@@ -138,6 +139,7 @@ static void swap_song(Song *n)
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
     app_unlock();
+    midi_sync(0);                    /* the MIDI clock no longer points into the old song */
     song_free(old);
     reset_editor();
 }
@@ -240,6 +242,8 @@ enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
     M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS,
+    M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI,
+    M_MIDI_CH = 100,        /* + channel 0-16 */
     M_PLUGIN = 200          /* + index */
 };
 
@@ -270,6 +274,34 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
     { NM_ITEM, (STRPTR)"Screen font...", NULL, 0, 0, (APTR)M_FONT },
     { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
+    { NM_TITLE, (STRPTR)"MIDI", NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Input Active", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_MIDI_IN },
+    { NM_ITEM, (STRPTR)"Input Channel", NULL, 0, 0, NULL },
+    { NM_SUB, (STRPTR)"All", NULL, CHECKIT, ~1L, (APTR)(M_MIDI_CH + 0) },
+    { NM_SUB, (STRPTR)"1", NULL, CHECKIT, ~(1L << 1), (APTR)(M_MIDI_CH + 1) },
+    { NM_SUB, (STRPTR)"2", NULL, CHECKIT, ~(1L << 2), (APTR)(M_MIDI_CH + 2) },
+    { NM_SUB, (STRPTR)"3", NULL, CHECKIT, ~(1L << 3), (APTR)(M_MIDI_CH + 3) },
+    { NM_SUB, (STRPTR)"4", NULL, CHECKIT, ~(1L << 4), (APTR)(M_MIDI_CH + 4) },
+    { NM_SUB, (STRPTR)"5", NULL, CHECKIT, ~(1L << 5), (APTR)(M_MIDI_CH + 5) },
+    { NM_SUB, (STRPTR)"6", NULL, CHECKIT, ~(1L << 6), (APTR)(M_MIDI_CH + 6) },
+    { NM_SUB, (STRPTR)"7", NULL, CHECKIT, ~(1L << 7), (APTR)(M_MIDI_CH + 7) },
+    { NM_SUB, (STRPTR)"8", NULL, CHECKIT, ~(1L << 8), (APTR)(M_MIDI_CH + 8) },
+    { NM_SUB, (STRPTR)"9", NULL, CHECKIT, ~(1L << 9), (APTR)(M_MIDI_CH + 9) },
+    { NM_SUB, (STRPTR)"10", NULL, CHECKIT, ~(1L << 10), (APTR)(M_MIDI_CH + 10) },
+    { NM_SUB, (STRPTR)"11", NULL, CHECKIT, ~(1L << 11), (APTR)(M_MIDI_CH + 11) },
+    { NM_SUB, (STRPTR)"12", NULL, CHECKIT, ~(1L << 12), (APTR)(M_MIDI_CH + 12) },
+    { NM_SUB, (STRPTR)"13", NULL, CHECKIT, ~(1L << 13), (APTR)(M_MIDI_CH + 13) },
+    { NM_SUB, (STRPTR)"14", NULL, CHECKIT, ~(1L << 14), (APTR)(M_MIDI_CH + 14) },
+    { NM_SUB, (STRPTR)"15", NULL, CHECKIT, ~(1L << 15), (APTR)(M_MIDI_CH + 15) },
+    { NM_SUB, (STRPTR)"16", NULL, CHECKIT, ~(1L << 16), (APTR)(M_MIDI_CH + 16) },
+    { NM_ITEM, (STRPTR)"Read Volume", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_MIDI_VOL },
+    { NM_ITEM, (STRPTR)"Read Key-Up's", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_MIDI_KEYUP },
+    { NM_ITEM, (STRPTR)"Send Out Input", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_MIDI_THRU },
+    { NM_ITEM, (STRPTR)"Note Killing: also $Bx 7B 00", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_MIDI_KILLCC },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Reset Pitch/Presets", NULL, 0, 0, (APTR)M_MIDI_RESET },
+    { NM_ITEM, (STRPTR)"Send MIDI Reset", NULL, 0, 0, (APTR)M_MIDI_FULLRESET },
+    { NM_ITEM, (STRPTR)"Controllers & Messages...", (STRPTR)"0", 0, 0, (APTR)M_WMIDI },
     { NM_END, NULL, NULL, 0, 0, NULL }
 };
 
@@ -368,15 +400,24 @@ void app_handle_menu(UWORD code)
             if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
             if (win_tracker.win) win_tracker.render(&win_tracker);
             break;
+        case M_MIDI_IN: app.prefs.midi_in_active = (it->Flags & CHECKED) ? 1 : 0; break;
+        case M_MIDI_VOL: app.prefs.midi_read_vol = (it->Flags & CHECKED) ? 1 : 0; break;
+        case M_MIDI_KEYUP: app.prefs.midi_read_keyups = (it->Flags & CHECKED) ? 1 : 0; break;
+        case M_MIDI_THRU: app.prefs.midi_thru = (it->Flags & CHECKED) ? 1 : 0; break;
+        case M_MIDI_KILLCC: app.prefs.midi_kill_cc = (it->Flags & CHECKED) ? 1 : 0; break;
+        case M_MIDI_RESET: midi_reset(FALSE); app_status("MIDI: pitchbenders centred, presets sent again"); break;
+        case M_MIDI_FULLRESET: midi_reset(TRUE); app_status("MIDI: reset ($FF) sent"); break;
+        case M_WMIDI: winmgr_toggle(&win_midi); break;
         case M_PAULA:
             app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
             req_message("IlaMED", "The audio output changes at the next start.");
             break;
         default:
             if (id >= M_PLUGIN && id < M_PLUGIN + 16) plugins_activate((int)(id - M_PLUGIN));
+            else if (id >= M_MIDI_CH && id <= M_MIDI_CH + 16) app.prefs.midi_in_ch = (BYTE)(id - M_MIDI_CH);
             break;
         case M_SAVEPREFS:
-            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer); winmgr_store(&win_sample); winmgr_store(&win_synth);
+            winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer); winmgr_store(&win_sample); winmgr_store(&win_synth); winmgr_store(&win_midi);
             prefs_save(&app.prefs);
             app_status("Settings saved");
             break;
@@ -387,11 +428,19 @@ void app_handle_menu(UWORD code)
 
 static BOOL menus_create(void)
 {
-    static struct NewMenu all[96];
+    static struct NewMenu all[128];
     int i, n = 0, k;
-    for (i = 0; newmenu[i].nm_Type != NM_END && n < 70; i++) {
+    for (i = 0; newmenu[i].nm_Type != NM_END && n < 100; i++) {
         if ((ULONG)newmenu[i].nm_UserData == M_EXTCOLS && app.prefs.show_ext_cols) newmenu[i].nm_Flags |= CHECKED;
-        if ((ULONG)newmenu[i].nm_UserData == M_PAULA && app.prefs.audio_paula) newmenu[i].nm_Flags |= CHECKED;
+        {
+            ULONG u = (ULONG)newmenu[i].nm_UserData;
+            BOOL on = (u == M_PAULA && app.prefs.audio_paula) || (u == M_MIDI_IN && app.prefs.midi_in_active) ||
+                      (u == M_MIDI_VOL && app.prefs.midi_read_vol) || (u == M_MIDI_KEYUP && app.prefs.midi_read_keyups) ||
+                      (u == M_MIDI_THRU && app.prefs.midi_thru) || (u == M_MIDI_KILLCC && app.prefs.midi_kill_cc) ||
+                      (u == (ULONG)(M_MIDI_CH + app.prefs.midi_in_ch));
+            if (u >= M_MIDI_CH && u <= M_MIDI_CH + 16) newmenu[i].nm_Flags &= ~CHECKED;
+            if (on) newmenu[i].nm_Flags |= CHECKED;
+        }
         all[n++] = newmenu[i];
     }
     /* Plugins menu, built from what was loaded */
@@ -401,7 +450,7 @@ static BOOL menus_create(void)
         memset(&all[n], 0, sizeof(all[0]));
         all[n].nm_Type = NM_ITEM; all[n].nm_Label = (STRPTR)"(no plugins in PROGDIR:plugins)"; all[n].nm_Flags = NM_ITEMDISABLED; n++;
     }
-    for (k = 0; k < plugins_count() && n < 94; k++) {
+    for (k = 0; k < plugins_count() && n < 126; k++) {
         memset(&all[n], 0, sizeof(all[0]));
         all[n].nm_Type = NM_ITEM; all[n].nm_Label = (STRPTR)plugins_name(k); all[n].nm_UserData = (APTR)(ULONG)(M_PLUGIN + k);
         n++;
@@ -435,7 +484,7 @@ static void default_layout(void)
 /* open windows that were open last time (main + editor by default) */
 static void open_windows(void)
 {
-    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_seq, &win_mixer, &win_sample, &win_synth, NULL };
+    IlaWin *ws[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_seq, &win_mixer, &win_sample, &win_synth, &win_midi, NULL };
     int i;
     default_layout();
     for (i = 0; ws[i]; i++) {
@@ -514,9 +563,10 @@ static void event_loop(void)
 {
     ULONG portsig = 1UL << app.port->mp_SigBit, possig = 1UL << app.sig_pos;
     while (!app.quit) {
-        ULONG plsig = plugins_signals();
-        ULONG sigs = Wait(portsig | possig | plsig | SIGBREAKF_CTRL_C);
+        ULONG plsig = plugins_signals(), misig = midi_in_signal();
+        ULONG sigs = Wait(portsig | possig | plsig | misig | SIGBREAKF_CTRL_C);
         if (sigs & plsig) plugins_signal(sigs & plsig);
+        if (sigs & misig) midi_in_handle();
         struct IntuiMessage *im;
         if (sigs & SIGBREAKF_CTRL_C) app.quit = TRUE;
         if (sigs & possig) { follow_play(); audio_diag_flush(); }
@@ -629,6 +679,7 @@ static int real_main(int argc, char **argv)
     if (!screen_open()) { printf("IlaMED: cannot open screen\n"); rc = 20; goto out; }
     ila_log("screen %ldx%ld depth %ld", (long)app.scr->Width, (long)app.scr->Height, (long)app.scr->RastPort.BitMap->Depth);
     plugins_load();
+    midi_init();
     menus_create();
     ila_log("menus ok");
 
@@ -669,8 +720,9 @@ static int real_main(int argc, char **argv)
     if (!quit_after) event_loop();
 
     ila_log("quitting");
-    plugins_unload();
     audio_stop();
+    midi_shutdown();                 /* note offs, then the clock process ends (it calls the plugins) */
+    plugins_unload();
     ila_log("exit: audio stopped");
     vgmed_shutdown();
     winmgr_close_all(TRUE);
