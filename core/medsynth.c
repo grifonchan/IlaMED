@@ -342,10 +342,16 @@ int32_t medsynth_period(const MedSynState *st, int32_t p)
     return p;
 }
 
-int medsynth_volume(const MedSynState *st, int vol)
+int medsynth_volume(const MedSynState *st, int vol, int octamed_even)
 {
+    int32_t f;
     if (!st->active) return vol;
-    vol = (int)((int64_t)vol * st->sc[0].vol_factor / 16384);
+    f = st->sc[0].vol_factor;
+    /* OctaMED's Mix player keeps the synth volume in 32 steps: the table volume (0..64) is
+     * rounded up to an even value, also when set directly (15 plays as 16; measured on 1.03c) */
+    if (octamed_even) f = ((((f + 255) >> 8) + 1) & ~1) << 8;
+    if (f > 16384) f = 16384;
+    vol = (int)((int64_t)vol * f / 16384);
     vol = (int)((int64_t)vol * st->sc[1].vol_factor / 16384);
     return vol;
 }

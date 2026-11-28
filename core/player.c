@@ -111,7 +111,7 @@ static void apply_voice(Player *p, int tr)
     int vol = t->vol + t->trem_out;
     uint64_t hz;
     if (!in || per <= 0) return;
-    if (in->synth && t->syn.active) { per = medsynth_period(&t->syn, per); vol = medsynth_volume(&t->syn, vol < 0 ? 0 : vol); }
+    if (in->synth && t->syn.active) { per = medsynth_period(&t->syn, per); vol = medsynth_volume(&t->syn, vol < 0 ? 0 : vol, (s->flags & SONGF_MED_MIX) != 0); }
     if (per < PERIOD_MIN) per = PERIOD_MIN;
     if (vol < 0) vol = 0;
     if (vol > 64) vol = 64;
@@ -670,7 +670,7 @@ static void jam_tick(Player *p)
             else if (w > 0 && w < m->nwaves && m->wave[w]) mixer_swap(p->mix, MIX_JAM + v, m->wave[w], m->wlen[w], 0, m->wlen[w]);
         }
         per = medsynth_period(&j->syn, j->period);
-        vol = medsynth_volume(&j->syn, j->vol);
+        vol = medsynth_volume(&j->syn, j->vol, (p->song->flags & SONGF_MED_MIX) != 0);
         if (per < PERIOD_MIN) per = PERIOD_MIN;
         mixer_set_rate(p->mix, MIX_JAM + v, per_hz16(in, per));
         mixer_set_vol(p->mix, MIX_JAM + v, vol < 0 ? 0 : vol > 64 ? 64 : vol, 0);

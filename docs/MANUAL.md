@@ -411,7 +411,7 @@ Con **Edit** attivo la tastiera modifica lo script; con Edit spento i tasti dell
 | **VBD** xx / **VBS** xx | V / Shift+V | Wave | Profondità / velocità del vibrato. |
 | **VWF** xx | Shift+W | Wave | Forma del vibrato presa dalla forma d'onda xx. |
 
-Quando inserisci o togli righe, i salti (JMP, e JWS / JVS dall'altra colonna) che puntano dopo quel punto vengono spostati con le righe, così continuano a puntare alla stessa riga. I comandi **0E** (synth jump) nei blocchi del brano invece non vengono corretti. Lo script viene eseguito con le regole del player di IlaMED. Le regole sono quelle di OctaMED come le descrive OpenMPT, ma a differenza dei comandi dei blocchi non sono ancora state misurate sul programma originale.
+Quando inserisci o togli righe, i salti (JMP, e JWS / JVS dall'altra colonna) che puntano dopo quel punto vengono spostati con le righe, così continuano a puntare alla stessa riga. I comandi **0E** (synth jump) nei blocchi del brano invece non vengono corretti. Le regole dello script sono state misurate su OctaMED SoundStudio 1.03c, facendo costruire gli strumenti di prova a OctaMED stesso e registrandoli. Coincidono tick per tick: slide di volume e di pitch (CHU/CHD) a varie velocità, RES, vibrato (VBD/VBS), WAI, SPD, salti, ARP e cambio di forma d'onda. Una sola particolarità: nei brani con **OctaMED mix** acceso il volume dello script ha 32 livelli e viene arrotondato per eccesso al numero pari, anche quando è impostato direttamente (15 suona come 16), come fa OctaMED. Non sono ancora stati misurati gli inviluppi EN1/EN2 e VWF.
 
 ---
 

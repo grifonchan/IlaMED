@@ -99,7 +99,7 @@ void medsynth_jump(const MedSynth *m, MedSynState *st, int pos, int fresh);
 void medsynth_tick(const MedSynth *m, MedSynState *st, const int16_t *wave0, uint32_t wave0_len);
 /* apply to a period (1/16 Amiga units) and a volume (0..64) */
 int32_t medsynth_period(const MedSynState *st, int32_t period16);
-int     medsynth_volume(const MedSynState *st, int vol);
+int     medsynth_volume(const MedSynState *st, int vol, int octamed_even);
 
 /* .ilmd serialisation (big endian); returns bytes written / read, 0 on error */
 uint32_t medsynth_save(const MedSynth *m, IlaBuf *b);
