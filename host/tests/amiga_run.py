@@ -76,6 +76,11 @@ def main():
             f'filesystem2=rw,TEST:TEST:{hd},10',
             'sound_output=interrupts', 'sound_frequency=44100',
         ]
+    # ILA_SOUND=exact: the user's real-time audio path (with SDL's "disk" driver: the host audio
+    # goes to <work>/audio.raw instead of the speakers)
+    snd = os.environ.get('ILA_SOUND')
+    if snd:
+        opts = [o for o in opts if not o.startswith('sound_output=')] + [f'sound_output={snd}']
     with open(cfg, 'w') as f:
         f.write('\n'.join(opts) + '\n')
     env = dict(os.environ)
@@ -86,6 +91,9 @@ def main():
                 'SDL_VIDEO_DRIVER': 'offscreen', 'SDL_VIDEODRIVER': 'offscreen',
                 'SDL_AUDIO_DRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'})
     env.pop('AMIBERRY_CONFIG_DIR', None)
+    if snd:
+        env['SDL_AUDIO_DRIVER'] = env['SDL_AUDIODRIVER'] = 'disk'
+        env['SDL_DISKAUDIOFILE'] = os.path.join(work, 'audio.raw')
     xvfb = None
     if a.xvfb or a.os32:
         # private virtual X server: invisible, but with real display modes

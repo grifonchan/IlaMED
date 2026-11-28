@@ -6,6 +6,7 @@
  *     SNAPSHOT  write a PPM screenshot of the screen once the GUI is up
  *     QUIT      quit right after start-up (used by automated tests)
  *     ASKMODE   show the screen mode requester
+ *     PLAYSTOP=n  (tests) play the song for n seconds, then stop it as the Stop button does
  *
  * License: GPL-2.0-or-later
  */
@@ -556,11 +557,26 @@ static int real_main(int argc, char **argv)
 {
     const char *song_arg = NULL, *snap = NULL;
     BOOL quit_after = FALSE, ask_mode = FALSE, no_audio = FALSE, force_paula = FALSE;
-    int i, rc = 0;
+    int i, rc = 0, playstop = 0;
+    char wbargs[160], *wbv[12];
 
+    /* started from Workbench (argc 0): the variable IlaMED_test can carry the same options, for
+     * automated tests of the Workbench start-up (e.g. SetEnv IlaMED_test "PLAYSTOP=5 QUIT") */
+    if (argc == 0 && GetVar((CONST_STRPTR)"IlaMED_test", (STRPTR)wbargs, sizeof(wbargs), 0) > 0) {
+        char *p = wbargs;
+        argc = 1; wbv[0] = (char *)"IlaMED";
+        while (*p && argc < 12) {
+            while (*p == ' ') *p++ = 0;
+            if (!*p) break;
+            wbv[argc++] = p;
+            while (*p && *p != ' ') p++;
+        }
+        argv = wbv;
+    }
     for (i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "SNAPSHOT=", 9)) snap = argv[i] + 9;
         else if (!strcmp(argv[i], "QUIT")) quit_after = TRUE;
+        else if (!strncmp(argv[i], "PLAYSTOP=", 9)) playstop = atoi(argv[i] + 9);
         else if (!strcmp(argv[i], "ASKMODE")) ask_mode = TRUE;
         else if (!strcmp(argv[i], "NOAUDIO")) no_audio = TRUE;
         else if (!strcmp(argv[i], "PAULA")) force_paula = TRUE;
@@ -637,6 +653,16 @@ static int real_main(int argc, char **argv)
         ila_log("snapshot start");
         snapshot(snap);
         ila_log("snapshot done");
+    }
+    if (playstop > 0) {
+        ila_log("test: play");
+        app_play(PLAY_SONG);
+        Delay(playstop * 50);
+        ila_log("test: stop");
+        app_stop();
+        ila_log("test: stopped");
+        Delay(100);
+        ila_log("test: 2 s after stop");
     }
     if (!quit_after) event_loop();
 
