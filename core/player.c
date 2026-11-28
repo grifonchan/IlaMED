@@ -144,7 +144,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         in = &s->instr[t->instr];
         t->vol = in->volume > 64 ? 64 : in->volume;   /* default volume of the note (as PT/MED) */
     }
-    if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); return; }
+    if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); t->syn.active = 0; return; }   /* the synth script stops too */
     if (!c->note) return;
     in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &s->instr[t->instr] : NULL;
     if (!in || in->type == INST_EMPTY || !in->smp.length) { mixer_stop(p->mix, tr); return; }
@@ -307,7 +307,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             if (arg == 0x00) { p->next_row = 0; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; }
             else if (arg <= 0xF0) { p->bpm = arg < BPM_MIN ? BPM_MIN : arg; p->bpm_frac = 0; calc_tick_len(p); }
             else if (arg == 0xFE) { p->mode = PLAY_STOP; p->ended = 1; }
-            else if (arg == 0xFF) mixer_stop(p->mix, tr);
+            else if (arg == 0xFF) { mixer_stop(p->mix, tr); t->syn.active = 0; }   /* OctaMED: the synth volume stays */
             else if (arg == 0xF1) t->retrig_at = 3;       /* one replay on tick 3 (OctaMED, measured at TPL 6/7/8) */
             else if (arg == 0xF3) t->retrig = 2;          /* = 1F02 */
             break;
