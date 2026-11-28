@@ -701,6 +701,15 @@ out:
  * swapstack.o (linked with -u ___stkswap) swaps to this size at startup. */
 unsigned long __stack = 128 * 1024;
 
+/* No stdio console window when started from Workbench. libnix's start-up opens
+ * __stdiowin ("CON:..."), makes it the process's input and output with
+ * SelectInput()/SelectOutput() without keeping the old handles, and at exit
+ * Close()s it but leaves pr_CIS/pr_COS pointing at it: when Workbench started
+ * the program asking DOS to close its streams (AmigaOS 3.2.3), DOS closes the
+ * same handle again -> alert 8700000E (AN_FileReclosed) at every exit.
+ * With a NULL __stdiowin libnix leaves the process's streams alone. */
+char *__stdiowin = NULL;
+
 int main(int argc, char **argv)
 {
     return real_main(argc, argv);
