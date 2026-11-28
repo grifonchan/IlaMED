@@ -119,8 +119,8 @@ static BOOL create(IlaWin *w)
     x = x0;
     g = mk(g, BUTTON_KIND, x, y, fw * 3, gh, "<", S_WPREV, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 3 + 2, y, fw * 3, gh, ">", S_WNEXT, PLACETEXT_IN, TAG_END);
-    g = mk(g, TEXT_KIND, x + fw * 6 + 6, y, fw * 13, gh, NULL, S_WTEXT, 0, GTTX_Text, (ULONG)wtext, GTTX_Border, TRUE, TAG_END);
-    x += fw * 20 + 8;
+    g = mk(g, TEXT_KIND, x + fw * 6 + 6, y, fw * 15 + 8, gh, NULL, S_WTEXT, 0, GTTX_Text, (ULONG)wtext, GTTX_Border, TRUE, TAG_END);
+    x += fw * 22 + 16;
     g = mk(g, INTEGER_KIND, x + fw * 4, y, fw * 5, gh, "Len", S_LEN, PLACETEXT_LEFT, GTIN_MaxChars, 3, TAG_END);
     x += fw * 10 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 5, gh, "Add", S_ADD, PLACETEXT_IN, TAG_END);

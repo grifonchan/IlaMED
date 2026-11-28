@@ -186,7 +186,11 @@ static void script_reset(MedSynScript *s)
 
 void medsynth_trigger(MedSynState *st)
 {
+    /* a synth note after a synth note keeps the volume until the table sets one
+     * (OctaMED 1.03c: an EN1 table at speed 3 starts from the previous note's level) */
+    int32_t keep = st->active ? st->sc[0].vol_factor : 16384;
     script_reset(&st->sc[0]);
+    st->sc[0].vol_factor = keep;
     script_reset(&st->sc[1]);
     st->active = 1;
     st->wave = -1;
@@ -272,12 +276,6 @@ static void script_tick(const MedSynth *m, MedSynState *st, int s, const int16_t
         sc->steps_remain = (uint8_t)(sc->step_speed - 1);     /* MED: before a SPD on this very step */
         if (sc->vol_step) { sc->vol_factor += sc->vol_step; if (sc->vol_factor < 0) sc->vol_factor = 0; if (sc->vol_factor > 16384) sc->vol_factor = 16384; }
         if (sc->period_step) sc->period_add -= sc->period_step;
-        if (sc->vol_env >= 0) {
-            int v = (env_value(m, sc->vol_env & 0x7F, sc->vol_env_pos, w0, w0len) + 128) * 64;
-            sc->vol_factor = v < 0 ? 0 : v > 16384 ? 16384 : v;
-            if (sc->vol_env_pos < 127) sc->vol_env_pos++;
-            else if (sc->vol_env & 0x80) sc->vol_env_pos = 0;
-        }
         if (sc->ticks_remain) sc->ticks_remain--;
         else {
             int jumps = 0;
@@ -292,16 +290,27 @@ static void script_tick(const MedSynth *m, MedSynState *st, int s, const int16_t
             }
         }
     }
+    /* volume envelope (EN1 / EN2), measured on OctaMED 1.03c: it moves on the last tick of each
+     * step (every tick at speed 1, ticks 1, 3, 5... at speed 2), also in the step that sets it;
+     * the volume is (sample + 128) / 4 rounded down */
+    if (sc->vol_env >= 0 && (!sc->step_speed || sc->steps_remain == 0)) {
+        int v = (env_value(m, sc->vol_env & 0x7F, sc->vol_env_pos, w0, w0len) + 128) >> 2;
+        sc->vol_factor = (v < 0 ? 0 : v > 64 ? 64 : v) << 8;
+        if (sc->vol_env_pos < 127) sc->vol_env_pos++;
+        else if (sc->vol_env & 0x80) sc->vol_env_pos = 0;
+    }
     if (sc->arp_off < n && m->ev[s][sc->arp_off].u16) {
         int cnt = m->ev[s][sc->arp_off].u16;
         sc->semi = m->ev[s][sc->arp_off + sc->arp_pos].u8;
         sc->arp_pos = (uint8_t)((sc->arp_pos + 1) % cnt);
     }
     if (sc->vib_depth) {
-        int off = sc->vib_pos / 16;
+        int off;
+        /* the phase moves before it is read (OctaMED 1.03c is one tick ahead of reading first) */
+        sc->vib_pos = (sc->vib_pos + sc->vib_speed) % (32 * 16);
+        off = sc->vib_pos / 16;
         if (sc->vib_env < 0) sc->vib_value = sine64[(off * 2) % 64];
         else sc->vib_value = env_value(m, sc->vib_env, off, w0, w0len);
-        sc->vib_pos = (sc->vib_pos + sc->vib_speed) % (32 * 16);
     }
 }
 
