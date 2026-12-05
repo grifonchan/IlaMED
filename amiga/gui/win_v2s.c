@@ -32,6 +32,13 @@ static char clabels[V2S_MAX_CHAN][48];
 static V2SReport rep;
 static uint8_t pick[V2S_MAX_CHAN];
 static long row_ms10;           /* row length in 1/10 ms */
+static long auto_ms10;          /* the detected row as shown, and its exact length */
+static uint32_t auto_rows;
+/* the field only has tenths of ms: an untouched detected row keeps its exact length */
+static uint32_t row_of_field(void)
+{
+    return row_ms10 == auto_ms10 && auto_rows ? auto_rows : (uint32_t)(row_ms10 * 441 / 100);
+}
 static long rate = 22050;
 static BOOL ab_only;
 static char info[128];
@@ -91,10 +98,12 @@ static void analyse(BOOL keep_grid)
     if (!v) { rep.nchan = 0; strcpy(info, "No VGM loaded"); return; }
     v2s_defaults(&o);
     range(&o.start, &o.end);
-    if (keep_grid && row_ms10 > 0) o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    if (keep_grid && row_ms10 > 0) o.row_samples = row_of_field();
+    else auto_rows = 0;
     app_status("Analysing VGM...");
     vgm_analyse(v, &o, &rep);
     row_ms10 = (long)((uint64_t)rep.row_samples * 10000 / 44100);
+    if (!o.row_samples) { auto_rows = rep.row_samples; auto_ms10 = row_ms10; }
     memset(pick, 0, sizeof(pick));
     for (k = 0; k < MAX_TRACKS; k++) {
         int best = -1;
@@ -146,6 +155,29 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[C_INFO], w->win, NULL, GTTX_Text, (ULONG)info, TAG_END);
 }
 
+/* progress bar, drawn over the info line while the conversion runs */
+static void progress(void *ud, int percent)
+{
+    IlaWin *w = (IlaWin *)ud;
+    struct Gadget *g = gad[C_INFO];
+    struct RastPort *rp;
+    char txt[8];
+    WORD x, y, wd, h, fill, n;
+    if (!w->win || !g) return;
+    rp = w->win->RPort;
+    x = g->LeftEdge + 2; y = g->TopEdge + 1; wd = g->Width - 4; h = g->Height - 2;
+    fill = (WORD)((LONG)wd * percent / 100);
+    SetFont(rp, app.scr->RastPort.Font);
+    SetDrMd(rp, JAM1);
+    if (fill > 0) { SetAPen(rp, PEN_ACCENT); RectFill(rp, x, y, x + fill - 1, y + h - 1); }
+    if (fill < wd) { SetAPen(rp, PEN_BG); RectFill(rp, x + fill, y, x + wd - 1, y + h - 1); }
+    sprintf(txt, "%d%%", percent);
+    n = (WORD)strlen(txt);
+    SetAPen(rp, PEN_BLACK);
+    Move(rp, x + (wd - TextLength(rp, (CONST_STRPTR)txt, n)) / 2, y + (h - rp->TxHeight) / 2 + rp->TxBaseline);
+    Text(rp, (CONST_STRPTR)txt, n);
+}
+
 static void convert(IlaWin *w)
 {
     const VgmFile *v = vgmed_file();
@@ -158,19 +190,24 @@ static void convert(IlaWin *w)
     if (app.modified && !req_confirm("IlaMED", "Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
     v2s_defaults(&o);
     range(&o.start, &o.end);
-    o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    o.row_samples = row_of_field();
     o.render_rate = (uint32_t)rate;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
     n = song_new();
     if (!n) return;
-    app_status("Converting VGM (rendering instruments)...");
-    if (!vgm_to_song(v, &o, n, &r)) { song_free(n); req_message("IlaMED", "Conversion failed:\n%s", r.msg); return; }
+    app_status("Converting VGM...");
+    o.progress = progress;
+    o.progress_ud = w;
+    SetWindowPointer(w->win, WA_BusyPointer, TRUE, TAG_END);
+    i = vgm_to_song(v, &o, n, &r);
+    SetWindowPointer(w->win, TAG_END);
+    if (!i) { song_free(n); update(w); req_message("IlaMED", "Conversion failed:\n%s", r.msg); return; }
     app_replace_song(n);
     snprintf(info, sizeof(info), "%s", r.msg);
     app_status("Converted: %s", r.msg);
     update(w);
-    req_message("IlaMED - VGM conversion", "%s\n\nPitch slides, vibrato and OPL drums\nare not converted.", r.msg);
+    req_message("IlaMED - VGM conversion", "%s\n\nThe conversion is lossy: hardware envelopes\nof the PSG chips are not converted.", r.msg);
 }
 
 static void handle(IlaWin *w, struct IntuiMessage *m)

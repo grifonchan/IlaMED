@@ -17,6 +17,7 @@
 #include "fmt_mod.h"
 #include "fmt_med.h"
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -193,6 +194,8 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     return 0;
 }
 
+static void print_progress(void *ud, int percent) { (void)ud; fprintf(stderr, "progress %d %ld\n", percent, (long)clock()); }
+
 static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t rowsmp)
 {
     uint32_t n;
@@ -210,6 +213,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (maxtr) o.max_tracks = maxtr;
     o.row_samples = rowsmp;
     s = song_new();
+    if (getenv("ILA_PROGRESS")) o.progress = print_progress;
     ok = vgm_to_song(&v, &o, s, &r);
     printf("%s\n", r.msg);
     printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
@@ -217,6 +221,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
         printf("  %-18s notes %5d  %s\n", r.chan[i].name, r.chan[i].notes, r.chan[i].track >= 0 ? "-> track" : "(not converted)");
     for (i = 0; i < r.nchan; i++)             /* for scripts: chip, instance, channel, track, notes */
         if (getenv("ILA_CHANMAP")) printf("MAP %d %d %d %d %d %s\n", r.chan[i].chip, r.chan[i].inst, r.chan[i].ch, r.chan[i].track, r.chan[i].notes, r.chan[i].name);
+    if (getenv("ILA_CHANMAP")) for (i = 0; i < VC_COUNT; i++) if (v.clock[i]) printf("GAIN %d %d\n", i, vgmplay_chip_gain(&v, (VgmChip)i));
     if (ok) ok = ilmd_save(s, out);
     song_free(s);
     vgm_free(&v);

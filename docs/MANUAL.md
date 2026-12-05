@@ -516,7 +516,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 ### Come funziona
 
 1. IlaMED analizza il VGM: segue accensioni, spegnimenti, frequenza e volume di ogni canale.
-2. Trova la **griglia ritmica**, cioè la durata di una riga, e quantizza le note.
+2. Trova la **griglia ritmica** e la divide in parti uguali, in modo che una riga duri circa 20 ms o meno: così restano gli inviluppi di volume e le figure veloci. Poi quantizza le note. Per avere un brano con meno righe, più comodo da modificare ma meno fedele, scrivi un valore più grande in **Row (0.1ms)**.
 3. Ricava gli **strumenti**:
    - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY;
@@ -535,13 +535,19 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | **Sample Hz** | Frequenza di render degli strumenti chip. |
 | **Convert** | Sostituisce il brano corrente con la conversione. Il VGM resta allegato al progetto. |
 
+**Slide, vibrato e legato**: quando l'altezza di una nota tenuta cambia, le righe successive ripetono la nota con **0FFD** (cambia l'altezza senza ripartire) e **15xx** (finetune): un'intonazione assoluta, a passi di 1/8 di semitono, aggiornata a ogni riga. Le cadute molto rapide (decine di semitoni al secondo) risultano a gradini.
+
+**Coda delle note FM**: dopo il rilascio del tasto il chip sfuma il suono. La conversione scrive per questo una serie di valori di volume che seguono la sfumatura, e poi lo stop (al massimo 0,6 secondi).
+
+**Barra di avanzamento**: la conversione richiede un po' di tempo, soprattutto per il render degli strumenti; la percentuale compare sopra la riga delle informazioni (sull'Amiga) o in un riquadro al centro (desktop). Gli strumenti FM durano quanto la nota più lunga (al massimo 4 secondi).
+
+**Volumi**: ogni traccia riceve un volume (finestra Mixer) che riproduce il rapporto tra i chip dell'originale, e il guadagno del brano viene alzato di conseguenza.
+
 **Tempo risultante**: BPM e TPL vengono scelti in modo che la durata di riga sia il più possibile esatta.
 
 ### Non vengono convertiti
 
-- slide di intonazione e vibrato: ogni nota tiene l'altezza dell'attacco;
 - gli inviluppi hardware di AY e SSG;
-- i cambi di nota FM senza un nuovo attacco (legato): resta la nota dell'attacco;
 - oltre 255 strumenti, i meno usati vengono scartati.
 
 ---

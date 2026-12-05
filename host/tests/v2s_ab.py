@@ -28,6 +28,33 @@ def frames(x, n):
     bands = np.stack([np.sqrt((sp[:, a:b] ** 2).sum(1)) for a, b in zip(edges, edges[1:])], 1)
     return rms, np.sqrt(bands)
 
+def pitch(a, b, n, act):
+    """Share of the sounding frames where the conversion has the original's
+    strongest partial within 25 cents (long window: sees vibrato and slides)."""
+    M, F = 4096, 32768
+    ok = tot = 0
+    win = np.hanning(M)
+    for i in range(0, n, 2):
+        if not act[i]:
+            continue
+        x, y = a[i * H:i * H + M], b[i * H:i * H + M]
+        if len(x) < M or len(y) < M:
+            break
+        X = np.abs(np.fft.rfft((x - x.mean()) * win, F))
+        Y = np.abs(np.fft.rfft((y - y.mean()) * win, F))
+        k = int(np.argmax(X[8:])) + 8
+        tot += 1
+        lo, hi = int(k / 1.06), int(k * 1.06) + 2
+        j = lo + int(np.argmax(Y[lo:hi]))
+        if Y[j] < 0.2 * Y.max() or not (0 < j < len(Y) - 1) or not (k < len(X) - 1):
+            continue
+        def fine(S, p):
+            l, c, r = S[p - 1], S[p], S[p + 1]
+            d = l - 2 * c + r
+            return p + (0.5 * (l - r) / d if d else 0)
+        ok += abs(1200 * np.log2(fine(Y, j) / fine(X, k))) <= 25
+    return ok / tot if tot else 0.0
+
 def compare(a, b):
     n = min(len(a), len(b)) // H - 3
     ra, sa = frames(a, n); rb, sb = frames(b, n)
@@ -37,7 +64,7 @@ def compare(a, b):
     env = np.corrcoef(ra, rb)[0, 1] if rb.std() > 0 else 0.0
     lvl = 20 * np.log10((np.sqrt((rb[act] ** 2).mean()) + 1) / (np.sqrt((ra[act] ** 2).mean()) + 1))
     gap = float((rb[act] < ra[act] * 0.1).mean())
-    return dict(sim=float(sim[act].mean()), env=float(env), lvl=float(lvl), gap=gap, act=int(act.sum()))
+    return dict(sim=float(sim[act].mean()), env=float(env), lvl=float(lvl), gap=gap, act=int(act.sum()), pit=float(pitch(a, b, n, act)))
 
 def main():
     args = sys.argv[1:]
@@ -54,6 +81,8 @@ def main():
         if r.returncode or not chans:
             print('CONVERSION FAILED', f, r.stdout[-200:]); continue
         res, offs = [], []
+        for l in r.stdout.splitlines():
+            if l.startswith('GAIN '): print('GAIN', os.path.basename(f), l[5:], file=sys.stderr)
         for _, chip, inst, ch, trk, notes, name in chans:
             o, c = os.path.join(work, 'o.wav'), os.path.join(work, 'c.wav')
             subprocess.run([tool, 'vgm', f, o, str(sec)], env=dict(os.environ, ILA_VGM_ONLY=f'{chip},{inst},{ch}'), capture_output=True)
@@ -66,21 +95,21 @@ def main():
             if m: res.append((name, m)); offs.append(m['lvl'])
         med = float(np.median(offs)) if offs else 0
         for name, m in res:
-            if m: m['lvl'] -= med
+            if m: m['raw'] = m['lvl']; m['lvl'] -= med
             rows.append((os.path.basename(f), name, m))
     with open(os.path.join(work, 'result.tsv'), 'w') as out:
         for f, name, m in rows:
             out.write(f'{f}\t{name}\t' + ('MISSING\n' if m is None else
-                      f"{m['sim']:.3f}\t{m['env']:.3f}\t{m['lvl']:+.1f}\t{m['gap']:.2f}\t{m['act']}\n"))
+                      f"{m['sim']:.3f}\t{m['env']:.3f}\t{m['lvl']:+.1f}\t{m['gap']:.2f}\t{m['act']}\t{m['raw']:+.1f}\t{m['pit']:.2f}\n"))
     groups = {}
     for f, name, m in rows:
         g = name.split(' ch')[0].split('#')[0]
         groups.setdefault(g, []).append(m)
-    print(f"{'chip':14s} {'chans':>5s} {'miss':>4s} {'spectr':>6s} {'envel':>6s} {'|lvl|dB':>7s} {'silent':>6s}")
+    print(f"{'chip':14s} {'chans':>5s} {'miss':>4s} {'spectr':>6s} {'envel':>6s} {'|lvl|dB':>7s} {'silent':>6s} {'pitch':>6s}")
     for g, l in sorted(groups.items()):
         h = [m for m in l if m]
         w = np.array([m['act'] for m in h]) if h else None
         av = lambda key, fn=lambda v: v: float(np.average([fn(m[key]) for m in h], weights=w)) if h else float('nan')
-        print(f"{g:14s} {len(l):5d} {len(l) - len(h):4d} {av('sim'):6.3f} {av('env'):6.3f} {av('lvl', abs):7.1f} {av('gap'):6.2f}")
+        print(f"{g:14s} {len(l):5d} {len(l) - len(h):4d} {av('sim'):6.3f} {av('env'):6.3f} {av('lvl', abs):7.1f} {av('gap'):6.2f} {av('pit'):6.2f}")
 
 main()

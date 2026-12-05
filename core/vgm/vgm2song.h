@@ -12,8 +12,10 @@
  * the chip cores) and become sample instruments; pitch from the rate.
  * The SSG of YM2203/2610 becomes AY voices; each OPL rhythm drum becomes a
  * sample rendered by the chip core.
- * Not converted: AY/SSG hardware envelopes, pitch slides and vibrato (a note
- * keeps the pitch of its key-on).
+ * Pitch changes of a held note (slides, vibrato, legato) become, row by row,
+ * the same note again with 0FFD (no replay) and 15xx (finetune): an absolute
+ * pitch in 1/8 semitone steps.
+ * Not converted: AY/SSG hardware envelopes.
  *
  * License: GPL-2.0-or-later
  */
@@ -37,6 +39,9 @@ typedef struct {
     int      use_pick;
     uint32_t render_rate;     /* sample rate for chip instruments, default 22050 */
     uint32_t start, end;      /* time range in samples (0,0 = whole file, up to the loop end) */
+    /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
+    void   (*progress)(void *ud, int percent);
+    void    *progress_ud;
 } V2SOptions;
 
 typedef struct {

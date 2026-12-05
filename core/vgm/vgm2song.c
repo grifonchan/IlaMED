@@ -11,6 +11,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgm2song.h"
+#include "vgmplay.h"
 #include "../chips/chippatch.h"
 #include "../ila_math.h"
 #include <stdio.h>
@@ -18,7 +19,8 @@
 #include <string.h>
 
 /* ins >= 0: chip patch index; ins < 0: PCM sample -(ins + 1) */
-typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; float rate; } Note;
+typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; float rate; float fp; } Note;   /* fp: midi pitch with its fraction */
+typedef struct { uint32_t t; int note; float fp; } PitchEv;     /* the pitch of a held note moved */
 
 /* a PCM sample referenced by the music */
 typedef struct {
@@ -41,13 +43,16 @@ typedef struct {
     int note;                 /* index in notes[] while on */
     int vol;
     double hz;
+    double fp;                /* midi pitch (with fraction) of what sounds */
 } ChState;
 
 typedef struct {
     /* shadows */
     uint8_t  opn[2][2][256];                    /* [inst][port][reg] (YM2612/2203/2610) */
     uint8_t  opm[2][256];
+    uint8_t  opm_key[2][8];         /* slots keyed on (no register is free for this) */
     uint8_t  opl[2][256];
+    uint8_t  opl_key[2][9];         /* key-on bit per channel (0xF0+ are wave selects) */
     uint8_t  ay[2][16];
     uint16_t sn_per[2][4];
     uint8_t  sn_att[2][4], sn_latch[2], sn_lvol[2], sn_noise[2];
@@ -62,6 +67,8 @@ typedef struct {
     /* output */
     Note    *notes; int nnotes, capnotes;
     VolEv   *vols; int nvols, capvols;
+    PitchEv *pits; int npits, cappits;
+    const V2SOptions *opt; int percent;
     ChipPatch pat[MAX_INSTR];
     int      npat;
     /* PCM */
@@ -76,6 +83,7 @@ typedef struct {
     uint8_t  oki_att[2][4];
     uint8_t *dac; uint32_t dac_len, dac_pos;
     uint8_t  opl_bd[2];              /* last rhythm register */
+    uint8_t  opn_pre[2];             /* YM2203 prescaler: 0 = /6 (reset), 3, 2 */
     int      dac_run;                /* sample index of the running DAC note, -1 */
     uint32_t dac_t0, dac_start, dac_count, dac_last;
     const VgmFile *v;
@@ -83,6 +91,13 @@ typedef struct {
 } Ctx;
 
 static const char *chname(VgmChip c) { return vgm_chip_name(c); }
+
+static void report(Ctx *x, int percent)
+{
+    if (!x->opt || !x->opt->progress || percent <= x->percent) return;
+    x->percent = percent;
+    x->opt->progress(x->opt->progress_ud, percent);
+}
 
 static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
 {
@@ -125,6 +140,11 @@ static void on_write(Ctx *x, const VgmEvent *e)
     switch (e->chip) {
     case VC_YM2612: case VC_YM2203: case VC_YM2610: {
         x->opn[in][e->port & 1][r] = (uint8_t)val;
+        if (e->chip == VC_YM2203 && e->port == 0 && r >= 0x2D && r <= 0x2F) {   /* the address alone selects it */
+            if (r == 0x2D) x->opn_pre[in] = 0;
+            else if (r == 0x2F) x->opn_pre[in] = 2;
+            else if (!x->opn_pre[in]) x->opn_pre[in] = 3;
+        }
         if (e->chip != VC_YM2612 && e->port == 0 && r < 14) {          /* SSG: channels 7-9 */
             int k;
             if (r < 6) mark(x, (VgmChip)e->chip, in, 6 + r / 2, 0);
@@ -183,7 +203,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
             int c = (int)(val & 7);
             if (val & 0x78) mark(x, VC_YM2151, in, c, 1);
             else { int i = chan_index(x, VC_YM2151, in, c); if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = 0; } }
-            x->opm[in][0xF8 + c] = (uint8_t)((val >> 3) & 15);   /* 0xF8-0xFF unused by the chip */
+            x->opm_key[in][c] = (uint8_t)((val >> 3) & 15);
         } else if ((r >= 0x28 && r < 0x38) || (r >= 0x60 && r < 0x80)) {
             int i = x->key[VC_YM2151][in][r & 7] - 1;
             if (i >= 0) x->st[i].dirty = 1;
@@ -193,9 +213,9 @@ static void on_write(Ctx *x, const VgmEvent *e)
         x->opl[in][r] = (uint8_t)val;
         if (r >= 0xB0 && r <= 0xB8) {
             int c = r - 0xB0;
-            if (val & 0x20) mark(x, VC_YM3812, in, c, !(x->opl[in][0xF0 + c] & 0x20) ? 1 : 0);
+            if (val & 0x20) mark(x, VC_YM3812, in, c, !(x->opl_key[in][c] & 0x20) ? 1 : 0);
             else { int i = x->key[VC_YM3812][in][c] - 1; if (i >= 0) x->st[i].dirty = 1; }
-            x->opl[in][0xF0 + c] = (uint8_t)(val & 0x20);
+            x->opl_key[in][c] = (uint8_t)(val & 0x20);
         } else if (r >= 0xA0 && r <= 0xA8) {
             int i = x->key[VC_YM3812][in][r - 0xA0] - 1;
             if (i >= 0) x->st[i].dirty = 1;
@@ -273,7 +293,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
              * "run", without writing "stop" first */
             if (!(val & 1) && ((old & 1) || ((x->spcm_newaddr[in] >> c) & 1))) x->spcm_newaddr[in] &= (uint16_t)~(1u << c), mark(x, VC_SEGAPCM, in, c, 1);
             else if (!(old & 1) && (val & 1)) { int i = x->key[VC_SEGAPCM][in][c] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; } }
-        } else if ((r & 0x87) == 0x02 || (r & 0x87) == 0x03) {
+        } else if ((r & 0x87) == 0x02 || (r & 0x87) == 0x03 || (r & 0x87) == 0x07) {
             int i = x->key[VC_SEGAPCM][in][c] - 1;
             if (i >= 0) x->st[i].dirty = 1;
         }
@@ -344,7 +364,8 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
     if ((ch->chip == VC_YM2203 || ch->chip == VC_YM2610) && c >= 6) {
         /* SSG: an AY whose tone is clock / (32 * period) on the YM2203, / (64 * period) on the
          * YM2610 (measured on the player) */
-        uint32_t ay = clock / (ch->chip == VC_YM2203 ? 2 : 4);
+        uint32_t ssg = x->opn_pre[in] == 3 ? 2 : x->opn_pre[in] == 2 ? 4 : 1;
+        uint32_t ay = ch->chip == VC_YM2203 ? clock / 2 * ssg : clock / 4;
         ay_eval(x->opn[in][0], c - 6, ay, ev);
         ev->p.clock = ay;
         return 1;
@@ -354,8 +375,11 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         int port = c / 3, cc = c % 3;
         const uint8_t *R = x->opn[in][port];
         int fnum = ((R[0xA4 + cc] & 7) << 8) | R[0xA0 + cc], block = (R[0xA4 + cc] >> 3) & 7;
-        double rate = clock / (ch->chip == VC_YM2203 ? 72.0 : 144.0);
+        double rate;
         FmPatch *f;
+        /* a faster prescaler is the same as a faster chip, for pitch and envelopes alike */
+        if (ch->chip == VC_YM2203 && x->opn_pre[in]) clock *= 6u / x->opn_pre[in];
+        rate = clock / (ch->chip == VC_YM2203 ? 72.0 : 144.0);
         ChipType t = ch->chip == VC_YM2612 ? CHIP_YM2612 : ch->chip == VC_YM2203 ? CHIP_YM2203 : CHIP_YM2610;
         ev->audible = x->opn[in][1][0xF0 + c] != 0;
         ev->hz = fnum * rate * (double)(1 << block) / 2097152.0;
@@ -384,7 +408,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         int kc = R[0x28 + c], oct = (kc >> 4) & 7, code = kc & 15, idx = code - code / 4;
         double n = oct * 12 + idx + (R[0x30 + c] >> 2) / 64.0;
         FmPatch *f;
-        ev->audible = R[0xF8 + c] != 0;
+        ev->audible = x->opm_key[in][c] != 0;
         ev->hz = 440.0 * ila_exp2((n - 56.0) / 12.0) * (clock / 3579545.0);
         chippatch_default(&ev->p, CHIP_YM2151);
         f = &ev->p.u.fm;
@@ -472,6 +496,32 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
     return 1;
 }
 
+#define REL_STEPS 60
+/* level of an FM instrument's release, every 10 ms, relative to the level at key-off.
+ * The sample itself holds the release after its first chip_hold_ms, but it is not played
+ * that far: so these values are applied as volume while the held part still sounds */
+static int release_curve(const Instrument *in, uint32_t rate, float *rel)
+{
+    const int16_t *d = (const int16_t *)in->smp.data;
+    uint32_t hold, w = rate / 100, k, i;
+    double ref = 0;
+    int n = 0;
+    if (in->type != INST_CHIP || !d || !w || in->smp.loop_len || chip_info(in->patch.chip)->family != CHIPFAM_FM) return 0;
+    hold = (uint32_t)((uint64_t)in->chip_hold_ms * rate / 1000);
+    if (hold < 3 * w || hold >= in->smp.length) return 0;
+    for (i = hold - 3 * w; i < hold; i++) ref += (double)d[i] * d[i];
+    ref /= 3 * w;
+    if (ref < 100) return 0;                       /* already silent at key-off */
+    for (k = 0; k < REL_STEPS && hold + (k + 1) * w <= in->smp.length; k++) {
+        double e = 0, g;
+        for (i = hold + k * w; i < hold + (k + 1) * w; i++) e += (double)d[i] * d[i];
+        g = e / w / ref;
+        g = g > 1e-6 ? ila_exp2(0.5 * ila_log2(g)) : 0;     /* square root: no libm */
+        rel[n++] = g > 1 ? 1.0f : (float)g;
+    }
+    return n;
+}
+
 static int find_patch(Ctx *x, const ChipPatch *p)
 {
     int i;
@@ -483,12 +533,32 @@ static int find_patch(Ctx *x, const ChipPatch *p)
     return x->npat++;
 }
 
-static int hz_to_midi(double hz)
+static double hz_to_fmidi(double hz)
 {
-    double m;
     if (hz <= 1) return 60;                 /* drums: fixed note */
-    m = 69.0 + 12.0 * ila_log2(hz / 440.0);
-    return (int)ila_floor(m + 0.5);
+    return 69.0 + 12.0 * ila_log2(hz / 440.0);
+}
+
+static int hz_to_midi(double hz) { return (int)ila_floor(hz_to_fmidi(hz) + 0.5); }
+
+/* the sounding note of channel ci moved to frequency / rate v (same unit as s->hz) */
+static void add_pitch(Ctx *x, int ci, uint32_t t, double v)
+{
+    ChState *s = &x->st[ci];
+    double semis;
+    if (!s->on || s->note < 0 || v <= 1 || s->hz <= 1) return;
+    semis = 12.0 * ila_log2(v / s->hz);
+    if (semis < 0.06 && semis > -0.06) return;
+    if (x->npits == x->cappits) {
+        int nc = x->cappits ? x->cappits * 2 : 1024;
+        PitchEv *np = (PitchEv *)realloc(x->pits, nc * sizeof(PitchEv));
+        if (!np) return;
+        x->pits = np; x->cappits = nc;
+    }
+    s->fp += semis;
+    s->hz = v;
+    x->pits[x->npits].t = t; x->pits[x->npits].note = s->note; x->pits[x->npits].fp = (float)s->fp;
+    x->npits++;
 }
 
 static void end_note(Ctx *x, int ci, uint32_t t)
@@ -515,6 +585,7 @@ static void start_note(Ctx *x, int ci, uint32_t t, const Eval *ev)
     n = &x->notes[x->nnotes];
     n->t0 = t; n->t1 = t; n->midi = (int16_t)hz_to_midi(ev->hz);
     n->vol = (int8_t)ev->vol; n->ins = (int16_t)pi; n->chan = (uint8_t)ci; n->rate = 0;
+    n->fp = (float)hz_to_fmidi(ev->hz); s->fp = n->fp;
     s->note = x->nnotes++;
     s->on = 1; s->vol = ev->vol; s->hz = ev->hz;
     x->info[ci].notes++;
@@ -578,6 +649,7 @@ static void start_pcm(Ctx *x, int ci, uint32_t t, int si, double rate, int vol)
     n->t0 = n->t1 = t; n->ins = (int16_t)(-si - 1); n->chan = (uint8_t)ci; n->rate = (float)rate;
     n->midi = (int16_t)(48 + (int)ila_floor(12.0 * ila_log2(rate / x->smp[si].rate) + 0.5));
     n->vol = (int8_t)(vol < 0 ? 0 : vol > 64 ? 64 : vol);
+    n->fp = (float)(48.0 + 12.0 * ila_log2(rate / x->smp[si].rate)); s->fp = n->fp;
     s->note = x->nnotes++;
     s->on = 1; s->vol = n->vol; s->hz = rate;
     x->info[ci].notes++;
@@ -654,7 +726,10 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         uint32_t bank = (uint32_t)(R[0x86] & mask) << shift;
         uint32_t a = bank + ((uint32_t)R[0x85] << 8) + R[0x84], b = bank + (((uint32_t)R[6] + 1) << 8);
         uint32_t lp = (R[0x86] & 2) ? ~0u : bank + ((uint32_t)R[5] << 8) + R[4];
-        if (st->keyon != 1) { pcm_vol(x, ci, t, (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254)); return; }
+        if (st->keyon != 1) {
+            if (R[7]) add_pitch(x, ci, t, v->clock[VC_SEGAPCM] / 128.0 * R[7] / 256.0);
+            pcm_vol(x, ci, t, (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254)); return;
+        }
         rate = v->clock[VC_SEGAPCM] / 128.0 * R[7] / 256.0;
         if (b > a && R[7]) si = find_smp(x, VC_SEGAPCM, in, a, b, lp, 0, rate);
         vol = (int)(((R[2] & 0x7f) + (R[3] & 0x7f)) * 64 / 254);
@@ -666,7 +741,10 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         uint32_t a = bank | R[1], b = bank | R[5];
         uint32_t lp = R[4] && R[4] <= R[5] ? bank | (uint32_t)(R[5] - R[4]) : ~0u;
         int nv = R[6] >= 0x800 ? 64 : (int)(R[6] * 64 / 0x800);
-        if (st->keyon != 1) { pcm_vol(x, ci, t, nv); return; }
+        if (st->keyon != 1) {
+            if (R[2]) add_pitch(x, ci, t, qs_rate_hz(v) * R[2] / 4096.0);
+            pcm_vol(x, ci, t, nv); return;
+        }
         if (!R[2] || !R[6]) return;                 /* wait for rate and volume (keyon stays pending) */
         rate = qs_rate_hz(v) * R[2] / 4096.0;
         if (b > a) si = find_smp(x, VC_QSOUND, 0, a, b, lp, 0, rate);
@@ -679,7 +757,11 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
             if (c < 15) {
                 int k = c - 9, lvl = P1[0x08 + k] & 0x1f, tot = P1[0x01] & 0x3f;
                 pcm_vol(x, ci, t, (int)(64.0 * ila_exp2(-((31 - lvl) * 0.75 + (63 - tot) * 0.75) / 6.0206) + 0.5));
-            } else pcm_vol(x, ci, t, P0[0x1B] * 64 / 255);
+            } else {
+                uint32_t dn = ((uint32_t)P0[0x1A] << 8) | P0[0x19];
+                if (dn) add_pitch(x, ci, t, v->clock[VC_YM2610] / 144.0 * dn / 65536.0);
+                pcm_vol(x, ci, t, P0[0x1B] * 64 / 255);
+            }
             return;
         }
         if (c < 15) {
@@ -835,6 +917,7 @@ static void extract_pcm(Ctx *x)
     for (i = 0; i < x->nsmp; i++) {
         PcmSmp *p = &x->smp[i];
         uint32_t k, n = p->end - p->start;
+        report(x, 30 + i * 10 / x->nsmp);
         if (n > 4u * 1024 * 1024) n = 4u * 1024 * 1024;
         switch (p->chip) {
         case VC_SEGAPCM: case VC_QSOUND: case VC_YM2612: {
@@ -905,7 +988,10 @@ static void settle(Ctx *x, uint32_t t)
         else if (!s->on) { if (!fm) start_note(x, ci, t, &ev); }
         else if (!fm && ev.hz > 1 && s->hz > 1 && (ev.hz / s->hz > 1.029 || s->hz / ev.hz > 1.029)) start_note(x, ci, t, &ev);
         else if (!fm && x->notes[s->note].ins >= 0 && ev.p.u.psg.noise != x->pat[x->notes[s->note].ins].u.psg.noise) start_note(x, ci, t, &ev);
-        else if (ev.vol - s->vol >= 3 || s->vol - ev.vol >= 3) add_vol(x, ci, t, ev.vol);
+        else {
+            if (ev.hz > 1) add_pitch(x, ci, t, ev.hz);      /* FM legato / slides, small PSG moves */
+            if (ev.vol - s->vol >= 3 || s->vol - ev.vol >= 3) add_vol(x, ci, t, ev.vol);
+        }
         s->keyon = 0;
     }
 }
@@ -919,6 +1005,7 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     memset(x->spcm_ram, 0xff, sizeof(x->spcm_ram));     /* SegaPCM RAM resets to 0xFF (all channels off) */
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
+        if (!(i & 1023)) report(x, (int)((uint64_t)i * 25 / v->nev));
         if (e->time != last) { settle(x, last < start ? start : last); last = e->time; }
         if (e->time >= end) break;
         if (e->kind == VE_WRITE && !(e->flags & VEF_MUTED)) on_write(x, e);
@@ -1032,6 +1119,19 @@ static uint32_t detect_grid(const Ctx *x)
     return (uint32_t)(best_u + 0.5);
 }
 
+/* The detected row is a musical one, too coarse for the volume envelopes and the fast
+ * figures that make up a chip sound: split it in a whole number of parts of about 20 ms or
+ * less, as long as the song still fits in the blocks. The beat stays on the grid. */
+static uint32_t fine_row(uint32_t u, uint32_t length, int *parts)
+{
+    uint32_t shortest = (uint32_t)(2.5 * 44100 / 255) + 1;      /* one tick at the fastest tempo */
+    uint32_t n = (u + 881) / 882;
+    if (n < 1) n = 1;
+    while (n > 1 && (u / n < shortest || length / (u / n) >= (uint32_t)MAX_BLOCKS * 64)) n--;
+    if (parts) *parts = (int)n;
+    return u / n;
+}
+
 /* first onset, used to align the grid phase */
 static uint32_t first_onset(const Ctx *x)
 {
@@ -1041,6 +1141,46 @@ static uint32_t first_onset(const Ctx *x)
 }
 
 /* ------------------------------------------------------------------ */
+/* level of a converted channel against the original, linear. The chip's level
+ * in the VGM player times how much quieter our instrument of that kind comes
+ * out (dB, measured channel by channel with host/tests/v2s_ab.py) */
+static double channel_gain(const VgmFile *v, const V2SChannel *c)
+{
+    double db = 12.3;                       /* chip instruments: FM, PSG, SCC, SSG */
+    switch (c->chip) {
+    case VC_AY8910:   db = 14.7; break;
+    case VC_SEGAPCM:  db = 0.0; break;
+    case VC_QSOUND:   db = -9.2; break;
+    case VC_OKIM6295: db = 5.8; break;
+    case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
+    case VC_YM3812:   if (c->ch >= 9) db = 5.9; break;                   /* drums */
+    case VC_YM2610:   if (c->ch == 15) db = 6.8; else if (c->ch >= 9) db = 1.2; break;   /* ADPCM */
+    default: break;
+    }
+    return vgmplay_chip_gain(v, c->chip) / 256.0 * ila_exp2(db / 6.0206);
+}
+
+/* the loudest track stays at 64 and the song's mix gain brings the whole to the original level */
+static void balance_tracks(const VgmFile *v, const Ctx *x, const int *chan_track, Song *song)
+{
+    double g[V2S_MAX_CHAN], top = 0;
+    int ci, mg;
+    for (ci = 0; ci < x->nchan; ci++) {
+        if (chan_track[ci] < 0) continue;
+        g[ci] = channel_gain(v, &x->info[ci]);
+        if (g[ci] > top) top = g[ci];
+    }
+    if (top <= 0) return;
+    mg = (int)(top * 100.0 + 0.5);
+    song->mix_gain = (uint16_t)(mg < 1 ? 1 : mg > 800 ? 800 : mg);
+    for (ci = 0; ci < x->nchan; ci++) {
+        int vol;
+        if (chan_track[ci] < 0) continue;
+        vol = (int)(64.0 * g[ci] / top + 0.5);
+        song->track[chan_track[ci]].volume = (int8_t)(vol < 1 ? 1 : vol > 64 ? 64 : vol);
+    }
+}
+
 void v2s_defaults(V2SOptions *o)
 {
     memset(o, 0, sizeof(*o));
@@ -1060,7 +1200,7 @@ static void range_of(const VgmFile *v, const V2SOptions *o, uint32_t *s, uint32_
 static void ctx_free(Ctx *x)
 {
     int i;
-    free(x->notes); free(x->vols);
+    free(x->notes); free(x->vols); free(x->pits);
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb);
@@ -1078,7 +1218,7 @@ int vgm_analyse(const VgmFile *v, const V2SOptions *o, V2SReport *r)
     collect(x, v, s, e);
     r->nchan = x->nchan;
     r->notes = x->nnotes;
-    r->row_samples = o->row_samples ? o->row_samples : detect_grid(x);
+    r->row_samples = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
     r->pcm_skipped = x->pcm;
     r->instruments = x->npat;
     r->samples = x->nsmp;
@@ -1104,11 +1244,14 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
     x->v = v; x->info = r->chan;
+    x->opt = o; x->percent = -1;
+    report(x, 0);
     range_of(v, o, &s, &e);
     collect(x, v, s, e);
+    report(x, 28);
     r->nchan = x->nchan;
     r->pcm_skipped = x->pcm;
-    u = o->row_samples ? o->row_samples : detect_grid(x);
+    u = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
     if (u < 64) u = 64;
     /* a row shorter than a tick at the fastest tempo cannot be played: BPM would be clipped
      * and the whole song would run slow */
@@ -1162,6 +1305,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     snprintf(song->name, sizeof(song->name), "%s", v->title[0] ? v->title : "VGM conversion");
     snprintf(song->author, sizeof(song->author), "%s", v->author);
     song_set_tracks(song, tracks);
+    balance_tracks(v, x, chan_track, song);
     song->lpb = o->lpb > 0 ? o->lpb : 4;
     /* tempo: tick = 2.5 / BPM s, row = TPL ticks; pick the TPL whose BPM is closest to an integer */
     row_sec = u / 44100.0;
@@ -1176,9 +1320,13 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             if (err < best_err) { best_err = err; best_t = t; }
         }
         song->tpl = best_t;
-        song->bpm = (int)ila_floor(2.5 * best_t / row_sec + 0.5);
-        if (song->bpm < 32) song->bpm = 32;
-        if (song->bpm > 255) song->bpm = 255;
+        {   /* hundredths of a BPM: rounding to a whole one drifts by many rows over a song */
+            int c = (int)ila_floor(250.0 * best_t / row_sec + 0.5);
+            if (c < 3200) c = 3200;
+            if (c > 25500) c = 25500;
+            song->bpm = c / 100;
+            song->bpm_frac = c % 100;
+        }
     }
     r->bpm = 2.5 * song->tpl / row_sec;
     r->tpl = song->tpl;
@@ -1195,6 +1343,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         for (j = 0; j < no; j++) {
             Instrument *in;
             int tr;
+            report(x, 40 + j * 55 / no);
             k = order[j];
             in = &song->instr[++ni];
             instr_of[k] = ni;
@@ -1212,12 +1361,20 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                 /* render around the most used octave */
                 for (h = 0; h < 16; h++) if (pat_hist[k][h] > pat_hist[k][hb]) hb = h;
                 in->chip_note = (uint8_t)(hb * 8 + 4 < 36 ? 36 : hb * 8 + 4 > 96 ? 96 : hb * 8 + 4);
-                {
-                    uint32_t avg = pat_dur[k] / (uint32_t)pat_used[k];
-                    uint32_t ms = (uint32_t)((uint64_t)avg * 1000 / 44100);
-                    in->chip_hold_ms = (uint16_t)(ms < 120 ? 120 : ms > 2500 ? 2500 : ms);
+                {   /* as long as the longest note needs: a sample played higher than it was
+                     * rendered is used up faster. A few long notes can hold most of a part's
+                     * time, so no percentile; at most 4 s */
+                    uint32_t q, ms = 120;
+                    for (q = 0; q < (uint32_t)x->nnotes; q++) {
+                        const Note *m = &x->notes[q];
+                        double d;
+                        if (chan_track[m->chan] < 0 || CAND(m) != k) continue;
+                        d = (m->t1 - m->t0) * ila_exp2((m->midi - in->chip_note) / 12.0) / 44.1 + 30;
+                        if (d > ms) ms = d > 4000 ? 4000u : (uint32_t)d;
+                    }
+                    in->chip_hold_ms = (uint16_t)ms;
                 }
-                in->chip_rel_ms = 300;
+                in->chip_rel_ms = 600;
                 in->chip_dirty = 1;
             } else {
                 PcmSmp *sp = &x->smp[k - MAX_INSTR];
@@ -1236,6 +1393,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         r->instruments = ni;
     }
 
+    report(x, 96);
     /* blocks */
     rows = (int)((e - s + u - 1) / u);
     if (rows < 1) rows = 1;
@@ -1251,7 +1409,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
 #define CELL(row, tr) block_cell(song->blocks[(row) / 64], (row) % 64, (tr))
     for (i = 0; i < (uint32_t)x->nnotes; i++) {
         Note *n = &x->notes[i];
-        int tr = chan_track[n->chan], row, offrow, note;
+        int tr = chan_track[n->chan], row, offrow, note, ft;
         Instrument *in;
         Cell *c;
         if (tr < 0) continue;
@@ -1262,9 +1420,13 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         in = &song->instr[instr_of[CAND(n)]];
         note = n->midi - 35 - in->transpose;
         if (note < 1 || note > 96) { r->notes_dropped++; continue; }
+        ft = (int)ila_floor((n->fp - n->midi) * 8.0 + 0.5);
+        if (n->ins < 0 || n->fp == 60) ft = 0;             /* samples: tuned by their rate; drums */
         c = CELL(row, tr);
         if (c->note && c->note != NOTE_OFF) r->notes_dropped++;       /* two notes on one row: keep the later */
         c->note = (uint8_t)note;
+        c->cmd = c->arg = 0;
+        if (ft) { c->cmd = 0x15; c->arg = (uint8_t)(int8_t)ft; }
         c->instr = (uint8_t)instr_of[CAND(n)];
         c->vol = n->vol == pat_vol[CAND(n)] ? 0 : (uint8_t)(n->vol + 1);   /* only when not the default */
         offrow = (int)((n->t1 - s + u / 2) / u);
@@ -1273,6 +1435,28 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             if (!o2->note) o2->note = NOTE_OFF;
         }
     }
+    /* pitch changes of held notes: the note again without replaying it (0FFD), with its
+     * finetune (15xx). Rows with a real note or a stop are left alone */
+    for (i = 0; i < (uint32_t)x->npits; i++) {
+        const PitchEv *pe = &x->pits[i];
+        const Note *n = &x->notes[pe->note];
+        int tr = chan_track[n->chan], row, q8, note, ft;
+        Cell *c;
+        if (tr < 0 || !instr_of[CAND(n)]) continue;
+        row = (int)((pe->t - s + u / 2) / u);
+        if (row >= nblocks * 64 || row <= (int)((n->t0 - s + u / 2) / u)) continue;
+        c = CELL(row, tr);
+        if (c->note == NOTE_OFF || (c->note && c->instr)) continue;
+        q8 = (int)ila_floor(pe->fp * 8.0 + 0.5);
+        note = (q8 + 4) >> 3;
+        ft = q8 - note * 8;
+        note -= 35 + song->instr[instr_of[CAND(n)]].transpose;
+        if (note < 1 || note > 96) continue;
+        c->note = (uint8_t)note;
+        c->cmd = 0x0F; c->arg = 0xFD;
+        c->cmd2 = 0x15; c->arg2 = (uint8_t)(int8_t)ft;
+    }
+    report(x, 99);
     /* volume changes on rows without a note */
     for (i = 0; i < (uint32_t)x->nvols; i++) {
         VolEv *ve = &x->vols[i];
@@ -1282,8 +1466,38 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         row = (int)((ve->t - s + u / 2) / u);
         if (row >= nblocks * 64) continue;
         c = CELL(row, tr);
-        if (c->note && c->note != NOTE_OFF) continue;
+        if (c->note && c->note != NOTE_OFF && c->instr) continue;
         c->vol = (uint8_t)(ve->vol + 1);
+    }
+    /* release: a stop would cut the sound, while an FM chip fades it out. Rows after the
+     * key-off follow the fade of the rendered sample (its part after the hold) with volume
+     * values; the stop comes when it is over */
+    {
+        int tr;
+        for (tr = 0; tr < tracks; tr++) {
+            int row, vol = 0, ins = 0;
+            for (row = 0; row < rows; row++) {
+                Cell *c = CELL(row, tr);
+                float rel[REL_STEPS];
+                int j, nrel;
+                if (c->note && c->note != NOTE_OFF && c->instr) { ins = c->instr; vol = song->instr[ins].volume; }
+                if (c->vol && c->note != NOTE_OFF) vol = c->vol - 1;
+                if (c->note != NOTE_OFF || !ins) continue;
+                nrel = release_curve(&song->instr[ins], o->render_rate ? o->render_rate : 22050, rel);
+                if (!nrel) continue;
+                c->note = 0; c->vol = 0;
+                for (j = 0; row + j < rows; j++) {
+                    Cell *d = CELL(row + j, tr);
+                    int step = (int)((j + 1) * (u / 441.0));          /* REL_STEPS of 10 ms */
+                    if (j && d->note && d->instr) break;
+                    if (j && d->note == NOTE_OFF) d->note = 0;
+                    if (step >= nrel || (int)(vol * rel[step] + 0.5f) < 1) { d->note = NOTE_OFF; d->vol = 0; break; }
+                    d->vol = (uint8_t)((int)(vol * rel[step] + 0.5f) + 1);
+                }
+                row += j - 1 > 0 ? j - 1 : 0;
+                ins = 0;
+            }
+        }
     }
 #undef CELL
     r->samples = x->nsmp;
@@ -1292,6 +1506,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
              r->notes_dropped ? ", some notes dropped" : "",
              r->instr_dropped ? ", >255 instruments: least used dropped" : "",
              "");
+    report(x, 100);
     ctx_free(x);
     free(x);
     return 1;

@@ -504,6 +504,13 @@ DWin win_vgm = { "vgm", "VGM Editor", 0, 0, 0, 0, 8, 4, 100, 40, 70, 16, 0, 1, v
 static V2SReport rep;
 static uint8_t pick[V2S_MAX_CHAN];
 static long row_ms10, conv_rate = 22050;
+static long auto_ms10;          /* the detected row as shown, and its exact length */
+static uint32_t auto_rows;
+/* the field only has tenths of ms: an untouched detected row keeps its exact length */
+static uint32_t row_of_field(void)
+{
+    return row_ms10 == auto_ms10 && auto_rows ? auto_rows : (uint32_t)(row_ms10 * 441 / 100);
+}
 static int ab_only, csel = -1, cscroll;
 static char cinfo[256];
 
@@ -518,9 +525,11 @@ static void analyse(int keep_grid)
     if (!loaded) { rep.nchan = 0; snprintf(cinfo, sizeof(cinfo), "No VGM loaded"); return; }
     v2s_defaults(&o);
     if (ab_only) vgmed_marks(&o.start, &o.end);
-    if (keep_grid && row_ms10 > 0) o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    if (keep_grid && row_ms10 > 0) o.row_samples = row_of_field();
+    else auto_rows = 0;
     vgm_analyse(&vf, &o, &rep);
     row_ms10 = (long)((uint64_t)rep.row_samples * 10000 / 44100);
+    if (!o.row_samples) { auto_rows = rep.row_samples; auto_ms10 = row_ms10; }
     memset(pick, 0, sizeof(pick));
     for (k = 0; k < MAX_TRACKS; k++) {
         int best = -1;
@@ -537,6 +546,8 @@ static void chan_label(int i, char *buf, int n)
     snprintf(buf, (size_t)n, "%s %-18s %5d notes", pick[i] ? "[x]" : "[ ]", rep.chan[i].name, rep.chan[i].notes);
 }
 
+static void progress(void *ud, int percent) { (void)ud; app_progress("Converting VGM...", percent); }
+
 static void convert(void)
 {
     V2SOptions o;
@@ -548,12 +559,13 @@ static void convert(void)
     if (app.modified && !ui_confirm("Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
     v2s_defaults(&o);
     if (ab_only) vgmed_marks(&o.start, &o.end);
-    o.row_samples = (uint32_t)(row_ms10 * 441 / 100);
+    o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
     n = song_new();
     if (!n) return;
+    o.progress = progress;
     if (!vgm_to_song(&vf, &o, n, &rr)) { song_free(n); app_status("Conversion failed: %s", rr.msg); return; }
     {
         uint32_t len = 0;
@@ -602,7 +614,7 @@ static void v2s_draw(DWin *w, Rect r)
         Rect b = { x, y, 14 * fw, bh };
         if (ui_button(b, "Convert")) convert();
         b.x += b.w + gap * 2;
-        ui_text(b.x, y + 3, PEN_DARK, -1, "Pitch slides, vibrato and OPL drums are not converted.");
+        ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: PSG hardware envelopes are not converted.");
     }
 }
 

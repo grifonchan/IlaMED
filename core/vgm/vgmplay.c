@@ -119,6 +119,16 @@ static double overall_factor(const VgmFile *v)
     return f;
 }
 
+static int gain_of(const VgmFile *v, int c, double norm)
+{
+    return (int)(chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1) + 0.5);
+}
+
+int vgmplay_chip_gain(const VgmFile *v, VgmChip c)
+{
+    return c < VC_COUNT ? gain_of(v, c, overall_factor(v)) : 256;
+}
+
 int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
 {
     int c, i;
@@ -141,7 +151,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
-            pc->gain = (int)(chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1) + 0.5);
+            pc->gain = gain_of(v, c, norm);
             chip_setup(p, (VgmChip)c, i);
         }
     }

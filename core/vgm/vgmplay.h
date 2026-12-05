@@ -48,6 +48,8 @@ void vgmplay_close(VgmPlayer *p);
 void vgmplay_seek(VgmPlayer *p, uint32_t time);
 void vgmplay_start(VgmPlayer *p, uint32_t time, int loops);
 void vgmplay_stop(VgmPlayer *p);
+/* Level the player gives chip c in this file (256 = unity) */
+int  vgmplay_chip_gain(const VgmFile *v, VgmChip c);
 /* Mute logical channels of a chip (bit n = channel n) */
 void vgmplay_set_mute(VgmPlayer *p, VgmChip c, int inst, uint32_t mask);
 uint32_t vgmplay_time(const VgmPlayer *p);       /* current time, 44.1 kHz samples */

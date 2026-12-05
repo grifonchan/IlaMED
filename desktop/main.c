@@ -734,6 +734,49 @@ static int global_key(const SDL_KeyboardEvent *e)
     }
 }
 
+static void present(void)
+{
+    SDL_UpdateTexture(texture, NULL, ui_pixels(), tex_w * 4);
+    SDL_RenderClear(renderer);
+    {
+        SDL_FRect dst = { 0, 0, (float)(tex_w * app.zoom), (float)(tex_h * app.zoom) };
+        SDL_RenderTexture(renderer, texture, NULL, &dst);
+    }
+    SDL_RenderPresent(renderer);
+}
+
+/* drawn over whatever the screen shows: the caller is busy and no frame runs */
+void app_progress(const char *what, int percent)
+{
+    int fw = ui_fw(), fh = ui_fh(), w = 40 * fw, h = 3 * fh + 20, x, y, bar;
+    char txt[8];
+    if (!texture) return;
+    ui_noclip();
+    x = (tex_w - w) / 2; y = (tex_h - h) / 2;
+    ui_fill(x, y, w, h, PEN_BG);
+    ui_bevel(x, y, w, h, 0);
+    ui_text(x + 8, y + 6, PEN_BLACK, -1, what);
+    bar = (w - 18) * percent / 100;
+    ui_bevel(x + 8, y + fh + 12, w - 16, fh + 4, 1);
+    if (bar > 0) ui_fill(x + 9, y + fh + 13, bar, fh + 2, PEN_ACCENT);
+    snprintf(txt, sizeof(txt), "%d%%", percent);
+    ui_text(x + w / 2 - 2 * fw, y + 2 * fh + 20, PEN_BLACK, -1, txt);
+    SDL_PumpEvents();
+    present();
+    if (getenv("ILA_PROGRESS_SNAPSHOT") && percent >= 50) {          /* automated tests */
+        static int done;
+        FILE *f = done ? NULL : fopen(getenv("ILA_PROGRESS_SNAPSHOT"), "wb");
+        if (f) {
+            int k, n = ui_w() * ui_h();
+            const uint32_t *px = ui_pixels();
+            fprintf(f, "P6\n%d %d\n255\n", ui_w(), ui_h());
+            for (k = 0; k < n; k++) { unsigned char rgb[3] = { (unsigned char)(px[k] >> 16), (unsigned char)(px[k] >> 8), (unsigned char)px[k] }; fwrite(rgb, 1, 3, f); }
+            fclose(f);
+            done = 1;
+        }
+    }
+}
+
 static void frame(void)
 {
     int ww, wh, w, h;
@@ -750,13 +793,7 @@ static void frame(void)
     ui_fill(0, 0, w, h, PEN_DARK);           /* screen backdrop */
     win_mouse();
     win_draw_all();
-    SDL_UpdateTexture(texture, NULL, ui_pixels(), w * 4);
-    SDL_RenderClear(renderer);
-    {
-        SDL_FRect dst = { 0, 0, (float)(w * app.zoom), (float)(h * app.zoom) };
-        SDL_RenderTexture(renderer, texture, NULL, &dst);
-    }
-    SDL_RenderPresent(renderer);
+    present();
     ui_in.pressed = ui_in.released = ui_in.rpressed = 0;
     ui_in.wheel = 0;
     ui_in.consumed = 0;
