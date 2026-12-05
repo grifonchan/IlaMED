@@ -21,7 +21,7 @@ enum {
     G_BLKPREV, G_BLKTXT, G_BLKNEXT, G_BLKNEW, G_BLKDEL, G_BLKROWS, G_BLKNAME,
     G_SEQPREV, G_SEQTXT, G_SEQNEXT, G_SEQBLK, G_SEQINS, G_SEQDEL,
     G_INSPREV, G_INSTXT, G_INSNEXT, G_INSNAME, G_INSWIN, G_LABWIN, G_VGMWIN,
-    G_LOAD, G_SAVE, G_SAVEAS, G_EXPORT, G_TRKWIN, G_STATUS,
+    G_LOAD, G_SAVE, G_SAVEAS, G_EXPORT, G_TRKWIN, G_STATUS, G_FILTER,
     G_COUNT
 };
 
@@ -72,9 +72,10 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x, y, bw + fw, gh, "Play Block", G_PLAYBLOCK, PLACETEXT_IN, TAG_END); x += bw + fw + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "Cont", G_CONT, PLACETEXT_IN, TAG_END); x += fw * 6 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "Stop", G_STOP, PLACETEXT_IN, TAG_END); x += fw * 6 + fw * 6;
-    g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Edit", G_EDIT, PLACETEXT_LEFT, GTCB_Checked, app.edit_mode, GTCB_Scaled, TRUE, TAG_END); x += 26 + fw * 9;
+    g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Edit", G_EDIT, PLACETEXT_LEFT, GTCB_Checked, app.edit_mode, GTCB_Scaled, TRUE, TAG_END); x += 26 + fw * 7;
     g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Oct", G_OCT, PLACETEXT_LEFT, GTIN_Number, app.octave, GTIN_MaxChars, 1, TAG_END); x += fw * 4 + fw * 6;
-    g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Step", G_STEP, PLACETEXT_LEFT, GTIN_Number, app.step, GTIN_MaxChars, 2, TAG_END);
+    g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Step", G_STEP, PLACETEXT_LEFT, GTIN_Number, app.step, GTIN_MaxChars, 2, TAG_END); x += fw * 4 + fw * 8;
+    g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Filter", G_FILTER, PLACETEXT_LEFT, GTCB_Checked, app_filter_get(), GTCB_Scaled, TRUE, TAG_END);
     y += gh + 4;
 
     /* row 1: song */
@@ -166,6 +167,7 @@ static void update(IlaWin *w)
     set_int(G_OCT, app.octave);
     set_int(G_STEP, app.step);
     if (gad[G_EDIT]) GT_SetGadgetAttrs(gad[G_EDIT], w->win, NULL, GTCB_Checked, app.edit_mode, TAG_END);
+    if (gad[G_FILTER]) GT_SetGadgetAttrs(gad[G_FILTER], w->win, NULL, GTCB_Checked, app_filter_get(), TAG_END);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -206,6 +208,11 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         break;
     case G_STOP: app_stop(); break;
     case G_EDIT: app.edit_mode = (g->Flags & GFLG_SELECTED) != 0; break;
+    case G_FILTER:
+        app_filter_set((g->Flags & GFLG_SELECTED) != 0);
+        app.prefs.audio_filter = app_filter_get();
+        app_status("Amiga audio filter %s", app_filter_get() ? "on" : "off");
+        break;
     case G_OCT: app.octave = clampi(get_int(G_OCT), 1, 8); break;
     case G_STEP: app.step = clampi(get_int(G_STEP), 0, 64); break;
     case G_SONGNAME: strncpy(s->name, get_str(G_SONGNAME), 63); app_set_modified(TRUE); app_title_update(); break;

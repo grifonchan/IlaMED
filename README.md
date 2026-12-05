@@ -7,14 +7,14 @@ chips of classic arcade boards into instruments.
 ![Block editor on an RTG screen](docs/screenshots/rtg_playing.png)
 
 Also available for **Linux and Windows** (SDL3): the same engine and the
-same windows, drawn in the same style (see the manual, section 18).
+same windows, drawn in the same style (see the manual, section 19).
 
 ## Features (work in progress)
 
 - **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Windows can be moved, and their positions are remembered.
 - **Editing**: up to 64 tracks and blocks of 1–256 rows. Keys and effect commands follow OctaMED.
 - **OctaMED import**: MMD0–MMD3 modules (MED, OctaMED, OctaMED SoundStudio), with tempo modes, echo, 16-bit and stereo samples, and synth/hybrid instruments (waveforms and volume/waveform tables).
-- **Audio output**: AHI, or Paula (8-bit) when AHI is not available.
+- **Audio output**: AHI, or Paula (8-bit) when AHI is not available. A **Filter** button switches the Amiga's low-pass filter.
 - **Formats**:
   - The native format `.ilmd` is an IFF `FORM ILMD` file.
   - MOD files can be imported.
@@ -32,7 +32,8 @@ same windows, drawn in the same style (see the manual, section 18).
   - Notes and FM/PSG voices become chip instruments.
   - PCM samples (DAC, OKI, SegaPCM, QSound, ADPCM) are extracted as sample instruments.
   - Up to 255 instruments.
-- **Planned**: a plugin API, intended for MIDI.
+- **Plugins**: a plugin API with MIDI drivers (camd.library on the Amiga, ALSA on Linux, winmm on Windows); see [docs/PLUGINS.md](docs/PLUGINS.md).
+- **MIDI**: MIDI instruments, OctaMED's MIDI commands, MIDI input.
 
 **User manual (Italian): [docs/MANUAL.md](docs/MANUAL.md).**
 
@@ -75,6 +76,10 @@ make dist       # dist/: Windows zip, Linux tar.gz, Amiga lha
 Amiberry. It can drive the program over IPC (keys, mouse, screenshots).
 
 ### VGM fidelity checks
+
+`python3 host/tests/v2s_ab.py build/host/ilarender <workdir> files.vgz...`
+checks the VGM → module conversion channel by channel: each channel of the
+original against the same track of the converted module.
 
 VGM playback is compared with [libvgm](https://github.com/ValleyBell/libvgm)'s
 `vgm2wav`. Build it yourself; it is not part of this repository. The checks:

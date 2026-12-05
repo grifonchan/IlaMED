@@ -10,8 +10,10 @@
  * PCM: YM2612 DAC, OKIM6295, SegaPCM, QSound, YM2610 ADPCM-A/B - the
  * samples are extracted from the ROM/data blocks (ADPCM decoded through
  * the chip cores) and become sample instruments; pitch from the rate.
- * Not converted: OPL rhythm mode, SSG of YM2203/2610, pitch slides and
- * vibrato (a note keeps the pitch of its key-on).
+ * The SSG of YM2203/2610 becomes AY voices; each OPL rhythm drum becomes a
+ * sample rendered by the chip core.
+ * Not converted: AY/SSG hardware envelopes, pitch slides and vibrato (a note
+ * keeps the pitch of its key-on).
  *
  * License: GPL-2.0-or-later
  */

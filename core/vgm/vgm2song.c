@@ -31,6 +31,7 @@ typedef struct {
     int16_t *data;              /* extracted after the scan */
     uint32_t len, lstart, llen;
     uint32_t srate;
+    uint8_t  regs[39];          /* OPL drum: registers of channels 7-9 */
 } PcmSmp;
 #define MAX_PCM 255
 typedef struct { uint32_t t; uint8_t chan; int8_t vol; } VolEv;
@@ -68,11 +69,13 @@ typedef struct {
     int      nsmp;
     ChipRom  rom_oki[2], rom_spcm[2], rom_qs, rom_adpa, rom_adpb;
     uint8_t  spcm_ram[2][256];
+    uint16_t spcm_newaddr[2];        /* channels whose play address was written since their last start */
     uint16_t qs_reg[256], qs_bank[16];
     uint8_t  oki_phrase[2];          /* 0x80 | phrase while a phrase byte is pending */
     uint8_t  oki_pending[2][4];      /* phrase to start, att in high nibble */
     uint8_t  oki_att[2][4];
     uint8_t *dac; uint32_t dac_len, dac_pos;
+    uint8_t  opl_bd[2];              /* last rhythm register */
     int      dac_run;                /* sample index of the running DAC note, -1 */
     uint32_t dac_t0, dac_start, dac_count, dac_last;
     const VgmFile *v;
@@ -92,6 +95,11 @@ static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
         i->chip = c; i->inst = (uint8_t)inst; i->ch = (uint8_t)ch; i->track = -1;
         if (x->v->dual[c]) snprintf(i->name, sizeof(i->name), "%s#%d ch%d", chname(c), inst + 1, ch + 1);
         else snprintf(i->name, sizeof(i->name), "%s ch%d", chname(c), ch + 1);
+        if (c == VC_YM3812 && ch >= 9) {
+            static const char *const drum[5] = { "bass drum", "snare", "tom", "cymbal", "hi-hat" };
+            snprintf(i->name, sizeof(i->name), "%s %s", chname(c), drum[ch - 9]);
+        } else if ((c == VC_YM2203 || c == VC_YM2610) && ch >= 6 && ch < 9)
+            snprintf(i->name, sizeof(i->name), "%s SSG %d", chname(c), ch - 5);
         memset(&x->st[x->nchan], 0, sizeof(ChState));
         x->st[x->nchan].note = -1;
         *k = ++x->nchan;
@@ -117,6 +125,16 @@ static void on_write(Ctx *x, const VgmEvent *e)
     switch (e->chip) {
     case VC_YM2612: case VC_YM2203: case VC_YM2610: {
         x->opn[in][e->port & 1][r] = (uint8_t)val;
+        if (e->chip != VC_YM2612 && e->port == 0 && r < 14) {          /* SSG: channels 7-9 */
+            int k;
+            if (r < 6) mark(x, (VgmChip)e->chip, in, 6 + r / 2, 0);
+            else if (r >= 8 && r <= 10) mark(x, (VgmChip)e->chip, in, 6 + r - 8, 0);
+            else if (r == 6 || r == 7 || r >= 11) for (k = 6; k < 9; k++) {
+                if (x->key[e->chip][in][k]) mark(x, (VgmChip)e->chip, in, k, 0);
+                else if (r == 7) mark(x, (VgmChip)e->chip, in, k, 0);
+            }
+            break;
+        }
         if (e->port == 0 && r == 0x28) {
             int c = (int)(val & 7);
             if ((c & 3) == 3) break;
@@ -182,7 +200,13 @@ static void on_write(Ctx *x, const VgmEvent *e)
             int i = x->key[VC_YM3812][in][r - 0xA0] - 1;
             if (i >= 0) x->st[i].dirty = 1;
         }
-        if (r == 0xBD && (val & 0x20)) x->pcm = 1;   /* rhythm mode: drums not converted */
+        if (r == 0xBD) {                             /* rhythm mode: five drums, channels 10-14 */
+            int k;
+            for (k = 0; k < 5; k++)
+                if ((val & 0x20) && (val & (0x10 >> k)) && !((x->opl_bd[in] & 0x20) && (x->opl_bd[in] & (0x10 >> k))))
+                    mark(x, VC_YM3812, in, 9 + k, 1);
+            x->opl_bd[in] = (uint8_t)val;
+        }
         break;
     case VC_SN76489: {
         if (e->port) break;
@@ -243,8 +267,11 @@ static void on_write(Ctx *x, const VgmEvent *e)
         int c = (r >> 3) & 15;
         uint8_t old = x->spcm_ram[in][r & 0xff];
         x->spcm_ram[in][r & 0xff] = (uint8_t)val;
+        if ((r & 0x87) == 0x84 || (r & 0x87) == 0x85) x->spcm_newaddr[in] |= (uint16_t)(1u << c);
         if ((r & 0x87) == 0x86) {
-            if ((old & 1) && !(val & 1)) mark(x, VC_SEGAPCM, in, c, 1);
+            /* the chip stops a one-shot by itself: a driver restarts it with a new address and
+             * "run", without writing "stop" first */
+            if (!(val & 1) && ((old & 1) || ((x->spcm_newaddr[in] >> c) & 1))) x->spcm_newaddr[in] &= (uint16_t)~(1u << c), mark(x, VC_SEGAPCM, in, c, 1);
             else if (!(old & 1) && (val & 1)) { int i = x->key[VC_SEGAPCM][in][c] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; } }
         } else if ((r & 0x87) == 0x02 || (r & 0x87) == 0x03) {
             int i = x->key[VC_SEGAPCM][in][c] - 1;
@@ -293,6 +320,20 @@ static int fm_norm(FmPatch *f)
 
 typedef struct { int audible; double hz; int vol; ChipPatch p; } Eval;
 
+static void ay_eval(const uint8_t *R, int c, uint32_t clock, Eval *ev)
+{
+    int per = ((R[c * 2 + 1] & 15) << 8) | R[c * 2], vreg = R[8 + c];
+    int tone = !((R[7] >> c) & 1), noise = !((R[7] >> (3 + c)) & 1);
+    int vol = (vreg & 0x10) ? 15 : (vreg & 15);
+    chippatch_default(&ev->p, CHIP_AY8910);
+    ev->audible = vol > 0 && (tone || noise) && (!tone || per > 0);
+    ev->vol = (int)(64.0 * ila_exp2((vol - 15) / 2.0) + 0.5);
+    ev->hz = tone && per ? clock / (16.0 * per) : 0;
+    ev->p.u.psg.tone = (uint8_t)tone; ev->p.u.psg.noise = (uint8_t)noise;
+    ev->p.u.psg.noise_period = noise ? (uint8_t)(R[6] & 31) : 0;
+    ev->p.volume = 15;
+}
+
 static int eval_channel(Ctx *x, int ci, Eval *ev)
 {
     const V2SChannel *ch = &x->info[ci];
@@ -300,6 +341,14 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
     int in = ch->inst, c = ch->ch, k;
     uint32_t clock = v->clock[ch->chip];
     memset(ev, 0, sizeof(*ev));
+    if ((ch->chip == VC_YM2203 || ch->chip == VC_YM2610) && c >= 6) {
+        /* SSG: an AY whose tone is clock / (32 * period) on the YM2203, / (64 * period) on the
+         * YM2610 (measured on the player) */
+        uint32_t ay = clock / (ch->chip == VC_YM2203 ? 2 : 4);
+        ay_eval(x->opn[in][0], c - 6, ay, ev);
+        ev->p.clock = ay;
+        return 1;
+    }
     switch (ch->chip) {
     case VC_YM2612: case VC_YM2203: case VC_YM2610: {
         int port = c / 3, cc = c % 3;
@@ -404,20 +453,9 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         ev->p.volume = 15;
         break;
     }
-    case VC_AY8910: {
-        const uint8_t *R = x->ay[in];
-        int per = ((R[c * 2 + 1] & 15) << 8) | R[c * 2], vreg = R[8 + c];
-        int tone = !((R[7] >> c) & 1), noise = !((R[7] >> (3 + c)) & 1);
-        int vol = (vreg & 0x10) ? 15 : (vreg & 15);
-        chippatch_default(&ev->p, CHIP_AY8910);
-        ev->audible = vol > 0 && (tone || noise) && (!tone || per > 0);
-        ev->vol = (int)(64.0 * ila_exp2((vol - 15) / 2.0) + 0.5);
-        ev->hz = tone && per ? clock / (16.0 * per) : 0;
-        ev->p.u.psg.tone = (uint8_t)tone; ev->p.u.psg.noise = (uint8_t)noise;
-        ev->p.u.psg.noise_period = noise ? (uint8_t)(R[6] & 31) : 0;
-        ev->p.volume = 15;
+    case VC_AY8910:
+        ay_eval(x->ay[in], c, clock, ev);
         break;
-    }
     case VC_K051649: {
         int per = x->scc_per[in][c];
         chippatch_default(&ev->p, CHIP_K051649);
@@ -501,7 +539,8 @@ static void add_vol(Ctx *x, int ci, uint32_t t, int vol)
 static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND ||
-           (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6);
+           (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
+           (c->chip == VC_YM3812 && c->ch >= 9);
 }
 
 static int find_smp(Ctx *x, VgmChip chip, int inst, uint32_t start, uint32_t end, uint32_t loop, uint32_t param, double rate)
@@ -570,6 +609,31 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
     double rate = 0;
     if (st->keyon < 0) { end_note(x, ci, t); st->keyon = 0; return; }
     switch (ch->chip) {
+    case VC_YM3812: {
+        /* a drum is the chip's own sound with these registers: one sample per setting,
+         * the level of its operator becomes the note volume */
+        static const uint8_t slot[6] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15 };
+        static const uint8_t base[5] = { 0x20, 0x40, 0x60, 0x80, 0xE0 };
+        static const uint8_t level_slot[5] = { 3, 4, 2, 5, 1 };       /* BD, SD, TOM, TC, HH */
+        static const uint8_t parent[5] = { 0, 1, 2, 2, 1 };
+        const uint8_t *R = x->opl[in];
+        uint8_t regs[39];
+        uint32_t h = 2166136261u;
+        int k = c - 9, b, s, tl;
+        if (!st->keyon) return;
+        for (b = 0; b < 5; b++) for (s = 0; s < 6; s++) regs[b * 6 + s] = R[base[b] + slot[s]];
+        for (s = 0; s < 3; s++) { regs[30 + s] = R[0xA6 + s]; regs[33 + s] = R[0xB6 + s] & 0x1F; regs[36 + s] = R[0xC6 + s]; }
+        tl = regs[6 + level_slot[k]] & 63;
+        regs[6 + level_slot[k]] &= 0xC0;
+        /* only what this drum hears: its channel (metal drums mix channels 8 and 9) */
+        for (s = 0; s < 6; s++) if (s % 3 != parent[k] && !((k == 3 || k == 4) && s % 3)) for (b = 0; b < 5; b++) regs[b * 6 + s] = 0;
+        for (s = 0; s < 3; s++) if (s != parent[k] && !((k == 3 || k == 4) && s)) regs[30 + s] = regs[33 + s] = regs[36 + s] = 0;
+        for (b = 0; b < 39; b++) h = (h ^ regs[b]) * 16777619u;
+        si = find_smp(x, VC_YM3812, in, h, h + 1, ~0u, (uint32_t)k, 44100);
+        if (si >= 0) memcpy(x->smp[si].regs, regs, sizeof(regs));
+        vol = tl_to_vol(tl, 0.75);
+        break;
+    }
     case VC_OKIM6295: {
         int ph = x->oki_pending[in][c], k;
         static const int8_t att_db[16] = { 0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45 };
@@ -748,6 +812,17 @@ static void setup_adpb(ChipCore *c, const PcmSmp *p)
     chip_write(c, 0, 0x10, 0x80);
 }
 
+static void setup_drum(ChipCore *c, const PcmSmp *p)
+{
+    static const uint8_t base[5] = { 0x20, 0x40, 0x60, 0x80, 0xE0 };
+    int b, s;
+    chip_write(c, 0, 0x01, 0x20);
+    for (b = 0; b < 5; b++) for (s = 0; s < 6; s++) chip_write(c, 0, base[b] + 0x10 + s, p->regs[b * 6 + s]);
+    for (s = 0; s < 3; s++) { chip_write(c, 0, 0xA6 + s, p->regs[30 + s]); chip_write(c, 0, 0xB6 + s, p->regs[33 + s]); chip_write(c, 0, 0xC6 + s, p->regs[36 + s]); }
+    chip_write(c, 0, 0xBD, 0x20);
+    chip_write(c, 0, 0xBD, 0x20 | (0x10 >> p->param));
+}
+
 static void trim_tail(PcmSmp *p)
 {
     while (p->len > 64 && p->data[p->len - 1] > -64 && p->data[p->len - 1] < 64 && !p->llen) p->len--;
@@ -781,6 +856,11 @@ static void extract_pcm(Ctx *x)
             p->data = render_core(CHIP_OKIM6295, v->clock[VC_OKIM6295] | ((v->clkflag[VC_OKIM6295] & 1) ? 0x80000000u : 0),
                                   &x->rom_oki[p->inst], CHIPROM_MAIN, setup_oki, p, n * 2 + 64, &p->srate);
             p->len = p->data ? (n * 2 + 64 < p->srate * 10 ? n * 2 + 64 : p->srate * 10) : 0;
+            break;
+        case VC_YM3812:
+            p->data = render_core(CHIP_YM3812, v->clock[VC_YM3812], &x->rom_oki[0], CHIPROM_MAIN, setup_drum, p, 44100, &p->srate);
+            p->len = p->data ? (44100 < p->srate * 10 ? 44100 : p->srate * 10) : 0;
+            p->rate = p->srate;
             break;
         case VC_YM2610:
             if (p->param == 0xA) {
@@ -1030,6 +1110,9 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     r->pcm_skipped = x->pcm;
     u = o->row_samples ? o->row_samples : detect_grid(x);
     if (u < 64) u = 64;
+    /* a row shorter than a tick at the fastest tempo cannot be played: BPM would be clipped
+     * and the whole song would run slow */
+    while (u < 2.5 * 44100 / 255 + 1) u *= 2;
     r->row_samples = u;
     {   /* phase: put the first note exactly on a row */
         uint32_t f = first_onset(x);
@@ -1208,7 +1291,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
              tracks, r->instruments, x->nsmp, rows, r->bpm, r->tpl,
              r->notes_dropped ? ", some notes dropped" : "",
              r->instr_dropped ? ", >255 instruments: least used dropped" : "",
-             x->pcm ? ", OPL rhythm not converted" : "");
+             "");
     ctx_free(x);
     free(x);
     return 1;

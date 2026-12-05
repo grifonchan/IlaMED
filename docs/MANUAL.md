@@ -144,6 +144,7 @@ IlaMED segue la terminologia di OctaMED:
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
+| **Filter** | Solo Amiga: accende o spegne il filtro passa-basso dell'audio (quello legato al LED di alimentazione: LED pieno = filtro acceso). Agisce sull'uscita di Paula, con AHI come con il driver Paula; non ha effetto su un audio che non passa da Paula. La casella mostra lo stato vero del filtro. Alcuni driver AHI lo spengono all'apertura dell'audio: finché non tocchi il tasto, IlaMED lo lascia così; dopo, applica la tua scelta (ricordata anche al prossimo avvio). All'uscita rimette il filtro com'era all'avvio. |
 | **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo (BPM 32-999). |
 | Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Name** il nome. |
 | Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
@@ -518,6 +519,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 2. Trova la **griglia ritmica**, cioè la durata di una riga, e quantizza le note.
 3. Ricava gli **strumenti**:
    - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
+   - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY;
+   - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce, con un sample per ogni impostazione;
    - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
 4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota.
 
@@ -537,8 +540,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 ### Non vengono convertiti
 
 - slide di intonazione e vibrato: ogni nota tiene l'altezza dell'attacco;
-- la modalità ritmica dell'OPL (le percussioni dell'YM3812);
-- la parte SSG di YM2203 e YM2610;
+- gli inviluppi hardware di AY e SSG;
+- i cambi di nota FM senza un nuovo attacco (legato): resta la nota dell'attacco;
 - oltre 255 strumenti, i meno usati vengono scartati.
 
 ---
@@ -596,7 +599,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | **Verifica con OctaMED originale** | Il comportamento è stato misurato su OctaMED SoundStudio 1.03c (freeware), registrando su disco in Mix mode un brano di prova costruito da OctaMED stesso. Misurati: la frequenza esatta delle note in Mix mode (il Do di riferimento è 8372 Hz, non gli 8363 dei player Paula), le slide 01/02 e 21/22 calcolate sulla frequenza, i ritardi e i retrigger 0FF1-0FF5 e 1Fxy (con TPL 6, 7 e 8), portamento 03 e vibrato 04/14 (calcolati sulla frequenza come le slide, e il vibrato senza ritornare al centro a ogni riga), le slide fini 11/12, 0FFD con hold/decay, 20xx (anche ai bordi del sample), il pan 2E, l'eco e 2F E1-E6, la separazione stereo 2F Dx. Registrati anche 05/06 e le slide di volume 0A/0D (uguali a ProTracker), il tremolo 07 (in OctaMED molto meno profondo: circa 1/4 di quello ProTracker, e continuo tra le righe) e l'arpeggio 00 (in OctaMED l'ordine è +x, +y, nota, invece di nota, +x, +y). IlaMED coincide con la registrazione entro lo 0,1% di intonazione su tutte le righe misurate; il test resta nella suite (`host/tests/octamed_ref.py`). |
 | Comando **2F D0-DF** (separazione stereo) | Non eseguito: in OctaMED è un incrocio dei canali in controfase con un'intensità non documentata. |
 | Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) su tracce **non** MIDI | Non hanno effetto (come in OctaMED) e vengono scartati; il report dice quanti sono. |
-| **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: IlaMED non emula il filtro passa-basso. |
+| **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: il filtro si comanda solo a mano, con **Filter** nel pannello principale (sezione 5). |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
 | Più canzoni nello stesso file | Si importa solo la prima. |
 
@@ -860,4 +863,4 @@ Le impostazioni sono nel file `ilamed.ini`:
 
 ### Cosa manca ancora
 
-I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).
+Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).

@@ -69,6 +69,10 @@ void player_init(Player *p, Song *s, Mixer *m)
     }
 }
 
+/* the ProTracker limit does not apply to IlaMED's chip instruments: they are rendered at the
+ * mix rate, where it would flatten every note more than half an octave above the rendered one */
+static int32_t per_min(const Instrument *in) { return in->type == INST_CHIP ? 16 : PERIOD_MIN; }
+
 /* playback frequency (16.16 Hz) of a period (1/16 units) for an instrument */
 static uint64_t per_hz16(const Instrument *in, int32_t per)
 {
@@ -79,7 +83,7 @@ static int32_t hz_per(const Instrument *in, int32_t hz)
 {
     uint64_t d = (uint64_t)PT_C2_RATE * (uint64_t)(hz > 0 ? hz : 1);
     uint64_t per = ((uint64_t)PAL_CLOCK * 16 * in->smp.base_rate + d / 2) / d;
-    return per < PERIOD_MIN ? PERIOD_MIN : per > PERIOD_MAX ? PERIOD_MAX : (int32_t)per;
+    return per < (uint64_t)per_min(in) ? per_min(in) : per > PERIOD_MAX ? PERIOD_MAX : (int32_t)per;
 }
 
 /* OctaMED Mix mode pitch slides (Player_mix.code, checked by recording OctaMED 1.03c):
@@ -118,7 +122,7 @@ static void apply_voice(Player *p, int tr)
     uint64_t hz;
     if (!in || per <= 0) return;
     if (in->synth && t->syn.active) { per = medsynth_period(&t->syn, per); vol = medsynth_volume(&t->syn, vol < 0 ? 0 : vol, (s->flags & SONGF_MED_MIX) != 0); }
-    if (per < PERIOD_MIN) per = PERIOD_MIN;
+    if (per < per_min(in)) per = per_min(in);
     if (vol < 0) vol = 0;
     if (vol > 64) vol = 64;
     /* hz(16.16) = PAL*16/per * base/8287; OctaMED Mix slides keep an exact whole-Hz frequency */
@@ -931,7 +935,7 @@ static void jam_tick(Player *p)
         }
         per = medsynth_period(&j->syn, j->period);
         vol = medsynth_volume(&j->syn, j->vol, (p->song->flags & SONGF_MED_MIX) != 0);
-        if (per < PERIOD_MIN) per = PERIOD_MIN;
+        if (per < per_min(in)) per = per_min(in);
         mixer_set_rate(p->mix, MIX_JAM + v, per_hz16(in, per));
         mixer_set_vol(p->mix, MIX_JAM + v, vol < 0 ? 0 : vol > 64 ? 64 : vol, 0);
     }

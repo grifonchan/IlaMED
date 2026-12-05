@@ -180,12 +180,21 @@ static int filter_write(const VgmPlayChip *pc, const VgmEvent *e, uint32_t *val)
             for (k = 0; k < 6; k++) if (m & (1u << (9 + k))) *val &= ~(1u << k);
             return 1;
         }
+        if (e->chip == VC_YM2610 && e->port == 0 && e->reg == 0x10 && (m & (1u << 15))) *val &= ~0x80u;   /* ADPCM-B */
         return 1;
     case VC_YM2151:
         if (e->reg == 0x08 && (m & (1u << (*val & 7)))) *val &= 7;
         return 1;
     case VC_YM3812: case VC_YM3526: case VC_Y8950: case VC_YMF262:
         if (e->reg >= 0xB0 && e->reg <= 0xB8 && e->ch >= 0 && (m & (1u << e->ch))) *val &= ~0x20u;
+        if (e->reg == 0xBD) {
+            /* rhythm: bit 9..13 = BD, SD, TOM, TC, HH. With none of them set, a muted channel
+             * 7/8/9 takes its drums with it */
+            static const uint8_t parent[5] = { 6, 7, 8, 8, 7 };
+            int k;
+            for (k = 0; k < 5; k++)
+                if ((m & (1u << (9 + k))) || (!(m & (0x1Fu << 9)) && (m & (1u << parent[k])))) *val &= ~(0x10u >> k);
+        }
         return 1;
     default:
         return 1;   /* PSG / PCM cores mute through chip_set_mute */

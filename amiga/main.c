@@ -26,6 +26,7 @@
 #include <exec/memory.h>
 #include <dos/dosextens.h>
 #include <graphics/modeid.h>
+#include <hardware/cia.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -304,6 +305,20 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Controllers & Messages...", (STRPTR)"0", 0, 0, (APTR)M_WMIDI },
     { NM_END, NULL, NULL, 0, 0, NULL }
 };
+
+/* The Amiga's low-pass filter is switched by the power LED bit of CIA-A (0 = LED
+ * bright = filter on). It sits after Paula, whichever driver feeds it. */
+#define CIAA_PRA (*(volatile UBYTE *)0xbfe001)
+
+BOOL app_filter_get(void) { return (CIAA_PRA & CIAF_LED) == 0; }
+
+void app_filter_set(BOOL on)
+{
+    Disable();
+    if (on) CIAA_PRA &= (UBYTE)~CIAF_LED;
+    else CIAA_PRA |= CIAF_LED;
+    Enable();
+}
 
 /* Optional QSound DSP ROM (Capcom, not distributable): MAME's qsound.zip or
  * dl-1425.bin, in PROGDIR:roms/ or next to the program. */
@@ -610,6 +625,7 @@ static int real_main(int argc, char **argv)
     const char *song_arg = NULL, *snap = NULL;
     BOOL quit_after = FALSE, ask_mode = FALSE, no_audio = FALSE, force_paula = FALSE;
     int i, rc = 0, playstop = 0;
+    int filter_found = -1;           /* filter state to give back at exit */
     char wbargs[160], *wbv[12];
 
     /* started from Workbench (argc 0): the variable IlaMED_test can carry the same options, for
@@ -662,6 +678,8 @@ static int real_main(int argc, char **argv)
     memset(&app, 0, sizeof(app));
     InitSemaphore(&app.lock);
     prefs_load(&app.prefs);
+    filter_found = app_filter_get();
+    ila_log("audio filter found %s", filter_found ? "on" : "off");
     app.octave = 2; app.step = 1; app.cur_instr = 1;
     strcpy(app.audio_name, "no audio");
     load_qsound_rom();
@@ -689,6 +707,10 @@ static int real_main(int argc, char **argv)
     else app_status("Ready");
 
     ila_log("audio: %s", app.audio_name);
+    /* after the audio driver: AHI's Paula drivers set the filter their own way when they start */
+    ila_log("audio filter after audio start: %s", app_filter_get() ? "on" : "off");
+    if (app.prefs.audio_filter >= 0) app_filter_set(app.prefs.audio_filter);   /* else as the driver left it */
+    ila_log("audio filter set: %s", app_filter_get() ? "on" : "off");
     if (song_arg) app_load_song(song_arg);
     ila_log("song loaded");
     open_windows();
@@ -711,11 +733,13 @@ static int real_main(int argc, char **argv)
         ila_log("test: play");
         app_play(PLAY_SONG);
         Delay(playstop * 50);
+        ila_log("test: audio filter while playing: %s", app_filter_get() ? "on" : "off");
         ila_log("test: stop");
         app_stop();
         ila_log("test: stopped");
         Delay(100);
         ila_log("test: 2 s after stop");
+        ila_log("test: audio filter after stop: %s", app_filter_get() ? "on" : "off");
     }
     if (!quit_after) event_loop();
 
@@ -730,6 +754,10 @@ static int real_main(int argc, char **argv)
     prefs_save(&app.prefs);
     ila_log("exit: prefs saved");
 out:
+    if (filter_found >= 0) {
+        app_filter_set(filter_found);
+        ila_log("exit: audio filter %s", app_filter_get() ? "on" : "off");
+    }
     if (app_menu) { FreeMenus(app_menu); app_menu = NULL; }
     ila_log("exit: menus freed");
     if (app.scr) screen_close();

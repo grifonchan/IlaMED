@@ -42,6 +42,7 @@ typedef struct {
     BYTE    audio_paula;    /* 1 = force Paula fallback */
     BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
     BYTE    mix_interp;     /* mixer interpolation MIX_INTERP_* (default sinc) */
+    BYTE    audio_filter;   /* Amiga low-pass (LED) filter: 1 on, 0 off, -1 leave as found */
     /* MIDI menu (OctaMED's names) */
     BYTE    midi_in_active; /* Input Active: notes from MIDI in are played / entered */
     BYTE    midi_read_vol;  /* Read Volume: velocity entered as 0C */
@@ -196,6 +197,8 @@ void app_handle_menu(UWORD code);              /* main.c */
 void editor_key_up(UWORD code);                /* key release: stop jam */
 Block *app_block(void);
 void app_title_update(void);
+BOOL app_filter_get(void);                   /* the Amiga low-pass (LED) filter */
+void app_filter_set(BOOL on);
 
 /* screen */
 BOOL screen_open(void);

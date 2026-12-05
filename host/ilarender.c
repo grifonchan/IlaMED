@@ -174,6 +174,15 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     if (frames > (uint32_t)maxsec * rate) frames = (uint32_t)maxsec * rate;
     buf = (int16_t *)malloc((size_t)frames * 4);
     vgmplay_start(&p, 0, 0);
+    if (getenv("ILA_VGM_ONLY")) {             /* debug: "chip,inst,ch" = hear one channel only */
+        int oc = -1, oi = 0, och = 0, c, i;
+        sscanf(getenv("ILA_VGM_ONLY"), "%d,%d,%d", &oc, &oi, &och);
+        for (c = 0; c < VC_COUNT; c++)
+            for (i = 0; i < 2; i++) {
+                uint32_t keep = c == oc && i == oi ? 1u << (c == VC_YM2612 && och == 6 ? 5 : och) : 0;
+                vgmplay_set_mute(&p, (VgmChip)c, i, 0x3FFFF & ~keep);
+            }
+    }
     vgmplay_render(&p, buf, frames);
     write_wav(out, buf, frames, rate);
     printf("%s: %.1f s, %lu events%s\n", in, frames / (double)rate, (unsigned long)v.nev,
@@ -206,6 +215,8 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
     for (i = 0; i < r.nchan; i++)
         printf("  %-18s notes %5d  %s\n", r.chan[i].name, r.chan[i].notes, r.chan[i].track >= 0 ? "-> track" : "(not converted)");
+    for (i = 0; i < r.nchan; i++)             /* for scripts: chip, instance, channel, track, notes */
+        if (getenv("ILA_CHANMAP")) printf("MAP %d %d %d %d %d %s\n", r.chan[i].chip, r.chan[i].inst, r.chan[i].ch, r.chan[i].track, r.chan[i].notes, r.chan[i].name);
     if (ok) ok = ilmd_save(s, out);
     song_free(s);
     vgm_free(&v);
