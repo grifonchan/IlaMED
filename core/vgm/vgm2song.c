@@ -971,13 +971,16 @@ static void extract_pcm(Ctx *x)
     }
 }
 
-static void settle(Ctx *x, uint32_t t)
+/* pcm: settle the sample chips (at every new time) or the synthesis chips (after a burst) */
+static void settle(Ctx *x, uint32_t t, int pcm)
 {
     int ci;
     for (ci = 0; ci < x->nchan; ci++) {
         ChState *s = &x->st[ci];
         Eval ev;
         int fm;
+        VgmChip chip = x->info[ci].chip;
+        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND) != pcm) continue;
         if (!s->dirty) continue;
         s->dirty = 0;
         if (is_pcm_chan(&x->info[ci])) { pcm_settle(x, ci, t); continue; }
@@ -999,6 +1002,7 @@ static void settle(Ctx *x, uint32_t t)
 static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 {
     uint32_t i, last = 0;
+    uint32_t first = 0;                  /* first write of the current burst */
     int ci;
     load_blocks(x);
     x->dac_run = -1;
@@ -1006,12 +1010,20 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
         if (!(i & 1023)) report(x, (int)((uint64_t)i * 25 / v->nev));
-        if (e->time != last) { settle(x, last < start ? start : last); last = e->time; }
+        /* evaluate when a burst of writes is over, not at every new sample: some drivers key a
+         * note on and only then write its frequency, a sample or two later */
+        if (e->time != last) settle(x, last < start ? start : last, 1);
+        if (e->time - last > 3 || e->time - first > 88) {
+            settle(x, first < start ? start : first, 0);
+            first = e->time;
+        }
+        last = e->time;
         if (e->time >= end) break;
         if (e->kind == VE_WRITE && !(e->flags & VEF_MUTED)) on_write(x, e);
         else if (e->kind == VE_RAW && ((e->op & 0xF0) == 0x80 || e->op == 0xE0) && !(e->flags & VEF_MUTED)) dac_event(x, e);
     }
-    settle(x, last < start ? start : last);
+    settle(x, last < start ? start : last, 1);
+    settle(x, first < start ? start : first, 0);
     dac_finish(x);
     for (ci = 0; ci < x->nchan; ci++) end_note(x, ci, end);
     /* notes that started before the range begin at its start */

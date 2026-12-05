@@ -4,6 +4,11 @@ player) against the same track of the conversion (soloed in the module player).
 
 usage: v2s_ab.py ilarender workdir file.vg[mz] ... [--sec N]
 
+Only what would be heard counts: frames of a channel more than 40 dB under the
+loudest part of the original's full mix are ignored. The silence at the start
+does not count either: the constant offset between the two full mixes is
+measured once per file and removed.
+
 Per channel: level (dB, relative to the file's median offset), correlation of
 the 20 ms loudness envelope, spectral similarity of the frames where the
 original sounds, and the share of its sounding time the conversion is silent.
@@ -55,13 +60,32 @@ def pitch(a, b, n, act):
         ok += abs(1200 * np.log2(fine(Y, j) / fine(X, k))) <= 25
     return ok / tot if tot else 0.0
 
-def compare(a, b):
+def start_offset(a, b, rate):
+    """Samples by which b (the module) is ahead of a (negative: behind), from the
+    onsets of the two loudness envelopes, within half a second."""
+    h = rate // 400
+    def onsets(x):
+        m = len(x) // h
+        e = np.sqrt((x[:m * h].reshape(m, h) ** 2).mean(1))
+        return np.maximum(np.diff(e, prepend=0), 0)
+    x, y = onsets(a), onsets(b)
+    m = min(len(x), len(y)); x, y = x[:m], y[:m]
+    R = rate // 2 // h
+    def score(l):
+        return float(np.dot(x[l:], y[:m - l])) if l >= 0 else float(np.dot(x[:m + l], y[-l:]))
+    return max(range(-R, R + 1), key=score) * h
+
+def align(c, off):
+    return np.concatenate([np.zeros(off), c]) if off >= 0 else c[-off:]
+
+def compare(a, b, floor):
     n = min(len(a), len(b)) // H - 3
     ra, sa = frames(a, n); rb, sb = frames(b, n)
-    act = ra > max(30, ra.max() * 0.03)
+    act = ra > max(30, ra.max() * 0.03, floor)
     if act.sum() < 5: return None
     sim = (sa * sb).sum(1) / (np.linalg.norm(sa, axis=1) * np.linalg.norm(sb, axis=1) + 1e-9)
-    env = np.corrcoef(ra, rb)[0, 1] if rb.std() > 0 else 0.0
+    either = act | (rb > max(30, floor))
+    env = np.corrcoef(ra[either], rb[either])[0, 1] if rb[either].std() > 0 and ra[either].std() > 0 else 0.0
     lvl = 20 * np.log10((np.sqrt((rb[act] ** 2).mean()) + 1) / (np.sqrt((ra[act] ** 2).mean()) + 1))
     gap = float((rb[act] < ra[act] * 0.1).mean())
     return dict(sim=float(sim[act].mean()), env=float(env), lvl=float(lvl), gap=gap, act=int(act.sum()), pit=float(pitch(a, b, n, act)))
@@ -80,18 +104,25 @@ def main():
         chans = [l.split(None, 6) for l in r.stdout.splitlines() if l.startswith('MAP ')]
         if r.returncode or not chans:
             print('CONVERSION FAILED', f, r.stdout[-200:]); continue
+        o, c = os.path.join(work, 'o.wav'), os.path.join(work, 'c.wav')
+        subprocess.run([tool, 'vgm', f, o, str(sec)], capture_output=True)
+        subprocess.run([tool, 'render', ilmd, c, str(sec)], capture_output=True)
+        (mix, rate), mod = read(o), read(c)[0]
+        off = start_offset(mix, mod, rate)
+        n = len(mix) // H - 3
+        floor = frames(mix, n)[0].max() * 0.01            # -40 dB: not heard in the original
+        print('OFFSET', os.path.basename(f), f'{off * 1000 / rate:.1f} ms', file=sys.stderr)
         res, offs = [], []
         for l in r.stdout.splitlines():
             if l.startswith('GAIN '): print('GAIN', os.path.basename(f), l[5:], file=sys.stderr)
         for _, chip, inst, ch, trk, notes, name in chans:
-            o, c = os.path.join(work, 'o.wav'), os.path.join(work, 'c.wav')
             subprocess.run([tool, 'vgm', f, o, str(sec)], env=dict(os.environ, ILA_VGM_ONLY=f'{chip},{inst},{ch}'), capture_output=True)
             if int(trk) < 0:
                 a = read(o)[0]
-                if np.abs(a - np.median(a)).max() > 200: res.append((name, None))
+                if frames(a, n)[0].max() > max(30, floor): res.append((name, None))
                 continue
             subprocess.run([tool, 'render', ilmd, c, str(sec)], env=dict(os.environ, ILA_SOLO=trk), capture_output=True)
-            m = compare(read(o)[0], read(c)[0])
+            m = compare(read(o)[0], align(read(c)[0], off), floor)
             if m: res.append((name, m)); offs.append(m['lvl'])
         med = float(np.median(offs)) if offs else 0
         for name, m in res:
