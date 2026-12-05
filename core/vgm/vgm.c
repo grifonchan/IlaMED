@@ -28,8 +28,9 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_YM2151: return CHIP_YM2151;
     case VC_SEGAPCM: return CHIP_SEGAPCM;
     case VC_YM2203: return CHIP_YM2203;
+    case VC_YM2608: return CHIP_CORE_YM2608;
     case VC_YM2610: return CHIP_YM2610;
-    case VC_YM3812: return CHIP_YM3812;
+    case VC_YM3812: case VC_YM3526: return CHIP_YM3812;   /* the OPL is a subset of the OPL2 */
     case VC_AY8910: return CHIP_AY8910;
     case VC_OKIM6295: return CHIP_OKIM6295;
     case VC_K051649: return CHIP_K051649;
@@ -167,6 +168,29 @@ static void gd3_str(const uint8_t *p, uint32_t len, uint32_t *pos, char *out, in
     out[n] = 0;
 }
 
+/* the chips of the header that have no core: their parts are silent and not converted */
+static void list_missing(VgmFile *v, const uint8_t *d, uint32_t len)
+{
+    static const struct { uint16_t off, ver; const char *name; } other[] = {
+        { 0x10, 0x100, "YM2413" }, { 0x40, 0x151, "RF5C68" }, { 0x58, 0x151, "Y8950" },
+        { 0x5C, 0x151, "YMF262" }, { 0x60, 0x151, "YMF278B" }, { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
+        { 0x6C, 0x151, "RF5C164" }, { 0x70, 0x151, "PWM" }, { 0x80, 0x161, "Game Boy" }, { 0x84, 0x161, "NES" },
+        { 0x88, 0x161, "MultiPCM" }, { 0x8C, 0x161, "uPD7759" }, { 0x90, 0x161, "OKIM6258" }, { 0xA0, 0x161, "K054539" },
+        { 0xA4, 0x161, "HuC6280" }, { 0xA8, 0x161, "C140" }, { 0xAC, 0x161, "K053260" }, { 0xB0, 0x161, "Pokey" },
+        { 0xC0, 0x171, "WonderSwan" }, { 0xC8, 0x171, "SAA1099" }, { 0xD8, 0x171, "C352" }, { 0xE0, 0x171, "GA20" } };
+    uint32_t ver = rd_le32(d + 8), end = 0x40, i, n = 0;
+    if (ver >= 0x150 && rd_le32(d + 0x34)) end = 0x34 + rd_le32(d + 0x34);
+    /* the extra header of 1.70, when present, ends the clock fields */
+    if (ver >= 0x170 && end > 0xC0 && rd_le32(d + 0xBC) && 0xBC + rd_le32(d + 0xBC) < end) end = 0xBC + rd_le32(d + 0xBC);
+    for (i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        uint32_t o = other[i].off, clk;
+        if (o + 4 > end || o + 4 > len || (ver < other[i].ver && o != 0x10)) continue;
+        clk = rd_le32(d + o) & 0x3FFFFFFFu;
+        if (clk < 1000 || clk > 100000000u || n + 12 >= sizeof(v->missing_chips)) continue;
+        n += (uint32_t)snprintf(v->missing_chips + n, sizeof(v->missing_chips) - n, "%s%s", n ? ", " : "", other[i].name);
+    }
+}
+
 static void parse_gd3(VgmFile *v)
 {
     uint32_t pos = 12, len;
@@ -198,6 +222,7 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
         data = unz;
     }
     if (len < 0x40 || memcmp(data, "Vgm ", 4)) { snprintf(err, errlen, "not a VGM file"); goto out; }
+    list_missing(v, data, len);
     v->version = rd_le32(data + 8);
     data_start = (v->version >= 0x150 && rd_le32(data + 0x34)) ? 0x34 + rd_le32(data + 0x34) : 0x40;
     if (data_start < 0x40 || data_start >= len) { snprintf(err, errlen, "bad data offset"); goto out; }

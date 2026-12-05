@@ -518,7 +518,17 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 ### Come funziona
 
 1. IlaMED analizza il VGM: segue accensioni, spegnimenti, frequenza e volume di ogni canale.
-2. Trova la **griglia ritmica** e la divide in parti uguali, in modo che una riga duri circa 20 ms o meno: così restano gli inviluppi di volume e le figure veloci. Poi quantizza le note. Per avere un brano con meno righe, più comodo da modificare ma meno fedele, scrivi un valore più grande in **Row (0.1ms)**.
+2. Trova la **griglia ritmica** e la divide in parti uguali, in modo che una riga duri circa 20 ms o meno: così restano gli inviluppi di volume e le figure veloci. Poi quantizza le note. Per avere un brano con meno righe, più comodo da modificare ma meno fedele, scrivi un valore più grande in **Row (0.1ms)**. Anche i pattern di un MOD esportato diminuiscono: nei brani di prova (YM2151), con righe di circa 37 ms invece di 18 i pattern sono meno della metà, ma inviluppi e vibrato vengono seguiti peggio.
+
+Le note più basse del C-1 (tamburi e bassi di molti arcade) suonano alla loro altezza: gli strumenti chip scendono sotto il C-1, i sample no. Nello YM2203, YM2610 e YM2612 viene seguito anche il **modo speciale del canale 3** (operatori con frequenze proprie), approssimato con i moltiplicatori degli operatori.
+
+Lo **YM3526** (OPL) viene convertito come lo YM3812. Se il file usa chip che IlaMED non gestisce (per esempio NES, C140, K053260, OKIM6258), il messaggio finale li elenca: le loro parti **mancano** nel modulo.
+
+Una nota tenuta a lungo, su cui il programma suona la melodia cambiando solo la frequenza, riparte quando il sample dello strumento finisce.
+
+Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le tre SSG. La **batteria interna** (richiede una ROM del chip che IlaMED non ha) e il canale **ADPCM** non vengono né suonati né convertiti. La conversione non conserva la posizione stereo (sinistra/destra) delle voci FM, che nel modulo possono risultare più forti dell'originale.
+
+Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia su quella riga e alla fine del brano c'è il salto **0B**.
 3. Ricava gli **strumenti**:
    - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY;
@@ -566,7 +576,12 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
   - **Multichannel**: tiene tutte le tracce fino a 32 (il massimo dei MOD), con la sigla adatta: `6CHN`, `8CHN`, `10CH` … `32CH`. Un numero dispari di tracce viene arrotondato al pari. Le tracce oltre la 32ª vengono scartate e il report lo dice. Questi file si aprono in OctaMED, FastTracker e OpenMPT, ma non nel ProTracker originale.
 - **Strumenti chip**: vengono renderizzati in sample a 8 bit.
 - **Sample a 16 bit**: convertiti a 8 bit con dither.
-- **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati di ottave in modo che le note rientrino.
+- **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati, di ottave intere o, quando non basta, di semitoni, in modo che le note rientrino.
+- **Cambi di altezza senza ripartenza** (0FFD con 15xx, usati dalle conversioni da VGM per slide e vibrato): a velocità 1 il portamento di ProTracker non si muove, quindi l'export usa gli slide fini **E1x / E2x** sulle righe libere. Per i salti molto grandi la nota viene riscritta e, quando possibile, riprende con **9xx** dal punto del sample a cui era arrivata, senza un nuovo attacco; il report li conta.
+- **Salti di posizione** (0B): diventano **Bxx** verso il pattern corrispondente, anche quando blocchi lunghi sono stati spezzati.
+- **Strumenti estesi oltre tre ottave**: vengono divisi in più sample, uno per registro.
+- **Tempo con decimali**: un MOD accetta solo BPM interi, quindi l'export alterna i due valori vicini (Fxx su celle libere) perché il brano non vada alla deriva.
+- **Livello**: un MOD non ha il guadagno del mix. Quello del brano viene portato nei dati dei sample e nei volumi.
 - **Blocchi**: quelli più lunghi di 64 righe vengono spezzati, quelli più corti chiusi con un pattern break. Il tempo diventa Fxx.
 - **Effetti**: i comandi vengono tradotti negli equivalenti ProTracker; quelli intraducibili sono elencati nel **report**.
 - **Più di 31 strumenti → strumenti composti**: IlaMED arriva a 255 strumenti, ProTracker a 31 sample. Quando servono, l'export crea da solo degli **strumenti composti**:
@@ -627,11 +642,25 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13 | sì | — |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
+| `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
 | `.wav` | Sample 8/16/24 bit | sì | sì |
 | `.8svx` / IFF | Sample Amiga | sì | sì |
 | RAW | Sample 8 bit con segno | sì | — |
 | `.ilpatch` | Patch chip IlaMED | sì | sì |
 | `.tfi` | Patch OPN a 4 operatori | sì | sì |
+
+### Musica SNES (.spc)
+
+**Project ▸ Load** apre i file `.spc`: IlaMED fa girare il programma sonoro del gioco su un chip audio SNES emulato e trascrive quello che fanno le sue otto voci. Il risultato è un modulo normale, modificabile e salvabile.
+
+- Una traccia per voce usata; uno strumento a sample per ogni campione suonato, con il suo loop.
+- Note, finetune, volume (compreso l'inviluppo), pan e variazioni di intonazione, una riga alla volta (TPL 1, BPM scelto in base al brano).
+- Titolo e autore vengono dal file. La durata è quella scritta nel file, oppure 2 minuti se manca (massimo 10).
+- **Non vengono convertiti** l'eco, le voci di rumore e la modulazione di intonazione: il messaggio dopo il caricamento li segnala se il brano li usa.
+- Un file `.spc` non indica il punto di loop: il modulo finisce dopo la durata indicata e ricomincia dall'inizio.
+- Gli archivi `.rsn` sono file RAR: vanno estratti prima.
+
+La conversione richiede qualche secondo di calcolo, e più tempo sulle macchine lente.
 
 ---
 
@@ -797,6 +826,7 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
+- **SPC (SNES)**: senza eco, rumore, modulazione di intonazione e punto di loop (sezione 14).
 - **MIDI**: vedi i punti non verificati alla fine della sezione 17.
 - **Import OctaMED**: gli elementi elencati nella sezione 13. I formati MMD0 e MMD2 seguono la documentazione ma finora non sono stati provati su file reali; MMD1 è stato provato su un modulo (traccia per traccia, spettro tra 0,96 e 0,99 rispetto a OpenMPT).
 

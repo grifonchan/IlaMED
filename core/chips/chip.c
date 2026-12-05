@@ -31,7 +31,8 @@ const ChipInfo *chip_info_by_name(const char *name)
 ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
 {
     ChipCore *c;
-    const ChipInfo *ci = chip_info(t);
+    static const ChipInfo opna = { CHIP_CORE_YM2608, CHIPFAM_FM, "YM2608", "OPNA", 7987200, 9 };
+    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : chip_info(t);
     if (!ci) return NULL;
     c = (ChipCore *)calloc(1, sizeof(*c));
     if (!c) return NULL;

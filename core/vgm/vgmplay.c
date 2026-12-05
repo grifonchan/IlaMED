@@ -41,6 +41,7 @@ static void load_blocks(VgmPlayer *p)
         }
         switch (type) {
         case 0x80: vc = VC_SEGAPCM; break;
+        case 0x81: vc = VC_YM2608; rt = CHIPROM_ADPCM_B; break;
         case 0x82: vc = VC_YM2610; rt = CHIPROM_ADPCM_A; break;
         case 0x83: vc = VC_YM2610; rt = CHIPROM_ADPCM_B; break;
         case 0x8B: vc = VC_OKIM6295; break;

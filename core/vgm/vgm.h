@@ -71,6 +71,7 @@ typedef struct {
     uint32_t  gd3_len;
     char      title[64], game[64], system[48], author[64];
     int       unsupported;  /* opaque commands of chips we cannot play */
+    char      missing_chips[96];  /* names of the chips present that cannot be played */
 } VgmFile;
 
 /* Parse a VGM (or gzip-compressed VGZ) image. Returns 1 ok. */

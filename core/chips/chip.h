@@ -33,6 +33,10 @@ typedef enum {
     CHIP_COUNT
 } ChipType;
 
+/* a core used only to play VGM files (not a Chip Lab chip, never stored in a module):
+ * the YM2608, whose voices are converted as YM2612 and AY patches */
+#define CHIP_CORE_YM2608 ((ChipType)(CHIP_COUNT + 1))
+
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM
 } ChipFamily;

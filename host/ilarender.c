@@ -16,6 +16,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
+#include "../core/spc/spc.h"
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
@@ -178,6 +179,8 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     if (getenv("ILA_VGM_ONLY")) {             /* debug: "chip,inst,ch" = hear one channel only */
         int oc = -1, oi = 0, och = 0, c, i;
         sscanf(getenv("ILA_VGM_ONLY"), "%d,%d,%d", &oc, &oi, &och);
+        if (oc == VC_YM3812 && !v.clock[VC_YM3812]) oc = VC_YM3526;   /* converted as an OPL2 */
+        if (oc == VC_YM3812 && !v.clock[VC_YM3812]) oc = VC_YM3526;
         for (c = 0; c < VC_COUNT; c++)
             for (i = 0; i < 2; i++) {
                 uint32_t keep = c == oc && i == oi ? 1u << (c == VC_YM2612 && och == 6 ? 5 : och) : 0;
@@ -345,6 +348,42 @@ static int cmd_demo(const char *out)
     return ok ? 0 : 1;
 }
 
+static int cmd_spc2ilmd(const char *in, const char *out)
+{
+    uint32_t size;
+    uint8_t *d = ila_load_file(in, &size);
+    Song *s = song_new();
+    char msg[256] = "cannot read";
+    int ok = d && s && spc_import_mem(s, d, size, msg, sizeof(msg));
+    printf("%s\n", msg);
+    if (ok) ok = ilmd_save(s, out);
+    if (s) song_free(s);
+    free(d);
+    return ok ? 0 : 1;
+}
+
+/* the original sound (32000 Hz stereo WAV); ILA_SPC_MUTE = voice mask */
+static int cmd_spc(const char *in, const char *out, int secs)
+{
+    uint32_t size, frames = (uint32_t)secs * 32000, bytes = frames * 4, k;
+    uint8_t *d = ila_load_file(in, &size);
+    int16_t *pcm = (int16_t *)calloc(frames, 4);
+    static const uint8_t head[44] = { 'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,2,0,
+                                      0x00,0x7D,0,0, 0x00,0xF4,1,0, 4,0,16,0,'d','a','t','a',0,0,0,0 };
+    uint8_t h[44];
+    FILE *f;
+    if (!d || !pcm || !spc_render(d, size, pcm, frames, getenv("ILA_SPC_MUTE") ? atoi(getenv("ILA_SPC_MUTE")) : 0)) return 1;
+    f = fopen(out, "wb");
+    if (!f) return 1;
+    memcpy(h, head, 44);
+    for (k = 0; k < 4; k++) { h[4 + k] = (uint8_t)((bytes + 36) >> (8 * k)); h[40 + k] = (uint8_t)(bytes >> (8 * k)); }
+    fwrite(h, 1, 44, f);
+    for (k = 0; k < frames * 2; k++) { fputc(pcm[k] & 255, f); fputc((pcm[k] >> 8) & 255, f); }
+    fclose(f);
+    free(pcm); free(d);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     /* optional QSound DSP ROM (MAME qsound.zip: dl-1425.bin) */
@@ -361,6 +400,8 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
+    if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
+    if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
     fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");
     return 2;

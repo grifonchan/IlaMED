@@ -8,6 +8,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
+#include "spc/spc.h"
 #include "fmt_sample.h"
 #include "vgm/vgmplay.h"
 
@@ -178,6 +179,11 @@ int app_load_song(const char *path)
     if (!n) { free(d); return 0; }
     if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof err);
     else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof err);
+    else if (spc_probe(d, size)) {
+        char msg[256];
+        ok = spc_import_mem(n, d, size, msg, sizeof msg);
+        snprintf(ok ? pending_report : err, ok ? sizeof pending_report : sizeof err, "%.150s", msg);
+    }
     else if (med_probe(d, size)) {
         static MedReport rep;
         ok = med_import_mem(n, d, size, &rep, err, sizeof err);
@@ -230,7 +236,7 @@ static void SDLCALL dialog_cb(void *ud, const char *const *list, int filter)
 }
 
 static const SDL_DialogFileFilter song_filters[] = {
-    { "Songs (IlaMED, MOD, MED, VGM)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz" }, { "All files", "*" } };
+    { "Songs (IlaMED, MOD, MED, VGM, SPC)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz;spc" }, { "All files", "*" } };
 static const SDL_DialogFileFilter ilmd_filter[] = { { "IlaMED song", "ilmd" } };
 static const SDL_DialogFileFilter mod_filter[] = { { "ProTracker MOD", "mod" } };
 static const SDL_DialogFileFilter smp_filters[] = { { "Samples (WAV, IFF, RAW)", "wav;iff;8svx;raw;smp" }, { "All files", "*" } };

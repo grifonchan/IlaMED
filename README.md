@@ -96,6 +96,8 @@ Test VGMs and ROMs go in `testdata/`, which is ignored by git.
 
 - [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles, BSD-3-Clause.
 - emu2149 and emu76489 by Mitsutaka Okazaki, MIT.
+- snes_spc by Shay Green (blargg), LGPL-2.1-or-later, with the small changes listed in
+  `third_party/snes_spc/ILAMED.txt`.
 - Desktop version: [SDL3](https://libsdl.org) (zlib license), linked dynamically. The Windows
   package also contains `SDL3.dll` and `libwinpthread-1.dll` (MinGW-w64 runtime license);
   their license texts are in the package's `licenses` folder.

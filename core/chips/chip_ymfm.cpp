@@ -98,6 +98,28 @@ void YmChip<ymfm::ym2610>::render(int16_t *out, uint32_t frames)
     }
 }
 template <>
+void YmChip<ymfm::ym2608>::render(int16_t *out, uint32_t frames)
+{
+    ymfm::ym2608::output_data o;
+    for (uint32_t i = 0; i < frames; i++) {
+        chip.generate(&o, 1);
+        int32_t ssg = (o.data[2] * 89) >> 8;    /* as the YM2610 */
+        *out++ = c16(o.data[0] + ssg);
+        *out++ = c16(o.data[1] + ssg);
+    }
+}
+/* the rhythm voices play from a ROM inside the chip, which IlaMED does not have, and the ADPCM
+ * channel is not supported: their key-on / control writes are dropped */
+template <>
+void YmChip<ymfm::ym2608>::write(int port, uint32_t reg, uint32_t val)
+{
+    uint32_t base = port ? 2 : 0;
+    if (!port && reg == 0x10) return;
+    if (port && reg == 0x00) return;
+    chip.write(base + 0, (uint8_t)reg);
+    chip.write(base + 1, (uint8_t)val);
+}
+template <>
 void YmChip<ymfm::ym3812>::render(int16_t *out, uint32_t frames)
 {
     ymfm::ym3812::output_data o;
@@ -126,7 +148,8 @@ const ChipVTable g_vt = { v_destroy, v_reset, v_write, v_render, v_write_rom, NU
 extern "C" void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const ChipVTable **vt)
 {
     YmBase *b = NULL;
-    switch (t) {
+    switch ((int)t) {
+    case CHIP_COUNT + 1: { auto *c = new (std::nothrow) YmChip<ymfm::ym2608>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2151: { auto *c = new (std::nothrow) YmChip<ymfm::ym2151>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2612: { auto *c = new (std::nothrow) YmChip<ymfm::ym2612>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2203: { auto *c = new (std::nothrow) YmChip<ymfm::ym2203>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }

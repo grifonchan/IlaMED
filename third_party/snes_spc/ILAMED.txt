@@ -1,0 +1,7 @@
+snes_spc 0.9.0 by Shay Green (blargg), LGPL-2.1-or-later (license.txt).
+Source: https://github.com/blarggs-audio-libraries/snes_spc
+
+Changes made for IlaMED (December 2026), marked "IlaMED" in the code:
+- SPC_DSP: record key-ons (take_kon), read a voice's envelope (voice_env)
+- SNES_SPC: public access to the DSP and to the 64K sound RAM
+- blargg_config.h: NDEBUG, big endian on the 68k

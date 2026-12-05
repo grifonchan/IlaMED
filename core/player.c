@@ -38,6 +38,16 @@ int32_t player_note_period(int note, int finetune)
     return g_ptab[note][finetune + 8];
 }
 
+/* a chip instrument has no lowest note: its transpose may take it below C-1
+ * (low drums and basses of converted VGMs), an octave down = twice the period */
+static int32_t instr_period(const Instrument *in, int note, int finetune)
+{
+    int k = 0;
+    if (in->type == INST_CHIP)
+        while (note < 1 && k < 5) { note += 12; k++; }
+    return player_note_period(note, finetune) << k;
+}
+
 static void calc_tick_len(Player *p)
 {
     /* tick = 2.5 / BPM seconds (CIA timing), 24.8 fixed frames */
@@ -355,9 +365,9 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         /* 15 xx: finetune of this note (-8..7), as ProTracker E5x */
         if (c->cmd == 0x15) ft = (int8_t)c->arg;
         else if (c->cmd2 == 0x15) ft = (int8_t)c->arg2;
-        if (n < 1) n = 1;
+        if (n < 1 && in->type != INST_CHIP) n = 1;
         if (n > NOTE_MAX) n = NOTE_MAX;
-        t->note = n;
+        t->note = n < 1 ? 1 : n;
         /* OctaMED hold/decay (samples; synths do it in their volume table):
          * note + instrument, not with toneporta (rules of libxmp's MED player) */
         if (c->instr && c->cmd != 0x03 && c->cmd != 0x05 && !cell_fx(c, 0x0F, 0xFD) && !in->synth) {
@@ -366,15 +376,15 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         }
         /* porta does not retrigger */
         if (c->cmd == 0x03 || c->cmd == 0x05) {
-            t->porta_target = player_note_period(n, ft);
+            t->porta_target = instr_period(in, n, ft);
             return;
         }
         /* 0FFD: the pitch becomes the new note's, the sample is not replayed */
         if (cell_fx(c, 0x0F, 0xFD)) {
-            t->period = t->porta_target = player_note_period(n, ft);
+            t->period = t->porta_target = instr_period(in, n, ft);
             return;
         }
-        t->period = player_note_period(n, ft);
+        t->period = instr_period(in, n, ft);
     }
     t->vib_pos = 0;
     t->trem_pos = 0;

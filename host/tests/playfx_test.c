@@ -1,6 +1,7 @@
 /* IlaMED - player command checks against the OctaMED SoundStudio manual
  * (appendix A): 0FF1-0FF5, 0FFD, 20xx, 2FEx. License: GPL-2.0-or-later */
 #include "player.h"
+#include "fmt_mod.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,6 +219,109 @@ int main(void)
             CHECK(q.bpm == 200 && q.tpl == 3, "play block: a tempo command in the block changes it");
         }
         player_stop(&q);
+        song_free(t);
+    }
+
+    /* MOD export at speed 1: 0FFD pitch changes become fine slides (tick 0),
+     * the instrument is known across blocks and the mix gain is not lost */
+    {
+        Song *t = song_new();
+        Instrument *in = &t->instr[1];
+        ModExportOpts o;
+        ModWarnings mw;
+        IlaBuf out;
+        int k, per, second, n;
+        t->tpl = 1; t->tracks = 4; t->mix_gain = 400;
+        in->type = INST_SAMPLE; in->volume = 10;
+        in->smp.length = 1000; in->smp.bits = 16; in->smp.base_rate = 8287;
+        in->smp.data = (int16_t *)calloc(1000, 2);
+        for (k = 0; k < 1000; k++) in->smp.data[k] = (int16_t)((k & 31) < 16 ? 4000 : -4000);
+        if (!t->num_blocks) song_add_block(t, 64);
+        second = song_add_block(t, 64);
+        t->seq[0] = 0; t->seq[1] = (uint8_t)second; t->seq_len = 2;
+        { Cell *c = block_cell(t->blocks[0], 1, 0); c->note = 13; c->instr = 1; }
+        /* next block: the held note a quarter tone up, no instrument number */
+        { Cell *c = block_cell(t->blocks[second], 0, 0); c->note = 13; c->cmd = 0x0F; c->arg = 0xFD; c->cmd2 = 0x15; c->arg2 = 4; }
+        modexp_default_opts(&o, t);
+        CHECK(mod_export_mem(t, &o, &out, &mw), "mod export, speed 1");
+        n = 1084 + (1 * 64) * 4 * 4;         /* row 0 of the second pattern */
+        per = ((out.data[1084 + 16] & 15) << 8) | out.data[1084 + 17];
+        CHECK(per == 428, "mod export: the note's period");
+        {
+            int p = per, r;
+            for (r = 0; r < 8; r++) {
+                const uint8_t *e = out.data + n + r * 16;
+                CHECK(!(e[0] & 15) && !e[1], "mod export: pitch change does not replay the note");
+                if ((e[2] & 15) == 0xE && (e[3] >> 4) == 1) p -= e[3] & 15;
+            }
+            /* 428 * 2^(-4/96) = 415.8 */
+            CHECK(p == 416, "mod export: fine slides reach the new pitch");
+        }
+        {
+            int m = 0, q;
+            for (q = (int)out.size - 1000; q < (int)out.size; q++) if (abs((int8_t)out.data[q]) > m) m = abs((int8_t)out.data[q]);
+            CHECK(m >= 60, "mod export: the mix gain raises the level");   /* 4000 x 4 */
+        }
+        buf_free(&out);
+        song_free(t);
+    }
+
+    /* MOD export: a position jump follows the split of long blocks into patterns,
+     * and an instrument wider than three octaves becomes two samples */
+    {
+        Song *t = song_new();
+        Instrument *in = &t->instr[1];
+        ModExportOpts o;
+        ModWarnings mw;
+        IlaBuf out;
+        int nb, k, found = -1, a, b2;
+        t->tracks = 4;
+        in->type = INST_SAMPLE; in->volume = 40;
+        in->smp.length = 2000; in->smp.bits = 8; in->smp.base_rate = 8287;
+        in->smp.data = (int16_t *)calloc(2000, 2);
+        if (!t->num_blocks) song_add_block(t, 64);
+        block_resize(t->blocks[0], 128);
+        nb = song_add_block(t, 32);
+        t->seq[0] = 0; t->seq[1] = (uint16_t)nb; t->seq_len = 2;
+        { Cell *c = block_cell(t->blocks[0], 0, 0); c->note = 5; c->instr = 1; }
+        { Cell *c = block_cell(t->blocks[0], 4, 0); c->note = 60; c->instr = 1; }
+        { Cell *c = block_cell(t->blocks[nb], 31, 1); c->cmd = 0x0B; c->arg = 1; }
+        modexp_default_opts(&o, t);
+        CHECK(mod_export_mem(t, &o, &out, &mw), "mod export, jump and wide instrument");
+        for (k = 0; k < 64 * 4; k++) {          /* third pattern = the second block */
+            const uint8_t *e = out.data + 1084 + 2 * 64 * 16 + k * 4;
+            if ((e[2] & 15) == 0xB) found = e[3];
+        }
+        CHECK(found == 2, "mod export: 0B points at the pattern order of the block");
+        a = out.data[1084 + 2] >> 4; b2 = out.data[1084 + 4 * 16 + 2] >> 4;
+        CHECK(a && b2 && a != b2, "mod export: the high note uses a second sample");
+        CHECK(block_cell(t->blocks[0], 4, 0)->instr == 1 && t->instr[255].type == INST_EMPTY, "mod export: the song is left as it was");
+        buf_free(&out);
+        song_free(t);
+    }
+
+    /* a chip instrument transposed below C-1 keeps going down; a sample stops at C-1 */
+    {
+        Song *t = song_new();
+        Instrument *in = &t->instr[1];
+        Player q;
+        static int16_t buf[2048];
+        int type, per[2];
+        in->volume = 64; in->transpose = -24;
+        in->smp.length = 1000; in->smp.bits = 16; in->smp.base_rate = 8363;
+        in->smp.data = (int16_t *)calloc(1000, 2);
+        if (!t->num_blocks) song_add_block(t, 64);
+        { Cell *c = block_cell(t->blocks[0], 0, 0); c->note = 13; c->instr = 1; }
+        for (type = 0; type < 2; type++) {
+            in->type = type ? INST_CHIP : INST_SAMPLE;
+            player_init(&q, t, &mx);
+            player_start(&q, PLAY_SONG, 0, 0, 0);
+            player_render(&q, buf, 256);
+            per[type] = q.t[0].period;
+            player_stop(&q);
+        }
+        CHECK(per[0] == player_note_period(1, 0), "sample: notes stop at C-1");
+        CHECK(per[1] == player_note_period(1, 0) * 2, "chip instrument: an octave below C-1");
         song_free(t);
     }
 

@@ -14,7 +14,7 @@ HOST_CC  ?= gcc
 HOST_CXX ?= g++
 HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MMD -MP
 
-INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489
+INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc
 
 CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
@@ -23,7 +23,9 @@ CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c c
 CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
          third_party/ymfm/src/ymfm_opl.cpp third_party/ymfm/src/ymfm_adpcm.cpp \
-         third_party/ymfm/src/ymfm_ssg.cpp third_party/ymfm/src/ymfm_misc.cpp third_party/ymfm/src/ymfm_pcm.cpp
+         third_party/ymfm/src/ymfm_ssg.cpp third_party/ymfm/src/ymfm_misc.cpp third_party/ymfm/src/ymfm_pcm.cpp \
+         core/spc/spc2song.cpp third_party/snes_spc/SNES_SPC.cpp third_party/snes_spc/SNES_SPC_misc.cpp \
+         third_party/snes_spc/SNES_SPC_state.cpp third_party/snes_spc/SPC_DSP.cpp
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c amiga/midi.c \

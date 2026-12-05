@@ -15,6 +15,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
+#include "spc/spc.h"
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -205,6 +206,12 @@ BOOL app_load_song(const char *path)
     if (!d) strcpy(err, "Cannot read file");
     else if (ilmd_probe(d, size)) ok = ilmd_load_mem(n, d, size, err, sizeof(err));
     else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof(err));
+    else if (spc_probe(d, size)) {
+        static char spc_txt[256];
+        app_status("Converting SNES music...");
+        ok = spc_import_mem(n, d, size, spc_txt, sizeof(spc_txt));
+        if (ok) med_txt = spc_txt; else snprintf(err, sizeof(err), "%.120s", spc_txt);
+    }
     else if (med_probe(d, size)) {
         static MedReport rep;
         static char txt[1024];
@@ -227,7 +234,7 @@ BOOL app_load_song(const char *path)
     app_title_update();
     if (med_txt) {
         /* loaded from the command line: the windows are not open yet, show it later */
-        if (win_main.win) req_message("IlaMED - OctaMED import", "%s", med_txt);
+        if (win_main.win) req_message("IlaMED - Import", "%s", med_txt);
         else pending_report = med_txt;
     }
     return TRUE;
@@ -373,7 +380,7 @@ void app_handle_menu(UWORD code)
         case M_LOAD: {
             char path[512];
             strcpy(path, app.filename);
-            if (confirm_discard() && req_file("Load song (IlaMED, MOD, MED, VGM)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+            if (confirm_discard() && req_file("Load song (IlaMED, MOD, MED, VGM, SPC)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
                 app_load_song(path);
             break;
         }
@@ -729,7 +736,7 @@ static int real_main(int argc, char **argv)
     winmgr_update_all();
     app_title_update();
     ila_log("gui up");
-    if (pending_report) { req_message("IlaMED - OctaMED import", "%s", pending_report); pending_report = NULL; }
+    if (pending_report) { req_message("IlaMED - Import", "%s", pending_report); pending_report = NULL; }
 
     if (snap) {
         /* let Intuition finish drawing */
