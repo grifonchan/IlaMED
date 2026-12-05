@@ -15,7 +15,7 @@
  * Pitch changes of a held note (slides, vibrato, legato) become, row by row,
  * the same note again with 0FFD (no replay) and 15xx (finetune): an absolute
  * pitch in 1/8 semitone steps.
- * Not converted: AY/SSG hardware envelopes.
+ * AY/SSG hardware envelopes become volume values (a fast repeating one: its mean).
  *
  * License: GPL-2.0-or-later
  */

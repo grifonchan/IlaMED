@@ -489,8 +489,10 @@ static void qs_normal(QsImpl *q)
     if (q->echo.length < 0) q->echo.length = 0;
     if (q->echo.length > 1024) q->echo.length = 1024;
     for (i = 0; i < 16; i++) {
-        int16_t o = qs_voice_update(q, &q->voice[i], &echo_in);
-        q->voice_output[i] = ((q->mute >> i) & 1) ? 0 : o;
+        int muted = (q->mute >> i) & 1;
+        int32_t gone = 0;                       /* a muted voice must not be heard in the echo either */
+        int16_t o = qs_voice_update(q, &q->voice[i], muted ? &gone : &echo_in);
+        q->voice_output[i] = muted ? 0 : o;
     }
     av = q->state_counter % 3;
     q->voice_output[16 + av] = qs_adpcm_update(q, &q->adpcm[av], q->voice_output[16 + av], q->state_counter / 3);

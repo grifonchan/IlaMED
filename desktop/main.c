@@ -100,6 +100,16 @@ void app_play(PlayMode mode)
     app_status(mode == PLAY_SONG ? "Playing song" : "Playing block");
 }
 
+/* from where Stop left off, keeping the tempo; from the cursor if nothing was stopped */
+void app_continue(void)
+{
+    if (app.player.mode != PLAY_STOP) return;
+    app_lock();
+    if (!player_continue(&app.player)) player_start(&app.player, PLAY_SONG, app.cur_seq, 0, app.cur_row);
+    app_unlock();
+    app_status("Continuing");
+}
+
 void app_stop(void)
 {
     app_lock();
@@ -455,7 +465,7 @@ static void main_draw(DWin *w, Rect r)
     NEXT(9);
     if (ui_button(BTN(10), "Play Block")) app_play(PLAY_BLOCK);
     NEXT(10);
-    if (ui_button(BTN(5), "Cont")) { app_lock(); player_start(&app.player, PLAY_SONG, app.cur_seq, 0, app.cur_row); app_unlock(); }
+    if (ui_button(BTN(5), "Cont")) app_continue();
     NEXT(5);
     if (ui_button(BTN(5), "Stop")) app_stop();
     NEXT(5);

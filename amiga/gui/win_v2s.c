@@ -207,7 +207,7 @@ static void convert(IlaWin *w)
     snprintf(info, sizeof(info), "%s", r.msg);
     app_status("Converted: %s", r.msg);
     update(w);
-    req_message("IlaMED - VGM conversion", "%s\n\nThe conversion is lossy: hardware envelopes\nof the PSG chips are not converted.", r.msg);
+    req_message("IlaMED - VGM conversion", "%s\n\nThe conversion is lossy: compare it with\nthe original in the VGM Editor.", r.msg);
 }
 
 static void handle(IlaWin *w, struct IntuiMessage *m)

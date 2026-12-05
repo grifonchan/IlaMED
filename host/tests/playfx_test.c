@@ -179,6 +179,48 @@ int main(void)
         CHECK(alias[3] < -30 && alias[3] < alias[1] - 20, "sinc removes aliasing (>= 30 dB, 20 dB better than linear)");
     }
 
+    /* Stop and Continue: same row, and the tempo set by commands stays */
+    {
+        Player q;
+        Cell *c;
+        int r;
+        static int16_t buf[2 * 512];
+        Song *t = song_new();
+        mixer_free(&mx); mixer_init(&mx, 44100, 2048);
+        t->bpm = 125; t->tpl = 6;
+        c = block_cell(t->blocks[0], 0, 0); c->cmd = 0x0F; c->arg = 90;
+        c = block_cell(t->blocks[0], 0, 1); c->cmd = 0x09; c->arg = 3;
+        c = block_cell(t->blocks[0], 20, 0); c->cmd = 0x0F; c->arg = 150;
+        player_init(&q, t, &mx);
+        CHECK(!player_continue(&q), "continue: nothing stopped yet");
+        player_start(&q, PLAY_SONG, 0, 0, 0);
+        while (q.row < 8) player_render(&q, buf, 256);
+        r = q.row;
+        player_stop(&q); player_stop(&q);
+        CHECK(player_continue(&q) && q.mode == PLAY_SONG && q.row == r, "continue: same row and mode");
+        CHECK(q.bpm == 90 && q.tpl == 3, "continue: keeps the tempo set before the stop");
+        while (q.row < 24) player_render(&q, buf, 256);
+        CHECK(q.bpm == 150, "continue: a later tempo command still applies");
+        player_stop(&q);
+        player_start(&q, PLAY_SONG, 0, 0, 0);
+        CHECK(q.bpm == 90 && q.tpl == 3, "play from the start: the tempo of the first row");
+        player_stop(&q);
+        {
+            int nb = song_add_block(t, 64);
+            Cell *d;
+            player_start(&q, PLAY_BLOCK, 0, nb, 0);
+            while (q.row < 4) player_render(&q, buf, 256);
+            CHECK(q.bpm == 90 && q.tpl == 3, "play block: the initial tempo");
+            player_stop(&q);
+            d = block_cell(t->blocks[nb], 2, 0); d->cmd = 0x0F; d->arg = 200;
+            player_start(&q, PLAY_BLOCK, 0, nb, 0);
+            while (q.row < 4) player_render(&q, buf, 256);
+            CHECK(q.bpm == 200 && q.tpl == 3, "play block: a tempo command in the block changes it");
+        }
+        player_stop(&q);
+        song_free(t);
+    }
+
     song_free(s);
     mixer_free(&mx);
     printf(fails ? "playfx: %d FAILURES\n" : "playfx: all ok\n", fails);

@@ -169,6 +169,7 @@ void app_status(const char *fmt, ...);
 void app_progress(const char *what, int percent);   /* bar shown at once, during a long job */
 void app_set_modified(int m);
 void app_play(PlayMode m);
+void app_continue(void);
 void app_stop(void);
 void app_new_song(void);
 int  app_load_song(const char *path);

@@ -203,9 +203,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     switch (g->GadgetID) {
     case G_PLAYSONG: app_play(PLAY_SONG); break;
     case G_PLAYBLOCK: app_play(PLAY_BLOCK); break;
-    case G_CONT:
-        app_lock(); player_start(&app.player, PLAY_SONG, app.cur_seq, 0, 0); app_unlock();
-        break;
+    case G_CONT: app_continue(); break;
     case G_STOP: app_stop(); break;
     case G_EDIT: app.edit_mode = (g->Flags & GFLG_SELECTED) != 0; break;
     case G_FILTER:

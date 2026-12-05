@@ -795,6 +795,29 @@ static void do_tick(Player *p)
     }
 }
 
+/* the song's initial tempo: its BPM / TPL, then the tempo commands on its very first row
+ * (where MOD and MED songs often set it). Playback started anywhere else uses it too */
+static void initial_tempo(Player *p)
+{
+    Song *s = p->song;
+    int first = seq_block(p, 0), tr, k;
+    p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
+    if (first < 0) return;
+    for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) {
+        const Cell *c = block_cell(s->blocks[first], 0, tr);
+        for (k = 0; k < 2; k++) {
+            int cmd = k ? c->cmd2 : c->cmd, arg = k ? c->arg2 : c->arg;
+            if (cmd == 0x09 && arg) p->tpl = arg > 32 ? 32 : arg;
+            else if (cmd == 0x0F && arg >= 1 && arg <= 0xF0) { p->bpm = arg < BPM_MIN ? BPM_MIN : arg; p->bpm_frac = 0; }
+            else if (cmd == 0x2B) { p->bpm = 240 + arg; p->bpm_frac = 0; }
+            else if (cmd == 0x2C && arg >= 8) {
+                uint32_t b100 = ((uint32_t)arg * 100000u + 132u) / 264u;
+                p->bpm = (int)(b100 / 100); p->bpm_frac = (int)(b100 % 100);
+            }
+        }
+    }
+}
+
 void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
 {
     Song *s = p->song;
@@ -807,7 +830,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     }
     for (tr = 0; tr < 16; tr++) p->midi_prog[tr] = -1;     /* the first note of each instrument sends its program */
     for (tr = 1; tr <= MAX_INSTR; tr++) p->midi_preset[tr] = s->instr[tr].midi_preset;
-    p->tpl = s->tpl; p->bpm = s->bpm; p->bpm_frac = s->bpm_frac;
+    initial_tempo(p);
     mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
     mixer_set_med_sep(p->mix, s->med_sep);
     p->mix->gain = s->mix_gain ? s->mix_gain : 100;
@@ -829,10 +852,32 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
 void player_stop(Player *p)
 {
     int tr;
+    if (p->mode != PLAY_STOP) p->stopped_mode = p->mode;
     p->mode = PLAY_STOP;
     p->render_pos = 0;
     midi_discard(p);
     for (tr = 0; tr < MAX_TRACKS; tr++) { mixer_stop(p->mix, tr); midi_track_off(p, &p->t[tr]); }
+}
+
+int player_continue(Player *p)
+{
+    Song *s = p->song;
+    PlayMode mode = p->stopped_mode;
+    int tr, tpl = p->tpl, bpm = p->bpm, frac = p->bpm_frac;
+    int seq = p->seq_pos, block = p->block, row = p->row;
+    struct { int instr, vol, porta; } keep[MAX_TRACKS];
+    if (mode == PLAY_STOP || p->mode != PLAY_STOP) return 0;
+    /* the song may have been edited meanwhile */
+    if (seq < 0 || seq >= s->seq_len) seq = 0;
+    if (block < 0 || block >= s->num_blocks) block = 0;
+    if (row < 0 || row >= s->blocks[mode == PLAY_SONG ? seq_block(p, seq) : block]->rows) row = 0;
+    for (tr = 0; tr < MAX_TRACKS; tr++) { keep[tr].instr = p->t[tr].instr; keep[tr].vol = p->t[tr].vol; keep[tr].porta = p->t[tr].porta_speed; }
+    player_start(p, mode, seq, block, row);
+    p->tpl = tpl; p->bpm = bpm; p->bpm_frac = frac;
+    calc_tick_len(p);
+    /* rows further on may rely on the track's instrument and volume */
+    for (tr = 0; tr < MAX_TRACKS; tr++) { p->t[tr].instr = keep[tr].instr; p->t[tr].vol = keep[tr].vol; p->t[tr].porta_speed = keep[tr].porta; }
+    return 1;
 }
 
 void player_midi_silence(Player *p, int reset)

@@ -280,11 +280,7 @@ void app_handle_key(struct IntuiMessage *m)
         return;
     case 0x55: app_play(PLAY_SONG); return;     /* F6 */
     case 0x56: app_play(PLAY_BLOCK); return;    /* F7 */
-    case 0x57:                                   /* F8 continue */
-        app_lock();
-        player_start(&app.player, PLAY_SONG, app.cur_seq, 0, app.cur_row);
-        app_unlock();
-        return;
+    case 0x57: app_continue(); return;           /* F8 continue */
     case 0x58: app_stop(); return;               /* F9 */
     case 0x43: app_play(PLAY_BLOCK); return;     /* keypad enter */
     case 0x46: /* del */

@@ -114,6 +114,17 @@ void app_play(PlayMode mode)
     app_status(mode == PLAY_SONG ? "Playing song" : "Playing block");
 }
 
+/* from where Stop left off, keeping the tempo; from the cursor if nothing was stopped */
+void app_continue(void)
+{
+    if (app.player.mode != PLAY_STOP) return;
+    freeze_chip_instruments();
+    app_lock();
+    if (!player_continue(&app.player)) player_start(&app.player, PLAY_SONG, app.cur_seq, 0, app.cur_row);
+    app_unlock();
+    app_status("Continuing");
+}
+
 void app_stop(void)
 {
     app_lock();

@@ -192,6 +192,7 @@ BOOL app_load_song(const char *path);
 BOOL app_save_song(const char *path);
 void app_play(PlayMode mode);
 void app_stop(void);
+void app_continue(void);
 void app_handle_key(struct IntuiMessage *m);   /* global OctaMED-style keys (editor.c) */
 void app_handle_menu(UWORD code);              /* main.c */
 void editor_key_up(UWORD code);                /* key release: stop jam */

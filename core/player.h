@@ -97,6 +97,7 @@ typedef struct {
     uint32_t   tick_frames;      /* 24.8 fixed */
     uint32_t   frames_left;      /* 24.8 fixed */
     PlayTrack  t[MAX_TRACKS];
+    PlayMode   stopped_mode;     /* what player_stop() interrupted, for player_continue() */
     int        ended;            /* song reached end (for offline render) */
     int        loop_count;       /* times the song wrapped around */
     /* called on every tick while playing (plugins); runs inside player_render */
@@ -126,6 +127,9 @@ typedef struct {
 void player_init(Player *p, Song *s, Mixer *m);
 void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row);
 void player_stop(Player *p);
+/* go on from where player_stop() interrupted: same row and mode, and the tempo in effect
+ * then (from the commands played so far). 0 = nothing was interrupted */
+int  player_continue(Player *p);
 /* jam a note (keyboard input / preview), voice = MIX_JAM..MIX_JAM+3 */
 void player_jam(Player *p, int voice, int instr, int note);
 void player_jam_off(Player *p, int voice);

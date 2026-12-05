@@ -251,9 +251,7 @@ int editor_key(const SDL_KeyboardEvent *e)
         return 1;
     case SDL_SCANCODE_F6: app_play(PLAY_SONG); return 1;
     case SDL_SCANCODE_F7: case SDL_SCANCODE_KP_ENTER: app_play(PLAY_BLOCK); return 1;
-    case SDL_SCANCODE_F8:
-        app_lock(); player_start(&app.player, PLAY_SONG, app.cur_seq, 0, app.cur_row); app_unlock();
-        return 1;
+    case SDL_SCANCODE_F8: app_continue(); return 1;
     case SDL_SCANCODE_F9: app_stop(); return 1;
     case SDL_SCANCODE_DELETE:
         if (!app.edit_mode) return 1;

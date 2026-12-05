@@ -614,7 +614,7 @@ static void v2s_draw(DWin *w, Rect r)
         Rect b = { x, y, 14 * fw, bh };
         if (ui_button(b, "Convert")) convert();
         b.x += b.w + gap * 2;
-        ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: PSG hardware envelopes are not converted.");
+        ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: compare with the original.");
     }
 }
 

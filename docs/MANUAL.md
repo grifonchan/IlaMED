@@ -139,8 +139,8 @@ IlaMED segue la terminologia di OctaMED:
 | Elemento | Funzione |
 |---|---|
 | **Play Song** | Suona la sequenza dall'inizio (F6). |
-| **Play Block** | Suona in loop il blocco corrente (F7). |
-| **Cont** | Continua dalla posizione corrente (F8). |
+| **Play Block** | Suona in loop il blocco corrente (F7), con il **tempo iniziale** del brano (vedi sotto), salvo comandi di tempo nel blocco. |
+| **Cont** | Riprende da dove si è fatto **Stop**: stessa riga, stesso modo (brano o blocco) e stesso tempo (BPM e TPL) in quel momento, anche se impostato da comandi suonati prima. Solo un nuovo comando di tempo lo cambia. Se non è stato fermato nulla, parte dal cursore con il tempo del brano (F8). Mentre suona non fa niente. |
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
@@ -153,6 +153,8 @@ IlaMED segue la terminologia di OctaMED:
 | **Export MOD** | Export ProTracker (sezione 12). |
 | **Block Editor / Chip Lab / VGM** | Aprono le rispettive finestre. |
 | Barra di stato | Messaggi e uscita audio in uso. |
+
+**Tempo iniziale**: sono BPM e TPL del brano, sostituiti dagli eventuali comandi di tempo (09, 0F, 2B, 2C) sulla prima riga del primo blocco della sequenza. Vale da qualunque punto si faccia partire la riproduzione; un comando di tempo incontrato suonando lo cambia.
 
 ---
 
@@ -197,7 +199,7 @@ La tastiera funziona come un pianoforte, come in OctaMED:
 |---|---|
 | F6 | Play Song |
 | F7 o Enter del tastierino | Play Block |
-| F8 | Continua dalla riga corrente |
+| F8 | Riprende da dove si è fatto Stop (come **Cont**) |
 | F9 | Stop |
 
 ### Appunti
@@ -537,6 +539,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 **Slide, vibrato e legato**: quando l'altezza di una nota tenuta cambia, le righe successive ripetono la nota con **0FFD** (cambia l'altezza senza ripartire) e **15xx** (finetune): un'intonazione assoluta, a passi di 1/8 di semitono, aggiornata a ogni riga. Le cadute molto rapide (decine di semitoni al secondo) risultano a gradini.
 
+**Inviluppo hardware di AY e SSG**: il volume segue la forma programmata nel chip, con un valore di volume per riga; la scrittura della forma fa ripartire la nota.
+
 **Coda delle note FM**: dopo il rilascio del tasto il chip sfuma il suono. La conversione scrive per questo una serie di valori di volume che seguono la sfumatura, e poi lo stop (al massimo 0,6 secondi).
 
 **Barra di avanzamento**: la conversione richiede un po' di tempo, soprattutto per il render degli strumenti; la percentuale compare sopra la riga delle informazioni (sull'Amiga) o in un riquadro al centro (desktop). Gli strumenti FM durano quanto la nota più lunga (al massimo 4 secondi).
@@ -547,7 +551,8 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 ### Non vengono convertiti
 
-- gli inviluppi hardware di AY e SSG;
+- il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;
+- l'eco del DSP QSound (nel VGM Editor si sente, nel modulo no);
 - oltre 255 strumenti, i meno usati vengono scartati.
 
 ---

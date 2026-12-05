@@ -50,6 +50,9 @@ typedef struct {
     /* shadows */
     uint8_t  opn[2][2][256];                    /* [inst][port][reg] (YM2612/2203/2610) */
     uint8_t  opm[2][256];
+    uint32_t now;                   /* time being evaluated */
+    uint32_t env_t0[3][2];          /* AY, YM2203 SSG, YM2610 SSG: when the envelope was restarted */
+    int      env_used;
     uint8_t  opm_key[2][8];         /* slots keyed on (no register is free for this) */
     uint8_t  opl[2][256];
     uint8_t  opl_key[2][9];         /* key-on bit per channel (0xF0+ are wave selects) */
@@ -133,6 +136,15 @@ static void mark(Ctx *x, VgmChip c, int inst, int ch, int keyon)
 /* ------------------------------------------------------------------ */
 /* register shadows                                                     */
 /* ------------------------------------------------------------------ */
+/* writing the envelope shape restarts it: a new attack on the channels that use it */
+static void env_restart(Ctx *x, VgmChip chip, int in, const uint8_t *R, int first_ch, uint32_t t)
+{
+    int c;
+    x->env_t0[chip == VC_AY8910 ? 0 : chip == VC_YM2203 ? 1 : 2][in] = t;
+    x->env_used = 1;
+    for (c = 0; c < 3; c++) if (R[8 + c] & 0x10) mark(x, chip, in, first_ch + c, 1);
+}
+
 static void on_write(Ctx *x, const VgmEvent *e)
 {
     int in = e->inst & 1, r = e->reg;
@@ -147,7 +159,8 @@ static void on_write(Ctx *x, const VgmEvent *e)
         }
         if (e->chip != VC_YM2612 && e->port == 0 && r < 14) {          /* SSG: channels 7-9 */
             int k;
-            if (r < 6) mark(x, (VgmChip)e->chip, in, 6 + r / 2, 0);
+            if (r == 13) env_restart(x, (VgmChip)e->chip, in, x->opn[in][0], 6, e->time);
+            else if (r < 6) mark(x, (VgmChip)e->chip, in, 6 + r / 2, 0);
             else if (r >= 8 && r <= 10) mark(x, (VgmChip)e->chip, in, 6 + r - 8, 0);
             else if (r == 6 || r == 7 || r >= 11) for (k = 6; k < 9; k++) {
                 if (x->key[e->chip][in][k]) mark(x, (VgmChip)e->chip, in, k, 0);
@@ -247,7 +260,8 @@ static void on_write(Ctx *x, const VgmEvent *e)
     case VC_AY8910:
         if (r < 16) {
             x->ay[in][r] = (uint8_t)val;
-            if (r < 6) mark(x, VC_AY8910, in, r / 2, 0);
+            if (r == 13) env_restart(x, VC_AY8910, in, x->ay[in], 0, e->time);
+            else if (r < 6) mark(x, VC_AY8910, in, r / 2, 0);
             else if (r >= 8 && r <= 10) mark(x, VC_AY8910, in, r - 8, 0);
             else if (r == 7 || r == 6) { int c; for (c = 0; c < 3; c++) { int i = x->key[VC_AY8910][in][c] - 1; if (i >= 0 || r == 7) mark(x, VC_AY8910, in, c, 0); } }
         }
@@ -340,14 +354,38 @@ static int fm_norm(FmPatch *f)
 
 typedef struct { int audible; double hz; int vol; ChipPatch p; } Eval;
 
-static void ay_eval(const uint8_t *R, int c, uint32_t clock, Eval *ev)
+/* a volume step worth a row: 3/64, or an eighth of the level (quiet steps are large in dB) */
+static int vol_moved(int a, int b) { int d = a > b ? a - b : b - a; return d >= 3 || (d && d * 8 >= b); }
+
+/* level 0..255 of the hardware envelope dt samples after its restart. A shape that repeats
+ * faster than a row is heard as a buzz: its mean level stands for it */
+static int env_amp(const uint8_t *R, uint32_t clock, uint32_t dt, const uint8_t *curve)
 {
+    uint32_t ep = R[11] | (R[12] << 8), n;
+    int shape = R[13] & 15, cont = shape & 8, att = (shape & 4) != 0, alt = (shape & 2) != 0, hold = shape & 1;
+    int cycle, pos, up;
+    if (!ep) ep = 1;
+    if (cont && !hold && 256.0 * ep / clock < 0.02) return 69;
+    n = (uint32_t)((double)dt * clock / (16.0 * ep * 44100.0));
+    cycle = (int)(n >> 4); pos = (int)(n & 15);
+    if (cycle && !cont) return 0;
+    if (cycle && hold) return curve[(att ^ alt) ? 15 : 0];
+    up = att ^ (alt && (cycle & 1));
+    return curve[up ? pos : 15 - pos];
+}
+
+static void ay_eval(const uint8_t *R, int c, uint32_t clock, Eval *ev, int psg, uint32_t dt)
+{
+    /* the levels of the AY core that plays the original (not 3 dB a step) */
+    static const uint8_t ay_curve[16] = { 0, 3, 4, 6, 9, 13, 18, 29, 34, 55, 77, 98, 130, 166, 208, 255 };
     int per = ((R[c * 2 + 1] & 15) << 8) | R[c * 2], vreg = R[8 + c];
     int tone = !((R[7] >> c) & 1), noise = !((R[7] >> (3 + c)) & 1);
     int vol = (vreg & 0x10) ? 15 : (vreg & 15);
     chippatch_default(&ev->p, CHIP_AY8910);
     ev->audible = vol > 0 && (tone || noise) && (!tone || per > 0);
-    ev->vol = (int)(64.0 * ila_exp2((vol - 15) / 2.0) + 0.5);
+    ev->vol = (psg ? ay_curve[vol] : (int)(255.0 * ila_exp2((vol - 15) / 2.0) + 0.5)) * 64 / 255;
+    if (vol && !ev->vol) ev->vol = 1;
+    if (vreg & 0x10) ev->vol = env_amp(R, clock, dt, ay_curve) * 64 / 255;
     ev->hz = tone && per ? clock / (16.0 * per) : 0;
     ev->p.u.psg.tone = (uint8_t)tone; ev->p.u.psg.noise = (uint8_t)noise;
     ev->p.u.psg.noise_period = noise ? (uint8_t)(R[6] & 31) : 0;
@@ -366,7 +404,10 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
          * YM2610 (measured on the player) */
         uint32_t ssg = x->opn_pre[in] == 3 ? 2 : x->opn_pre[in] == 2 ? 4 : 1;
         uint32_t ay = ch->chip == VC_YM2203 ? clock / 2 * ssg : clock / 4;
-        ay_eval(x->opn[in][0], c - 6, ay, ev);
+        {
+            uint32_t t0 = x->env_t0[ch->chip == VC_YM2203 ? 1 : 2][in];
+            ay_eval(x->opn[in][0], c - 6, ay, ev, 0, x->now > t0 ? x->now - t0 : 0);
+        }
         ev->p.clock = ay;
         return 1;
     }
@@ -478,7 +519,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         break;
     }
     case VC_AY8910:
-        ay_eval(x->ay[in], c, clock, ev);
+        ay_eval(x->ay[in], c, clock, ev, 1, x->now > x->env_t0[0][in] ? x->now - x->env_t0[0][in] : 0);
         break;
     case VC_K051649: {
         int per = x->scc_per[in][c];
@@ -662,7 +703,7 @@ static void pcm_vol(Ctx *x, int ci, uint32_t t, int nv)
     ChState *st = &x->st[ci];
     if (!st->on || st->note < 0) return;
     if (t - x->notes[st->note].t0 < 4410) { x->notes[st->note].vol = (int8_t)nv; st->vol = nv; return; }
-    if (nv - st->vol >= 3 || st->vol - nv >= 3) add_vol(x, ci, t, nv);
+    if (vol_moved(nv, st->vol)) add_vol(x, ci, t, nv);
 }
 
 static uint32_t qs_rate_hz(const VgmFile *v)
@@ -971,10 +1012,26 @@ static void extract_pcm(Ctx *x)
     }
 }
 
+/* mark the sounding channels that follow a hardware envelope */
+static void env_tick(Ctx *x)
+{
+    int ci;
+    for (ci = 0; ci < x->nchan; ci++) {
+        const V2SChannel *ch = &x->info[ci];
+        const uint8_t *R;
+        int c = ch->ch;
+        if (ch->chip == VC_AY8910) R = x->ay[ch->inst];
+        else if ((ch->chip == VC_YM2203 || ch->chip == VC_YM2610) && c >= 6) { R = x->opn[ch->inst][0]; c -= 6; }
+        else continue;
+        if ((R[8 + c] & 0x10) && x->st[ci].on) x->st[ci].dirty = 1;
+    }
+}
+
 /* pcm: settle the sample chips (at every new time) or the synthesis chips (after a burst) */
 static void settle(Ctx *x, uint32_t t, int pcm)
 {
     int ci;
+    x->now = t;
     for (ci = 0; ci < x->nchan; ci++) {
         ChState *s = &x->st[ci];
         Eval ev;
@@ -993,7 +1050,7 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         else if (!fm && x->notes[s->note].ins >= 0 && ev.p.u.psg.noise != x->pat[x->notes[s->note].ins].u.psg.noise) start_note(x, ci, t, &ev);
         else {
             if (ev.hz > 1) add_pitch(x, ci, t, ev.hz);      /* FM legato / slides, small PSG moves */
-            if (ev.vol - s->vol >= 3 || s->vol - ev.vol >= 3) add_vol(x, ci, t, ev.vol);
+            if (vol_moved(ev.vol, s->vol)) add_vol(x, ci, t, ev.vol);
         }
         s->keyon = 0;
     }
@@ -1003,6 +1060,7 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 {
     uint32_t i, last = 0;
     uint32_t first = 0;                  /* first write of the current burst */
+    uint32_t tick_from = 0;
     int ci;
     load_blocks(x);
     x->dac_run = -1;
@@ -1016,6 +1074,15 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         if (e->time - last > 3 || e->time - first > 88) {
             settle(x, first < start ? start : first, 0);
             first = e->time;
+        }
+        /* a running hardware envelope changes the volume with no write: look every 10 ms */
+        if (x->env_used && e->time - last > 441 + 88) {
+            uint32_t tk, stop = e->time < end ? e->time : end;
+            for (tk = last + 441; tk + 88 < stop; tk += 441) { env_tick(x); settle(x, tk < start ? start : tk, 0); }
+            tick_from = tk - 441;
+        } else if (x->env_used && e->time - tick_from > 441 && e->time - last > 3) {
+            env_tick(x); settle(x, last < start ? start : last, 0);
+            tick_from = e->time;
         }
         last = e->time;
         if (e->time >= end) break;
@@ -1160,7 +1227,7 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
 {
     double db = 12.3;                       /* chip instruments: FM, PSG, SCC, SSG */
     switch (c->chip) {
-    case VC_AY8910:   db = 14.7; break;
+    case VC_AY8910:   db = 12.0; break;
     case VC_SEGAPCM:  db = 0.0; break;
     case VC_QSOUND:   db = -9.2; break;
     case VC_OKIM6295: db = 5.8; break;
