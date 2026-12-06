@@ -137,6 +137,29 @@ void instrument_settings_asked(void)
     draw_view();
 }
 
+/* What the SNES echo has of its own (the other versions' Level and Fb beside the echo): asked after the mix when
+ * the echo is the SNES one. */
+static void snes_echo_asked(void)
+{
+    static struct ParamPanel panel;
+    Song *const s = app.song;
+    bytes_fill(&panel, 0, sizeof panel);
+    panel.title = "SNES echo";
+    panel.intro = "The tracks marked E in the Mixer go to the echo.";
+    panel.button = "Apply";
+    field(&panel.fields[0], "Level", NULL, "How loud the repeats are", 0, 255, 40, s->echo_level);
+    field(&panel.fields[1], "Feedback", NULL, "How much of each repeat comes back; below 0 inverted", -120, 120, 48, s->echo_fb);
+    panel.count = 2;
+    if (!ask(&panel)) return;
+    audio_lock();
+    s->echo_level = (uint8_t)panel.fields[0].value;
+    s->echo_fb = (int8_t)panel.fields[1].value;
+    audio_unlock();
+    audio_song_mix();
+    history_changed(CHANGED_SONG, 0);
+    say("The SNES echo is changed.");
+}
+
 void mix_settings_asked(void)
 {
     static struct ParamPanel panel;
@@ -164,6 +187,7 @@ void mix_settings_asked(void)
     audio_song_mix();
     history_changed(CHANGED_SONG, 0);
     say("The mix settings are changed.");
+    if (s->echo_type == 3) snes_echo_asked();
 }
 
 int mod_options_asked(ModExportOpts *o)

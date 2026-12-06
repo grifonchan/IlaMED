@@ -1,0 +1,15 @@
+/* IlaMED for FamiOS: <string>, named in ymfm's debug helpers only. License: GPL-2.0-or-later */
+#pragma once
+#include <stddef.h>
+namespace std {
+class string {
+    char d[64] = {};
+public:
+    string() = default;
+    string(const char *s) { size_t i = 0; for (; s && s[i] && i < sizeof d - 1; ++i) d[i] = s[i]; }
+    const char *c_str() const { return d; }
+    size_t length() const { size_t i = 0; while (d[i]) ++i; return i; }
+    char &operator[](size_t i) { return d[i]; }
+    string &operator+=(const char *s) { size_t i = length(); while (*s && i < sizeof d - 1) d[i++] = *s++; d[i] = 0; return *this; }
+};
+}

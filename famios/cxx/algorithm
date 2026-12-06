@@ -1,0 +1,11 @@
+/* IlaMED for FamiOS: what ymfm uses of <algorithm>. License: GPL-2.0-or-later */
+#pragma once
+#include <stddef.h>
+namespace std {
+template <class T> constexpr const T &min(const T &a, const T &b) { return b < a ? b : a; }
+template <class T> constexpr const T &max(const T &a, const T &b) { return a < b ? b : a; }
+template <class T> constexpr const T &clamp(const T &v, const T &lo, const T &hi) { return v < lo ? lo : hi < v ? hi : v; }
+template <class I, class N, class T> I fill_n(I to, N n, const T &v) { for (; n > 0; --n, ++to) *to = v; return to; }
+template <class I, class N, class O> O copy_n(I from, N n, O to) { for (; n > 0; --n) *to++ = *from++; return to; }
+inline int abs(int v) { return v < 0 ? -v : v; }
+}

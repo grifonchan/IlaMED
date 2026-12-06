@@ -1,0 +1,4 @@
+/* IlaMED for FamiOS. License: GPL-2.0-or-later */
+#pragma once
+#include <assert.h>
+static inline int printf(const char *, ...) { return 0; }    /* ymfm only logs with it */

@@ -4,8 +4,7 @@ The fourth version of IlaMED, beside the AmigaOS 3.x (`amiga/`) and the Linux an
 portable core (`core/`, compiled from there, unchanged) under FamiOS's shared shell, built with the FamiOS SDK
 (version 2026-12-04.1720) and its toolchain (Bartman's m68k-amiga-elf GCC 15.1.0).
 
-**State: built, checked statically, never run.** Nothing in this folder has been run on FamiOS, WinUAE, Amiberry or a
-real Amiga: no Kickstart ROM is on the PC it was written on, and FamiOS was not available. See "What was tested".
+**State: runs on FamiOS** (a private copy of an installation, in a headless Amiberry); see "What was tested".
 
 ## Building
 
@@ -44,7 +43,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
-| `ila_nofm.c` | `ymfm_create` answering "no chip" (see below) |
+| `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
+| `ila_cxx.cpp`, `cxx/` | what the C++ parts (ymfm, snes_spc, spc2song) need: new/delete, FINTRZ helpers, small headers |
 | `Skills/IlaMED.md` | the agent's skill, for `SYS:FamiOS/Skills/` |
 | `tests/` | the host test of `ila_libc.c` |
 | `MANUALE.md` | for the user, in Italian: what differs from the other versions |
@@ -61,16 +61,11 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
   has the 64-bit integer helpers GCC calls (`__muldi3`, `__udivdi3`, `__umoddi3`, `__divdi3`, `__moddi3`,
   `__floatundidf`, `__fixunsdfdi`): the SDK's toolchain has no libgcc (`__floatdidf` and `__fixdfdi` are the SDK's
   own, in core_math.c).
-- **FM chips.** `core/chips/chip.c` creates the Yamaha FM chips through `ymfm_create`, in `chip_ymfm.cpp` over ymfm,
-  which needs `<vector>`, `<string>`, `<algorithm>`, `<memory>` and `<array>`. The SDK has no C++ standard library
-  (docs/Cpp.md says it is left out), so `ila_nofm.c` answers NULL: `chip_create` fails, `chippatch_render` returns
-  NULL and `instr_render_chip` leaves the instrument as it was. An FM chip instrument loaded from a project keeps
-  playing the sample frozen in the file. This is an SDK gap, reported here rather than worked round with a private
-  copy of the standard library.
-- Files compiled from the core: `ila_buf song mixer sinc_tab player fmt_ilamed fmt_mod fmt_med medsynth fmt_sample
-  sampleops chips/chip chips/chip_psg chips/chip_wave chips/chip_pcm chips/chippatch` and `third_party/emu2149`,
-  `emu76489`. Not compiled: `chiplab.c`, `synthedit.c`, `midiq.c`, `chips/patchfile.c`, `vgm/*`, `spc/*` (C++),
-  ymfm and snes_spc (C++).
+- **C++ (FM chips and SPC).** ymfm, `core/chips/chip_ymfm.cpp`, snes_spc and `core/spc/spc2song.cpp` are built with
+  the SDK toolchain's g++ (C++20, no exceptions, no RTTI). The SDK has no C++ standard library, so `cxx/` holds IlaMED's
+  own few headers with only what ymfm uses (`<vector>` of plain values, `<array>`, `<memory>`'s `unique_ptr`,
+  `<algorithm>`'s min, max, clamp, fill_n, copy_n, `<string>` for debug helpers never called).
+- Files compiled from the core: see `ILA_SRC` and `CXX_SRC` in the Makefile. Not compiled: `midiq.c`.
 
 ## Changes the core would need (described, not made)
 
@@ -103,7 +98,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
   `core_asl`, `core_saveas` + `save_whole`, `load_whole`, `core_clip`, `core_drop`, `core_undo`, `core_recent`,
   `core_option` for the program's choices, `agent_ask`, `core_asio` for the sound.
 - Songs: IlaMED projects (.ilmd) opened and saved; OctaMED MMD0-MMD3 imported with the core's report; ProTracker MOD
-  imported; MOD export (M.K. with channel choice, or multichannel; dither) with the core's report of what was lost.
+  imported; **SNES SPC** import; **VGM / VGZ** to module, plain or assisted (panel with
+  tempo, speed, patterns, size; the .mod saved); the VGM is kept in the project; MOD export (M.K. with channel choice, or multichannel; dither) with the core's report of what was lost.
 - Block editor: OctaMED's keys (piano by key position, note off with ` or 1, hex digits, Del, Backspace, Return with
   Shift for all tracks, cursor keys with Shift, Alt, Ctrl, Tab, F1-F5 octaves, F6-F9 transport, keypad Enter), edit
   mode, follow, the second effect and volume columns, mute by clicking a track's name, meters, beats marked, the play
@@ -117,7 +113,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
   loop start and length in a panel; load WAV / IFF 8SVX / raw 8-bit into an instrument (also by dropping it); save as
   IFF 8SVX (8-bit) or WAV (16-bit, by the name's ending); clear; waveform with the loop.
 - Mixer: tracks' volume, pan, mute, solo (solo is for listening: the song's own mutes are kept aside, and saved);
-  master, gain %, stereo; echo (type, depth, delay), OctaMED separation, OctaMED mix and Halve in Song > Mix
+  E (track to the echo); master, gain %, stereo; echo (type with SNES, depth, delay; SNES level and feedback), OctaMED separation, OctaMED mix and Halve in Song > Mix
   settings; interpolation (nearest, linear, cubic, sinc) in Settings.
 - Undo and Redo of every change to the song: cells, blocks, sequence, song and mix settings, instruments' values,
   names and samples (loaded, cleared). Snapshots share what did not change; samples are not copied while unchanged.
@@ -127,11 +123,9 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is missing (compared with the AmigaOS and desktop versions)
 
-- **Chip Sample Lab**, and rendering FM chip instruments (no ymfm: see above). PSG, wavetable and PCM chip
-  instruments without a frozen sample are rendered before playing, as the AmigaOS version does, but the patches cannot
-  be edited.
-- **VGM editor, VGM to module conversion, SNES SPC import**: a VGM/VGZ or SPC file is refused with a word saying which
-  versions open it.
+- **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
+- **VGM editor**: no listening to the VGM, no channel choice, row length, sample rate or A-B range before converting
+  (the converter's defaults are used).
 - **Sample Editor** (selection, cut/copy/paste of frames, reverse, normalize, fades, gain, resample, 8-bit...): the
   core's `sampleops.c` is there, the view is not written.
 - **Synth Editor**: synth and hybrid instruments are imported, played, kept by Undo and saved, but not edited.
@@ -147,6 +141,9 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## Known limits of this version
 
+- During a conversion the progress window's Stop does not stop it; the SPC conversion has no bar and the window is not
+  redrawn until it ends.
+- `ila_nofm.c` is no longer built (the FM chips are in): the file can be deleted.
 - Loading and saving run on the window's task, not in `core_worker`: a large module or a slow disk keeps the window
   from redrawing until it is read (the status line says "Loading" first). The export holds the sound's lock (it lends
   instruments to free slots for a moment), so playing is stopped first.
@@ -175,8 +172,21 @@ Run on this PC, with their real output:
   precision, flags, truncation), strings and the memory pool: `libc_host_test: passed (0 failures)`. This checks the
   C, not the 68k code GCC made from it.
 
-Not tested: nothing was run on an Amiga, in WinUAE, in Amiberry or in FamiOS. Every item of the SDK's list in
-AGENTS.md ("Checks", 1 to 8) is still to try. Worth trying first, as the places most likely to be wrong:
+Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AHI 44100 Hz):
+
+- start, window, menus, tool bar; a project from the command line; F6 plays and the meters move; Mixer view;
+- an SPC converted and saved: the .ilmd is byte for byte the PC's (`ilarender spc2ilmd`);
+- a VGZ (YM3812) converted: blocks, instruments and song identical to the PC's; the .ilmd also holds the VGM;
+- assisted conversion with the proposed values: the .mod is byte for byte the PC's (`ilarender assist`);
+- the window redrawn under requesters.
+
+- the same with the Shell's stack set to 4096 bytes (a project opened and played, conversions, saving);
+- FM: YM3812, YM2612, YM2151 and YM2610 conversions identical to the PC's (YM2203, YM2608, YM3526 not run);
+- assisted conversion with the pattern limit lowered to 20: the tempo is refitted in the panel (66 BPM) and the .mod
+  is byte for byte the PC's with the same values;
+- Mixer E toggle and its Undo; Mix settings with Echo SNES, then the SNES echo panel.
+
+Not verified: the audible output; everything not listed. Still to try:
 
 1. The start: splash, the FPU check, the window on FamiOS's screen, FamiMono letters in the editor.
 2. Sound through AHI and through Paula (`PAULA`), with a module playing for minutes; the load core_asio reports.

@@ -27,6 +27,7 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 17. [MIDI](#17-midi)
 18. [Limiti noti](#18-limiti-noti)
 19. [Versione Linux e Windows](#19-versione-linux-e-windows)
+20. [Versione FamiOS](#20-versione-famios)
 
 ---
 
@@ -922,3 +923,15 @@ Le impostazioni sono nel file `ilamed.ini`:
 ### Cosa manca ancora
 
 Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).
+
+## 20. Versione FamiOS
+
+La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) ha una finestra con quattro viste:
+Block editor, Sequenza, Strumenti, Mixer.
+
+Oltre a progetti, MOD e MED, apre la musica SNES (`.spc`, convertita in brano) e i file VGM/VGZ, con la scelta tra
+conversione semplice e assistita (la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia
+all'echo; l'echo SNES si sceglie in Song > Mix settings..., che ne chiede anche Level e Feedback.
+
+Non ci sono ancora: VGM Editor, Sample Editor, Synth Editor, Chip Sample Lab, MIDI e plugin.
+

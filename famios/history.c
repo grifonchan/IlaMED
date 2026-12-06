@@ -48,6 +48,8 @@ struct Snapshot {
     uint32_t flags;
     uint8_t echo_type, echo_depth;
     uint16_t echo_ms;
+    uint8_t echo_level;
+    int8_t echo_fb, echo_fir[8];
     int8_t med_sep;
     uint16_t mix_gain;
     int seq_len;
@@ -179,6 +181,8 @@ static void *snapshot_save(void *context, long *bytes)
     s->tracks = song->tracks, s->bpm = song->bpm, s->bpm_frac = song->bpm_frac, s->tpl = song->tpl, s->lpb = song->lpb;
     s->master_vol = song->master_vol, s->flags = song->flags, s->echo_type = song->echo_type;
     s->echo_depth = song->echo_depth, s->echo_ms = song->echo_ms, s->med_sep = song->med_sep, s->mix_gain = song->mix_gain;
+    s->echo_level = song->echo_level, s->echo_fb = song->echo_fb;
+    bytes_copy(s->echo_fir, song->echo_fir, sizeof s->echo_fir);
     s->seq_len = song->seq_len;
     bytes_copy(s->seq, song->seq, sizeof s->seq);
     bytes_copy(s->track, song->track, sizeof s->track);
@@ -263,6 +267,8 @@ static void snapshot_restore(void *context, const void *snapshot)
     song->tracks = s->tracks, song->bpm = s->bpm, song->bpm_frac = s->bpm_frac, song->tpl = s->tpl, song->lpb = s->lpb;
     song->master_vol = s->master_vol, song->flags = s->flags, song->echo_type = s->echo_type;
     song->echo_depth = s->echo_depth, song->echo_ms = s->echo_ms, song->med_sep = s->med_sep, song->mix_gain = s->mix_gain;
+    song->echo_level = s->echo_level, song->echo_fb = s->echo_fb;
+    bytes_copy(song->echo_fir, s->echo_fir, sizeof song->echo_fir);
     song->seq_len = s->seq_len;
     bytes_copy(song->seq, s->seq, sizeof song->seq);
     bytes_copy(song->track, s->track, sizeof song->track);

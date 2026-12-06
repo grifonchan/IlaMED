@@ -1,0 +1,7 @@
+/* IlaMED for FamiOS: <new> (ila_cxx.cpp). License: GPL-2.0-or-later */
+#pragma once
+#include <stddef.h>
+namespace std { struct nothrow_t {}; inline constexpr nothrow_t nothrow{}; }
+void *operator new(size_t bytes, const std::nothrow_t &) noexcept;
+void *operator new[](size_t bytes, const std::nothrow_t &) noexcept;
+inline void *operator new(size_t, void *p) noexcept { return p; }

@@ -27,6 +27,7 @@
 #include "core/core_save.h"
 #include "core/core_saveas.h"
 #include "core/core_option.h"
+#include "core/core_refresh.h"
 #include "core/core_machine.h"
 #include "ilamed.h"
 #include "ila_libc.h"
@@ -974,6 +975,7 @@ static void start(const char *first, const char *why)
             ask_yes(NULL, PROGRAM_NAME, "IlaMED's window could not be opened: the screen may be too small\n(it needs 620 x 380) or memory short.", "OK");
         } else {
             app.rp = app.window->RPort;
+            window_keep_drawn(app.window, PROGRAM_NAME, draw_all);   /* also under requesters */
             SetFont(app.rp, app.info->dri_Font);
             SetDrMd(app.rp, JAM1);
             if (!use_mono(text_size)) {     /* topaz 8 is in ROM: not expected */
@@ -999,6 +1001,7 @@ static void start(const char *first, const char *why)
             mixer_end();
             app_window(NULL);
             menubar_detach(app.window);
+            window_keep_drawn(app.window, PROGRAM_NAME, NULL);
             CloseWindow(app.window);
             app.window = NULL;
             if (app.mono && app.mono != app.info->dri_Font) font_close(app.mono);

@@ -1,0 +1,3 @@
+/* IlaMED for FamiOS: the little of the C++ library the chip emulators use (the SDK has none). License: GPL-2.0-or-later */
+#pragma once
+#include <stdint.h>

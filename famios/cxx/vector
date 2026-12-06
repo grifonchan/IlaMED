@@ -1,0 +1,33 @@
+/* IlaMED for FamiOS: <vector> of plain values (the chips keep bytes and samples); without memory it stays as it
+ * was. License: GPL-2.0-or-later */
+#pragma once
+#include <stddef.h>
+#include <stdlib.h>
+namespace std {
+template <class T> class vector {
+    T *d = nullptr;
+    size_t n = 0, c = 0;
+public:
+    vector() = default;
+    explicit vector(size_t count) { resize(count); }
+    vector(const vector &) = delete;
+    vector &operator=(const vector &) = delete;
+    ~vector() { free(d); }
+    bool reserve(size_t want) {
+        if (want <= c) return true;
+        T *g = static_cast<T *>(realloc(d, want * sizeof(T)));
+        if (!g) return false;
+        d = g; c = want; return true;
+    }
+    void resize(size_t want) { if (!reserve(want)) return; for (size_t i = n; i < want; ++i) d[i] = T(); n = want; }
+    void push_back(const T &x) { if (n == c && !reserve(c ? c * 2 : 64)) return; d[n++] = x; }
+    void clear() { n = 0; }
+    size_t size() const { return n; }
+    bool empty() const { return !n; }
+    T &operator[](size_t i) { return d[i]; }
+    const T &operator[](size_t i) const { return d[i]; }
+    T *data() { return d; }
+    T *begin() { return d; }
+    T *end() { return d + n; }
+};
+}

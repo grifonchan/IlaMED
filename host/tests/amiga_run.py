@@ -12,7 +12,7 @@ headless=true, as in Amiberry's own test-suite. Only this process is killed.
 --shot takes an emulator screenshot through the IPC socket before quitting
 (after DONE, or after --shot-delay seconds if given).
 """
-import argparse, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, atexit, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 
 DEF_KICK = '/home/griffon/CondivisaVM/rom/amiga-os-310-a4000.rom'
 
@@ -35,6 +35,7 @@ def main():
     ap.add_argument('--shot-delay', type=float)
     ap.add_argument('--kick', default=os.environ.get('KICKSTART', DEF_KICK))
     ap.add_argument('--rtg', action='store_true', help='add UAE RTG board (needs P96 on the HD)')
+    ap.add_argument('--dh0', metavar='DIR', help='with --os32: a COPY of this system directory is DH0: instead of the hardfile (e.g. a FamiOS install)')
     ap.add_argument('--os32', metavar='VHD', help='AmigaOS 3.2 A1200/040+RTG setup: a COPY of this hardfile is DH0:, <hd_dir> becomes TEST: and boots first')
     ap.add_argument('--xvfb', action='store_true', help='render into a private Xvfb instead of SDL offscreen (needed for RTG: Amiberry derives P96 modes from the host display modes); implied by --os32')
     ap.add_argument('--ipc', action='append', default=[], help='extra IPC command sent at the end (debug)')
@@ -61,7 +62,12 @@ def main():
     if a.os32:
         # mirrors the user's AmigaOS3.2-040.uae, but the hardfile is a private copy
         vhd = os.path.join(work, os.path.basename(a.os32))
-        shutil.copyfile(a.os32, vhd)
+        if a.dh0:
+            vhd = os.path.join(work, 'dh0')
+            shutil.copytree(a.dh0, vhd, symlinks=True)
+            atexit.register(shutil.rmtree, vhd, True)      # a copy of someone's system: not left in /tmp
+        else:
+            shutil.copyfile(a.os32, vhd)
         model = 'A1200'
         opts = [
             'use_gui=no', 'kickstart_rom_file=/home/griffon/CondivisaVM/rom/A1200.47.115.rom',
@@ -72,7 +78,7 @@ def main():
             'chipmem_size=4', 'fastmem_size=0', 'z3mem_size=128', 'cpu_24bit_addressing=false',
             'gfxcard_size=16', 'gfxcard_type=ZorroIII', 'rtg_nocustom=true', 'rtg_modes=0x112',
             'uaeboard=full+indirect', 'gfxcard_hardware_sprite=true', 'gfxcard_multithread=true',
-            f'hardfile2=rw,DH0:{vhd},32,1,2,512,0,,uae0',
+            f'filesystem2=rw,DH0:DH0:{vhd},6' if a.dh0 else f'hardfile2=rw,DH0:{vhd},32,1,2,512,0,,uae0',
             f'filesystem2=rw,TEST:TEST:{hd},10',
             'sound_output=interrupts', 'sound_frequency=44100',
         ]

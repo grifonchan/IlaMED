@@ -29,3 +29,9 @@ Install this file as `SYS:FamiOS/Skills/IlaMED.md`. These are the only commands 
 
 Its port answers FamiOS's shared words (core_app): `SHOW`, `SHOW OPEN="<file>"`, `QUIT` (asks about unsaved work as
 File > Quit does), `HELP`, `INFO`. It has no other commands: it cannot be told to play, save or export from the Shell.
+
+## Converting
+
+Opening a .spc (SNES music) converts it to a song. Opening a .vgm or .vgz asks: Convert, or Assisted (tempo, speed,
+patterns and size set in a panel, then a ProTracker .mod saved). Mixer: E sends a track to the echo; Song > Mix
+settings... with Echo SNES also asks its level and feedback.

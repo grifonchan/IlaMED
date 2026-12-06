@@ -123,6 +123,12 @@ void load_sample_asked(void);
 void save_sample_asked(void);
 void export_mod_asked(void);
 void take_drop(const char *path);
+/* convert.c: a song made from SNES music or a VGM (NULL when none was made); convert_vgm_save writes the assisted
+ * conversion's .mod once the song is in the window */
+Song *convert_spc(const UBYTE *d, ULONG size);
+Song *convert_vgm(const UBYTE *d, ULONG size);
+void  convert_vgm_save(const char *drawer);
+
 void set_song(Song *song);                      /* a song in place of the live one, which is freed */
 
 /* ---- panels.c: values set in FamiOS's panels ---- */

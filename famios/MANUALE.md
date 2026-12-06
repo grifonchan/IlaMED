@@ -96,11 +96,23 @@ sezione 6 del manuale.
   - Le scelte restano tra un avvio e l'altro.
 - Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
 
+## Musica SNES e VGM
+
+Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` chiede:
+
+- **Convert**: lo converte in brano con le impostazioni automatiche;
+- **Assisted**: dice cosa userebbe (tempo, speed, pattern, dimensione), lascia correggere i valori in un pannello,
+  poi converte e salva il `.mod` dove si sceglie.
+
+La conversione richiede tempo. Salva conserva il risultato come progetto `.ilmd` (per i VGM, insieme al VGM).
+
+Nel Mixer la casella **E** manda la traccia all'echo. Scegliendo l'echo **SNES** in Song > Mix settings...,
+un secondo pannello chiede Level e Feedback.
+
 ## Cosa non c'è in questa versione
 
-- **Chip Sample Lab**, e il render degli strumenti chip FM. Uno strumento FM già "congelato" in un `.ilmd` suona il
-  suo sample.
-- **VGM Editor**, conversione VGM → modulo, import **SPC**. Questi file vengono rifiutati con un messaggio.
+- **Chip Sample Lab**: gli strumenti chip (anche FM) suonano, ma non se ne modificano i parametri.
+- **VGM Editor**: il VGM non si ascolta e non si scelgono canali o intervallo prima di convertirlo.
 - **Sample Editor** e **Synth Editor**. Gli strumenti synth e hybrid si suonano e si salvano, ma non si modificano.
 - **MIDI**: gli strumenti MIDI sono muti; non ci sono menu MIDI, finestra MIDI e ingresso MIDI.
 - **Plugin** `.ilp`.

@@ -1,5 +1,6 @@
 /* IlaMED for FamiOS - the mixer (the AmigaOS version's Mixer window): for each track its meter, volume (0-64), pan
- * (left -16 to right 16), M (mute, saved with the song) and S (solo, for listening only, not saved); and Master, the
+ * (left -16 to right 16), M (mute, saved with the song), S (solo, for listening only, not saved) and E (the track goes
+ * to the echo, saved); and Master, the
  * song's Gain % and Stereo (0 mono to 16, the program's own). Echo, separation, OctaMED mix and Halve are in
  * Song > Mix settings..., the interpolation in Settings > Mixing quality. FamiOS's own controls (core_control).
  * License: GPL-2.0-or-later */
@@ -20,13 +21,13 @@ static const char *const global_tips[GLOBALS] = {
 enum { ROWS_MOST = 64 };
 
 static struct CoreSlider globals[GLOBALS], volume[ROWS_MOST], pan[ROWS_MOST];
-static struct CoreCheck mute[ROWS_MOST], solo[ROWS_MOST];
+static struct CoreCheck mute[ROWS_MOST], solo[ROWS_MOST], echo[ROWS_MOST];
 static struct ScrollBar bar;
 static struct CoreSlider *held;
 static LONG held_kind, held_track = -1;      /* 0 global, 1 volume, 2 pan, 3 the scroll bar */
 static int held_changed;
 static LONG first_row, rows_shown, row_tall, rows_top, label_wide, value_wide, meter_left, meter_right, globals_top;
-static LONG mute_x, solo_x, volume_x, pan_x, slider_wide, check_wide;
+static LONG mute_x, solo_x, echo_x, volume_x, pan_x, slider_wide, check_wide;
 static UBYTE solo_on[MAX_TRACKS], user_mute[MAX_TRACKS];
 static int soloing;
 
@@ -100,7 +101,8 @@ void mixer_place(void)
     check_wide = CONTROL_CHECK_SIZE + ui_wide(22);
     mute_x = app.left + label_wide;
     solo_x = mute_x + check_wide + ui_gap(6);
-    volume_x = solo_x + check_wide + ui_gap(10);
+    echo_x = solo_x + check_wide + ui_gap(6);
+    volume_x = echo_x + check_wide + ui_gap(10);
     slider_wide = (meter_left - ui_gap(10) - volume_x - 2 * value_wide) / 2;
     if (slider_wide < 40) slider_wide = 40;
     pan_x = volume_x + slider_wide + value_wide;
@@ -158,6 +160,9 @@ static void draw_row(struct RastPort *rp, LONG k)
     solo[k].left = solo_x, solo[k].top = check_top, solo[k].right = solo_x + check_wide - 1, solo[k].label = "S";
     solo[k].on = solo_on[t], solo[k].off = 0;
     check_draw(rp, &solo[k]);
+    echo[k].left = echo_x, echo[k].top = check_top, echo[k].right = echo_x + check_wide - 1, echo[k].label = "E";
+    echo[k].on = !ts->no_echo, echo[k].off = 0;
+    check_draw(rp, &echo[k]);
     volume[k].left = volume_x, volume[k].right = volume_x + slider_wide - 1, volume[k].top = top + 3, volume[k].bottom = top + row_tall - 4;
     volume[k].least = 0, volume[k].most = 64, volume[k].value = ts->volume;
     slider_draw(rp, &volume[k], 0);
@@ -185,6 +190,7 @@ static void draw_globals(struct RastPort *rp)
         draw_text(rp, "Track", app.left, heading_top, tall, label_wide, pen_dim);
         draw_text(rp, "Mute", mute_x, heading_top, tall, check_wide, pen_dim);
         draw_text(rp, "Solo", solo_x, heading_top, tall, check_wide, pen_dim);
+        draw_text(rp, "Echo", echo_x, heading_top, tall, check_wide, pen_dim);
         draw_text(rp, "Volume", volume_x, heading_top, tall, slider_wide, pen_dim);
         draw_text(rp, "Pan", pan_x, heading_top, tall, slider_wide, pen_dim);
         draw_text(rp, "Level", meter_left, heading_top, tall, meter_right - meter_left, pen_dim);
@@ -266,6 +272,14 @@ int mixer_press(LONG x, LONG y, UWORD qualifier)
         if (app.view == VIEW_MIXER) say(soloing ? "Solo: only the solo tracks are heard (not saved with the song)." : "Solo off.");
         return 1;
     }
+    if (check_click(&echo[k], rp, x, y)) {
+        audio_lock();
+        app.song->track[first_row + k].no_echo = (uint8_t)!echo[k].on;
+        app.mix.v[first_row + k].dry = (uint8_t)!echo[k].on;
+        audio_unlock();
+        history_changed(CHANGED_SONG, 0);
+        return 1;
+    }
     if (x >= volume[k].left && x <= volume[k].right) {
         held_changed = slider_click(&volume[k], rp, x, y);
         if (held_changed) track_value_now(1, k, volume[k].value);
@@ -326,6 +340,7 @@ const char *mixer_tip(LONG x, LONG y)
     if (k >= rows_shown || first_row + k >= tracks_now()) return NULL;
     if (x >= mute[k].left && x <= mute[k].right) return "Mute the track (saved with the song)";
     if (x >= solo[k].left && x <= solo[k].right) return "Solo: hear only the solo tracks (for listening, not saved)";
+    if (x >= echo[k].left && x <= echo[k].right) return "Echo: the track goes to the song's echo (saved with the song)";
     if (x >= volume[k].left && x <= volume[k].right) return "The track's volume, 0 to 64";
     if (x >= pan[k].left && x <= pan[k].right) return "The track's place, from left (-16) to right (16)";
     if (x >= meter_left && x <= meter_right) return "The track's level";

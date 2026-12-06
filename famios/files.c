@@ -5,7 +5,7 @@
  *    modules, read (then saved as .ilmd: Save asks a name beside the module);
  *  - samples: WAV, IFF 8SVX or raw 8-bit read into the current instrument; IFF 8SVX or WAV written;
  *  - the ProTracker export (M.K. or multichannel), with the core's report of what the format could not keep.
- * The AmigaOS version also opens VGM, VGZ and SNES SPC files; this one says that it does not (NOTES.md).
+ * VGM, VGZ and SNES SPC files are turned into songs (convert.c).
  * License: GPL-2.0-or-later */
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -125,6 +125,22 @@ static int open_song_bytes(const char *path, const UBYTE *d, ULONG size, int kin
 
 static void load_sample_bytes(const char *path, const UBYTE *d, ULONG size);
 
+/* SNES music or a VGM made into a song: not saved yet, so Save offers an .ilmd beside the file. */
+static int open_converted(const char *path, const UBYTE *d, ULONG size, int kind)
+{
+    Song *const song = kind == FILE_SPC ? convert_spc(d, size) : convert_vgm(d, size);
+    if (!song) return 0;
+    set_song(song);
+    app.path[0] = 0;
+    copy_text(import_path, path, sizeof import_path);
+    drawer_of(path, song_drawer);
+    song_touched();
+    recent_add(path);
+    if (kind == FILE_VGM) convert_vgm_save(song_drawer);
+    say2("Converted (Save keeps it as an IlaMED project): ", file_part(path));
+    return 1;
+}
+
 /* A file opened by its kind: a song (asking first about unsaved work when ask), a sample into the instrument. */
 static int open_bytes(const char *path, const UBYTE *d, ULONG size, int ask)
 {
@@ -136,17 +152,12 @@ static int open_bytes(const char *path, const UBYTE *d, ULONG size, int ask)
     case FILE_SAMPLE:
         load_sample_bytes(path, d, size);
         return 1;
-    case FILE_VGM:
-        tell(file_part(path), " is a VGM file: this version of IlaMED has no VGM editor.",
-             " The AmigaOS, Linux and Windows versions open it, and can turn it into a module saved as .ilmd, which opens here.");
-        return 0;
-    case FILE_SPC:
-        tell(file_part(path), " is SNES music (SPC): this version of IlaMED does not convert it.",
-             " The AmigaOS, Linux and Windows versions turn it into a module saved as .ilmd, which opens here.");
-        return 0;
+    case FILE_VGM: case FILE_SPC:
+        if (ask && !may_lose_work()) return 0;
+        return open_converted(path, d, size, kind);
     default:
         tell("IlaMED does not know the kind of ", file_part(path),
-             ". It opens IlaMED projects (.ilmd), OctaMED modules (MMD0 to MMD3) and ProTracker modules (.mod);"
+             ". It opens IlaMED projects (.ilmd), OctaMED modules (MMD0 to MMD3), ProTracker modules (.mod), VGM, VGZ and SPC;"
              " a raw 8-bit sample goes in with Instrument > Load a sample....");
         return 0;
     }
@@ -181,7 +192,7 @@ void open_song_asked(void)
     static char chosen[PATH_BYTES];
     if (!may_lose_work()) return;
     if (!AslBase) { say("Opening needs asl.library, which comes with AmigaOS: a song can also be dropped on the window."); return; }
-    if (asl_ask_file(app.window, "Open a song (IlaMED, OctaMED, ProTracker)", chosen, sizeof chosen, 0, NULL, song_drawer[0] ? song_drawer : NULL))
+    if (asl_ask_file(app.window, "Open a song, a VGM or an SPC", chosen, sizeof chosen, 0, NULL, song_drawer[0] ? song_drawer : NULL))
         open_song_file(chosen);
     else if (asl_failed()) say("The file requester could not be opened: memory may be short.");
 }
