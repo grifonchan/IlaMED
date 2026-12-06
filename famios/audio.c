@@ -48,13 +48,11 @@ static void render(WORD *to, ULONG frames, void *data)
     }
 }
 
-int audio_begin(int paula_only, const char **why)
+/* The sound output, the mixer and what hangs on them: also what audio_switch starts again. */
+static int audio_up(int paula_only, const char **why)
 {
     ULONG rate = ASKED_RATE;
     char *p;
-    InitSemaphore(&lock);
-    window_task = FindTask(NULL);
-    position_bit = AllocSignal(-1);
     *why = NULL;
     bytes_fill(&asio, 0, sizeof asio);
     asio.stack = SOUND_STACK;
@@ -81,7 +79,7 @@ int audio_begin(int paula_only, const char **why)
     return 1;
 }
 
-void audio_end(void)
+static void audio_down(void)
 {
     chiplab_leave();                 /* the lab's stream leaves the mixer */
     midi_shutdown();                 /* the note offs go, then the clock ends */
@@ -91,6 +89,32 @@ void audio_end(void)
         ready = 0;
         mixer_free(&app.mix);
     }
+}
+
+int audio_begin(int paula_only, const char **why)
+{
+    InitSemaphore(&lock);
+    window_task = FindTask(NULL);
+    position_bit = AllocSignal(-1);
+    return audio_up(paula_only, why);
+}
+
+/* Paula or AHI from now on, without a restart: playing stops, the sound ends and starts again on the other output
+ * (the rate is not the same), the mixer's settings are given back. Returns the reason when it did not work. */
+const char *audio_switch(int paula_only, int interp)
+{
+    const char *why;
+    play_stop();
+    audio_down();
+    if (!audio_up(paula_only, &why)) return why;
+    app.mix.interp = interp;
+    audio_song_mix();
+    return started ? NULL : why;
+}
+
+void audio_end(void)
+{
+    audio_down();
     if (position_bit >= 0) FreeSignal(position_bit);
     position_bit = -1;
 }

@@ -209,6 +209,7 @@ BOOL screen_ask_font(void);
 
 /* audio backends */
 BOOL audio_start(void);
+void app_audio_switch(void);                 /* the other output (prefs.audio_paula) without a restart */
 void audio_stop(void);
 
 /* requesters */

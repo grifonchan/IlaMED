@@ -47,6 +47,18 @@ static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERS
 
 /* ---------------------------------------------------------------- the program's choices, kept (core_option) */
 static int quality = MIX_INTERP_SINC, text_size = 1, paula_only;
+/* The Amiga's low-pass filter after Paula is switched by the power LED bit of CIA-A (0 = LED bright = filter on),
+ * whichever driver feeds Paula. It is given back as it was found when the program ends. */
+static int filter_found = -1;
+static int filter_get(void) { return (*(volatile UBYTE *)0xbfe001 & 2) == 0; }
+static void filter_set(int on)
+{
+    Disable();
+    if (on) *(volatile UBYTE *)0xbfe001 &= (UBYTE)~2;
+    else *(volatile UBYTE *)0xbfe001 |= 2;
+    Enable();
+}
+
 static void options_read(void)
 {
     quality = (option_on(PROGRAM_NAME, "QualityHigh", 1) ? 2 : 0) + (option_on(PROGRAM_NAME, "QualityLow", 1) ? 1 : 0);
@@ -345,7 +357,7 @@ enum {
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
     A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
     A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
-    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA,
+    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER,
     A_PLUGIN = 700,
     A_QUIT = 900
 };
@@ -423,7 +435,8 @@ static struct NewMenu menus[] = {
     {NM_SUB, (STRPTR)"Small", NULL, CHECKIT, 0x6, (APTR)A_TEXT_SMALL},
     {NM_SUB, (STRPTR)"Medium", NULL, CHECKIT, 0x5, (APTR)A_TEXT_MEDIUM},
     {NM_SUB, (STRPTR)"Large", NULL, CHECKIT, 0x3, (APTR)A_TEXT_LARGE},
-    {NM_ITEM, (STRPTR)"Sound through Paula only (next start)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_PAULA},
+    {NM_ITEM, (STRPTR)"Sound through Paula only", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_PAULA},
+    {NM_ITEM, (STRPTR)"Amiga audio filter (low-pass)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FILTER},
     {NM_END, NULL, NULL, 0, 0, NULL}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
 
 /* The Plugins menu after the others, one item for each plugin that loaded. */
@@ -452,6 +465,7 @@ static void menu_ticks_into_list(void)
         else if (a == A_EXT_COLS) on = app.ext_cols;
         else if (a == A_EDIT_MODE) on = app.edit_mode;
         else if (a == A_PAULA) on = paula_only;
+        else if (a == A_FILTER) on = filter_get();
         else if (a >= A_VIEW_BLOCK && a <= A_VIEW_CHIPLAB) on = app.view == a - A_VIEW_BLOCK;
         else if (a >= A_QUALITY_NEAREST && a <= A_QUALITY_SINC) on = quality == a - A_QUALITY_NEAREST;
         else if (a >= A_TEXT_SMALL && a <= A_TEXT_LARGE) on = text_size == a - A_TEXT_SMALL;
@@ -461,7 +475,7 @@ static void menu_ticks_into_list(void)
 
 /* The items' states as last set (2 unknown): each change of the Amiga strip takes it off the window and back
  * (core_menubar), so only what changed is set. */
-static UBYTE item_state[A_PAULA + 1][2];
+static UBYTE item_state[A_FILTER + 1][2];
 static void menu_states_unknown(void) { bytes_fill(item_state, 2, sizeof item_state); }
 static void enable_item(LONG a, int on)
 {
@@ -493,6 +507,7 @@ void menus_now(void)
     check_item(A_FOLLOW, app.follow);
     check_item(A_EXT_COLS, app.ext_cols);
     check_item(A_PAULA, paula_only);
+    check_item(A_FILTER, filter_get());
     for (a = A_VIEW_BLOCK; a <= A_VIEW_CHIPLAB; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
     for (a = A_QUALITY_NEAREST; a <= A_QUALITY_SINC; ++a) check_item(a, quality == a - A_QUALITY_NEAREST);
     for (a = A_TEXT_SMALL; a <= A_TEXT_LARGE; ++a) check_item(a, text_size == a - A_TEXT_SMALL);
@@ -665,12 +680,24 @@ static int act(LONG action)
     case A_INSTR_CLEAR: instrument_clear_asked(); break;
     case A_QUALITY_NEAREST: case A_QUALITY_LINEAR: case A_QUALITY_CUBIC: case A_QUALITY_SINC: quality_now((int)(action - A_QUALITY_NEAREST)); break;
     case A_TEXT_SMALL: case A_TEXT_MEDIUM: case A_TEXT_LARGE: text_size_now((int)(action - A_TEXT_SMALL)); break;
+    case A_FILTER:
+        filter_set(!filter_get());
+        option_set(PROGRAM_NAME, "FilterChosen", 1);
+        option_set(PROGRAM_NAME, "Filter", filter_get());
+        menus_now();
+        say(filter_get() ? "Amiga audio filter on." : "Amiga audio filter off.");
+        break;
     case A_PAULA:
+    {
+        const char *why;
         paula_only = !paula_only;
         option_set(PROGRAM_NAME, "PaulaOnly", paula_only);
+        why = audio_switch(paula_only, quality);
         menus_now();
-        say(paula_only ? "At the next start the sound goes straight to Paula." : "At the next start the sound goes through AHI when it is there.");
+        if (why) say2("No sound: ", why);
+        else say2("The sound is now: ", audio_words());
         break;
+    }
     default: break;
     }
     return 1;
@@ -1136,6 +1163,8 @@ static int program(struct Process *self, struct WBStartup *startup)
     if (!app_begin(PROGRAM_NAME, APP_NORMAL, first)) { args_free(read); app_end(); return 0; }
     splash_open(NULL, &splash);
     options_read();
+    filter_found = filter_get();
+    if (option_on(PROGRAM_NAME, "FilterChosen", 0)) filter_set(option_on(PROGRAM_NAME, "Filter", 0));
     if (arguments[2]) paula_only = 1;
     app.octave = 2, app.step = 1, app.cur_instr = 1, app.view = VIEW_BLOCK;
     splash_step(1, 5, "Preparing the mixer");
@@ -1158,6 +1187,7 @@ static int program(struct Process *self, struct WBStartup *startup)
         }
         plugins_unload();
         audio_end();
+        if (filter_found >= 0) filter_set(filter_found);
         history_let_go(app.song);
         history_end();
         song_free(app.song);

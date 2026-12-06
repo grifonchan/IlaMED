@@ -76,6 +76,7 @@ void jam_key_down(UWORD code, UWORD qualifier); /* a note key heard, not written
 /* ---- audio.c: the sound, through core_asio ---- */
 int  audio_begin(int paula_only, const char **why);
 void audio_end(void);
+const char *audio_switch(int paula_only, int interp);   /* NULL when it worked, else why not */
 void audio_lock(void);
 void audio_unlock(void);
 ULONG audio_signal(void);                       /* the play position moved */

@@ -126,6 +126,35 @@ void app_continue(void)
     app_status("Continuing");
 }
 
+/* The other audio output at once (prefs.audio_paula): playing stops, the output and the mixer start again (the rate is
+ * not the same), the song's mixer settings and the filter are given back. */
+void app_audio_switch(void)
+{
+    Song *const s = app.song;
+    app_stop();
+    audio_stop();
+    midi_shutdown();
+    app_lock();
+    mixer_free(&app.mix);
+    mixer_init(&app.mix, app.prefs.mix_rate, app.prefs.buffer_frames);     /* Paula's start sets its own rate */
+    if (app.mix.interp == MIX_INTERP_SINC || app.prefs.mix_interp != MIX_INTERP_SINC) app.mix.interp = app.prefs.mix_interp;
+    player_init(&app.player, s, &app.mix);
+    app_unlock();
+    plugins_attach();
+    midi_init();
+    if (!audio_start()) app_status("No audio device (AHI or Paula) available");
+    else app_status("Audio: %s", app.audio_name);
+    app_lock();
+    app.mix.master = s->master_vol;
+    app.mix.gain = s->mix_gain ? s->mix_gain : 100;
+    mixer_set_echo_levels(&app.mix, s->echo_level, s->echo_fb, s->echo_fir);
+    mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms);
+    mixer_set_med_sep(&app.mix, s->med_sep);
+    app_unlock();
+    if (app.prefs.audio_filter >= 0) app_filter_set(app.prefs.audio_filter);
+    winmgr_update_all();
+}
+
 void app_stop(void)
 {
     app_lock();
@@ -290,7 +319,7 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Synth Editor", (STRPTR)"9", 0, 0, (APTR)M_WSYNTH },
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
-    { NM_ITEM, (STRPTR)"Use Paula instead of AHI (restart)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
+    { NM_ITEM, (STRPTR)"Use Paula instead of AHI", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
     { NM_ITEM, (STRPTR)"Screen font...", NULL, 0, 0, (APTR)M_FONT },
     { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
     { NM_TITLE, (STRPTR)"MIDI", NULL, 0, 0, NULL },
@@ -443,7 +472,7 @@ void app_handle_menu(UWORD code)
         case M_WMIDI: winmgr_toggle(&win_midi); break;
         case M_PAULA:
             app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
-            req_message("IlaMED", "The audio output changes at the next start.");
+            app_audio_switch();
             break;
         default:
             if (id >= M_PLUGIN && id < M_PLUGIN + 16) plugins_activate((int)(id - M_PLUGIN));
