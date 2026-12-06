@@ -43,6 +43,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
+| `view_synth.c` | the Synth Editor view (waveform drawn with the mouse, volume and waveform scripts, core `synthedit.c`; edits are Undo steps via the sample piece) |
 | `view_sample.c` | the Sample Editor view (waveform, zoom, range, core `sampleops.c` edits; each edit a step of the program's Undo) |
 | `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
 | `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
@@ -90,8 +91,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as six views: Block editor, Sequence and
-  blocks, Instruments, Mixer, the VGM editor and the Sample Editor (View menu, Ctrl+1 to Ctrl+6, the tool bar's last icons).
+- One window (FamiOS programs have one), the AmigaOS version's windows as seven views: Block editor, Sequence and
+  blocks, Instruments, Mixer, the VGM, Sample and Synth editors (View menu, Ctrl+1 to Ctrl+7, the tool bar's last icons).
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
   Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
@@ -126,7 +127,6 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 ## What is missing (compared with the AmigaOS and desktop versions)
 
 - **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
-- **Synth Editor**: synth and hybrid instruments are imported, played, kept by Undo and saved, but not edited.
 - **MIDI**: MIDI instruments are silent (as the other versions are without a MIDI plugin); no MIDI menu, no MIDI
   window, no MIDI input. FamiOS's `core_midi` would carry it; the player's timed MIDI output (midiq) is not wired.
 - **Plugins** (.ilp): IlaMED's own plugin API is not loaded; FamiOS's plugins are a different API.
@@ -182,6 +182,8 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
 
 - the Sample Editor (Stack 4096): a range dragged, Delete (8976 to 7908 frames), Ctrl-Undo (Amiga+Z, right Amiga key)
   restores frames and loop;
+- the Synth Editor (Stack 4096): Sample turned into Synth (waveform and script drawn), Add wave, Undo of the type change
+  back to the sample. Not run: drawing the waveform, script editing keys, Speeds/Length panels, hybrid, Undo of those;
 - the QSound DSP ROM (the user's own, not in the repository) found in PROGDIR:roms/qsound.zip and unpacked on the 68k:
   the VGM view says "QSound: DSP ROM" and a QSound VGM plays;
 - the same with the Shell's stack set to 4096 bytes (a project opened and played, conversions, saving);

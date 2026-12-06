@@ -20,6 +20,7 @@
 #include "fmt_mod.h"
 #include "vgm/vgmplay.h"
 #include "sampleops.h"
+#include "synthedit.h"
 #include "vgm/vgm2song.h"
 
 struct Screen;
@@ -32,7 +33,7 @@ struct TextFont;
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
 /* The views of the window, in the order of the View menu and the tool bar. */
-enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEWS };
+enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEWS };
 
 struct App {
     Song *song;
@@ -208,6 +209,16 @@ int  mixer_key(UWORD code, UWORD qualifier);
 void mixer_wheel(int down);
 const char *mixer_tip(LONG x, LONG y);
 void mixer_end(void);
+
+/* ---- view_synth.c: the Synth Editor ---- */
+void synth_place(void);
+void synth_draw(void);
+int  synth_press(LONG x, LONG y, UWORD qualifier);
+void synth_move(LONG x, LONG y);
+void synth_release(void);
+int  synth_key(UWORD code, UWORD qualifier);
+void synth_wheel(int down);
+const char *synth_tip(LONG x, LONG y);
 
 /* ---- view_sample.c: the Sample Editor ---- */
 void sample_place(void);

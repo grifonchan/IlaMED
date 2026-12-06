@@ -27,7 +27,7 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
   sono modifiche.
 - Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
 
-## Una finestra, sei viste
+## Una finestra, sette viste
 
 Le finestre della versione Amiga diventano **viste** della stessa finestra:
 
@@ -39,8 +39,9 @@ Le finestre della versione Amiga diventano **viste** della stessa finestra:
 | Mixer | Ctrl+4 | Amiga-7 |
 | VGM | Ctrl+5 | Amiga-5 |
 | Sample Editor | Ctrl+6 | Amiga-8 |
+| Synth Editor | Ctrl+7 | Amiga-9 |
 
-Le viste si scelgono anche dal menu **View** e con le ultime sei icone della barra.
+Le viste si scelgono anche dal menu **View** e con le ultime sette icone della barra.
 
 Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
 cliccare:
@@ -105,6 +106,15 @@ intervallo (Maiusc+clic lo allunga); la rotella e Zoom in/out/all/range cambiano
 Senza intervallo le operazioni valgono per tutto il sample. Pulsanti: Play, Play range, Stop, Cut, Copy, Paste,
 Delete (anche il tasto Canc), Crop, Reverse, Normalize, Fade in, Fade out, Silence, DC fix, Loop = range, Loop off,
 Gain... (0-400 %), Resample..., To 8 bits, Instr -/+. Ogni modifica è un passo di Annulla/Ripeti del programma.
+
+## Synth Editor
+
+La vista **Synth** (Ctrl+7) modifica gli strumenti synth e hybrid di OctaMED. I pulsanti Sample, Synth, Hybrid cambiano il
+tipo dello strumento. A sinistra la forma d'onda, che si disegna col mouse; a destra lo script, volume e forma d'onda
+affiancati, un byte per riga. Con **Edit** acceso i tasti modificano lo script (Su/Giù, Sinistra/Destra, Tab, cifre esadecimali
+per i livelli, lettere per i comandi, Invio inserisce, Canc cancella); spento, i tasti delle note suonano lo strumento.
+Pulsanti: Speeds..., Wave -/+, Length..., Add wave, Copy wave, Del wave, i preset (Sine, Saw, Ramp, Square, Triangle,
+Noise, Clear), Instr -/+. Ogni modifica è un passo di Annulla/Ripeti.
 
 ## Musica SNES e VGM
 
