@@ -58,6 +58,16 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
     buf_u8(b, s->echo_type); buf_u8(b, s->echo_depth); buf_be16(b, s->echo_ms);
     buf_be16(b, s->mix_gain);
     buf_u8(b, (uint8_t)s->med_sep);
+    buf_u8(b, s->echo_level); buf_u8(b, (uint8_t)s->echo_fb);
+    {
+        int k, j;
+        for (k = 0; k < 8; k++) buf_u8(b, (uint8_t)s->echo_fir[k]);
+        for (k = 0; k < 8; k++) {               /* tracks left out of the echo: one bit each */
+            uint8_t bits = 0;
+            for (j = 0; j < 8; j++) if (s->track[k * 8 + j].no_echo) bits |= (uint8_t)(1 << j);
+            buf_u8(b, bits);
+        }
+    }
     chunk_end(b, c);
 
     for (i = 0; i < s->num_blocks; i++) {
@@ -257,9 +267,15 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (len >= 2) { int bpm = rd_be16(p); if (bpm >= BPM_MIN && bpm <= BPM_MAX) s->bpm = bpm; }
             if (len >= 6) s->flags = rd_be32(p + 2);
             if (len >= 7 && p[6] < 100) s->bpm_frac = p[6];
-            if (len >= 11) { s->echo_type = p[7] <= 2 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
+            if (len >= 11) { s->echo_type = p[7] <= 3 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
             if (len >= 13) { int g = rd_be16(p + 11); s->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g); }
             if (len >= 14) { int v = (int8_t)p[13]; s->med_sep = (int8_t)(v < -4 ? -4 : v > 4 ? 4 : v); }
+            if (len >= 16) { s->echo_level = p[14]; s->echo_fb = (int8_t)p[15]; }
+            if (len >= 32) {
+                int k;
+                memcpy(s->echo_fir, p + 16, 8);
+                for (k = 0; k < 64; k++) s->track[k].no_echo = (p[24 + k / 8] >> (k % 8)) & 1;
+            }
         } else if (!memcmp(id, "MIDI", 4)) {
             uint32_t q = 47;
             int n, k;

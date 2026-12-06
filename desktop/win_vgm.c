@@ -18,6 +18,9 @@
 #include "dapp.h"
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
+#include "vgm/v2s_assist.h"
+
+void export_set_result(const char *msg, const ModWarnings *w);    /* win_export.c */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -514,7 +517,8 @@ static uint32_t row_of_field(void)
 static int ab_only, csel = -1, cscroll;
 static char cinfo[256];
 
-static void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; }
+static void assist_drop(void);
+static void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); }
 
 static int picked(void) { int i, n = 0; for (i = 0; i < rep.nchan; i++) n += pick[i]; return n; }
 
@@ -577,6 +581,143 @@ static void convert(void)
     app_status("Converted: %s", rr.msg);
 }
 
+/* ---------------- assisted conversion: propose, let the user limit, convert and save a MOD ---------------- */
+static Song      *as_song;             /* the proposed (later the limited) conversion */
+static V2SOptions as_opts;
+static V2SPlan    as_plan;
+static long       as_bpm, as_tpl, as_pat, as_kb;
+static char       as_msg[256];
+static IlaBuf     as_mod;              /* the module waiting for a file name */
+
+static void assist_drop(void)
+{
+    if (as_song) { song_free(as_song); as_song = NULL; }
+    if (win_assist.open) win_close(&win_assist);
+}
+
+static void conv_options(V2SOptions *o)
+{
+    int i;
+    v2s_defaults(o);
+    if (ab_only) vgmed_marks(&o->start, &o->end);
+    o->row_samples = row_of_field();
+    o->render_rate = (uint32_t)conv_rate;
+    o->use_pick = 1;
+    for (i = 0; i < rep.nchan; i++) o->pick[i] = pick[i];
+    o->progress = progress;
+}
+
+static void assist_open(void)
+{
+    if (!loaded) return;
+    if (!picked()) { app_status("Choose at least one channel"); return; }
+    if (as_song) { song_free(as_song); as_song = NULL; }
+    as_song = song_new();
+    if (!as_song) return;
+    conv_options(&as_opts);
+    if (!v2s_assist_propose(&vf, &as_opts, as_song, &as_plan, as_msg, sizeof(as_msg))) {
+        app_status("Conversion failed: %s", as_msg);
+        assist_drop();
+        return;
+    }
+    as_bpm = as_plan.bpm; as_tpl = as_plan.tpl; as_kb = as_plan.max_kb;
+    as_pat = as_plan.patterns;
+    as_msg[0] = 0;
+    if (as_pat > V2S_MOD_MAX_PATTERNS) {
+        V2SPlan want = as_plan;
+        want.patterns = V2S_MOD_MAX_PATTERNS;
+        v2s_assist_fit(&as_plan, &want);
+        as_bpm = want.bpm; as_tpl = want.tpl; as_pat = V2S_MOD_MAX_PATTERNS;
+        snprintf(as_msg, sizeof(as_msg), "A MOD holds 100 patterns: tempo already lowered.");
+    }
+    app_status("Proposal ready");
+    win_open(&win_assist);
+}
+
+static void assist_go(void)
+{
+    V2SPlan want;
+    ModWarnings w;
+    uint32_t len = 0;
+    uint8_t *vd;
+    if (!as_song || !loaded) return;
+    if (app.modified && !ui_confirm("Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
+    want = as_plan;
+    want.bpm = (int)as_bpm; want.tpl = (int)as_tpl; want.patterns = (int)as_pat; want.max_kb = (int)as_kb;
+    memset(&w, 0, sizeof(w));
+    buf_free(&as_mod);
+    if (!v2s_assist_apply(&vf, &as_opts, &as_plan, &want, as_song, &as_mod, &w, as_msg, sizeof(as_msg))) return;
+    vd = vgmed_serialise(&len);                 /* the VGM stays in the project */
+    if (vd) { free(as_song->vgm_data); as_song->vgm_data = vd; as_song->vgm_size = len; }
+    app_replace_song(as_song);
+    as_song = NULL;
+    export_set_result(as_msg, &w);
+    app_status("Converted: choose where to save the MOD");
+    win_close(&win_assist);
+    app_request_assist_save();
+}
+
+void assist_save_mod(const char *path)
+{
+    char p[1040];
+    size_t n = strlen(path);
+    if (!as_mod.size) return;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 4 || SDL_strcasecmp(path + n - 4, ".mod")) ? ".mod" : "");
+    if (ila_save_file(p, as_mod.data, as_mod.size)) app_status("MOD saved: %s (%lu KB)", p, (unsigned long)((as_mod.size + 1023) / 1024));
+    else app_status("Cannot save %s", p);
+    buf_free(&as_mod);
+    win_open(&win_export);                      /* shows the conversion notes */
+}
+
+static void assist_draw(DWin *w, Rect r)
+{
+    int fw = ui_fw(), bh = ui_fh() + 6, gap = 4, x = r.x + 6, y = r.y + 6, need;
+    static char id_bpm, id_tpl, id_pat, id_kb;
+    char buf[256], *line, *nl;
+    (void)w;
+    if (!as_song) { ui_text(x, y, PEN_BLACK, -1, "Open it from VGM to module."); return; }
+    snprintf(buf, sizeof(buf), "I would use: BPM %d, speed %d, %d patterns, %d KB (%d:%02d).",
+             as_plan.bpm, as_plan.tpl, as_plan.patterns, as_plan.max_kb, (int)as_plan.seconds / 60, (int)as_plan.seconds % 60);
+    ui_text(x, y + 3, PEN_BLACK, -1, buf);
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "BPM (32-255)");
+    ui_int_field((Rect){ x + 18 * fw, y, 8 * fw, bh }, &id_bpm, &as_bpm, 32, 255);
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Speed (1-31)");
+    ui_int_field((Rect){ x + 18 * fw, y, 8 * fw, bh }, &id_tpl, &as_tpl, 1, 31);
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Max patterns");
+    if (ui_int_field((Rect){ x + 18 * fw, y, 8 * fw, bh }, &id_pat, &as_pat, 1, V2S_MOD_MAX_PATTERNS)) {
+        V2SPlan want = as_plan;                 /* a new pattern limit moves the tempo, in sight */
+        want.bpm = (int)as_bpm; want.tpl = (int)as_tpl; want.patterns = (int)as_pat;
+        if (v2s_assist_fit(&as_plan, &want)) { as_bpm = want.bpm; as_tpl = want.tpl; }
+    }
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Max size KB (0=any)");
+    ui_int_field((Rect){ x + 21 * fw, y, 8 * fw, bh }, &id_kb, &as_kb, 0, 65535);
+    y += bh + gap;
+    need = v2s_assist_patterns(&as_plan, (int)as_bpm, (int)as_tpl);
+    snprintf(buf, sizeof(buf), "With these values: %d patterns, %.2f s each.", need, 64 * 2.5 * as_tpl / as_bpm);
+    ui_text(x, y + 3, need > as_pat ? PEN_RED : PEN_BLACK, -1, buf);
+    y += bh + gap;
+    {
+        Rect b = { x, y, 22 * fw, bh };
+        if (ui_button(b, "Convert + save MOD")) assist_go();
+        b.x += b.w + gap * 2; b.w = 10 * fw;
+        if (ui_button(b, "Cancel")) assist_drop();
+    }
+    y += bh + gap;
+    snprintf(buf, sizeof(buf), "%s", as_msg);
+    for (line = buf; *line; line = nl) {
+        nl = strchr(line, '\n');
+        if (nl) *nl++ = 0; else nl = line + strlen(line);
+        ui_text(x, y + 3, PEN_RED, -1, line);
+        y += bh;
+    }
+}
+
+DWin win_assist = { "vgmassist", "Assisted conversion", 0, 0, 0, 0, 24, 12, 62, 21, 56, 20, 0, 1, assist_draw, NULL, NULL, NULL };
+
 static void v2s_draw(DWin *w, Rect r)
 {
     int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y, lh;
@@ -613,6 +754,8 @@ static void v2s_draw(DWin *w, Rect r)
     {
         Rect b = { x, y, 14 * fw, bh };
         if (ui_button(b, "Convert")) convert();
+        b.x += b.w + gap * 2; b.w = 24 * fw;
+        if (ui_button(b, "Assisted conversion")) assist_open();
         b.x += b.w + gap * 2;
         ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: compare with the original.");
     }

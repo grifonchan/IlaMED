@@ -125,7 +125,7 @@ typedef struct {
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_plugins, win_synth, win_midi;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_assist, win_plugins, win_synth, win_midi;
 
 /* plugins.c */
 void plugins_load(void);
@@ -177,6 +177,8 @@ int  app_save_song(const char *path);
 void app_request_load(void);
 void app_request_save(int ask);
 void app_request_export(void);
+void app_request_assist_save(void);
+void assist_save_mod(const char *path);           /* win_vgm.c */
 void app_request_sample(void);
 void app_request_sample_save(void);
 void app_request_patch(int save);            /* Chip Lab patch files */

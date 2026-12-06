@@ -5,7 +5,7 @@
  * state of the eight voices is noted (key-ons, envelope, volume, pitch); the
  * samples are decoded from sound RAM when a voice is keyed on. From that:
  * one track per voice, one instrument per sample.
- * Not transferred: echo, noise, pitch modulation.
+ * The echo becomes the song echo, noise a noise sample, pitch modulated notes samples of their own.
  * License: GPL-2.0-or-later
  */
 #include "spc.h"
@@ -26,9 +26,10 @@
 namespace {
 
 struct State { uint16_t env, pitch; int8_t l, r; };
-struct Note { uint32_t t0; int smp; int voice; };
+struct Note { uint32_t t0; int smp; int voice; int baked; };
 struct Smp {
     uint32_t hash;
+    int rate;                     /* 0 = BASE_RATE */
     int16_t *data;
     uint32_t len, lstart, llen;
     int min_note, max_note, instr;
@@ -42,6 +43,8 @@ struct Ctx {
     Smp smp[MAX_SMP];
     int nsmp, lost;
     int used_echo, used_noise, used_pmod;
+    int edl, efb, evol, mvol, eon;            /* echo settings at the first echoed note */
+    int8_t fir[8];
 };
 
 static int run(SNES_SPC *spc, const uint8_t *d, uint32_t size)
@@ -119,9 +122,65 @@ static int find_sample(Ctx *x, const uint8_t *ram, int dir, int srcn)
         lstart = len - llen;
     }
     s = &x->smp[x->nsmp];
-    s->hash = hash; s->data = pcm; s->len = len; s->lstart = lstart; s->llen = llen;
+    s->hash = hash; s->rate = 0; s->data = pcm; s->len = len; s->lstart = lstart; s->llen = llen;
     s->min_note = 1000; s->max_note = -1000; s->instr = 0;
     return x->nsmp++;
+}
+
+/* the chip's noise generator, as a looped sample played at the noise clock */
+static int noise_sample(Ctx *x)
+{
+    const uint32_t hash = 0x4E4F4953u, len = 0x7FFF;
+    int i, lfsr = 0x4000;
+    int16_t *pcm;
+    Smp *s;
+    for (i = 0; i < x->nsmp; i++) if (x->smp[i].hash == hash) return i;
+    if (x->nsmp >= MAX_SMP || !(pcm = (int16_t *)malloc(len * sizeof(int16_t)))) { x->lost++; return -1; }
+    for (i = 0; i < (int)len; i++) {
+        int fb = (lfsr << 13) ^ (lfsr << 14);
+        lfsr = (fb & 0x4000) ^ (lfsr >> 1);
+        pcm[i] = (int16_t)(lfsr * 2);
+    }
+    s = &x->smp[x->nsmp];
+    s->hash = hash; s->rate = 0; s->data = pcm; s->len = len; s->lstart = 0; s->llen = len;
+    s->min_note = 1000; s->max_note = -1000; s->instr = 0;
+    return x->nsmp++;
+}
+
+/* the pitch register that plays a sample at the noise clock (FLG bits 0-4) */
+static int noise_pitch(int flg)
+{
+    static const uint16_t hz[32] = { 1, 16, 21, 25, 31, 42, 50, 63, 83, 100, 125, 167, 200, 250, 333, 400, 500,
+                                     667, 800, 1000, 1300, 1600, 2000, 2700, 3200, 4000, 5300, 6400, 8000, 10700, 16000, 32000 };
+    int p = hz[flg & 31] * 4096 / RATE;
+    return p > 0x3FFF ? 0x3FFF : p ? p : 1;
+}
+
+/* a pitch modulated note cannot be written as pitches: its sound, as it leaves the voice
+ * (envelope included), becomes a sample of its own */
+#define BAKE_MAX (RATE * 4)
+struct Bake { int16_t *buf; uint32_t len; int note; };
+
+static void bake_end(Ctx *x, Bake *b)
+{
+    uint32_t i, hash = 2166136261u;
+    int k;
+    if (!b->buf) return;
+    while (b->len > 16 && !b->buf[b->len - 1]) b->len--;
+    for (i = 0; i < b->len; i++) hash = (hash ^ (uint16_t)b->buf[i]) * 16777619u;
+    for (k = 0; k < x->nsmp; k++) if (x->smp[k].hash == hash && x->smp[k].rate) break;
+    if (k == x->nsmp && x->nsmp < MAX_SMP) {
+        Smp *s = &x->smp[x->nsmp];
+        int16_t *pcm = (int16_t *)realloc(b->buf, (b->len ? b->len : 1) * sizeof(int16_t));
+        s->hash = hash; s->rate = RATE; s->data = pcm ? pcm : b->buf; s->len = b->len; s->lstart = s->llen = 0;
+        s->min_note = 1000; s->max_note = -1000; s->instr = 0;
+        x->nsmp++;
+    } else {
+        free(b->buf);
+        if (k == x->nsmp) { x->lost++; k = x->notes[b->note].smp; x->notes[b->note].baked = 0; }
+    }
+    x->notes[b->note].smp = k;
+    b->buf = NULL;
 }
 
 static int capture(Ctx *x, SNES_SPC *spc, uint32_t nsteps)
@@ -130,20 +189,46 @@ static int capture(Ctx *x, SNES_SPC *spc, uint32_t nsteps)
     short out[STEP * 2];
     uint32_t t;
     int v;
+    Bake bake[VOICES];
+    static int16_t tap[VOICES][STEP + 8];
+    memset(bake, 0, sizeof(bake));
+    dsp.ila_tap_start(&tap[0][0], STEP + 8);
     for (t = 0; t < nsteps; t++) {
         int kon;
+        int got;
         if (spc->play(STEP * 2, out)) break;
         kon = dsp.take_kon();
+        got = dsp.ila_tap_take();
+        for (v = 0; v < VOICES; v++)
+            if (bake[v].buf) {
+                int n = bake[v].len + got > BAKE_MAX ? (int)(BAKE_MAX - bake[v].len) : got;
+                memcpy(bake[v].buf + bake[v].len, tap[v], n * sizeof(int16_t));
+                bake[v].len += n;
+            }
         for (v = 0; v < VOICES; v++) {
             State *s = &x->st[t * VOICES + v];
             s->env = (uint16_t)dsp.voice_env(v);
             s->l = (int8_t)dsp.read(v * 16 + 0);
             s->r = (int8_t)dsp.read(v * 16 + 1);
             s->pitch = (uint16_t)((dsp.read(v * 16 + 2) | (dsp.read(v * 16 + 3) << 8)) & 0x3FFF);
-            if (dsp.read(0x3D) & (1 << v)) { if (s->env) x->used_noise = 1; s->env = 0; continue; }
+            int noise = (dsp.read(0x3D) >> v) & 1;
+            if (noise) s->pitch = (uint16_t)noise_pitch(dsp.read(0x6C));
             if (!(kon & (1 << v))) continue;
-            if (dsp.read(0x2D) & (1 << v) && v) x->used_pmod = 1;
-            if (dsp.read(0x4D) & (1 << v) && (dsp.read(0x2C) || dsp.read(0x3C))) x->used_echo = 1;
+            int pmod = v && (dsp.read(0x2D) & (1 << v));
+            bake_end(x, &bake[v]);
+            if (noise) x->used_noise = 1;
+            if (pmod) x->used_pmod = 1;
+            if (!x->used_echo && (dsp.read(0x4D) & (1 << v)) && (dsp.read(0x2C) || dsp.read(0x3C))) {
+                int k, l = (int8_t)dsp.read(0x2C), r = (int8_t)dsp.read(0x3C);
+                int ml = (int8_t)dsp.read(0x0C), mr = (int8_t)dsp.read(0x1C);
+                x->used_echo = 1;
+                for (k = 0; k < 8; k++) x->fir[k] = (int8_t)dsp.read(k * 16 + 0x0F);
+                x->eon = dsp.read(0x4D);
+                x->edl = dsp.read(0x7D) & 15;
+                x->efb = (int8_t)dsp.read(0x0D);
+                x->evol = ((l < 0 ? -l : l) + (r < 0 ? -r : r)) / 2;
+                x->mvol = ((ml < 0 ? -ml : ml) + (mr < 0 ? -mr : mr)) / 2;
+            }
             if (x->nnotes >= x->cap) {
                 uint32_t c = x->cap ? x->cap * 2 : 1024;
                 Note *n = (Note *)realloc(x->notes, c * sizeof(Note));
@@ -152,10 +237,19 @@ static int capture(Ctx *x, SNES_SPC *spc, uint32_t nsteps)
             }
             Note *n = &x->notes[x->nnotes];
             n->t0 = t; n->voice = v;
-            n->smp = find_sample(x, spc->ila_ram(), dsp.read(0x5D), dsp.read(v * 16 + 4));
-            if (n->smp >= 0) x->nnotes++;
+            n->baked = 0;
+            n->smp = noise ? noise_sample(x) : find_sample(x, spc->ila_ram(), dsp.read(0x5D), dsp.read(v * 16 + 4));
+            if (n->smp < 0) continue;
+            if (pmod && x->nsmp < MAX_SMP - 64) {     /* leave room for ordinary samples */
+                bake[v].buf = (int16_t *)malloc(BAKE_MAX * sizeof(int16_t));
+                bake[v].len = 0; bake[v].note = (int)x->nnotes;
+                n->baked = bake[v].buf != NULL;
+            }
+            x->nnotes++;
         }
     }
+    for (v = 0; v < VOICES; v++) bake_end(x, &bake[v]);
+    dsp.ila_tap_start(0, 0);
     x->nsteps = t;
     return 1;
 }
@@ -192,10 +286,11 @@ static void pitch_to_note(int pitch, int *note, int *ft)
     *ft = q8 - *note * 8;
 }
 
-static int level(const State *s, int env)
+/* scale: the song's loudest voice is written as 64 (the mix gain makes up for it) */
+static int level(const State *s, int env, double scale)
 {
     int l = s->l < 0 ? -s->l : s->l, r = s->r < 0 ? -s->r : s->r;
-    int v = (int)((double)env * (l > r ? l : r) * 64.0 / (2047.0 * 127.0) + 0.5);
+    int v = (int)((double)env * (l > r ? l : r) * 64.0 * scale / (2047.0 * 127.0) + 0.5);
     return v > 64 ? 64 : v;
 }
 
@@ -231,6 +326,17 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
     int rows, brows = 64, nblocks, ntracks = 0, track[VOICES], v, k, ni = 0, dropped = 0;
     uint32_t count[VOICES];
     Cell *grid;
+    double top = 0, scale;
+    /* the loudest any voice gets: the module's volumes use the whole 0..64 range */
+    for (i = 0; i < x->nsteps * VOICES; i++) {
+        const State *s = &x->st[i];
+        int l = s->l < 0 ? -s->l : s->l, r = s->r < 0 ? -s->r : s->r;
+        double a = (double)s->env * (l > r ? l : r) / (2047.0 * 127.0);
+        if (a > top) top = a;
+    }
+    if (top < 0.05) top = 0.05;
+    if (top > 1.0) top = 1.0;
+    scale = 1.0 / top;
     for (i = 0; i < x->nnotes; i++) if (x->notes[i].t0 < first) first = x->notes[i].t0;
     rows = (int)((x->nsteps - first) / u) + 1;
     if (rows > brows * MAX_BLOCKS) brows = 128;
@@ -244,7 +350,7 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
         uint32_t at = n->t0 + 2 < x->nsteps ? n->t0 + 2 : n->t0;
         int note, ft;
         Smp *s = &x->smp[n->smp];
-        pitch_to_note(x->st[at * VOICES + n->voice].pitch, &note, &ft);
+        pitch_to_note(n->baked ? 4096 * BASE_RATE / RATE : x->st[at * VOICES + n->voice].pitch, &note, &ft);
         if (note < s->min_note) s->min_note = note;
         if (note > s->max_note) s->max_note = note;
     }
@@ -296,8 +402,8 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
                 t = row == row0 ? ws + 2 : (ws + we) / 2;
                 if (t >= we) t = we - 1;
                 mid = &x->st[t * VOICES + v];
-                vol = level(last, env);
-                pitch_to_note(mid->pitch, &note, &ft);
+                vol = level(last, n->baked ? 2047 : env, scale);
+                pitch_to_note(n->baked ? 4096 * BASE_RATE / RATE : mid->pitch, &note, &ft);
                 note -= s->instr ? song->instr[s->instr].transpose : 0;
                 if (note < 1) note = 1;
                 if (note > NOTE_MAX) note = NOTE_MAX;
@@ -310,7 +416,7 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
                     c->cmd = 0x15; c->arg = (uint8_t)(int8_t)ft;
                     if (pan != pan_now) { c->cmd2 = 0x2E; c->arg2 = (uint8_t)(int8_t)pan; pan_now = pan; }
                 } else {
-                    if (!env && we - ws > 1) { c->note = NOTE_OFF; break; }
+                    if (!env && we - ws > 1 && !n->baked) { c->note = NOTE_OFF; break; }
                     if (note != cur_note || ft != cur_ft) {       /* new pitch, the sample goes on */
                         c->note = (uint8_t)note;
                         c->cmd = 0x0F; c->arg = 0xFD;
@@ -339,17 +445,28 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
     free(grid);
     for (k = 0; k < ntracks; k++) { song->track[k].volume = 64; song->track[k].pan = 0; }
     song->tpl = 1;
-    song->mix_gain = 260;          /* the level of the chip, measured */
+    {   /* the level of the chip, measured */
+        int g = (int)(260.0 * top + 0.5);
+        song->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g);
+    }
     {
         double bpm = 2.5 * RATE / (u * STEP);
         int c = (int)(bpm * 100.0 + 0.5);
         song->bpm = c / 100; song->bpm_frac = c % 100;
     }
+    if (x->used_echo && x->edl && x->mvol) {
+        int level = x->evol * 128 / x->mvol;
+        song->echo_type = 3;
+        song->echo_ms = (uint16_t)(x->edl * 16);
+        song->echo_level = (uint8_t)(level > 255 ? 255 : level);
+        song->echo_fb = (int8_t)(x->efb < -127 ? -127 : x->efb);
+        memcpy(song->echo_fir, x->fir, 8);
+        for (v = 0; v < VOICES; v++) if (track[v] >= 0) song->track[track[v]].no_echo = !(x->eon & (1 << v));
+    }
     k = snprintf(msg, msglen, "SNES: %d tracks, %d instruments, %d rows", ntracks, ni, rows);
     if (dropped && k < msglen) k += snprintf(msg + k, msglen - k, ", %d notes dropped", dropped);
-    if ((x->used_echo || x->used_noise || x->used_pmod) && k < msglen)
-        snprintf(msg + k, msglen - k, ".\nNOT converted:%s%s%s", x->used_echo ? " echo" : "",
-                 x->used_noise ? " noise" : "", x->used_pmod ? " pitch-modulation" : "");
+    if (x->used_pmod && k < msglen)
+        snprintf(msg + k, msglen - k, ".\nPitch modulated notes became samples of their own");
     return 1;
 }
 

@@ -17,6 +17,10 @@ public:
 	// IlaMED: voices keyed on since the last call; current envelope 0-0x7FF
 	int take_kon() { int k = ila_kon; ila_kon = 0; return k; }
 	int voice_env( int i ) const { return m.voices [i].env; }
+	// IlaMED: record each voice's output before its volume, 8 rows of len samples
+	void ila_tap_start( short* buf, int len ) { ila_tap = buf; ila_len = len; for ( int i = 0; i < 8; i++ ) ila_n [i] = 0; }
+	// samples recorded per voice since the last call (the rows start over)
+	int ila_tap_take() { int n = ila_n [0]; for ( int i = 0; i < 8; i++ ) ila_n [i] = 0; return n; }
 	
 	// Initializes DSP and has it use the 64K RAM provided
 	void init( void* ram_64k );
@@ -191,6 +195,7 @@ private:
 	};
 	state_t m;
 	int ila_kon; // IlaMED
+	short* ila_tap; int ila_len; int ila_n [8]; // IlaMED
 	
 	void init_counter();
 	void run_counters();

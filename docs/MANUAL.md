@@ -138,7 +138,7 @@ IlaMED segue la terminologia di OctaMED:
 
 | Elemento | Funzione |
 |---|---|
-| **Play Song** | Suona la sequenza dall'inizio (F6). |
+| **Play Song** | Suona la sequenza sempre dalla prima posizione (F6). Per riprendere da dove si è fermata usare **Cont**. |
 | **Play Block** | Suona in loop il blocco corrente (F7), con il **tempo iniziale** del brano (vedi sotto), salvo comandi di tempo nel blocco. |
 | **Cont** | Riprende da dove si è fatto **Stop**: stessa riga, stesso modo (brano o blocco) e stesso tempo (BPM e TPL) in quel momento, anche se impostato da comandi suonati prima. Solo un nuovo comando di tempo lo cambia. Se non è stato fermato nulla, parte dal cursore con il tempo del brano (F8). Mentre suona non fa niente. |
 | **Stop** | Ferma la riproduzione (F9 o Space). |
@@ -241,7 +241,8 @@ Ogni traccia ha:
 - **VU meter**: verde, rosso vicino al massimo;
 - **slider verticale del volume** della traccia (0-64);
 - **slider del pan** (sinistra … destra);
-- **M** (mute) e **S** (solo).
+- **M** (mute) e **S** (solo);
+- **E**: se è attivo la traccia va all'eco del brano; spento, la traccia suona "asciutta". Si salva con il brano.
 
 Con molte tracce la finestra ne mostra una pagina, quante ce ne stanno in larghezza (al massimo 16). I bottoni **<** e **>** in basso a destra passano alla pagina precedente o successiva; allargando la finestra si vedono più tracce insieme.
 
@@ -253,7 +254,7 @@ Sopra a questi c'è la riga dell'**eco**, la stessa di OctaMED SoundStudio. Vale
 
 | Controllo | Funzione |
 |---|---|
-| **Echo** | **Off**, **Normal** (ogni ripetizione resta sul suo lato) o **Cross** (le ripetizioni passano a ogni giro da sinistra a destra e viceversa). |
+| **Echo** | **Off**, **Normal** (ogni ripetizione resta sul suo lato) o **Cross** (le ripetizioni passano a ogni giro da sinistra a destra e viceversa). **SNES** imita l'eco del Super Nintendo: al posto di Depth ci sono **Level** (volume dell'eco, 128 = suono diretto) e **Fb** (quanto si ripete, da -120 a 120). |
 | **Depth** | 1-6: ogni ripetizione ha 1/2^depth del volume della precedente (1 = metà, 2 = un quarto…). |
 | **ms** | Distanza tra le ripetizioni, da 1 a 2000 millisecondi. |
 | **Sep** | Separazione stereo di OctaMED, da -4 a +4 (0 = nessuna). Con valori positivi una parte del canale opposto viene sottratta in controfase (1/16, 1/8, 1/4, 1/2), allargando l'immagine stereo; con valori negativi viene aggiunta, restringendola. Si cambia anche durante il brano con il comando 2F Dx. È diversa dallo slider **Stereo**, che riduce il pan delle tracce. |
@@ -559,6 +560,18 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 
 **Tempo risultante**: BPM e TPL vengono scelti in modo che la durata di riga sia il più possibile esatta.
 
+### Assisted conversion (conversione assistita)
+
+Accanto a **Convert** c'è **Assisted conversion**. IlaMED fa prima una conversione di prova (con i canali, la riga e l'intervallo scelti) e apre una finestra che dice che cosa userebbe: **BPM**, **speed** (TPL), numero di **pattern** e **dimensione** del MOD. I campi sono già compilati con quei valori: si accettano o si correggono.
+
+| Campo | Effetto |
+|---|---|
+| **BPM** (32-255), **Speed** (1-31) | Il brano viene riconvertito con righe che durano 2,5 × speed / BPM secondi: la durata del brano non cambia, cambiano il numero di righe e di pattern. |
+| **Max patterns** (1-100) | Il massimo di pattern da 64 righe. Cambiandolo, BPM (e se serve speed) si adeguano da soli nei loro campi quando il brano non ci starebbe (BPM più basso, speed più alta). Alzando il limite non cambiano. |
+| **Max KB** (0 = nessun limite) | La dimensione massima del file MOD. Per starci l'export abbassa di ottave la frequenza dei sample più grandi e poi, se serve, accorcia i sample senza loop. |
+
+La riga **With these values** mostra quanti pattern verrebbero e quanto dura ciascuno. **Convert + save MOD** converte, carica il brano nell'editor e chiede dove salvare il MOD. Se i limiti non si possono rispettare non viene fatto nulla e il messaggio dice perché. Righe più lunghe significano meno precisione: il messaggio finale dice quante note non hanno trovato posto. Il MOD salvato è quello che rispetta il limite di dimensione; il brano nell'editor ha i sample interi, quindi un successivo **Export MOD** non applica il limite.
+
 ### Non vengono convertiti
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;
@@ -575,6 +588,8 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
   - **M.K.**: se il brano ha più di 4 tracce, scegli se esportare le tracce 1-4 o le quattro che partono da quella del cursore.
   - **Multichannel**: tiene tutte le tracce fino a 32 (il massimo dei MOD), con la sigla adatta: `6CHN`, `8CHN`, `10CH` … `32CH`. Un numero dispari di tracce viene arrotondato al pari. Le tracce oltre la 32ª vengono scartate e il report lo dice. Questi file si aprono in OctaMED, FastTracker e OpenMPT, ma non nel ProTracker originale.
 - **Strumenti chip**: vengono renderizzati in sample a 8 bit.
+- **Pan**: i comandi di pan diventano **8xx** (nelle celle libere; se la cella serve al volume, il pan viene scritto nella prima libera dopo). IlaMED rilegge 8xx come pan nei MOD con più di 4 canali.
+- **Eco**: un MOD non ha l'eco, quindi le ripetizioni vengono scritte come note in canali aggiunti, in ritardo del numero intero di righe più vicino al tempo dell'eco (almeno una; il ritardo è calcolato sul tempo iniziale del brano) e a volume ridotto. Vale per le tracce con **E** attivo. In **Multichannel** si aggiunge un canale per traccia, o due (due ripetizioni) se ci stanno nei 32 canali e la seconda si sente; in **M.K.** si usano solo i canali lasciati muti. Il filtro dell'eco SNES non viene riprodotto. Il report dice quanti canali sono stati aggiunti e cosa non ci stava.
 - **Sample a 16 bit**: convertiti a 8 bit con dither.
 - **Note fuori dall'estensione di ProTracker** (C-1…B-3): gli strumenti vengono ricampionati, di ottave intere o, quando non basta, di semitoni, in modo che le note rientrino.
 - **Cambi di altezza senza ripartenza** (0FFD con 15xx, usati dalle conversioni da VGM per slide e vibrato): a velocità 1 il portamento di ProTracker non si muove, quindi l'export usa gli slide fini **E1x / E2x** sulle righe libere. Per i salti molto grandi la nota viene riscritta e, quando possibile, riprende con **9xx** dal punto del sample a cui era arrivata, senza un nuovo attacco; il report li conta.
@@ -656,7 +671,9 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 - Una traccia per voce usata; uno strumento a sample per ogni campione suonato, con il suo loop.
 - Note, finetune, volume (compreso l'inviluppo), pan e variazioni di intonazione, una riga alla volta (TPL 1, BPM scelto in base al brano).
 - Titolo e autore vengono dal file. La durata è quella scritta nel file, oppure 2 minuti se manca (massimo 10).
-- **Non vengono convertiti** l'eco, le voci di rumore e la modulazione di intonazione: il messaggio dopo il caricamento li segnala se il brano li usa.
+- L'**eco** del SNES diventa l'eco del brano, di tipo **SNES** (finestra Mixer): ritardo (ms), **Level** (volume dell'eco, 128 = come il suono diretto), **Fb** (quanto si ripete) e il filtro a 8 coefficienti del gioco, che si salva con il brano (non è modificabile dalla finestra). Ci vanno solo le voci che il gioco mandava all'eco (interruttore **E** nel Mixer). Se il gioco cambia le impostazioni dell'eco durante il brano, valgono quelle della prima nota con eco.
+- Le voci di **rumore** suonano un sample del generatore di rumore del SNES, alla frequenza impostata dal gioco all'attacco della nota.
+- Le note con **modulazione di intonazione** non si possono scrivere come note: il loro suono (al massimo 4 secondi, inviluppo compreso) diventa un sample a sé. Il messaggio dopo il caricamento lo segnala.
 - Un file `.spc` non indica il punto di loop: il modulo finisce dopo la durata indicata e ricomincia dall'inizio.
 - Gli archivi `.rsn` sono file RAR: vanno estratti prima.
 
@@ -826,7 +843,7 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
 - **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
-- **SPC (SNES)**: senza eco, rumore, modulazione di intonazione e punto di loop (sezione 14).
+- **SPC (SNES)**: senza punto di loop; l'eco usa le impostazioni iniziali; rumore e modulazione di intonazione provati solo su file modificati apposta (sezione 14).
 - **MIDI**: vedi i punti non verificati alla fine della sezione 17.
 - **Import OctaMED**: gli elementi elencati nella sezione 13. I formati MMD0 e MMD2 seguono la documentazione ma finora non sono stati provati su file reali; MMD1 è stato provato su un modulo (traccia per traccia, spettro tra 0,96 e 0,99 rispetto a OpenMPT).
 
@@ -857,7 +874,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 |---|---|
 | **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
-| **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal a Cross, poi **Depth**, **ms** e **Sep**), come sull'Amiga (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
+| **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal, Cross e SNES, poi **Depth** (con SNES: **Level** e **Fb**), **ms** e **Sep**), come sull'Amiga; accanto a **M** e **S** il bottone **E** manda la traccia all'eco (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip, M Cxx = MIDI). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, **MIDICh**, **Preset**, **NoOff** ed **Ext** (sezione 17), i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
 | **Synth Editor** | Come sull'Amiga (sezione 8, Synth Editor): strumento, **Sample / Synth / Hybrid**, velocità delle sequenze, **Edit**; a sinistra la forma d'onda da disegnare con **Wave**, **Len**, **Add / Copy / Del** e i preset, a destra lo script (clic per spostare il cursore, rotella per scorrere). Si apre con il bottone **Synth** del pannello, con **Ctrl-9** o con **Synth...** nella finestra Instruments. |

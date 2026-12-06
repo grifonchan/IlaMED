@@ -67,6 +67,7 @@ void player_init(Player *p, Song *s, Mixer *m)
     p->next_row = p->next_seq = -1;
     m->master = s->master_vol;          /* song master volume */
     m->gain = s->mix_gain ? s->mix_gain : 100;
+    mixer_set_echo_levels(m, s->echo_level, s->echo_fb, s->echo_fir);
     mixer_set_echo(m, s->echo_type, s->echo_depth, s->echo_ms);
     mixer_set_med_sep(m, s->med_sep);
     if (!g_ptab_ok) build_ptab();
@@ -146,6 +147,7 @@ static void apply_voice(Player *p, int tr)
     if (s->track[tr].mute) vol = 0;
     mixer_set_half(p->mix, tr, (s->flags & SONGF_MED_HALVE) != 0);
     mixer_set_vol(p->mix, tr, vol, t->pan_set ? t->pan : s->track[tr].pan);
+    p->mix->v[tr].dry = s->track[tr].no_echo;
 }
 
 /* is command cmd (with level arg, or any level when arg < 0) in one of the cell's columns? */
@@ -841,6 +843,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     for (tr = 0; tr < 16; tr++) p->midi_prog[tr] = -1;     /* the first note of each instrument sends its program */
     for (tr = 1; tr <= MAX_INSTR; tr++) p->midi_preset[tr] = s->instr[tr].midi_preset;
     initial_tempo(p);
+    mixer_set_echo_levels(p->mix, s->echo_level, s->echo_fb, s->echo_fir);
     mixer_set_echo(p->mix, s->echo_type, s->echo_depth, s->echo_ms);
     mixer_set_med_sep(p->mix, s->med_sep);
     p->mix->gain = s->mix_gain ? s->mix_gain : 100;

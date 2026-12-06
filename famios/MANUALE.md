@@ -1,0 +1,108 @@
+# IlaMED per FamiOS – cosa cambia per chi lo usa
+
+Questa è la versione FamiOS di IlaMED. Il motore è lo stesso delle versioni AmigaOS, Linux e Windows: player, mixer
+e formati dei file. Quindi un brano suona e si salva allo stesso modo. Cambia il "guscio", che è quello comune a
+tutti i programmi FamiOS: menu, tasti, aspetto, finestre e richieste. Il resto del manuale (`docs/MANUAL.md`) vale
+anche qui, salvo quanto scritto sotto.
+
+**Stato**: il programma è compilato e ha superato il controllo del contratto FamiOS, ma **non è mai stato provato**
+né su FamiOS, né su WinUAE, né su un Amiga vero (vedi `NOTES.md`).
+
+## Requisiti
+
+- **FamiOS su scheda grafica (RTG)** e una **FPU**: 68040 o 68060 con la loro FPU, oppure PiStorm con Emu68.
+- Su FamiOS Classic, o su un 68LC040/68LC060 senza FPU, IlaMED dice perché non può partire e si chiude.
+
+## Avvio
+
+```
+IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
+```
+
+- `file`: un progetto `.ilmd`, un modulo OctaMED (MMD0-MMD3) o ProTracker. Un sample WAV o 8SVX finisce nello
+  strumento corrente.
+- `PAULA`: l'audio va direttamente su Paula, senza AHI.
+- `IlaMED -h` stampa l'aiuto.
+- Se IlaMED è già aperto, quello in esecuzione viene in primo piano e apre il file. Prima chiede di salvare, se ci
+  sono modifiche.
+- Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
+
+## Una finestra, quattro viste
+
+Le finestre della versione Amiga diventano **viste** della stessa finestra:
+
+| Vista | Tasto | Prima |
+|---|---|---|
+| Block editor | Ctrl+1 | Amiga-2 |
+| Sequence and blocks | Ctrl+2 | Amiga-6 |
+| Instruments | Ctrl+3 | Amiga-3 |
+| Mixer | Ctrl+4 | Amiga-7 |
+
+Le viste si scelgono anche dal menu **View** e con le ultime quattro icone della barra.
+
+Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
+cliccare:
+
+| Parte | Clic |
+|---|---|
+| Nome | Lo rinomina lì dove è scritto. |
+| Tempo | Apre le impostazioni del brano. |
+| Blocco | Apre il numero di righe. |
+| Posizione | Va alla sequenza. |
+| Strumento | Va agli strumenti. |
+
+Il pannello principale con i suoi campi numerici non c'è più. I valori si cambiano nei **pannelli dei parametri**
+di FamiOS, uno slider con il numero accanto:
+
+- **Song ▸ Song settings...**: Tracks, BPM, TPL, LPB.
+- **Song ▸ Mix settings...**: eco, profondità, ritardo, separazione, OctaMED mix, Halve.
+- **Song ▸ Block rows...**: le righe del blocco.
+- **Instrument ▸ Instrument settings...**: volume, transpose, finetune, C-2 Hz, loop.
+
+## Tasti che cambiano
+
+Le scorciatoie sono **Ctrl+tasto**; Amiga destro + tasto fa lo stesso.
+
+| Azione | Prima (Amiga) | Ora |
+|---|---|---|
+| Apri (Load) | Amiga-O | Ctrl+O (File ▸ Open...) |
+| Salva con nome | Amiga-A | **Ctrl+Shift+S** (File ▸ Save as...) |
+| Chiudi | – | Ctrl+W |
+| Esci | Amiga-Q | Ctrl+Q |
+| Annulla / Ripeti | – | **Ctrl+Z / Ctrl+Y** |
+| Taglia / copia la traccia | Amiga-X / Amiga-C | Ctrl+X / Ctrl+C |
+| Taglia / copia il blocco | Shift+Amiga-X / C | **Ctrl+Shift+X / Ctrl+Shift+C** |
+| Incolla | Amiga-V | Ctrl+V |
+| Export MOD | Amiga-E | Ctrl+E |
+| Menu da tastiera | – | F10 |
+
+I tasti dell'editor sono quelli di OctaMED: note, Del, Backspace, Return, frecce, F1–F9, Spazio, Tab. Vedi la
+sezione 6 del manuale.
+
+## Novità
+
+- **Annulla e Ripeti** per tutto il brano: note, blocchi, sequenza, impostazioni, mixer, nomi, sample caricati o
+  cancellati. Prima c'era solo nel Sample Editor.
+- **Appunti condivisi**: una traccia o un blocco copiati diventano testo, con la riga `IlaMED cells`. Si possono
+  incollare in un editor di testo e reincollare da lì. Un testo che non è di IlaMED viene rifiutato, con un messaggio.
+- **Trascinare un file** sulla finestra: un brano viene aperto, un sample va nello strumento corrente.
+- I nomi di **blocchi** e **strumenti** si rinominano nella lista: secondo clic lento sul nome, oppure F2.
+- **Solo**, nel Mixer, serve solo per ascoltare. Le tracce in mute del brano restano quelle salvate. Salvando, il solo
+  viene spento.
+- **Settings**:
+  - **Mixing quality**: Nearest, Linear, Cubic, Sinc.
+  - **Editor letters**: piccole (topaz 8), medie o grandi (FamiMono).
+  - **Sound through Paula only**: vale dal prossimo avvio.
+  - Le scelte restano tra un avvio e l'altro.
+- Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
+
+## Cosa non c'è in questa versione
+
+- **Chip Sample Lab**, e il render degli strumenti chip FM. Uno strumento FM già "congelato" in un `.ilmd` suona il
+  suo sample.
+- **VGM Editor**, conversione VGM → modulo, import **SPC**. Questi file vengono rifiutati con un messaggio.
+- **Sample Editor** e **Synth Editor**. Gli strumenti synth e hybrid si suonano e si salvano, ma non si modificano.
+- **MIDI**: gli strumenti MIDI sono muti; non ci sono menu MIDI, finestra MIDI e ingresso MIDI.
+- **Plugin** `.ilp`.
+- Il tasto **Filter**, Screen mode, Screen font, posizioni delle finestre.
+- L'apertura di un progetto dalla sua icona sul Workbench.

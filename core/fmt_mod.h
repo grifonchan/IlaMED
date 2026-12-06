@@ -22,6 +22,7 @@ typedef struct {
     int  track_map[4];       /* MK4: channel c plays song track track_map[c] (-1 = silent) */
     int  dither;             /* 1 = dither 16->8 bit */
     uint32_t chip_render_rate; /* rate used to (re)render chip instruments, default 16574 */
+    uint32_t max_bytes;      /* 0 = no limit; else samples are lowered in rate, then shortened */
 } ModExportOpts;
 
 #define MODEXP_MAX_WARN 32

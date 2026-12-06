@@ -1392,10 +1392,11 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     r->nchan = x->nchan;
     r->pcm_skipped = x->pcm;
     u = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
+    if (o->bpm > 0 && o->tpl > 0) u = (uint32_t)(44100 * 5 / 2 * (uint32_t)o->tpl + (uint32_t)o->bpm / 2) / (uint32_t)o->bpm;
     if (u < 64) u = 64;
     /* a row shorter than a tick at the fastest tempo cannot be played: BPM would be clipped
      * and the whole song would run slow */
-    while (u < 2.5 * 44100 / 255 + 1) u *= 2;
+    while (!(o->bpm > 0 && o->tpl > 0) && u < 2.5 * 44100 / 255 + 1) u *= 2;
     r->row_samples = u;
     {   /* phase: put the first note exactly on a row */
         uint32_t f = first_onset(x);
@@ -1471,6 +1472,9 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             song->bpm = c / 100;
             song->bpm_frac = c % 100;
         }
+    }
+    if (o->bpm > 0 && o->tpl > 0) {              /* asked for: exactly these */
+        song->bpm = o->bpm; song->bpm_frac = 0; song->tpl = o->tpl;
     }
     r->bpm = 2.5 * song->tpl / row_sec;
     r->tpl = song->tpl;

@@ -113,6 +113,7 @@ typedef struct {
     int8_t  volume;      /* 0..64 */
     int8_t  pan;         /* -16..16 */
     uint8_t mute;
+    uint8_t no_echo;     /* not sent to the song echo */
 } TrackSettings;
 
 typedef struct {
@@ -125,9 +126,12 @@ typedef struct {
     int           lpb;              /* lines per beat (display only) */
     int           master_vol;       /* 0..64 */
     uint32_t      flags;            /* SONGF_* */
-    uint8_t       echo_type;        /* 0 off, 1 normal, 2 cross (OctaMED mix echo) */
+    uint8_t       echo_type;        /* 0 off, 1 normal, 2 cross (OctaMED mix echo), 3 SNES */
     uint8_t       echo_depth;       /* 1..6: each repeat is 1/2^depth of the previous */
     uint16_t      echo_ms;          /* delay 1..2000 ms */
+    uint8_t       echo_level;       /* type 3: volume of the echo, /128 */
+    int8_t        echo_fb;          /* type 3: feedback, /128 */
+    int8_t        echo_fir[8];      /* type 3: filter on the echo (127,0.. = none), as the SNES */
     int8_t        med_sep;          /* OctaMED Mix stereo separation -4..4 (0 = none): crossfeed, see mixer.h */
     uint16_t      mix_gain;         /* % applied to the whole mix (OctaMED "volume adjust"), 100 = unity */
     int           num_blocks;

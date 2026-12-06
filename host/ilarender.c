@@ -8,6 +8,7 @@
  *
  * License: GPL-2.0-or-later
  */
+#include "vgm/v2s_assist.h"
 #include "vgm/vgmplay.h"
 #include "ila_math.h"
 #include "vgm/vgm2song.h"
@@ -231,6 +232,52 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     return ok ? 0 : 1;
 }
 
+/* assist in.vgm out.mod [bpm tpl maxpatterns maxkb]: 0 or missing = as proposed */
+static int cmd_assist(int argc, char **argv)
+{
+    uint32_t n;
+    uint8_t *d = ila_load_file(argv[2], &n);
+    VgmFile v;
+    V2SOptions o;
+    V2SPlan pr, want;
+    ModWarnings w;
+    IlaBuf mod;
+    Song *s;
+    char err[96], msg[256];
+    int i, ok;
+    if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
+    free(d);
+    v2s_defaults(&o);
+    s = song_new();
+    if (!v2s_assist_propose(&v, &o, s, &pr, msg, sizeof(msg))) { fprintf(stderr, "%s\n", msg); return 1; }
+    printf("proposed: bpm %d speed %d patterns %d size %d KB (%.1f s)\n", pr.bpm, pr.tpl, pr.patterns, pr.max_kb, pr.seconds);
+    want = pr;
+    if (argc > 4 && atoi(argv[4])) want.bpm = atoi(argv[4]);
+    if (argc > 5 && atoi(argv[5])) want.tpl = atoi(argv[5]);
+    want.patterns = argc > 6 && atoi(argv[6]) ? atoi(argv[6]) : V2S_MOD_MAX_PATTERNS;
+    want.max_kb = argc > 7 ? atoi(argv[7]) : 0;
+    memset(&w, 0, sizeof(w));
+    if (argc > 6 && atoi(argv[6]) && !atoi(argv[4]) && !atoi(argv[5])) {     /* only a pattern cap: as the window does */
+        v2s_assist_fit(&pr, &want);
+        printf("fitted: bpm %d speed %d\n", want.bpm, want.tpl);
+    }
+    ok = v2s_assist_apply(&v, &o, &pr, &want, s, &mod, &w, msg, sizeof(msg));
+    printf("%s: %s\n", ok ? "done" : "refused", msg);
+    for (i = 0; i < w.count; i++) printf("warning: %s\n", w.msg[i]);
+    if (ok) {
+        FILE *f = fopen(argv[3], "wb");
+        double secs = 0;
+        for (i = 0; i < s->seq_len; i++) secs += s->blocks[s->seq[i]]->rows;
+        secs *= 2.5 * s->tpl / (s->bpm + s->bpm_frac / 100.0);
+        printf("result: %lu bytes, %d patterns, bpm %d speed %d, %.1f s\n", (unsigned long)mod.size, s->num_blocks, s->bpm, s->tpl, secs);
+        if (f) { fwrite(mod.data, 1, mod.size, f); fclose(f); }
+        buf_free(&mod);
+    }
+    song_free(s);
+    vgm_free(&v);
+    return ok ? 0 : 2;
+}
+
 static int cmd_info(const char *in)
 {
     Song *s = song_new();
@@ -393,6 +440,7 @@ int main(int argc, char **argv)
     }
     if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
+    if (argc >= 4 && !strcmp(argv[1], "assist")) return cmd_assist(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);

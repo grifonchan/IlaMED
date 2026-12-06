@@ -35,6 +35,7 @@ typedef struct {
     int      half;                  /* 1 = half amplitude (OctaMED 5-8 channel "halved" samples) */
     int      looped;                /* has wrapped at least once: before the loop start comes the loop end */
     int      lvol, rvol;            /* cached 0..1024 */
+    uint8_t  dry;           /* not sent to the echo */
 } MixVoice;
 
 /* external stream: must ADD frames into acc (interleaved stereo int32) */
@@ -59,6 +60,10 @@ typedef struct {
     /* global echo on the voices (OctaMED): 0 off, 1 normal, 2 cross (sides swap at every repeat) */
     int       echo_type, echo_depth;        /* each repeat is 1/2^depth of the previous one */
     uint32_t  echo_len, echo_pos;           /* delay in frames */
+    /* type 3, as the SNES: the delayed signal goes through an 8-tap filter whose taps are
+     * 1/32000 s apart (echo_fir[7] = newest), is added at echo_level/128 and fed back at echo_fb/128 */
+    int       echo_level, echo_fb;
+    int8_t    echo_fir[8];
     int32_t  *echo_buf;                     /* stereo, MIX_ECHO_MAX_MS long (allocated by mixer_init) */
     /* OctaMED Mix "stereo separation" -4..4, after the echo: n > 0 subtracts the other side
      * >> (5 - n) (wider), n < 0 adds it >> (5 + n) (narrower) */
@@ -82,6 +87,7 @@ void mixer_set_half(Mixer *m, int voice, int on);
 int  mixer_add_stream(Mixer *m, MixStreamFn fn, void *ud);    /* returns slot or -1 */
 /* type 0 = off; depth 1..6; ms 1..2000. Clears the delay line when it changes. */
 void mixer_set_echo(Mixer *m, int type, int depth, int ms);
+void mixer_set_echo_levels(Mixer *m, int level, int fb, const int8_t fir[8]);   /* type 3 */
 void mixer_set_med_sep(Mixer *m, int sep);
 /* change only the depth (player command 2F): the delay line is kept */
 void mixer_set_echo_depth(Mixer *m, int depth);

@@ -95,7 +95,7 @@ static void audio_open(void)
 void app_play(PlayMode mode)
 {
     app_lock();
-    if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, app.cur_seq, 0, 0);
+    if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, 0, 0, 0);   /* always from the start; Cont resumes */
     else player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, 0);
     app_unlock();
     app_status(mode == PLAY_SONG ? "Playing song" : "Playing block");
@@ -220,7 +220,7 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST };
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -251,6 +251,7 @@ void app_request_save(int ask)
     SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAVE, window, ilmd_filter, 1, NULL);
 }
 void app_request_export(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL); }
+void app_request_assist_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_ASSIST, window, mod_filter, 1, NULL); }
 static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
 void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
 static const SDL_DialogFileFilter patch_filters[] = { { "Chip patches (IlaMED, TFI)", "ilpatch;tfi" }, { "All files", "*" } };
@@ -339,6 +340,7 @@ static void handle_requests(void)
     case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
     case REQ_VGM_SAVE: vgmed_save_file(p); break;
+    case REQ_ASSIST: assist_save_mod(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
     case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }
@@ -622,8 +624,8 @@ static void mixer_draw(DWin *w, Rect r)
         if (h > 0) ui_fill(x, bar.y + vu_h - 1 - h, fw, h, h > vu_h * 7 / 8 ? PEN_RED : PEN_GREEN);
         snprintf(buf, sizeof(buf), "%d", ts->volume);
         ui_text(x, bar.y + vu_h + 3, PEN_BLACK, -1, buf);
-        m.x = x; m.y = bar.y + vu_h + fh + 6; m.w = fw * 3; m.h = bh;
-        so = m; so.x += fw * 3 + 2;
+        m.x = x; m.y = bar.y + vu_h + fh + 6; m.w = fw * 2; m.h = bh;
+        so = m; so.x += m.w + 1;
         {
             int muted = ts->mute, sol = (solo_mask >> t) & 1;
             int nm = ui_toggle(m, "M", muted), ns = ui_toggle(so, "S", sol);
@@ -634,6 +636,13 @@ static void mixer_draw(DWin *w, Rect r)
                 for (k = 0; k < MAX_TRACKS; k++) s->track[k].mute = solo_mask ? !((solo_mask >> k) & 1) : 0;
                 app_unlock();
             } else if (nm != muted) { app_lock(); ts->mute = (uint8_t)nm; app_unlock(); }
+        }
+        {   /* E lit: the track goes to the song echo */
+            Rect ec = so;
+            int on = !ts->no_echo, now;
+            ec.x += so.w + 1;
+            now = ui_toggle(ec, "E", on);
+            if (now != on) { app_lock(); ts->no_echo = (uint8_t)!now; app.mix.v[t].dry = ts->no_echo; app_unlock(); app_set_modified(1); }
         }
         /* pan */
         {
@@ -675,25 +684,33 @@ static void mixer_draw(DWin *w, Rect r)
     }
     /* echo row (OctaMED SoundStudio mix echo, saved with the song) */
     {
-        static const char *et[] = { "Echo: Off", "Echo: Normal", "Echo: Cross" };
+        static const char *et[] = { "Echo: Off", "Echo: Normal", "Echo: Cross", "Echo: SNES" };
         static char ms_id;
         int y = r.y + r.h - 2 * (bh + 4), v;
         long ms = s->echo_ms;
-        int ch = 0;
+        int ch = 0, dx = s->echo_type == 3 ? 9 : 0;    /* room for Fb */
         Rect eb = { r.x + 4, y, 14 * fw, bh };
-        if (ui_button(eb, et[s->echo_type % 3])) { s->echo_type = (uint8_t)((s->echo_type + 1) % 3); ch = 1; }
-        v = s->echo_depth;
-        if (ui_spin(eb.x + eb.w + fw, y, "Depth", 6, &v, 1, 6, NULL)) { s->echo_depth = (uint8_t)v; ch = 1; }
-        ui_text(eb.x + eb.w + 24 * fw, y + 3, PEN_BLACK, -1, "ms");
-        if (ui_int_field((Rect){ eb.x + eb.w + 27 * fw, y, 6 * fw, bh }, &ms_id, &ms, 1, MIX_ECHO_MAX_MS)) { s->echo_ms = (uint16_t)ms; ch = 1; }
+        if (ui_button(eb, et[s->echo_type % 4])) { s->echo_type = (uint8_t)((s->echo_type + 1) % 4); ch = 1; }
+        if (s->echo_type == 3) {           /* the SNES echo: volume and feedback instead of depth */
+            v = s->echo_level;
+            if (ui_spin(eb.x + eb.w + fw, y, "Level", 6, &v, 0, 255, NULL)) { s->echo_level = (uint8_t)v; ch = 1; }
+            v = s->echo_fb;
+            if (ui_spin(eb.x + eb.w + 20 * fw, y, "Fb", 3, &v, -120, 120, NULL)) { s->echo_fb = (int8_t)v; ch = 1; }
+        } else {
+            v = s->echo_depth;
+            if (ui_spin(eb.x + eb.w + fw, y, "Depth", 6, &v, 1, 6, NULL)) { s->echo_depth = (uint8_t)v; ch = 1; }
+        }
+        ui_text(eb.x + eb.w + (24 + dx) * fw, y + 3, PEN_BLACK, -1, "ms");
+        if (ui_int_field((Rect){ eb.x + eb.w + (27 + dx) * fw, y, 6 * fw, bh }, &ms_id, &ms, 1, MIX_ECHO_MAX_MS)) { s->echo_ms = (uint16_t)ms; ch = 1; }
         v = s->med_sep;
-        if (ui_spin(eb.x + eb.w + 35 * fw, y, "Sep", 4, &v, -4, 4, "%+d")) {
+        if (ui_spin(eb.x + eb.w + (35 + dx) * fw, y, "Sep", 4, &v, -4, 4, "%+d")) {
             s->med_sep = (int8_t)v;
             app_lock(); mixer_set_med_sep(&app.mix, v); app_unlock();
             app_set_modified(1);
         }
         if (ch) {
-            app_lock(); mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
+            app_lock(); mixer_set_echo_levels(&app.mix, s->echo_level, s->echo_fb, s->echo_fir);
+            mixer_set_echo(&app.mix, s->echo_type, s->echo_depth, s->echo_ms); app_unlock();
             app_set_modified(1);
         }
     }
@@ -859,6 +876,7 @@ int main(int argc, char **argv)
     win_register(&win_chiplab);
     win_register(&win_vgm);
     win_register(&win_v2s);
+    win_register(&win_assist);
     win_register(&win_plugins);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);

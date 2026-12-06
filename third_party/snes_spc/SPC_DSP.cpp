@@ -454,6 +454,12 @@ VOICE_CLOCK( V3c )
 		
 		// Apply envelope
 		m.t_output = (output * v->env) >> 11 & ~1;
+		if ( ila_tap ) // IlaMED
+		{
+			int n = (int) (v - m.voices);
+			if ( ila_n [n] < ila_len )
+				ila_tap [n * ila_len + ila_n [n]++] = (short) m.t_output;
+		}
 		v->t_envx_out = (uint8_t) (v->env >> 4);
 	}
 	
@@ -812,6 +818,7 @@ void SPC_DSP::init( void* ram_64k )
 {
 	m.ram = (uint8_t*) ram_64k;
 	ila_kon = 0; // IlaMED
+	ila_tap = 0; // IlaMED
 	mute_voices( 0 );
 	disable_surround( false );
 	set_output( 0, 0 );

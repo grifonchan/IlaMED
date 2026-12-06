@@ -39,7 +39,7 @@ struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *Utili
 
 App app;
 
-static const char version[] = "$VER: IlaMED " ILA_VERSION_STR " (28.11.2026)";
+static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (6.12.2026)";
 
 static const char *log_path;
 static struct SignalSemaphore log_sem;
@@ -109,7 +109,7 @@ void app_play(PlayMode mode)
 {
     freeze_chip_instruments();
     app_lock();
-    if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, app.cur_seq, 0, 0);
+    if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, 0, 0, 0);   /* always from the start; Cont resumes */
     else player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, 0);
     app_unlock();
     app_status(mode == PLAY_SONG ? "Playing song" : "Playing block");

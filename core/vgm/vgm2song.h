@@ -38,6 +38,7 @@ typedef struct {
     uint8_t  pick[V2S_MAX_CHAN]; /* if any set: use exactly these channels (index into report) */
     int      use_pick;
     uint32_t render_rate;     /* sample rate for chip instruments, default 22050 */
+    int      bpm, tpl;        /* 0 = chosen by the converter; both set = the rows follow them */
     uint32_t start, end;      /* time range in samples (0,0 = whole file, up to the loop end) */
     /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
     void   (*progress)(void *ud, int percent);

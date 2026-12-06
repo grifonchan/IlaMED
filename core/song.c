@@ -172,7 +172,8 @@ void song_clear(Song *s)
     s->bpm = 125;
     s->bpm_frac = 0;
     s->flags = 0;
-    s->echo_type = 0; s->echo_depth = 2; s->echo_ms = 300; s->med_sep = 0;
+    s->echo_type = 0; s->echo_depth = 2; s->echo_ms = 300; s->echo_level = 40; s->echo_fb = 48;
+    memset(s->echo_fir, 0, sizeof(s->echo_fir)); s->echo_fir[0] = 127; s->med_sep = 0;
     s->mix_gain = 100;
     s->tpl = 6;
     s->lpb = 4;
@@ -183,6 +184,7 @@ void song_clear(Song *s)
         /* Amiga LRRL panning, softened */
         s->track[i].pan = (int8_t)(((i & 3) == 0 || (i & 3) == 3) ? -8 : 8);
         s->track[i].mute = 0;
+        s->track[i].no_echo = 0;
     }
     song_add_block(s, 64);
     s->seq_len = 1;

@@ -122,6 +122,8 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
                 ce->instr = (uint8_t)((e[0] & 0xf0) | (e[2] >> 4));
                 ce->note = (uint8_t)period_to_note(per);
                 pt_to_med(e[2] & 15, e[3], &ce->cmd, &ce->arg);
+                /* 8xx pans in multichannel modules (00..FF); in 4 channel ones it is often something else */
+                if (ch > 4 && (e[2] & 15) == 8) { ce->cmd = 0x2E; ce->arg = (uint8_t)(int8_t)((e[3] * 32 + 127) / 255 - 16); }
             }
     }
     s->seq_len = songlen;
@@ -311,6 +313,7 @@ static int slot_try(const ModSlot *sl, const uint32_t *elen, int add, uint32_t *
 
 static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
+    uint32_t sample_budget = 0;
     int nch = modexp_channels(s, o);
     static int smap[MAX_INSTR + 1];      /* song instr -> mod slot 1..31, -1 dropped */
     static uint32_t moff[MAX_INSTR + 1]; /* member byte offset inside its slot */
@@ -441,6 +444,45 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
         }
     }
 
+    /* ---- size limit asked for: patterns are fixed, so the samples give way.
+     * First an octave off the biggest (where the notes allow), cuts come later ---- */
+    if (o->max_bytes) {
+        static int low[MAX_INSTR + 1];
+        int last[MAX_TRACKS], guard, halved = 0, np = 0;
+        uint32_t fixed;
+        for (i = 0; i < s->num_blocks; i++) np += (s->blocks[i]->rows + 63) / 64;
+        fixed = 1084u + (uint32_t)np * 64u * (uint32_t)nch * 4u + (uint32_t)nused * (nused > 31 ? 258u : 2u);
+        sample_budget = o->max_bytes > fixed ? o->max_bytes - fixed : 1;
+        for (i = 0; i <= MAX_INSTR; i++) low[i] = 1000;
+        for (c = 0; c < MAX_TRACKS; c++) last[c] = 0;
+        for (seqi = 0; seqi < s->seq_len; seqi++) {
+            Block *bl = s->blocks[s->seq[seqi]];
+            for (r = 0; r < bl->rows; r++)
+                for (c = 0; c < s->tracks; c++) {
+                    Cell *ce = block_cell(bl, r, c);
+                    if (ce->instr) last[c] = ce->instr;
+                    if (ce->note && ce->note != NOTE_OFF && last[c] && used[last[c]] && ce->note + shift[last[c]] < low[last[c]])
+                        low[last[c]] = ce->note + shift[last[c]];
+                }
+        }
+        for (guard = 0; guard < 2000; guard++) {
+            uint32_t tot = 0, bestlen = 0;
+            int best = 0;
+            for (i = 1; i <= MAX_INSTR; i++) {
+                uint32_t l;
+                if (!used[i]) continue;
+                l = (uint32_t)(s->instr[i].smp.length * ila_pow2_semis(oct[i]));
+                if (l > 131070) l = 131070;
+                tot += l;
+                if (l > bestlen && l > 1024 && low[i] + oct[i] - 12 >= 1 && oct[i] > -36) { bestlen = l; best = i; }
+            }
+            if (tot <= sample_budget || !best) break;
+            oct[best] -= 12;
+            halved++;
+        }
+        if (halved) warn(w, "Size limit: sample rates lowered %d times (an octave each)", halved);
+    }
+
     /* ---- memory budget: beyond 31 instruments the samples share 31 slots
      * whose members must start within 64 KB; halve the rate of the biggest
      * samples (one octave at a time) while their notes stay in range ---- */
@@ -510,6 +552,28 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
          * first pass when the loop starts at 0, so cut it */
         if (ll >= 2 && ls + ll < nlen) nlen = ls + ll;
         elen[i] = nlen; els[i] = ls; ell[i] = ll >= 2 ? ll : 0;
+    }
+
+    /* ---- still over the size limit: the long one shot samples are cut to a common length ---- */
+    if (o->max_bytes) {
+        uint32_t lo_ = 256, hi_ = 131070, tot = 0;
+        int cut = 0;
+        for (i = 1; i <= MAX_INSTR; i++) if (used[i]) tot += elen[i];
+        if (tot > sample_budget) {
+            while (lo_ < hi_) {
+                uint32_t mid = (lo_ + hi_ + 1) / 2, t = 0;
+                for (i = 1; i <= MAX_INSTR; i++) if (used[i]) t += !ell[i] && elen[i] > mid ? mid : elen[i];
+                if (t <= sample_budget) lo_ = mid; else hi_ = mid - 1;
+            }
+            for (i = 1; i <= MAX_INSTR; i++) if (used[i] && !ell[i] && elen[i] > lo_) {
+                uint32_t j, fade = lo_ / 8;
+                for (j = 0; j < fade; j++)
+                    edata[i][lo_ - fade + j] = (int16_t)(edata[i][lo_ - fade + j] * (int32_t)(fade - j) / (int32_t)fade);
+                elen[i] = lo_ & ~1u;
+                cut++;
+            }
+            if (cut) warn(w, "Size limit: %d samples shortened to %lu bytes", cut, (unsigned long)(lo_ & ~1u));
+        }
     }
 
     /* ---- level: a MOD has no song gain. What the mix gain amplifies goes into
@@ -610,9 +674,23 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
     /* per channel: the period sounding (0 = unknown) and the wanted one, the
      * finetune in effect, a volume still to be written (-1 = none) */
     double cur[MODEXP_MAX_CH], target[MODEXP_MAX_CH];
-    int curft[MODEXP_MAX_CH], pend[MODEXP_MAX_CH], follows = 0;
+    int curft[MODEXP_MAX_CH], pend[MODEXP_MAX_CH], pan_pend[MODEXP_MAX_CH], follows = 0;
     double played[MODEXP_MAX_CH] = { 0 };     /* sample bytes since the note started */
-    for (c = 0; c < MODEXP_MAX_CH; c++) { carry_row[c] = -1; cur[c] = target[c] = 0; curft[c] = 0; pend[c] = -1; }
+    for (c = 0; c < MODEXP_MAX_CH; c++) { carry_row[c] = -1; cur[c] = target[c] = 0; curft[c] = 0; pend[c] = -1; pan_pend[c] = -1; }
+    /* a song that pans with commands: the tracks it leaves alone must not get MOD's hard left/right */
+    {
+        int bi, r, t, used = 0;
+        for (bi = 0; bi < s->num_blocks && !used; bi++)
+            for (r = 0; r < s->blocks[bi]->rows && !used; r++)
+                for (t = 0; t < s->tracks; t++) {
+                    const Cell *x = block_cell(s->blocks[bi], r, t);
+                    if (x->cmd == 0x2E || x->cmd2 == 0x2E) { used = 1; break; }
+                }
+        for (c = 0; used && c < nch; c++) {
+            int tr = o->format == MODEXP_MK4 ? o->track_map[c] : c;
+            if (tr >= 0 && tr < s->tracks) pan_pend[c] = (s->track[tr].pan + 16) * 255 / 32;
+        }
+    }
     for (i = 0; i < s->num_blocks; i++) {
         Block *bl = s->blocks[i];
         int stop_row[MODEXP_MAX_CH], stop_tick[MODEXP_MAX_CH], next_ok = 1, q, last_in[MODEXP_MAX_CH];
@@ -698,6 +776,10 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
                     if (cmd == 0x0B) continue;               /* placed below, as an order position */
                     if (cmd == 0x15 && ce->note && ce->note != NOTE_OFF) continue;   /* part of the pitch */
                     if (slide && cmd == 0x0F && arg == 0xFD) continue;
+                    if (cmd == 0x2E && med_to_pt(cmd, arg, &f, &p)) {     /* beside a volume: 8xx waits for a free slot */
+                        if (ce->vol || have) { pan_pend[c] = p; continue; }
+                        pan_pend[c] = -1;
+                    }
                     if (!med_to_pt(cmd, arg, &f, &p)) { dropped_fx++; continue; }
                     if (have) { dropped_fx++; continue; }
                     fx = f; par = p; have = 1;
@@ -719,8 +801,11 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
                     if (defvol > 64) defvol = 64;
                     pend[c] = per && smp && v == defvol ? -1 : v;   /* the note restarts at the sample volume */
                 }
+                /* where no note starts a new pan goes first (MOD's own is hard left or right);
+                 * the volume waits one row */
+                if (pan_pend[c] >= 0 && !per && !have && !reserved) { fx = 0x8; par = pan_pend[c]; have = 1; pan_pend[c] = -1; }
                 if (pend[c] >= 0 && !have && !reserved) { fx = 0xC; par = pend[c]; have = 1; pend[c] = -1; }
-                else if (pend[c] >= 0 && per) { dropped_vol++; pend[c] = -1; }
+                else if (pend[c] >= 0 && per && !reserved) { dropped_vol++; pend[c] = -1; }   /* a reserved slot: set later */
                 /* a note played again for a large pitch jump goes on from where the
                  * sample had got to (9xx), without a second attack */
                 if (per && slide == 2 && !have && !reserved && !composite && in > 0 && cur[c] > 0) {
@@ -744,6 +829,7 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
                         cur[c] += d < 0 ? -units : units;
                     }
                 }
+                if (pan_pend[c] >= 0 && !have && !reserved) { fx = 0x8; par = pan_pend[c]; have = 1; pan_pend[c] = -1; }
                 if (cur[c] > 0) played[c] += 3546895.0 / cur[c] * 2.5 * s->tpl / s->bpm;
                 mc->e[0] = (uint8_t)((smp & 0xf0) | ((per >> 8) & 15));
                 mc->e[1] = (uint8_t)(per & 255);
@@ -937,14 +1023,13 @@ fail:
  * copies in free instrument slots and its notes point at them */
 typedef struct { Cell *cell; uint8_t instr, vol; } Moved;
 
-int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
+static int export_parts(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
     Instrument *saved = NULL;
     int slot_of[8], saved_at[64], nsaved = 0, i, q, r, c, ok;
     Moved *moved = NULL;
     int nmoved = 0, cap = 0;
 
-    if (w) w->count = 0;
     saved = (Instrument *)malloc(64 * sizeof(Instrument));
     for (i = 1; saved && i <= MAX_INSTR; i++) {
         int lo = 1000, hi = -1000, parts, k, last[MAX_TRACKS], count = 0, last_free = MAX_INSTR;
@@ -1019,6 +1104,130 @@ int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
     while (nsaved) { nsaved--; s->instr[saved_at[nsaved]] = saved[nsaved]; }
     free(moved);
     free(saved);
+    return ok;
+}
+
+/* a cell as it goes into an echo channel: the notes and what shapes them, at volume g/256;
+ * nothing that acts on the whole song */
+static void echo_cell(const Song *s, Cell *c, const Cell *src, int instr, int g)
+{
+    int k;
+    *c = *src;
+    for (k = 0; k < 2; k++) {
+        uint8_t *cmd = k ? &c->cmd2 : &c->cmd, *arg = k ? &c->arg2 : &c->arg;
+        if (*cmd == 0x09 || *cmd == 0x0B || *cmd == 0x16 || *cmd == 0x1D || *cmd == 0x1E ||
+            (*cmd == 0x0F && (*arg <= 0xF0 || *arg == 0xFE))) *cmd = *arg = 0;
+        else if (*cmd == 0x0C) *arg = (uint8_t)(((*arg > 64 ? 64 : *arg) * g) >> 8);
+    }
+    if (c->vol) c->vol = (uint8_t)((((c->vol - 1) * g) >> 8) + 1);
+    else if (c->note && c->note != NOTE_OFF && instr) c->vol = (uint8_t)(((s->instr[instr].volume * g) >> 8) + 1);
+}
+
+/* MOD has no echo: the repeats are written as notes in channels of their own, delayed by the
+ * nearest whole number of rows. Returns the song to export (s itself when there is nothing to do) */
+static Song *echo_song(Song *s, const ModExportOpts *o, ModExportOpts *eo, ModWarnings *w)
+{
+    int gain[2], pass, copies, ntr = 0, nsrc = 0, delay, bi, q, c, r, k, tracks;
+    int src[MODEXP_MAX_CH], dst[2][MODEXP_MAX_CH];
+    double row_ms;
+    Song *e;
+    *eo = *o;
+    if (!s->echo_type || !s->echo_ms || s->bpm <= 0) return s;
+    if (s->echo_type == 3) {
+        int k_, sum = 0, one;
+        for (k_ = 0; k_ < 8; k_++) sum += s->echo_fir[k_];
+        if (sum < 0) sum = -sum;
+        one = s->echo_level * sum / 64;                     /* /256 */
+        gain[0] = one;
+        gain[1] = one * ((s->echo_fb < 0 ? -s->echo_fb : s->echo_fb) * sum / 128) / 128;
+    } else {
+        gain[0] = 256 >> s->echo_depth;
+        gain[1] = gain[0] >> s->echo_depth;
+    }
+    if (gain[0] > 256) gain[0] = 256;
+    if (gain[1] > gain[0]) gain[1] = gain[0];
+    if (gain[0] < 6) return s;                              /* inaudible */
+    row_ms = s->tpl * 2500.0 / (s->bpm + s->bpm_frac / 100.0);
+    delay = (int)(s->echo_ms / row_ms + 0.5);
+    if (delay < 1) delay = 1;
+    tracks = o->format == MODEXP_MK4 ? 4 : s->tracks;
+    for (c = 0; c < tracks && c < MODEXP_MAX_CH; c++) {
+        int tr = o->format == MODEXP_MK4 ? o->track_map[c] : c;
+        if (tr >= 0 && tr < s->tracks && !s->track[tr].no_echo) src[nsrc++] = tr;
+    }
+    if (!nsrc) return s;
+    memset(dst, -1, sizeof(dst));
+    if (o->format == MODEXP_MK4) {
+        copies = 1;
+        for (c = 0; c < 4 && ntr < nsrc; c++)
+            if (o->track_map[c] < 0 || o->track_map[c] >= s->tracks) { dst[0][ntr] = s->tracks + ntr; eo->track_map[c] = s->tracks + ntr; ntr++; }
+        if (ntr < nsrc) warn(w, "Echo: %d of %d tracks (M.K. has no more free channels)", ntr, nsrc);
+        nsrc = ntr;
+    } else {
+        int room = MODEXP_MAX_CH - s->tracks;
+        copies = gain[1] >= 30 && 2 * nsrc <= room ? 2 : 1;
+        if (nsrc > room) { warn(w, "Echo: only %d tracks (MOD has %d channels)", room < 0 ? 0 : room, MODEXP_MAX_CH); nsrc = room < 0 ? 0 : room; }
+        for (pass = 0; pass < copies; pass++)
+            for (k = 0; k < nsrc; k++) dst[pass][k] = s->tracks + ntr++;
+    }
+    if (!ntr || s->tracks + ntr > MAX_TRACKS) return s;
+    e = (Song *)malloc(sizeof(Song));
+    if (!e) return s;
+    memcpy(e, s, sizeof(Song));                             /* instruments are shared, blocks are not */
+    e->echo_type = 0;
+    e->tracks = s->tracks + ntr;
+    for (bi = 0; bi < s->num_blocks; bi++) e->blocks[bi] = NULL;
+    for (bi = 0; bi < s->num_blocks; bi++) {
+        const Block *from = s->blocks[bi], *prev = NULL;
+        Block *to = block_new(from->rows, e->tracks);
+        if (!to) goto fail;
+        e->blocks[bi] = to;
+        memcpy(to->name, from->name, sizeof(to->name));
+        for (r = 0; r < from->rows; r++)
+            for (c = 0; c < s->tracks; c++) *block_cell(to, r, c) = *block_cell((Block *)from, r, c);
+        for (q = 1; q < s->seq_len; q++)                    /* the echo carries over from the block before */
+            if (s->seq[q] == bi) { if (bi != s->seq[0]) prev = s->blocks[s->seq[q - 1]]; break; }
+        for (pass = 0; pass < copies; pass++)
+            for (k = 0; k < nsrc; k++) {
+                int back = delay * (pass + 1), last = 0;
+                for (r = -back; r < from->rows - back; r++) {
+                    const Block *b_ = r < 0 ? prev : from;
+                    int at = r < 0 ? prev ? prev->rows + r : -1 : r;
+                    const Cell *in_;
+                    if (!b_ || at < 0) continue;
+                    in_ = block_cell((Block *)b_, at, src[k]);
+                    if (in_->instr) last = in_->instr;
+                    echo_cell(s, block_cell(to, r + back, dst[pass][k]), in_, last, gain[pass]);
+                }
+            }
+    }
+    for (k = 0; k < nsrc; k++)
+        for (pass = 0; pass < copies; pass++) {
+            e->track[dst[pass][k]] = s->track[src[k]];
+            if (s->echo_type == 2 && !pass) e->track[dst[pass][k]].pan = (int8_t)-s->track[src[k]].pan;
+        }
+    warn(w, "Echo written as %d extra channels, %d row%s late", ntr, delay, delay > 1 ? "s" : "");
+    return e;
+fail:
+    for (bi = 0; bi < s->num_blocks; bi++) block_free(e->blocks[bi]);
+    free(e);
+    *eo = *o;
+    return s;
+}
+
+int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
+{
+    ModExportOpts eo;
+    Song *e;
+    int ok, i;
+    if (w) w->count = 0;
+    e = echo_song(s, o, &eo, w);
+    ok = export_parts(e, &eo, b, w);
+    if (e != s) {
+        for (i = 1; i <= MAX_INSTR; i++) s->instr[i] = e->instr[i];   /* chip instruments may have been rendered */
+        for (i = 0; i < s->num_blocks; i++) block_free(e->blocks[i]);
+        free(e);
+    }
     return ok;
 }
 

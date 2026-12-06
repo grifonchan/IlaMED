@@ -24,7 +24,7 @@ void mixer_free(Mixer *m) { free(m->acc); m->acc = NULL; free(m->echo_buf); m->e
 void mixer_set_echo(Mixer *m, int type, int depth, int ms)
 {
     uint32_t len;
-    if (!m->echo_buf || type < 1 || type > 2) { m->echo_type = 0; return; }
+    if (!m->echo_buf || type < 1 || type > 3) { m->echo_type = 0; return; }
     if (depth < 1) depth = 1;
     if (depth > 9) depth = 9;
     if (ms < 1) ms = 1;
@@ -71,6 +71,55 @@ void mixer_seek_rel(Mixer *m, int voice, int32_t delta)
     /* outside the sample the command is ignored (OctaMED's mix player, checked by recording) */
     if (np < 0 || np >= (int64_t)v->length) return;
     v->pos = (uint32_t)np;
+}
+
+void mixer_set_echo_levels(Mixer *m, int level, int fb, const int8_t fir[8])
+{
+    m->echo_level = level < 0 ? 0 : level > 255 ? 255 : level;
+    m->echo_fb = fb < -127 ? -127 : fb > 127 ? 127 : fb;
+    memcpy(m->echo_fir, fir, 8);
+}
+
+static inline int32_t echo_clip(int32_t v) { return v > 0x1fffffff ? 0x1fffffff : v < -0x1fffffff ? -0x1fffffff : v; }
+
+/* e = FIR(line[n - D ..]); y = x + e * level; line[n] = x + e * feedback */
+static void apply_echo_snes(Mixer *m, int32_t *acc, uint32_t n)
+{
+    uint32_t pos = m->echo_pos, len = m->echo_len, i, off[8], frac[8], step;
+    int c, k, plain;
+    /* where the taps fall at the mixing rate: sample offset and 8 bit fraction */
+    step = (uint32_t)(((uint64_t)m->rate << 8) / 32000);
+    for (k = 0; k < 8; k++) { off[k] = (k * step) >> 8; frac[k] = (k * step) & 255; }
+    plain = off[7] + 2 > len;
+    for (k = 1; k < 8; k++) if (m->echo_fir[k]) break;
+    if (k == 8) plain = 1;
+    for (i = 0; i < n; i++, acc += 2) {
+        int32_t *line = m->echo_buf + pos * 2;
+        int32_t e[2];
+        if (plain) {
+            for (c = 0; c < 2; c++) e[c] = (line[c] >> 7) * m->echo_fir[0];
+        } else {
+            e[0] = e[1] = 0;
+            for (k = 0; k < 8; k++) {
+                uint32_t a, b;
+                if (!m->echo_fir[k]) continue;
+                a = pos + off[k]; if (a >= len) a -= len;
+                b = a + 1; if (b >= len) b = 0;
+                for (c = 0; c < 2; c++) {
+                    int32_t s = m->echo_buf[a * 2 + c];
+                    s += ((m->echo_buf[b * 2 + c] - s) >> 8) * (int32_t)frac[k];
+                    e[c] += (s >> 7) * m->echo_fir[k];
+                }
+            }
+        }
+        for (c = 0; c < 2; c++) {
+            int32_t x = acc[c], v = echo_clip(e[c]);
+            line[c] = echo_clip(x + (v >> 7) * m->echo_fb);
+            acc[c] = echo_clip(x + (v >> 7) * m->echo_level);
+        }
+        if (++pos >= len) pos = 0;
+    }
+    m->echo_pos = pos;
 }
 
 /* y[n] = x[n] + y[n - D] / 2^depth (cross: the delayed sides are swapped) */
@@ -342,15 +391,22 @@ void mixer_render(Mixer *m, int16_t *out, uint32_t frames)
         /* out = acc * master/128 * gain/100, in 32 bits: k <= 2048, |acc >> 2| < 2^20 */
         int32_t k = m->master * (m->gain > 0 ? m->gain : 100) * 4 / 100;
         memset(acc, 0, n * 2 * sizeof(int32_t));
-        for (i = 0; i < MIX_VOICES; i++)
-            if (m->v[i].active && m->v[i].step) {
-                if (m->v[i].rev) {
-                    if (m->v[i].vol) mix_voice_rev(m, &m->v[i], acc, n, (int)i);
-                    else skip_voice_rev(&m->v[i], n);
-                } else if (m->v[i].vol) mix_voice(m, &m->v[i], acc, n, (int)i);
-                else skip_voice(&m->v[i], n);
+        {   /* the voices sent to the echo, the echo, then the dry ones */
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                for (i = 0; i < MIX_VOICES; i++)
+                    if (m->v[i].active && m->v[i].step && (m->echo_type ? m->v[i].dry : 0) == pass) {
+                        if (m->v[i].rev) {
+                            if (m->v[i].vol) mix_voice_rev(m, &m->v[i], acc, n, (int)i);
+                            else skip_voice_rev(&m->v[i], n);
+                        } else if (m->v[i].vol) mix_voice(m, &m->v[i], acc, n, (int)i);
+                        else skip_voice(&m->v[i], n);
+                    }
+                if (pass) break;
+                if (m->echo_type == 3) apply_echo_snes(m, acc, n);
+                else if (m->echo_type) apply_echo(m, acc, n);
             }
-        if (m->echo_type) apply_echo(m, acc, n);
+        }
         if (m->med_sep) apply_med_sep(m, acc, n);
         for (i = 0; i < MIX_STREAMS; i++)
             if (m->stream_fn[i]) m->stream_fn[i](m->stream_ud[i], acc, n);
