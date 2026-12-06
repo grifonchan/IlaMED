@@ -175,7 +175,7 @@ static int open_bytes(const char *path, const UBYTE *d, ULONG size, int ask)
     }
 }
 
-static UBYTE *read_file(const char *path, ULONG *size)
+UBYTE *read_file(const char *path, ULONG *size)
 {
     const char *why = NULL;
     UBYTE *d;

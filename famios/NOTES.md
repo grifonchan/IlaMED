@@ -43,6 +43,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
+| `midi.c` | MIDI through `core_midi` (camd.library): the clock process that sends the player's messages when due (`core/midiq.c`), MIDI in (notes played and written) |
+| `view_midi.c` | the MIDI view: input options, instrument MIDI values, controller commands 31-3F, messages 10xx (load, save, send) |
 | `view_synth.c` | the Synth Editor view (waveform drawn with the mouse, volume and waveform scripts, core `synthedit.c`; edits are Undo steps via the sample piece) |
 | `view_sample.c` | the Sample Editor view (waveform, zoom, range, core `sampleops.c` edits; each edit a step of the program's Undo) |
 | `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
@@ -68,7 +70,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
   the SDK toolchain's g++ (C++20, no exceptions, no RTTI). The SDK has no C++ standard library, so `cxx/` holds IlaMED's
   own few headers with only what ymfm uses (`<vector>` of plain values, `<array>`, `<memory>`'s `unique_ptr`,
   `<algorithm>`'s min, max, clamp, fill_n, copy_n, `<string>` for debug helpers never called).
-- Files compiled from the core: see `ILA_SRC` and `CXX_SRC` in the Makefile. Not compiled: `midiq.c`.
+- Files compiled from the core: see `ILA_SRC` and `CXX_SRC` in the Makefile. 
 
 ## Changes the core would need (described, not made)
 
@@ -91,8 +93,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as seven views: Block editor, Sequence and
-  blocks, Instruments, Mixer, the VGM, Sample and Synth editors (View menu, Ctrl+1 to Ctrl+7, the tool bar's last icons).
+- One window (FamiOS programs have one), the AmigaOS version's windows as eight views: Block editor, Sequence and
+  blocks, Instruments, Mixer, the VGM, Sample and Synth editors and MIDI (View menu, Ctrl+1 to Ctrl+8, the tool bar's last icons).
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
   Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
@@ -127,13 +129,11 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 ## What is missing (compared with the AmigaOS and desktop versions)
 
 - **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
-- **MIDI**: MIDI instruments are silent (as the other versions are without a MIDI plugin); no MIDI menu, no MIDI
-  window, no MIDI input. FamiOS's `core_midi` would carry it; the player's timed MIDI output (midiq) is not wired.
 - **Plugins** (.ilp): IlaMED's own plugin API is not loaded; FamiOS's plugins are a different API.
 - **The Amiga's low-pass filter** button, **screen mode** and **screen font** (FamiOS chooses the screen; the editor's
   letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
-- MIDI controller definitions (31-3F) and MIDI messages of a song are kept when an .ilmd is opened and saved, but not
-  shown or edited; Undo does not cover them (nothing here changes them).
+- MIDI controller definitions (31-3F), MIDI messages and an instrument's MIDI values are edited in the MIDI view but are
+  not covered by Undo; the MIDI options are not kept between sessions.
 - Opening a project from a Workbench icon (only from the Shell, a drop, the requester or a second start).
 
 ## Known limits of this version
@@ -184,6 +184,10 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
   restores frames and loop;
 - the Synth Editor (Stack 4096): Sample turned into Synth (waveform and script drawn), Add wave, Undo of the type change
   back to the sample. Not run: drawing the waveform, script editing keys, Speeds/Length panels, hybrid, Undo of those;
+- MIDI (Stack 4096, camd.library with the global variables IlaMED.MidiIn and IlaMED.MidiOut both "ilamed.loop", so what is
+  sent comes back): the MIDI view opens ("MIDI: camd.library, in all channels"), an instrument given MIDI channel 1, then in edit
+  mode a typed note goes out through the clock and comes back in as a second note written one row down with the volume 0C40
+  (Read Volume). Not run: a real MIDI device, Msg load/save/send, controller type and number, Input channel, Note Killing.
 - the QSound DSP ROM (the user's own, not in the repository) found in PROGDIR:roms/qsound.zip and unpacked on the 68k:
   the VGM view says "QSound: DSP ROM" and a QSound VGM plays;
 - the same with the Shell's stack set to 4096 bytes (a project opened and played, conversions, saving);

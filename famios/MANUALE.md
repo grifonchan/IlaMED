@@ -27,7 +27,7 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
   sono modifiche.
 - Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
 
-## Una finestra, sette viste
+## Una finestra, otto viste
 
 Le finestre della versione Amiga diventano **viste** della stessa finestra:
 
@@ -40,8 +40,9 @@ Le finestre della versione Amiga diventano **viste** della stessa finestra:
 | VGM | Ctrl+5 | Amiga-5 |
 | Sample Editor | Ctrl+6 | Amiga-8 |
 | Synth Editor | Ctrl+7 | Amiga-9 |
+| MIDI | Ctrl+8 | Amiga-0 |
 
-Le viste si scelgono anche dal menu **View** e con le ultime sette icone della barra.
+Le viste si scelgono anche dal menu **View** e con le ultime otto icone della barra.
 
 Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
 cliccare:
@@ -116,6 +117,21 @@ per i livelli, lettere per i comandi, Invio inserisce, Canc cancella); spento, i
 Pulsanti: Speeds..., Wave -/+, Length..., Add wave, Copy wave, Del wave, i preset (Sine, Saw, Ramp, Square, Triangle,
 Noise, Clear), Instr -/+. Ogni modifica è un passo di Annulla/Ripeti.
 
+## MIDI
+
+Il MIDI passa per `camd.library` (qualunque driver CAMD: interfacce seriali, USB MIDI, schede audio), con la parte
+condivisa di FamiOS, `core_midi`. Senza `camd.library` il programma funziona come prima e gli strumenti MIDI restano muti;
+la riga in fondo alla vista dice perché. I cluster sono i soliti `in.0` e `out.0`, a meno che le variabili globali
+`IlaMED.MidiIn` e `IlaMED.MidiOut` (`SetEnv`) ne nominino altri: si può collegare un cluster di un altro programma, o
+l'uscita all'ingresso, senza apparecchi.
+
+La vista **MIDI** (Ctrl+8) ha: Input Active, Read Volume, Read Key-Up's, Send Out Input, Kill: Bx 7B 00, Input channel...,
+Reset pitch, MIDI reset; il canale, il preset e i flag MIDI dello strumento scelto (Instr channel..., Instr preset..., No
+note off, Ext preset); i comandi controller 31-3F (Ctl type, Ctl number...); i messaggi inviati dai comandi 10xx (Msg
+load..., Msg save..., Msg rename, Msg delete, Msg send). Controller e messaggi non fanno parte di Annulla: le modifiche
+segnano il brano come modificato e cancellare un messaggio chiede conferma. Le opzioni MIDI non si ricordano tra una sessione
+e l'altra.
+
 ## Musica SNES e VGM
 
 Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` lo carica nella vista **VGM** (Ctrl+5), che ha due pagine.
@@ -145,7 +161,6 @@ se è stata trovata.
 ## Cosa non c'è in questa versione
 
 - **Chip Sample Lab**: gli strumenti chip (anche FM) suonano, ma non se ne modificano i parametri.
-- **MIDI**: gli strumenti MIDI sono muti; non ci sono menu MIDI, finestra MIDI e ingresso MIDI.
 - **Plugin** `.ilp`.
 - Il tasto **Filter**, Screen mode, Screen font, posizioni delle finestre.
 - L'apertura di un progetto dalla sua icona sul Workbench.

@@ -35,7 +35,9 @@ static void render(WORD *to, ULONG frames, void *data)
     ObtainSemaphore(&lock);
     while (frames) {
         const ULONG n = frames > MIX_CHUNK ? MIX_CHUNK : frames;
+        midi_render_begin(frames);                       /* heard after the block now playing */
         player_render(&app.player, (int16_t *)to, n);
+        midi_render_end();
         to += n * 2;
         frames -= n;
     }
@@ -68,6 +70,7 @@ int audio_begin(int paula_only, const char **why)
         return 0;
     }
     player_init(&app.player, app.song, &app.mix);
+    midi_init();
     ready = 1;
     if (!started) p = add_text(words, "No sound");
     else {
@@ -79,6 +82,7 @@ int audio_begin(int paula_only, const char **why)
 
 void audio_end(void)
 {
+    midi_shutdown();                 /* the note offs go, then the clock ends */
     if (started) asio_stop(&asio);
     started = 0;
     if (ready) {
@@ -134,11 +138,13 @@ void instrument_silence(LONG i)
 void audio_set_song(Song *song)
 {
     LONG v;
+    midi_sync(0);                    /* the MIDI clock no longer points into the old song */
     audio_lock();
     player_stop(&app.player);
     for (v = 0; v < MIX_VOICES; ++v) mixer_stop(&app.mix, (int)v);   /* the preview's voices too */
     app.song = song;
     player_init(&app.player, song, &app.mix);
+    midi_attach();
     audio_unlock();
 }
 
@@ -177,6 +183,7 @@ void play_stop(void)
     audio_lock();
     player_stop(&app.player);
     audio_unlock();
+    midi_stop_notes();
     say("Stopped.");
     draw_tools();
 }

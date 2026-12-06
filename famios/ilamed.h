@@ -33,7 +33,7 @@ struct TextFont;
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
 /* The views of the window, in the order of the View menu and the tool bar. */
-enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEWS };
+enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEWS };
 
 struct App {
     Song *song;
@@ -209,6 +209,35 @@ int  mixer_key(UWORD code, UWORD qualifier);
 void mixer_wheel(int down);
 const char *mixer_tip(LONG x, LONG y);
 void mixer_end(void);
+
+UBYTE *read_file(const char *path, ULONG *size);   /* files.c: the whole file (FreeVec it), NULL after saying why */
+
+/* ---- midi.c, view_midi.c: MIDI ---- */
+extern int midi_in_active, midi_read_vol, midi_read_keyups, midi_thru, midi_kill_cc, midi_in_ch;
+void midi_init(void);
+void midi_attach(void);
+void midi_render_begin(ULONG latency_frames);
+void midi_render_end(void);
+void midi_sync(int drop);
+void midi_stop_notes(void);
+void midi_send_now(const UBYTE *data, int len);
+void midi_reset(int full);
+void midi_shutdown(void);
+int  midi_active(void);
+const char *midi_why(void);
+ULONG midi_in_signal(void);
+void midi_in_handle(void);
+void block_midi_note(LONG note, LONG vol, int on);
+void midi_place(void);
+void midi_draw(void);
+int  midi_press(LONG x, LONG y, UWORD qualifier);
+void midi_move(LONG x, LONG y);
+void midi_release(void);
+int  midi_key(UWORD code);
+void midi_wheel(int down);
+void midi_tick(ULONG seconds, ULONG micros);
+const char *midi_tip(LONG x, LONG y);
+void midi_end(void);
 
 /* ---- view_synth.c: the Synth Editor ---- */
 void synth_place(void);

@@ -121,7 +121,7 @@ static void type_words(const Instrument *in, char *to)
     } else add_text(to, "Empty: Load... puts a sample in it");
     if (in->midi_ch) {
         p = to + text_length(to);
-        add_text(add_number(add_text(p, "; MIDI channel "), in->midi_ch), " (no MIDI out in this version)");
+        add_text(add_number(add_text(p, "; MIDI channel "), in->midi_ch), "");
     }
 }
 

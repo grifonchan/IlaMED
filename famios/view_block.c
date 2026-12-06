@@ -294,6 +294,58 @@ static void write_note(LONG note)
     edited();
 }
 
+/* A note from MIDI in (midi.c), as OctaMED's Input Active: the current instrument plays it; in edit mode it is written at
+ * the cursor, or at the playing row while the block plays (recording as it goes), the velocity as 0C (Read Volume) and a
+ * key let go as 0FFF (Read Key-Up's). A MIDI instrument is not played for a note that comes in, as OctaMED does. */
+static int8_t midi_jam[3] = {-1, -1, -1};
+void block_midi_note(LONG note, LONG vol, int on)
+{
+    Block *const b = cur_block();
+    const int running = playing() && app.player.vis_block == app.cur_block;
+    LONG v, row;
+    Cell *c;
+    if (note < 1 || note > NOTE_MAX) return;
+    if (!on) {
+        for (v = 0; v < 3; ++v)
+            if (midi_jam[v] == note) {
+                audio_lock();
+                player_jam_off(&app.player, MIX_JAM + 1 + (int)v);
+                audio_unlock();
+                midi_jam[v] = -1;
+            }
+        if (app.edit_mode && running && midi_read_keyups) {
+            c = block_cell(b, app.player.vis_row, (int)app.cur_track);
+            if (!c->note) {
+                audio_lock();
+                c->cmd = 0x0f, c->arg = 0xff;
+                audio_unlock();
+                edited();
+            }
+        }
+        return;
+    }
+    if (!(app.cur_instr > 0 && app.song->instr[app.cur_instr].midi_ch)) {
+        for (v = 0; v < 3 && midi_jam[v] >= 0; ++v) ;
+        if (v == 3) v = 0;
+        audio_lock();
+        player_jam(&app.player, MIX_JAM + 1 + (int)v, (int)app.cur_instr, (int)note);
+        if (midi_read_vol) mixer_set_vol(&app.mix, MIX_JAM + 1 + (int)v, (int)vol, 0);
+        midi_jam[v] = (int8_t)note;
+        audio_unlock();
+    }
+    if (!app.edit_mode) return;
+    row = running ? app.player.vis_row : app.cur_row;
+    if (row < 0 || row >= b->rows) return;
+    c = block_cell(b, (int)row, (int)app.cur_track);
+    audio_lock();
+    c->note = (uint8_t)note;
+    if (app.cur_instr) c->instr = (uint8_t)app.cur_instr;
+    if (midi_read_vol) c->cmd = 0x0c, c->arg = (uint8_t)vol;
+    audio_unlock();
+    if (!running) advance();
+    edited();
+}
+
 static int hex_typed(UWORD code, UWORD qualifier)
 {
     const UWORD c = key_plain(code, qualifier & (UWORD)~(IEQUALIFIER_LALT | IEQUALIFIER_RALT));
