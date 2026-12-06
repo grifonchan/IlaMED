@@ -110,6 +110,8 @@ static int eff_note(const Ctx *c, int val, int ins, int vol7bit)
 /* OctaMED's Mix mode plays C at 1046.5 Hz x 2^octave (its note table: 68583572/65536 Hz), so the
  * sample rate of our C-2 is 8372 Hz, not the 8363 of the Paula players (measured on OctaMED 1.03c) */
 #define MED_MIX_C2 8372u
+/* hardware mode: C-2 is Paula period 428, 8287 Hz on a PAL Amiga (OctaMED 1.03c plays it so, as ProTracker) */
+#define MED_HW_C2  8287u
 
 typedef struct { uint8_t cmd, arg; } Fx;
 
@@ -382,7 +384,7 @@ static void load_instruments(Ctx *c, Song *s, uint32_t smparr, int nsmp, uint32_
         int loop_on, pingpong = 0;
         if (xe && !in_range(r, xe, (uint32_t)iext_sz)) xe = 0;
         instr_clear(in);
-        in->smp.base_rate = c->mix ? MED_MIX_C2 : 8363;
+        in->smp.base_rate = c->mix ? MED_MIX_C2 : MED_HW_C2;
         if (iinfo && i < iinfo_n && iinfo_sz) rstr(r, iinfo + (uint32_t)i * iinfo_sz, (uint32_t)(iinfo_sz < 40 ? iinfo_sz : 40), in->name, sizeof(in->name));
         in->volume = (uint8_t)(u8(r, sm + 6) > 64 ? 64 : u8(r, sm + 6));
         ii->transpose = (int8_t)u8(r, sm + 7);
@@ -672,7 +674,7 @@ static int med_import_at(Song *s, const uint8_t *d, uint32_t size, uint32_t base
                 InsInfo *ii = &c->ins[i];
                 if (!ii->used || ii->emin >= 1 || ii->emin > ii->emax) continue;
                 ii->octs = (1 - ii->emin + 11) / 12;
-                s->instr[i].smp.base_rate = (uint32_t)(((c->mix ? MED_MIX_C2 : 8363u) << 8) >> ii->octs) >> 8;
+                s->instr[i].smp.base_rate = (uint32_t)(((c->mix ? MED_MIX_C2 : MED_HW_C2) << 8) >> ii->octs) >> 8;
                 if (!s->instr[i].smp.base_rate) s->instr[i].smp.base_rate = 1;
             }
             for (b = 0; b < nparts; b++) {

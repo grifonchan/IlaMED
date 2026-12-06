@@ -3,7 +3,7 @@
  *
  * Written from the behaviour fmt_med.c reads (the inverse of its rules), not from any OctaMED code:
  *  - notes: the file note is val = note + shift + 24 where shift brings the instrument's sample rate onto OctaMED's
- *    (Mix: C-2 = 8372 Hz, hardware mode: 8363 Hz) in whole semitones, the rest goes into the finetune;
+ *    (Mix: C-2 = 8372 Hz, hardware mode: 8287 Hz, Paula period 428 on PAL) in whole semitones, the rest goes into the finetune;
  *  - notes above what OctaMED can play (Mix C-5, hardware C-4) lower the instrument by whole octaves: its sample is
  *    halved, the notes go down 12 per octave;
  *  - one effect column + the volume + the second effect column become the cell command and up to two extra pages.
@@ -24,7 +24,7 @@
 #define IFLG_LOOP  0x01
 #define IFLG_EXTPRESET 0x02
 #define MED_MIX_C2 8372.0
-#define MED_HW_C2  8363.0
+#define MED_HW_C2  8287.0          /* period 428 on a PAL Amiga: OctaMED's hardware mode, measured */
 #define IEXT_SZ    20
 #define IINFO_SZ   40
 
@@ -221,7 +221,7 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
     if (hw && tracks > 8) rep->hw_over_8++;
     ch8 = hw && tracks >= 5 && tracks <= 8;
     /* file note = note + voff: Mix mode of MMD3 counts from 24 below, the hardware mode (any version) is ProTracker's
-     * (1 = C-1, 13 = C-2 at 8363 Hz, 36 the highest), as measured on OctaMED SoundStudio 1.03c */
+     * (1 = C-1, 13 = C-2 at period 428, 36 the highest), as measured on OctaMED SoundStudio 1.03c */
     limit = hw ? 36 : 48;
     voff = ver == 3 && !hw ? 24 : 0;
     vmin = voff ? -23 : 1;

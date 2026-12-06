@@ -40,7 +40,7 @@ struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *Utili
 
 App app;
 
-static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (6.12.2026)";
+static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (7.12.2026)";
 
 static const char *log_path;
 static struct SignalSemaphore log_sem;
