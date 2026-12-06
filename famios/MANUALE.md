@@ -27,7 +27,7 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
   sono modifiche.
 - Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
 
-## Una finestra, cinque viste
+## Una finestra, sei viste
 
 Le finestre della versione Amiga diventano **viste** della stessa finestra:
 
@@ -38,8 +38,9 @@ Le finestre della versione Amiga diventano **viste** della stessa finestra:
 | Instruments | Ctrl+3 | Amiga-3 |
 | Mixer | Ctrl+4 | Amiga-7 |
 | VGM | Ctrl+5 | Amiga-5 |
+| Sample Editor | Ctrl+6 | Amiga-8 |
 
-Le viste si scelgono anche dal menu **View** e con le ultime cinque icone della barra.
+Le viste si scelgono anche dal menu **View** e con le ultime sei icone della barra.
 
 Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
 cliccare:
@@ -97,6 +98,14 @@ sezione 6 del manuale.
   - Le scelte restano tra un avvio e l'altro.
 - Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
 
+## Sample Editor
+
+La vista **Sample** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un
+intervallo (Maiusc+clic lo allunga); la rotella e Zoom in/out/all/range cambiano lo zoom, la barra sotto scorre.
+Senza intervallo le operazioni valgono per tutto il sample. Pulsanti: Play, Play range, Stop, Cut, Copy, Paste,
+Delete (anche il tasto Canc), Crop, Reverse, Normalize, Fade in, Fade out, Silence, DC fix, Loop = range, Loop off,
+Gain... (0-400 %), Resample..., To 8 bits, Instr -/+. Ogni modifica è un passo di Annulla/Ripeti del programma.
+
 ## Musica SNES e VGM
 
 Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` lo carica nella vista **VGM** (Ctrl+5), che ha due pagine.
@@ -119,10 +128,13 @@ La conversione richiede tempo. Salva conserva il risultato come progetto `.ilmd`
 Nel Mixer la casella **E** manda la traccia all'echo. Scegliendo l'echo **SNES** in Song > Mix settings...,
 un secondo pannello chiede Level e Feedback.
 
+La ROM del DSP QSound (quella di MAME, non inclusa) si cerca come nelle altre versioni: `PROGDIR:roms/qsound.zip`,
+`PROGDIR:roms/dl-1425.bin`, `PROGDIR:qsound.zip`, `PROGDIR:dl-1425.bin`. Nella vista VGM la riga delle informazioni dice
+se è stata trovata.
+
 ## Cosa non c'è in questa versione
 
 - **Chip Sample Lab**: gli strumenti chip (anche FM) suonano, ma non se ne modificano i parametri.
-- **Sample Editor** e **Synth Editor**. Gli strumenti synth e hybrid si suonano e si salvano, ma non si modificano.
 - **MIDI**: gli strumenti MIDI sono muti; non ci sono menu MIDI, finestra MIDI e ingresso MIDI.
 - **Plugin** `.ilp`.
 - Il tasto **Filter**, Screen mode, Screen font, posizioni delle finestre.

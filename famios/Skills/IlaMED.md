@@ -10,7 +10,7 @@ of 1 to 256 rows, up to 64 tracks), a playing sequence of blocks, and up to 255 
 
 ## How the user works with it
 
-One window with five views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4), VGM (Ctrl+5).
+One window with six views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4), VGM (Ctrl+5), Sample (Ctrl+6: waveform, range, cut/copy/paste/delete/crop/reverse/normalize/fades/gain/resample, each an Undo step).
 F6 plays the song, F7 the block, F8 continues, F9 or Space stops; Space when stopped turns edit mode on, and the
 keyboard is a piano (Z to M, Q to P). Songs are saved as IlaMED projects (.ilmd); File > Export ProTracker MOD writes
 a .mod. Files dropped on the window open: a song, or a sample into the current instrument.

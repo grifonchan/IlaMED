@@ -43,6 +43,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
+| `view_sample.c` | the Sample Editor view (waveform, zoom, range, core `sampleops.c` edits; each edit a step of the program's Undo) |
 | `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
 | `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
 | `ila_cxx.cpp`, `cxx/` | what the C++ parts (ymfm, snes_spc, spc2song) need: new/delete, FINTRZ helpers, small headers |
@@ -89,8 +90,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as five views: Block editor, Sequence and
-  blocks, Instruments, Mixer, and the VGM editor (View menu, Ctrl+1 to Ctrl+5, the tool bar's last icons).
+- One window (FamiOS programs have one), the AmigaOS version's windows as six views: Block editor, Sequence and
+  blocks, Instruments, Mixer, the VGM editor and the Sample Editor (View menu, Ctrl+1 to Ctrl+6, the tool bar's last icons).
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
   Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
@@ -125,15 +126,12 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 ## What is missing (compared with the AmigaOS and desktop versions)
 
 - **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
-- **Sample Editor** (selection, cut/copy/paste of frames, reverse, normalize, fades, gain, resample, 8-bit...): the
-  core's `sampleops.c` is there, the view is not written.
 - **Synth Editor**: synth and hybrid instruments are imported, played, kept by Undo and saved, but not edited.
 - **MIDI**: MIDI instruments are silent (as the other versions are without a MIDI plugin); no MIDI menu, no MIDI
   window, no MIDI input. FamiOS's `core_midi` would carry it; the player's timed MIDI output (midiq) is not wired.
 - **Plugins** (.ilp): IlaMED's own plugin API is not loaded; FamiOS's plugins are a different API.
 - **The Amiga's low-pass filter** button, **screen mode** and **screen font** (FamiOS chooses the screen; the editor's
-  letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments,
-  the QSound DSP ROM (only VGM playback and the Chip Lab use it).
+  letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
 - MIDI controller definitions (31-3F) and MIDI messages of a song are kept when an .ilmd is opened and saved, but not
   shown or edited; Undo does not cover them (nothing here changes them).
 - Opening a project from a Workbench icon (only from the Shell, a drop, the requester or a second start).
@@ -182,6 +180,10 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
   page; Convert from it gives an .ilmd identical to the PC's; Delete then Undo; Save VGM writes a file identical to the
   original; Space plays and stops the VGM.
 
+- the Sample Editor (Stack 4096): a range dragged, Delete (8976 to 7908 frames), Ctrl-Undo (Amiga+Z, right Amiga key)
+  restores frames and loop;
+- the QSound DSP ROM (the user's own, not in the repository) found in PROGDIR:roms/qsound.zip and unpacked on the 68k:
+  the VGM view says "QSound: DSP ROM" and a QSound VGM plays;
 - the same with the Shell's stack set to 4096 bytes (a project opened and played, conversions, saving);
 - FM: YM3812, YM2612, YM2151 and YM2610 conversions identical to the PC's (YM2203, YM2608, YM3526 not run);
 - assisted conversion with the pattern limit lowered to 20: the tempo is refitted in the panel (66 BPM) and the .mod

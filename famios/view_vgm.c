@@ -12,6 +12,7 @@
 #include <exec/types.h>
 #include <devices/inputevent.h>
 #include <graphics/rastport.h>
+#include <dos/dosextens.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/graphics.h>
@@ -168,9 +169,11 @@ static void vgm_close_all(void)
     steps_clear();
 }
 
+static void load_qsound_rom(void);
 static int player_make(void)
 {
     if (!loaded) return 0;
+    load_qsound_rom();
     if (player_on) return 1;
     if (!vgmplay_open(&vp, &vf, (uint32_t)app.mix.rate)) { say("The VGM player could not start: memory may be short."); return 0; }
     audio_lock();
@@ -389,12 +392,35 @@ static void filters_reset(void)
     events.first = 0;
 }
 
+/* The QSound DSP ROM (Capcom's, not distributable: the user's own, MAME's qsound.zip or dl-1425.bin) in PROGDIR:roms/
+ * or beside the program, looked for once; without it QSound is an approximation. */
+static void load_qsound_rom(void)
+{
+    static const char *const paths[] = {"PROGDIR:roms/qsound.zip", "PROGDIR:roms/dl-1425.bin", "PROGDIR:qsound.zip",
+                                        "PROGDIR:dl-1425.bin", NULL};
+    static int tried;
+    struct Process *const me = (struct Process *)FindTask(NULL);
+    APTR const old = me->pr_WindowPtr;
+    int i;
+    if (tried) return;
+    tried = 1;
+    me->pr_WindowPtr = (APTR)-1;            /* no "insert volume" requester for a path that is not there */
+    for (i = 0; paths[i]; ++i) {
+        const BPTR l = Lock((CONST_STRPTR)paths[i], ACCESS_READ);
+        if (!l) continue;
+        UnLock(l);
+        if (vgmplay_load_qsound_rom(paths[i])) break;
+    }
+    me->pr_WindowPtr = old;
+}
+
 /* A VGM or VGZ given by its bytes: kept in the view, shown. */
 int vged_load(const char *path, const UBYTE *d, ULONG size)
 {
     static char err[128];
     VgmFile fresh;
     err[0] = 0;
+    load_qsound_rom();
     if (loaded && dirty &&
         ask_yes(app.window, PROGRAM_NAME, "The VGM in the editor was changed.\nOpen the other one and lose the changes?", "Open|Cancel") != 1)
         return 0;
@@ -782,6 +808,7 @@ static void draw_info_line(void)
         p = add_time(add_text(p, " / "), vf.total_samples);
         if (vf.loop_ev >= 0) p = add_text(p, "   loop");
         if (dirty) p = add_text(p, "   changed");
+        if (vf.clock[VC_QSOUND]) p = add_text(p, chip_qsound_has_dsp_rom() ? "   QSound: DSP ROM" : "   QSound: approximated (no ROM)");
         if (vp.missing && player_on) add_text(p, "   (some chips are not emulated)");
     }
     draw_fill(app.rp, app.left, info_top, app.right, list_top - 1, pen_back);
