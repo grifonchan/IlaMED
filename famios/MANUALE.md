@@ -27,7 +27,7 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
   sono modifiche.
 - Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
 
-## Una finestra, quattro viste
+## Una finestra, cinque viste
 
 Le finestre della versione Amiga diventano **viste** della stessa finestra:
 
@@ -37,8 +37,9 @@ Le finestre della versione Amiga diventano **viste** della stessa finestra:
 | Sequence and blocks | Ctrl+2 | Amiga-6 |
 | Instruments | Ctrl+3 | Amiga-3 |
 | Mixer | Ctrl+4 | Amiga-7 |
+| VGM | Ctrl+5 | Amiga-5 |
 
-Le viste si scelgono anche dal menu **View** e con le ultime quattro icone della barra.
+Le viste si scelgono anche dal menu **View** e con le ultime cinque icone della barra.
 
 Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
 cliccare:
@@ -98,11 +99,20 @@ sezione 6 del manuale.
 
 ## Musica SNES e VGM
 
-Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` chiede:
+Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` lo carica nella vista **VGM** (Ctrl+5), che ha due pagine.
 
-- **Convert**: lo converte in brano con le impostazioni automatiche;
-- **Assisted**: dice cosa userebbe (tempo, speed, pattern, dimensione), lascia correggere i valori in un pannello,
-  poi converte e salva il `.mod` dove si sceglie.
+**Eventi**: l'elenco dei comandi del VGM (tempo, chip, registro, valore, canale, significato), filtrabile per chip e
+canale. Si può ascoltare (Play, Play here, Play A-B; Spazio avvia e ferma), con la lista che segue e i canali del chip
+silenziabili; si possono cambiare il valore (Value..., Sinistra/Destra), silenziare, duplicare o cancellare gli
+eventi, marcare un intervallo A-B, mettere il punto di loop, salvare il VGM (Save VGM...). Annulla e Ripeti, mentre
+questa vista è aperta, agiscono su queste modifiche. Il VGM modificato resta nel progetto `.ilmd`.
+
+**To module...** apre la pagina della conversione: i canali da usare (clic per sceglierli), Row and rate... (lunghezza
+della riga e frequenza dei sample), A-B only, Detect, e poi:
+
+- **Convert**: converte in brano;
+- **Assisted conversion**: dice cosa userebbe (tempo, speed, pattern, dimensione), lascia correggere i valori in un
+  pannello, poi converte e salva il `.mod` dove si sceglie.
 
 La conversione richiede tempo. Salva conserva il risultato come progetto `.ilmd` (per i VGM, insieme al VGM).
 
@@ -112,7 +122,6 @@ un secondo pannello chiede Level e Feedback.
 ## Cosa non c'è in questa versione
 
 - **Chip Sample Lab**: gli strumenti chip (anche FM) suonano, ma non se ne modificano i parametri.
-- **VGM Editor**: il VGM non si ascolta e non si scelgono canali o intervallo prima di convertirlo.
 - **Sample Editor** e **Synth Editor**. Gli strumenti synth e hybrid si suonano e si salvano, ma non si modificano.
 - **MIDI**: gli strumenti MIDI sono muti; non ci sono menu MIDI, finestra MIDI e ingresso MIDI.
 - **Plugin** `.ilp`.

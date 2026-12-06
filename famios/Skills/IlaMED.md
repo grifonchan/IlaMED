@@ -10,7 +10,7 @@ of 1 to 256 rows, up to 64 tracks), a playing sequence of blocks, and up to 255 
 
 ## How the user works with it
 
-One window with four views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4).
+One window with five views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4), VGM (Ctrl+5).
 F6 plays the song, F7 the block, F8 continues, F9 or Space stops; Space when stopped turns edit mode on, and the
 keyboard is a piano (Z to M, Q to P). Songs are saved as IlaMED projects (.ilmd); File > Export ProTracker MOD writes
 a .mod. Files dropped on the window open: a song, or a sample into the current instrument.
@@ -32,6 +32,7 @@ File > Quit does), `HELP`, `INFO`. It has no other commands: it cannot be told t
 
 ## Converting
 
-Opening a .spc (SNES music) converts it to a song. Opening a .vgm or .vgz asks: Convert, or Assisted (tempo, speed,
-patterns and size set in a panel, then a ProTracker .mod saved). Mixer: E sends a track to the echo; Song > Mix
+Opening a .spc (SNES music) converts it to a song. Opening a .vgm or .vgz loads it in the VGM view: events listed, played, edited (own Undo), saved; "To module..."
+chooses channels, row and rate, then Convert, or Assisted (tempo, speed, patterns and size set in a panel, then a
+ProTracker .mod saved). Mixer: E sends a track to the echo; Song > Mix
 settings... with Echo SNES also asks its level and feedback.

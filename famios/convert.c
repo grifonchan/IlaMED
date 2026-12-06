@@ -56,7 +56,7 @@ Song *convert_spc(const UBYTE *d, ULONG size)
 }
 
 /* ---------------------------------------------------------------- VGM */
-static VgmFile vgm;
+static const VgmFile *vgm;
 static V2SOptions options;
 static V2SReport report;
 static V2SPlan plan, want;
@@ -79,12 +79,12 @@ static void percent_made(void *ud, int percent)
     worker_call_main(show_percent, &now);
 }
 
-static LONG plain_job(void *data) { (void)data; return vgm_to_song(&vgm, &options, song, &report); }
-static LONG propose_job(void *data) { (void)data; return v2s_assist_propose(&vgm, &options, song, &plan, message, sizeof message); }
+static LONG plain_job(void *data) { (void)data; return vgm_to_song(vgm, &options, song, &report); }
+static LONG propose_job(void *data) { (void)data; return v2s_assist_propose(vgm, &options, song, &plan, message, sizeof message); }
 static LONG apply_job(void *data)
 {
     (void)data;
-    return v2s_assist_apply(&vgm, &options, &plan, &want, song, &module, &warnings, message, sizeof message);
+    return v2s_assist_apply(vgm, &options, &plan, &want, song, &module, &warnings, message, sizeof message);
 }
 
 static int run(WorkerJob *job, const char *title)
@@ -101,7 +101,7 @@ static void keep_vgm(void)
 {
     IlaBuf b;
     buf_init(&b);
-    if (!vgm_write(&vgm, &b) || b.error) { buf_free(&b); return; }
+    if (!vgm_write(vgm, &b) || b.error) { buf_free(&b); return; }
     ila_free(song->vgm_data);
     song->vgm_data = b.data, song->vgm_size = b.size;      /* the song owns it now */
 }
@@ -193,31 +193,22 @@ static void save_module(const char *drawer)
     ask_yes(app.window, "IlaMED - Assisted conversion", report_text, "OK");
 }
 
-/* A VGM or VGZ file: asked how, converted, and the song given back (NULL: nothing was made). The assisted way also
- * saves the .mod, in drawer, once the song is in the window (convert_vgm_save). */
+/* The VGM the view holds, converted with the options the view set, plainly or assisted: the song given back (NULL:
+ * nothing was made). The assisted way also saves the .mod, in drawer, once the song is in the window
+ * (convert_vgm_save). */
 static int mod_waiting;
 
-Song *convert_vgm(const UBYTE *d, ULONG size)
+Song *convert_vgm(const VgmFile *file, const V2SOptions *given, int assisted_way)
 {
-    static char err[128], text[400];
-    char *const end = text + sizeof text;
-    int how, ok;
+    int ok;
     mod_waiting = 0;
-    bytes_fill(&vgm, 0, sizeof vgm);
-    err[0] = 0;
-    if (!vgm_parse(&vgm, d, size, err, sizeof err)) {
-        tell_text("IlaMED - VGM", err[0] ? err : "This VGM file cannot be read.");
-        return NULL;
-    }
-    add_text_room(add_text_room(add_text_room(text, end, "A VGM file: "), end, vgm.title[0] ? vgm.title : "no title"),
-                  end, "\nTurn it into a module? The result is close, not exact.");
-    how = ask_yes(app.window, "IlaMED - VGM to module", text, "Convert|Assisted|Cancel");
-    song = how ? song_new() : NULL;
-    if (!song) { vgm_free(&vgm); return NULL; }
-    v2s_defaults(&options);
+    vgm = file;
+    options = *given;
     options.progress = percent_made;
+    song = song_new();
+    if (!song) { say("There is not enough memory to convert."); return NULL; }
     message[0] = 0;
-    if (how == 1) {
+    if (!assisted_way) {
         report.msg[0] = 0;
         ok = run(plain_job, "Converting the VGM");
         if (!ok) tell_text("IlaMED - VGM", report.msg[0] ? report.msg : "The conversion could not run: memory may be short.");
@@ -227,7 +218,6 @@ Song *convert_vgm(const UBYTE *d, ULONG size)
         mod_waiting = ok;
     }
     if (ok) keep_vgm();
-    vgm_free(&vgm);
     if (ok) return song;
     song_free(song);
     buf_free(&module);

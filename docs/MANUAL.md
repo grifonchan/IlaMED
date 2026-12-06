@@ -926,12 +926,12 @@ Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. I plugin ci s
 
 ## 20. Versione FamiOS
 
-La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) ha una finestra con quattro viste:
-Block editor, Sequenza, Strumenti, Mixer.
+La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) ha una finestra con cinque viste:
+Block editor, Sequenza, Strumenti, Mixer, VGM.
 
-Oltre a progetti, MOD e MED, apre la musica SNES (`.spc`, convertita in brano) e i file VGM/VGZ, con la scelta tra
-conversione semplice e assistita (la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia
+Oltre a progetti, MOD e MED, apre la musica SNES (`.spc`, convertita in brano) e i file VGM/VGZ, che si vedono, ascoltano e modificano
+nella vista VGM e si convertono (semplice o assistita; la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia
 all'echo; l'echo SNES si sceglie in Song > Mix settings..., che ne chiede anche Level e Feedback.
 
-Non ci sono ancora: VGM Editor, Sample Editor, Synth Editor, Chip Sample Lab, MIDI e plugin.
+Non ci sono ancora: Sample Editor, Synth Editor, Chip Sample Lab, MIDI e plugin.
 

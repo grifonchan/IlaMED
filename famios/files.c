@@ -51,6 +51,7 @@ void set_song(Song *song)
     Song *const old = app.song;
     solo_forget();
     audio_set_song(song);
+    vged_song_changed();
     history_let_go(old);
     song_free(old);
     app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
@@ -125,19 +126,28 @@ static int open_song_bytes(const char *path, const UBYTE *d, ULONG size, int kin
 
 static void load_sample_bytes(const char *path, const UBYTE *d, ULONG size);
 
-/* SNES music or a VGM made into a song: not saved yet, so Save offers an .ilmd beside the file. */
-static int open_converted(const char *path, const UBYTE *d, ULONG size, int kind)
+void adopt_converted(Song *song, const char *source, int vgm)
 {
-    Song *const song = kind == FILE_SPC ? convert_spc(d, size) : convert_vgm(d, size);
-    if (!song) return 0;
+    static char path[PATH_BYTES];
+    copy_text(path, source, sizeof path);       /* set_song may overwrite what source points to */
+    if (vgm) vged_keep_for_conversion();
     set_song(song);
     app.path[0] = 0;
     copy_text(import_path, path, sizeof import_path);
     drawer_of(path, song_drawer);
     song_touched();
     recent_add(path);
-    if (kind == FILE_VGM) convert_vgm_save(song_drawer);
     say2("Converted (Save keeps it as an IlaMED project): ", file_part(path));
+    if (vgm) convert_vgm_save(song_drawer);
+}
+
+/* SNES music or a VGM made into a song: not saved yet, so Save offers an .ilmd beside the file. */
+static int open_converted(const char *path, const UBYTE *d, ULONG size, int kind)
+{
+    Song *const song = convert_spc(d, size);
+    (void)kind;
+    if (!song) return 0;
+    adopt_converted(song, path, 0);
     return 1;
 }
 
@@ -152,7 +162,9 @@ static int open_bytes(const char *path, const UBYTE *d, ULONG size, int ask)
     case FILE_SAMPLE:
         load_sample_bytes(path, d, size);
         return 1;
-    case FILE_VGM: case FILE_SPC:
+    case FILE_VGM:
+        return vged_load(path, d, size);
+    case FILE_SPC:
         if (ask && !may_lose_work()) return 0;
         return open_converted(path, d, size, kind);
     default:
@@ -215,6 +227,7 @@ static int write_song(const char *path, void *data)
     int ok;
     (void)data;
     buf_init(&b);
+    vged_store_to_song();      /* the VGM edited in the view goes into the project */
     ok = ilmd_save_mem(app.song, &b) && !b.error && save_whole(path, b.data, b.size, NULL);
     buf_free(&b);
     return ok;

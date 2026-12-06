@@ -18,6 +18,8 @@
 #include "mixer.h"
 #include "player.h"
 #include "fmt_mod.h"
+#include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 
 struct Screen;
 struct DrawInfo;
@@ -29,7 +31,7 @@ struct TextFont;
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
 /* The views of the window, in the order of the View menu and the tool bar. */
-enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEWS };
+enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEWS };
 
 struct App {
     Song *song;
@@ -126,8 +128,12 @@ void take_drop(const char *path);
 /* convert.c: a song made from SNES music or a VGM (NULL when none was made); convert_vgm_save writes the assisted
  * conversion's .mod once the song is in the window */
 Song *convert_spc(const UBYTE *d, ULONG size);
-Song *convert_vgm(const UBYTE *d, ULONG size);
+Song *convert_vgm(const VgmFile *file, const V2SOptions *options, int assisted_way);
 void  convert_vgm_save(const char *drawer);
+
+/* A song made by a conversion in place of the live one, not saved yet (Save offers an .ilmd beside source); a VGM's
+ * conversion also asks where to save the assisted .mod. */
+void adopt_converted(Song *song, const char *source, int vgm);
 
 void set_song(Song *song);                      /* a song in place of the live one, which is freed */
 
@@ -201,6 +207,30 @@ int  mixer_key(UWORD code, UWORD qualifier);
 void mixer_wheel(int down);
 const char *mixer_tip(LONG x, LONG y);
 void mixer_end(void);
+
+/* ---- view_vgm.c: the VGM editor and the module page ---- */
+void vged_place(void);
+void vged_draw(void);
+int  vged_press(LONG x, LONG y, UWORD qualifier);
+void vged_move(LONG x, LONG y);
+void vged_release(void);
+int  vged_key(UWORD code, UWORD qualifier);
+void vged_wheel(int down);
+void vged_tick(ULONG seconds, ULONG micros);
+const char *vged_tip(LONG x, LONG y);
+void vged_end(void);
+int  vged_load(const char *path, const UBYTE *d, ULONG size);   /* a VGM or VGZ, into the editor */
+void vged_keep_for_conversion(void);           /* the song about to be set comes from this VGM */
+void vged_song_changed(void);                   /* a project opened or made: its VGM is the editor's */
+void vged_store_to_song(void);                  /* before the project is saved: the edited VGM goes into it */
+int  vged_loaded(void);
+int  vged_dirty(void);
+int  vged_playing(void);
+void vged_stop(void);
+int  vged_can_undo(void);
+int  vged_can_redo(void);
+int  vged_undo(void);
+int  vged_redo(void);
 /* Solo is for listening only: the tracks' own mute flags are kept aside while a track is solo. */
 void solo_forget(void);                         /* solo off, the song's own mutes back (before saving, undo...) */
 int  track_muted(LONG track);                   /* the song's own mute, solo or not */

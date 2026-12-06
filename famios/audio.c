@@ -145,6 +145,7 @@ void audio_set_song(Song *song)
 /* Play Song starts from the beginning; the Sequence view's Play from the selected position (play_from) */
 static void play_at(PlayMode mode, int position)
 {
+    vged_stop();
     freeze_chip_instruments();
     audio_lock();
     if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, position, 0, 0);
@@ -172,6 +173,7 @@ void play_continue(void)
 
 void play_stop(void)
 {
+    vged_stop();
     audio_lock();
     player_stop(&app.player);
     audio_unlock();

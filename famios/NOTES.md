@@ -43,6 +43,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
+| `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
 | `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
 | `ila_cxx.cpp`, `cxx/` | what the C++ parts (ymfm, snes_spc, spc2song) need: new/delete, FINTRZ helpers, small headers |
 | `Skills/IlaMED.md` | the agent's skill, for `SYS:FamiOS/Skills/` |
@@ -88,8 +89,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as four views: Block editor, Sequence and
-  blocks, Instruments, Mixer (View menu, Ctrl+1 to Ctrl+4, the tool bar's last four icons).
+- One window (FamiOS programs have one), the AmigaOS version's windows as five views: Block editor, Sequence and
+  blocks, Instruments, Mixer, and the VGM editor (View menu, Ctrl+1 to Ctrl+5, the tool bar's last icons).
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
   Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
@@ -124,8 +125,6 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 ## What is missing (compared with the AmigaOS and desktop versions)
 
 - **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
-- **VGM editor**: no listening to the VGM, no channel choice, row length, sample rate or A-B range before converting
-  (the converter's defaults are used).
 - **Sample Editor** (selection, cut/copy/paste of frames, reverse, normalize, fades, gain, resample, 8-bit...): the
   core's `sampleops.c` is there, the view is not written.
 - **Synth Editor**: synth and hybrid instruments are imported, played, kept by Undo and saved, but not edited.
@@ -178,7 +177,10 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
 - an SPC converted and saved: the .ilmd is byte for byte the PC's (`ilarender spc2ilmd`);
 - a VGZ (YM3812) converted: blocks, instruments and song identical to the PC's; the .ilmd also holds the VGM;
 - assisted conversion with the proposed values: the .mod is byte for byte the PC's (`ilarender assist`);
-- the window redrawn under requesters.
+- the window redrawn under requesters;
+- the VGM view (Stack 4096): a .vgz opened, played (the list follows), a chip chosen, channel mute boxes, the module
+  page; Convert from it gives an .ilmd identical to the PC's; Delete then Undo; Save VGM writes a file identical to the
+  original; Space plays and stops the VGM.
 
 - the same with the Shell's stack set to 4096 bytes (a project opened and played, conversions, saving);
 - FM: YM3812, YM2612, YM2151 and YM2610 conversions identical to the PC's (YM2203, YM2608, YM3526 not run);

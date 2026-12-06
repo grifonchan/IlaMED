@@ -97,17 +97,17 @@ static void ui_text(struct RastPort *rp, const char *text, LONG left, LONG top, 
 #define STATUS_TALL ui_tall(22)
 
 enum { B_NEW, B_OPEN, B_SAVE, B_UNDO, B_REDO, B_PLAY_SONG, B_PLAY_BLOCK, B_CONTINUE, B_STOP, B_EDIT,
-       B_VIEW_BLOCK, B_VIEW_SEQUENCE, B_VIEW_INSTRUMENTS, B_VIEW_MIXER, BUTTONS };
+       B_VIEW_BLOCK, B_VIEW_SEQUENCE, B_VIEW_INSTRUMENTS, B_VIEW_MIXER, B_VIEW_VGM, BUTTONS };
 static const int glyphs[BUTTONS] = {GLYPH_PAGE_NEW, GLYPH_OPEN, GLYPH_SAVE, GLYPH_UNDO, GLYPH_REDO, GLYPH_PLAY, GLYPH_LOOP,
                                     GLYPH_NEXT, GLYPH_HALT, GLYPH_RECORD, GLYPH_TABLE, GLYPH_LIST_NUMBERS, GLYPH_SPECTRUM,
-                                    GLYPH_MIXER};
+                                    GLYPH_MIXER, GLYPH_CONSOLE};
 static const char *const tips[BUTTONS] = {
     "New song (Ctrl+N)", "Open a song (Ctrl+O)", "Save the song (Ctrl+S)", "Undo (Ctrl+Z)", "Redo (Ctrl+Y)",
     "Play the song from the current position (F6)", "Play the block in a loop (F7)", "Continue where it stopped (F8)",
     "Stop (F9)", "Edit mode: the keys write notes (Space)", "Block editor (Ctrl+1)", "Sequence and blocks (Ctrl+2)",
-    "Instruments (Ctrl+3)", "Mixer (Ctrl+4)"};
+    "Instruments (Ctrl+3)", "Mixer (Ctrl+4)", "VGM editor and conversion (Ctrl+5)"};
 /* A small gap after these buttons: the groups of the bar. */
-static const UBYTE group_end[BUTTONS] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+static const UBYTE group_end[BUTTONS] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
 static LONG button_left[BUTTONS], button_right[BUTTONS];
 static LONG inner_left, inner_top, inner_right, inner_bottom, info_top, status_top;
 
@@ -134,20 +134,21 @@ static void lay_out(void)
     sequence_place();
     instruments_place();
     mixer_place();
+    vged_place();
 }
 
 /* ---------------------------------------------------------------- drawing */
 static int button_style(LONG b)
 {
     switch (b) {
-    case B_UNDO: return history_can_undo() ? TOOL_PLAIN : TOOL_OFF;
-    case B_REDO: return history_can_redo() ? TOOL_PLAIN : TOOL_OFF;
+    case B_UNDO: return history_can_undo() || (app.view == VIEW_VGM && vged_can_undo()) ? TOOL_PLAIN : TOOL_OFF;
+    case B_REDO: return history_can_redo() || (app.view == VIEW_VGM && vged_can_redo()) ? TOOL_PLAIN : TOOL_OFF;
     case B_PLAY_SONG: return playing() && app.player.mode == PLAY_SONG ? TOOL_STRONG : TOOL_PLAIN;
     case B_PLAY_BLOCK: return playing() && app.player.mode == PLAY_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
     case B_CONTINUE: return playing() ? TOOL_OFF : TOOL_PLAIN;
     case B_EDIT: return app.edit_mode ? TOOL_STRONG : TOOL_PLAIN;
     default:
-        if (b >= B_VIEW_BLOCK && b <= B_VIEW_MIXER) return app.view == b - B_VIEW_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
+        if (b >= B_VIEW_BLOCK && b <= B_VIEW_VGM) return app.view == b - B_VIEW_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
         return TOOL_PLAIN;
     }
 }
@@ -248,6 +249,7 @@ void draw_view(void)
     case VIEW_SEQUENCE: sequence_draw(); break;
     case VIEW_INSTRUMENTS: instruments_draw(); break;
     case VIEW_MIXER: mixer_draw(); break;
+    case VIEW_VGM: vged_draw(); break;
     }
 }
 
@@ -329,7 +331,7 @@ void choose_instrument(LONG instr)
 enum {
     A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_CLOSE,
     A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
-    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_FOLLOW, A_EXT_COLS,
+    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_FOLLOW, A_EXT_COLS,
     A_SONG_SETTINGS, A_RENAME_SONG, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
     A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
@@ -364,10 +366,11 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"Insert a row (Return)", NULL, 0, 0, (APTR)A_INSERT_ROW},
     {NM_ITEM, (STRPTR)"Delete a row (Backspace)", NULL, 0, 0, (APTR)A_DELETE_ROW},
     {NM_TITLE, (STRPTR)"View", NULL, 0, 0, NULL},
-    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT, 0xe, (APTR)A_VIEW_BLOCK},
-    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT, 0xd, (APTR)A_VIEW_SEQUENCE},
-    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT, 0xb, (APTR)A_VIEW_INSTRUMENTS},
-    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT, 0x7, (APTR)A_VIEW_MIXER},
+    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT, 0x1e, (APTR)A_VIEW_BLOCK},
+    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT, 0x1d, (APTR)A_VIEW_SEQUENCE},
+    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT, 0x1b, (APTR)A_VIEW_INSTRUMENTS},
+    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT, 0x17, (APTR)A_VIEW_MIXER},
+    {NM_ITEM, (STRPTR)"VGM editor and conversion", (STRPTR)"5", CHECKIT, 0x0f, (APTR)A_VIEW_VGM},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Follow the song", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FOLLOW},
     {NM_ITEM, (STRPTR)"Second effect and volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_EXT_COLS},
@@ -420,7 +423,7 @@ static void menu_ticks_into_list(void)
         else if (a == A_EXT_COLS) on = app.ext_cols;
         else if (a == A_EDIT_MODE) on = app.edit_mode;
         else if (a == A_PAULA) on = paula_only;
-        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_MIXER) on = app.view == a - A_VIEW_BLOCK;
+        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_VGM) on = app.view == a - A_VIEW_BLOCK;
         else if (a >= A_QUALITY_NEAREST && a <= A_QUALITY_SINC) on = quality == a - A_QUALITY_NEAREST;
         else if (a >= A_TEXT_SMALL && a <= A_TEXT_LARGE) on = text_size == a - A_TEXT_SMALL;
         if (on >= 0) menus[i].nm_Flags = on ? (UWORD)(menus[i].nm_Flags | CHECKED) : (UWORD)(menus[i].nm_Flags & ~CHECKED);
@@ -452,8 +455,8 @@ void menus_now(void)
     LONG a;
     if (!app.window || !app.song) return;
     in = &app.song->instr[app.cur_instr];
-    enable_item(A_UNDO, history_can_undo());
-    enable_item(A_REDO, history_can_redo());
+    enable_item(A_UNDO, history_can_undo() || (app.view == VIEW_VGM && vged_can_undo()));
+    enable_item(A_REDO, history_can_redo() || (app.view == VIEW_VGM && vged_can_redo()));
     enable_item(A_SAVE_SAMPLE, in->smp.data && in->smp.length);
     enable_item(A_SEQ_DELETE, app.song->seq_len > 1);
     enable_item(A_BLOCK_DELETE, app.song->num_blocks > 1);
@@ -461,7 +464,7 @@ void menus_now(void)
     check_item(A_FOLLOW, app.follow);
     check_item(A_EXT_COLS, app.ext_cols);
     check_item(A_PAULA, paula_only);
-    for (a = A_VIEW_BLOCK; a <= A_VIEW_MIXER; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
+    for (a = A_VIEW_BLOCK; a <= A_VIEW_VGM; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
     for (a = A_QUALITY_NEAREST; a <= A_QUALITY_SINC; ++a) check_item(a, quality == a - A_QUALITY_NEAREST);
     for (a = A_TEXT_SMALL; a <= A_TEXT_LARGE; ++a) check_item(a, text_size == a - A_TEXT_SMALL);
 }
@@ -579,8 +582,10 @@ static int act(LONG action)
     case A_IMPORT_SAMPLE: load_sample_asked(); break;
     case A_SAVE_SAMPLE: save_sample_asked(); break;
     case A_EXPORT: export_mod_asked(); break;
-    case A_UNDO: if (history_undo()) { say("Undone."); draw_all(); } else say("There is nothing to undo."); break;
-    case A_REDO: if (history_redo()) { say("Redone."); draw_all(); } else say("There is nothing to redo."); break;
+    case A_UNDO: if (app.view == VIEW_VGM && vged_can_undo()) { vged_undo(); break; }
+        if (history_undo()) { say("Undone."); draw_all(); } else say("There is nothing to undo."); break;
+    case A_REDO: if (app.view == VIEW_VGM && vged_can_redo()) { vged_redo(); break; }
+        if (history_redo()) { say("Redone."); draw_all(); } else say("There is nothing to redo."); break;
     case A_CUT: block_copy(0, 1); break;
     case A_COPY: block_copy(0, 0); break;
     case A_PASTE: block_paste(); break;
@@ -595,7 +600,7 @@ static int act(LONG action)
         draw_tools();
         if (app.view == VIEW_BLOCK) block_draw_rows();
         break;
-    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: set_view((int)(action - A_VIEW_BLOCK)); break;
+    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: set_view((int)(action - A_VIEW_BLOCK)); break;
     case A_FOLLOW:
         app.follow = !app.follow;
         option_set(PROGRAM_NAME, "Follow", app.follow);
@@ -641,7 +646,7 @@ static int act(LONG action)
 }
 
 static const LONG button_actions[BUTTONS] = {A_NEW, A_OPEN, A_SAVE, A_UNDO, A_REDO, A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE,
-                                             A_STOP, A_EDIT_MODE, A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER};
+                                             A_STOP, A_EDIT_MODE, A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM};
 
 /* ---------------------------------------------------------------- the play position, the meters */
 static LONG shown_block = -1, shown_seq = -1;
@@ -730,6 +735,7 @@ static int common_key(UWORD code, UWORD qualifier)
     case 0x57: play_continue(); return 1;
     case 0x58: play_stop(); return 1;
     case 0x40:                                                    /* Space: stop, or edit mode */
+        if (app.view == VIEW_VGM) return 0;       /* the VGM view plays and stops the VGM */
         if (playing()) play_stop();
         else act(A_EDIT_MODE);
         return 1;
@@ -747,7 +753,7 @@ static int on_key(UWORD code, UWORD qualifier)
     if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
     if (key_command(qualifier)) {
         const UWORD typed = key_plain(code, qualifier);
-        if (typed >= '1' && typed <= '4') { set_view(typed - '1'); return 1; }
+        if (typed >= '1' && typed <= '5') { set_view(typed - '1'); return 1; }
         if ((typed | 0x20) >= 'a' && (typed | 0x20) <= 'z') {
             r = menubar_shortcut(app.window, typed, qualifier, act);
             if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
@@ -760,6 +766,7 @@ static int on_key(UWORD code, UWORD qualifier)
     case VIEW_SEQUENCE: if (sequence_key(code, qualifier)) return 1; break;
     case VIEW_INSTRUMENTS: if (instruments_key(code, qualifier)) return 1; break;
     case VIEW_MIXER: if (mixer_key(code, qualifier)) return 1; break;
+    case VIEW_VGM: if (vged_key(code, qualifier)) return 1; break;
     }
     if (!key_command(qualifier)) jam_key_down(code, qualifier);
     return 1;
@@ -786,6 +793,7 @@ static const char *tip_at(LONG x, LONG y)
     case VIEW_SEQUENCE: return sequence_tip(x, y);
     case VIEW_INSTRUMENTS: return instruments_tip(x, y);
     case VIEW_MIXER: return mixer_tip(x, y);
+    case VIEW_VGM: return vged_tip(x, y);
     }
     return NULL;
 }
@@ -820,6 +828,7 @@ static int on_press(LONG x, LONG y, UWORD qualifier)
     case VIEW_SEQUENCE: sequence_press(x, y, qualifier); break;
     case VIEW_INSTRUMENTS: instruments_press(x, y, qualifier); break;
     case VIEW_MIXER: mixer_press(x, y, qualifier); break;
+    case VIEW_VGM: vged_press(x, y, qualifier); break;
     }
     return 1;
 }
@@ -833,6 +842,7 @@ static void on_release(void)
     case VIEW_SEQUENCE: sequence_release(); break;
     case VIEW_INSTRUMENTS: instruments_release(); break;
     case VIEW_MIXER: mixer_release(); break;
+    case VIEW_VGM: vged_release(); break;
     default: break;
     }
 }
@@ -845,6 +855,7 @@ static void on_move(LONG x, LONG y)
     case VIEW_SEQUENCE: sequence_move(x, y); break;
     case VIEW_INSTRUMENTS: instruments_move(x, y); break;
     case VIEW_MIXER: mixer_move(x, y); break;
+    case VIEW_VGM: vged_move(x, y); break;
     default: break;
     }
 }
@@ -854,6 +865,7 @@ static void on_wheel(int down)
     switch (app.view) {
     case VIEW_BLOCK: block_wheel(down); break;
     case VIEW_MIXER: mixer_wheel(down); break;
+    case VIEW_VGM: vged_wheel(down); break;
     case VIEW_SEQUENCE: sequence_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
     case VIEW_INSTRUMENTS: instruments_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
     }
@@ -894,6 +906,7 @@ static int window_messages(void)
         case IDCMP_INTUITICKS:
             tooltip_ticked(app.window, tip_at);
             meters_tick();
+            if (app.view == VIEW_VGM) vged_tick(seconds, micros);
             if (app.view == VIEW_SEQUENCE) sequence_tick(seconds, micros);
             else if (app.view == VIEW_INSTRUMENTS) instruments_tick(seconds, micros);
             break;
@@ -999,6 +1012,7 @@ static void start(const char *first, const char *why)
             sequence_end();
             instruments_end();
             mixer_end();
+            vged_end();
             app_window(NULL);
             menubar_detach(app.window);
             window_keep_drawn(app.window, PROGRAM_NAME, NULL);
