@@ -100,6 +100,15 @@ void export_med_dialog(void)
                "Every song of the project becomes a module.");
     if (r == 0) return;
     ver = r == 1 ? 3 : r == 2 ? 2 : 1;
+    if (ver >= 2 && med_export_has_hw58(s)) {
+        r = choose("Export OctaMED module", "Mix|Hardware 8 channels|Cancel",
+               "Some songs are in hardware mode with 5-8 tracks.\n"
+               "Mix: exact tempo (slides on the frequency, mixed\n"
+               "in software). Hardware 8 channels: Paula sound,\n"
+               "but only ten tempos (99-179 BPM).");
+        if (r == 0) return;
+        if (r == 2) ver |= MEDEXP_HW8;
+    }
     snprintf(path, sizeof(path), "%s.med", s->name[0] ? s->name : "song");
     if (!req_file("Export OctaMED module as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
     app_stop();

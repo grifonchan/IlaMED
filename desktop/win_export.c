@@ -5,6 +5,7 @@
  * License: GPL-2.0-or-later
  */
 #include "dapp.h"
+#include "fmt_medexp.h"
 #include "fmt_mod.h"
 #include <stdio.h>
 #include <string.h>
@@ -94,9 +95,14 @@ static void export_draw(DWin *w, Rect r)
         Rect b = { x, y, 18 * fw, bh };
         ui_text(x, y + 3, PEN_BLACK, -1, "OctaMED module:");
         b.x = x + 16 * fw; b.w = 9 * fw;
-        if (ui_button(b, "MMD3...")) app_request_export_med(3);
-        b.x += b.w + gap; if (ui_button(b, "MMD2...")) app_request_export_med(2);
-        b.x += b.w + gap; if (ui_button(b, "MMD1...")) app_request_export_med(1);
+        static int hw8;
+        int f = hw8 ? MEDEXP_HW8 : 0;
+        if (ui_button(b, "MMD3...")) app_request_export_med(3 | f);
+        b.x += b.w + gap; if (ui_button(b, "MMD2...")) app_request_export_med(2 | f);
+        b.x += b.w + gap; if (ui_button(b, "MMD1...")) app_request_export_med(1 | f);
+        y += bh + gap;
+        b.x = x + 16 * fw; b.w = 40 * fw;
+        hw8 = ui_toggle(b, "5-8 hw tracks: 8 channels, not Mix", hw8);   /* Mix: exact tempo; 8 channels: Paula, ten tempos */
     }
     y += bh + gap * 2;
     if (last_msg[0]) {

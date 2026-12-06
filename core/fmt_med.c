@@ -89,8 +89,9 @@ typedef struct {
 /* MED cell note (1..0x7F) -> effective IlaMED note (with folding), 0 = none */
 static int eff_note(const Ctx *c, int val, int ins, int vol7bit)
 {
-    /* OpenMPT note space (C-0 = 1): MMD0-2 add 48, MMD3 adds 24 */
-    int n = val + (c->ver > 2 ? 24 : 48) + c->transpose, real, off;
+    /* OpenMPT note space (C-0 = 1): MMD0-2 add 48, MMD3 in Mix mode adds 24; the hardware mode is ProTracker's in every
+     * version (1 = C-1, 13 = C-2), measured on OctaMED SoundStudio 1.03c */
+    int n = val + (c->ver > 2 && !c->hw ? 24 : 48) + c->transpose, real, off;
     const InsInfo *ii = (ins > 0 && ins < 64) ? &c->ins[ins] : NULL;
     if (n > 1 + 131 && !vol7bit) n -= 108;
     else if (n > 120) n -= ((n - 109) / 12) * 12;
@@ -156,7 +157,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         if (p <= 0xF0) {
             int bpm;
             if (!c->bpmmode && !c->is8ch && c->mix && p >= 8) { fx->cmd = 0x2C; return 1; }   /* SPD tempo, exact */
-            bpm = p < 3 ? 0x70 : iround(med_bpm((unsigned)p, c->is8ch, c->mix, c->bpmmode, c->rpb));
+            bpm = p < 3 && !(c->is8ch && !c->mix) ? 0x70 : iround(med_bpm((unsigned)p, c->is8ch, c->mix, c->bpmmode, c->rpb));
             if (bpm < BPM_MIN) bpm = BPM_MIN;
             if (bpm <= 0xF0) { fx->arg = (uint8_t)bpm; return 1; }
             if (bpm > 240 + 255) { bpm = 240 + 255; c->rep->tempo_clamped++; }

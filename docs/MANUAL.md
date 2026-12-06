@@ -659,16 +659,22 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 | Formato | Programma | Cosa tiene |
 |---|---|---|
 | **MMD3** | OctaMED SoundStudio | tutto quello che segue: Mix mode, 64 tracce, pan di traccia, eco (Normale e Cross), volume adjust, separazione stereo |
-| **MMD2** | OctaMED 5 | come MMD3; in modalità hardware (brani non Mix) senza pan |
-| **MMD1** | OctaMED 4 | solo modalità hardware (Paula), niente eco né pan né volume adjust; i volumi di traccia solo per le prime 16 |
+| **MMD2** | OctaMED 5 | come MMD3; in modalità hardware (brani non Mix di 4 tracce) senza pan |
+| **MMD1** | OctaMED 4 | solo modalità hardware (Paula), niente eco né pan né volume adjust. Con 5-8 tracce è la modalità a 8 canali di OctaMED, che ha solo dieci tempi (da 99 a 179 BPM): il tempo diventa il più vicino e il brano può risultare molto diverso. Oltre 8 tracce OctaMED suona solo le prime 8 |
 
 **Come vengono scritti**: strumenti campione a 8 o 16 bit con loop; il nome e i parametri hold/decay, finetune, MIDI; i comandi con i numeri OctaMED (quelli senza equivalente sono contati nel rapporto); la colonna volume e il secondo comando vanno nelle pagine di comandi extra del blocco; nomi di blocco, sequenza, tempo (anche frazionario, scegliendo le righe per battuta che ci si avvicinano di più, se il brano non ha comandi di tempo), messaggi MIDI e controller 31-3F.
 
-**Altezza delle note**: OctaMED suona il Do-2 a 8372 Hz (Mix) o 8363 Hz (hardware) e ha un limite in alto (Do-5 in Mix, Do-4 in hardware). IlaMED porta la frequenza del campione sulla sua con un numero intero di semitoni, e il resto (fino a 1/16 di semitono) nel finetune (a passi di 1/8). Gli strumenti le cui note superano il limite si dimezzano di un'ottava (o più) e le loro note scendono di 12; in MMD2 e MMD1, che non scendono sotto la nota 1, i campioni che servono più in basso si raddoppiano per interpolazione lineare.
+**Brani in modalità hardware con 5-8 tracce** (MMD3 e MMD2): se il progetto ne ha, l'export chiede come scriverli (sul desktop: l'interruttore **5-8 hw tracks: 8 channels, not Mix** nella finestra Export; da riga di comando la versione con una `h`, per esempio `3h`):
+- **Mix** (predefinito): il tempo resta esatto; le slide e il vibrato lavorano sulla frequenza invece che sul periodo di Paula (differenza piccola) e OctaMED li mixa in software, cosa pesante su un Amiga senza acceleratore;
+- **Hardware 8 channels**: la modalità a 8 canali di OctaMED, suono Paula, ma con solo dieci tempi (99, 104, 110, 116, 123, 131, 141, 152, 164, 179 BPM): il brano prende il più vicino e può andare fuori tempo (142 → 141 BPM sono già 0,14 s di scarto in 20 s).
+
+Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
+
+**Altezza delle note**: OctaMED suona il Do-2 a 8372 Hz (Mix) o 8363 Hz (hardware) e ha un limite in alto (Do-5 in Mix, Do-4 in hardware). IlaMED porta la frequenza del campione sulla sua con un numero intero di semitoni e il finetune (a passi di 1/8); quello che resta (fino a 1/16 di semitono) viene tolto ricampionando il campione (interpolazione lineare, al massimo lo 0,4%), così le tracce doppie leggermente scordate restano come erano. Gli strumenti le cui note superano il limite si dimezzano di un'ottava (o più) e le loro note scendono di 12; in MMD2 e MMD1, che non scendono sotto la nota 1, i campioni che servono più in basso si raddoppiano per interpolazione lineare.
 
 **Non passano**: gli strumenti sopra il 63 (il formato ne ha 63), l'eco SNES, i comandi 2B/2C e quelli senza numero OctaMED, il mute di traccia (il file non lo ha), gli strumenti chip e synth restano come campione (la forma d'onda 0 per i synth), il BPM sopra 240 nei comandi 0F.
 
-**Verifica**: il modulo riletto da IlaMED e da OpenMPT (lettore indipendente) suona come l'originale (correlazione dell'inviluppo 0,97-1,00 su brani di OctaMED veri, con il Mix mode, MMD3 e MMD2 con lo stesso volume; MMD1 più forte, perché non ha il volume adjust). Il test è nella suite (`host/tests/run.sh`).
+**Verifica con OctaMED SoundStudio 1.03c** (in Amiberry, registrando su disco): i moduli si caricano e, in Mix mode, suonano come in IlaMED (correlazione 0,99-1,00, stesso livello). Le prove hanno trovato e fatto correggere: l'estensione in fondo al file (OctaMED legge oltre e perde blocchi e strumenti), il tempo iniziale sopra 255 (Guru di divisione per zero), il flag stereo, il campo `channels` (deve contenere il numero di tracce, con 0 il Mix suona diverso), il flag della modalità a 8 canali, e le note della modalità hardware, che contano come in ProTracker (1 = Do-1, 13 = Do-2) anche in MMD3. Quest'ultima regola vale anche per l'import. Inoltre il modulo riletto da IlaMED e da OpenMPT (lettore indipendente) suona come l'originale (correlazione dell'inviluppo 0,97-1,00 su brani di OctaMED veri, con il Mix mode, MMD3 e MMD2 con lo stesso volume; MMD1 più forte, perché non ha il volume adjust). Il test è nella suite (`host/tests/run.sh`).
 
 ## 14. Formati di file
 

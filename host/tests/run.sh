@@ -60,6 +60,7 @@ if [ -d "$MED" ]; then
     f=$(find testdata/med -name "$t.med" | head -1); [ -n "$f" ] || continue
     $B/ilarender render "$f" $O/mx_ref.wav 20 >/dev/null 2>&1
     for v in 3 2 1; do
+      [ $v = 1 ] && [ "$t" = "Cyril" ] && continue   # 8 tracks: MMD1 is OctaMED's 8-channel mode, ten fixed tempos (reported)
       lv=1.3; [ $v = 1 ] && lv=2.5                  # MMD1 has no volume adjust / mix halving: louder, as reported
       step "OctaMED export MMD$v of $t, read back by IlaMED"
       $B/ilarender tomed "$f" $O/mx.med $v >/dev/null 2>&1 && $B/ilarender render $O/mx.med $O/mx_back.wav 20 >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/mx_ref.wav $O/mx_back.wav 0.95 $lv || fail=1

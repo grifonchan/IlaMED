@@ -17,6 +17,7 @@
 
 #define F_VOLHEX   0x10
 #define F_STSLIDE  0x20
+#define F_8CHANNEL 0x40
 #define F2_BPM     0x20
 #define F2_MIX     0x80
 #define F3_FREEPAN 0x02
@@ -32,6 +33,7 @@ typedef struct {
     int      shift;           /* whole semitones added to the notes (rate onto OctaMED's, minus 12 per octave lowered) */
     int      octs;            /* octaves the sample is halved */
     int      fine;            /* finetune of the file, -8..7 */
+    double   resid;           /* semitones the finetune steps (1/8) leave out: the sample is resampled by them */
     int      maxn, minn;      /* highest and lowest note + T + shift used (before lowering) */
     int      used;
     int16_t *data;            /* the sample as written (NULL = the instrument's own) */
@@ -71,12 +73,36 @@ static int cmd_ok(int c)
 typedef struct { uint8_t cmd, arg; } Fx;
 
 /* one IlaMED command to the OctaMED (cmd, param) of the file; returns 0 when it has none */
-static int out_fx(const SubSong *u, int hw, int cmd, int arg, Fx *f, MedExportReport *rep)
+/* the 0Fxx value of a BPM in a file whose tempo scale is rpb (BPM = value * rpb / 4); inexact: 1 when it had to round */
+static const uint8_t tempos8[10] = { 179, 164, 152, 141, 131, 123, 116, 110, 104, 99 };   /* OctaMED 8-channel mode, tempo 1-10 */
+static int tempo_value(double bpm, int rpb, int *inexact, int *clamped)
 {
+    int v;
+    if (rpb == 0) {                            /* 8-channel mode: the nearest of its ten tempos */
+        int k, best = 0;
+        for (k = 1; k < 10; k++) if (dabs(tempos8[k] - bpm) < dabs(tempos8[best] - bpm)) best = k;
+        *inexact = dabs(tempos8[best] - bpm) > 0.5;
+        *clamped = 0;
+        return best + 1;
+    }
+    v = (int)dfloor(4.0 * bpm / rpb + 0.5);
+    *inexact = dabs(v * rpb / 4.0 - bpm) > 0.005;
+    *clamped = v > 240;
+    if (v > 240) v = 240;
+    if (v < 3) v = 3;
+    return v;
+}
+
+static int out_fx(const SubSong *u, int hw, int rpb, int cmd, int arg, Fx *f, MedExportReport *rep)
+{
+    int ix, cl;
     f->cmd = (uint8_t)cmd; f->arg = (uint8_t)arg;
     if (!cmd && !arg) return 0;
-    if (cmd == 0x2B) {                         /* BPM above 240: OctaMED's 0Fxx stops at F0 */
-        f->cmd = 0x0F; f->arg = 0xF0; rep->tempo_clamped++; return 1;
+    if (cmd == 0x2B || (cmd == 0x0F && arg >= 3 && arg <= 0xF0)) {      /* tempo, on the scale of the file */
+        f->cmd = 0x0F;
+        f->arg = (uint8_t)tempo_value(cmd == 0x2B ? 240.0 + arg : (double)arg, rpb, &ix, &cl);
+        if (cl) rep->tempo_clamped++;
+        return 1;
     }
     if (cmd == 0x2C) { rep->cmd_dropped[cmd]++; return 0; }
     if (!cmd_ok(cmd)) { rep->cmd_dropped[cmd & 255]++; return 0; }
@@ -104,6 +130,36 @@ static void plan_instr(const Song *s, int hw, int i, Ins *x)
     x->fine = in->finetune + (int)dfloor(fr * 8.0 + 0.5);
     if (x->fine < -8) x->fine = -8;
     if (x->fine > 7) x->fine = 7;
+    x->resid = fr - (x->fine - in->finetune) / 8.0;
+}
+
+/* 2^(st/12) for small st (|st| < 1): exp series of st * ln2 / 12 */
+static double semis_ratio(double st)
+{
+    double y = st * 0.0577622650466621, r = 1, term = 1;
+    int k;
+    for (k = 1; k < 8; k++) { term *= y / k; r += term; }
+    return r;
+}
+
+/* the sample played resid semitones higher at the same rate (linear interpolation) */
+static int16_t *retune_sample(int16_t *d, uint32_t len, double resid, uint32_t *outlen)
+{
+    double q = semis_ratio(resid), pos;
+    uint32_t n = (uint32_t)(len / q), k;
+    int16_t *o;
+    if (n < 2) { *outlen = len; return d; }
+    o = (int16_t *)malloc(n * sizeof(int16_t));
+    if (!o) { *outlen = len; return d; }
+    for (k = 0; k < n; k++) {
+        uint32_t i;
+        double fr;
+        pos = k * q; i = (uint32_t)pos; fr = pos - i;
+        o[k] = (int16_t)(i + 1 < len ? d[i] + (d[i + 1] - d[i]) * fr : d[i < len ? i : len - 1]);
+    }
+    free(d);
+    *outlen = n;
+    return o;
 }
 
 /* halve the sample octs times (mean of pairs) */
@@ -151,15 +207,24 @@ static void put_name(IlaBuf *b, const char *s, int n)
 
 /* One module for a song, appended at the end of out; returns its offset (the header) or 0xFFFFFFFF on failure. nextpatch:
  * the offset of the nextmod field is stored for the caller. */
-static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int ver, int nsongs, uint32_t *nextfield, MedExportReport *rep)
+static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int ver, int hw8, int nsongs, uint32_t *nextfield, MedExportReport *rep)
 {
     uint32_t base, hdr_song, sh, blkarr, smparr, ext, pst, pseq, sect, tvol, tpan, bi_off, names;
     int hw = !(u->flags & SONGF_MED_MIX) || ver < 2, tracks = u->tracks, nb = u->num_blocks, i, b, r, t;
     static Ins ins[MAX_INSTR + 1];
     uint32_t blkoff[MAX_BLOCKS], iinfo, iext, snm, dump_off = 0, cmd3x = 0, instoff[64];
     int highest = 0, last_i[MAX_TRACKS], carry_i[MAX_TRACKS], medrpb = 4, deftempo = 125;
-    const int limit = hw ? 36 : 48;
-    const int voff = ver == 3 ? 24 : 0, vmin = ver == 3 ? -23 : 1;     /* file note = note + voff (MMD1/2 reach no lower than note 1) */
+    int limit, voff, vmin, ch8;
+    /* OctaMED's hardware mode plays 4 tracks, or 5 to 8 in its 8-channel mode (song flag 0x40); more need Mix */
+    /* 5-8 tracks: Mix keeps the BPM (the 8-channel mode has only ten tempos), unless the caller asked for the 8-channel mode */
+    if (hw && tracks > 4 && ver >= 2 && !(hw8 && tracks <= 8)) { hw = 0; rep->mix_forced++; }
+    if (hw && tracks > 8) rep->hw_over_8++;
+    ch8 = hw && tracks >= 5 && tracks <= 8;
+    /* file note = note + voff: Mix mode of MMD3 counts from 24 below, the hardware mode (any version) is ProTracker's
+     * (1 = C-1, 13 = C-2 at 8363 Hz, 36 the highest), as measured on OctaMED SoundStudio 1.03c */
+    limit = hw ? 36 : 48;
+    voff = ver == 3 && !hw ? 24 : 0;
+    vmin = voff ? -23 : 1;
     int nseq = u->seq_len > 0 ? u->seq_len : 1;
 
     base = out->size;
@@ -204,6 +269,12 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
             if (x->octs) rep->octave_lowered++;
             if (x->octs >= 0) { x->ls = in->smp.loop_start >> x->octs; x->ll = in->smp.loop_len >> x->octs; }
             else { x->ls = in->smp.loop_start << -x->octs; x->ll = in->smp.loop_len << -x->octs; }
+            if (dabs(x->resid) > 0.002) {         /* the pitch the finetune steps cannot reach */
+                uint32_t before = x->len;
+                double q = semis_ratio(x->resid);
+                x->data = retune_sample(x->data, x->len, x->resid, &x->len);
+                if (x->len != before) { x->ls = (uint32_t)(x->ls / q); x->ll = (uint32_t)(x->ll / q); }
+            }
             if (x->ls >= x->len) x->ll = 0;
             if (x->ls + x->ll > x->len) x->ll = x->len - x->ls;
             if (x->ll < 2) x->ll = 0;
@@ -251,14 +322,14 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
         buf_be16(out, (uint16_t)tracks);
         buf_be16(out, 1);                      /* numpseqs */
         tpan = out->size; buf_be32(out, 0);
-        buf_be32(out, hw ? 0 : F3_FREEPAN);    /* flags3 */
+        buf_be32(out, 1 | (hw ? 0 : F3_FREEPAN));    /* flags3: stereo (bit 0) and, in Mix mode, free pan */
         {
             uint32_t g = u->mix_gain ? u->mix_gain : 100;
             if (!hw) g *= 2;
             if (g > 800) g = 800;
             buf_be16(out, (uint16_t)g);        /* voladj */
         }
-        buf_be16(out, 0);                      /* channels */
+        buf_be16(out, (uint16_t)tracks);       /* channels: OctaMED's Mix mode plays this many (0 is not "all") */
         buf_u8(out, (uint8_t)(u->echo_type == 1 || u->echo_type == 2 ? u->echo_type : 0));
         buf_u8(out, (uint8_t)(u->echo_type == 1 || u->echo_type == 2 ? u->echo_depth : 0));
         buf_be16(out, (uint16_t)u->echo_ms);
@@ -277,35 +348,48 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
     if ((u->flags & SONGF_MED_MIX) && hw) rep->mix_lost++;
     if (u->echo_type == 3) rep->snes_echo++;
     {
-        double exact = u->bpm + u->bpm_frac / 100.0, best = 1e9;
-        int has_tempo = 0, rb, t2;
-        for (b = 0; b < nb && !has_tempo; b++) {
-            const Block *bl = u->blocks[b];
-            size_t k, n = bl ? (size_t)bl->rows * bl->tracks : 0;
-            for (k = 0; k < n; k++) {
-                const Cell *c = &bl->cells[k];
-                if ((c->cmd == 0x0F && c->arg >= 3 && c->arg <= 0xF0) || c->cmd == 0x2B || c->cmd == 0x2C ||
-                    (c->cmd2 == 0x0F && c->arg2 >= 3 && c->arg2 <= 0xF0) || c->cmd2 == 0x2B || c->cmd2 == 0x2C) { has_tempo = 1; break; }
+        double exact = u->bpm + u->bpm_frac / 100.0;
+        int t2;
+        /* BPM mode: tempo * lines-per-beat / 4 is the BPM, and OctaMED's tempo field must stay at or below 255 (above it the
+         * program divides by zero). The 0Fxx commands of the cells use the same scale. Take the lines-per-beat with the
+         * fewest tempo commands that cannot be written exactly, then the best fit of the starting tempo */
+        {
+            static const uint8_t order[] = { 4, 8, 16, 32, 2, 1, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
+            long bestcost = -1;
+            unsigned oi;
+            medrpb = 4; deftempo = 125;
+            for (oi = 0; oi < sizeof order; oi++) {
+                int rb2 = order[oi], tt = (int)dfloor(4.0 * exact / rb2 + 0.5), bb, ix, cl;
+                long cost = 0;
+                double err;
+                if (tt < 1 || tt > 255) continue;
+                err = dabs(tt * rb2 / 4.0 - exact);
+                for (bb = 0; bb < nb; bb++) {
+                    const Block *bl = u->blocks[bb];
+                    size_t k, n = bl ? (size_t)bl->rows * bl->tracks : 0;
+                    for (k = 0; k < n; k++) {
+                        const Cell *c = &bl->cells[k];
+                        if (c->cmd == 0x2B || (c->cmd == 0x0F && c->arg >= 3 && c->arg <= 0xF0)) { tempo_value(c->cmd == 0x2B ? 240.0 + c->arg : c->arg, rb2, &ix, &cl); cost += (ix || cl) * 1000; }
+                        if (c->cmd2 == 0x2B || (c->cmd2 == 0x0F && c->arg2 >= 3 && c->arg2 <= 0xF0)) { tempo_value(c->cmd2 == 0x2B ? 240.0 + c->arg2 : c->arg2, rb2, &ix, &cl); cost += (ix || cl) * 1000; }
+                    }
+                }
+                cost += (long)(err * 100.0);
+                if (rb2 != 4) cost += 1;                      /* 4 wins a tie: the usual scale */
+                if (bestcost < 0 || cost < bestcost || (cost == bestcost && rb2 == u->lpb)) { bestcost = cost; medrpb = rb2; deftempo = tt; }
             }
         }
-        /* BPM mode: tempo * lines-per-beat / 4 is the BPM. The 0Fxx commands of the cells use the same scale, so a song
-         * with tempo changes keeps 4; the others take the lines-per-beat that approaches the fractional BPM best */
-        medrpb = 4; deftempo = (int)dfloor(exact + 0.5);
-        if (!has_tempo)
-            for (rb = 1; rb <= 32; rb++) {
-                int tt = (int)dfloor(4.0 * exact / rb + 0.5);
-                double err;
-                if (tt < 1 || tt > 65535) continue;
-                err = dabs(tt * rb / 4.0 - exact);
-                if (err < best - 1e-9 || (dabs(err - best) <= 1e-9 && rb == u->lpb)) { best = err; medrpb = rb; deftempo = tt; }
-            }
         t2 = deftempo * medrpb;
-        if (dabs(t2 / 4.0 - exact) > 0.005) rep->bpm_fraction++;
+        if (ch8) {
+            int ix, cl;
+            medrpb = 0;
+            deftempo = tempo_value(exact, 0, &ix, &cl);
+            if (ix) rep->bpm_fraction++;
+        } else if (dabs(t2 / 4.0 - exact) > 0.005) rep->bpm_fraction++;
         buf_be16(out, (uint16_t)deftempo);     /* deftempo */
     }
     buf_u8(out, 0);                            /* playtransp */
-    buf_u8(out, (uint8_t)(F_VOLHEX | ((u->flags & SONGF_MED_SLIDES) ? 0 : F_STSLIDE)));
-    buf_u8(out, (uint8_t)(F2_BPM | (medrpb - 1) | (hw ? 0 : F2_MIX)));    /* BPM mode */
+    buf_u8(out, (uint8_t)(F_VOLHEX | ((u->flags & SONGF_MED_SLIDES) ? 0 : F_STSLIDE) | (ch8 ? F_8CHANNEL : 0)));
+    buf_u8(out, (uint8_t)((ch8 ? 3 : F2_BPM | (medrpb - 1)) | (hw ? 0 : F2_MIX)));    /* BPM mode (the 8-channel mode has its own tempos) */
     buf_u8(out, (uint8_t)(u->tpl < 1 ? 1 : u->tpl));
     if (ver >= 2) buf_zero(out, 16);
     else for (t = 0; t < 16; t++) { int v = t < tracks ? u->track[t].volume : 64; buf_u8(out, (uint8_t)(v < 0 ? 0 : v > 64 ? 64 : v)); }
@@ -375,8 +459,8 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
                         if (ci > 0 && ci <= MAX_INSTR && ins[ci].kind == 1 && v - voff > limit) { rep->notes_clamped++; v = limit + voff; }
                         note = (uint8_t)v;
                     }
-                    if (out_fx(u, hw, c->cmd, c->arg, &fx[nfx], rep)) nfx++;
-                    if (out_fx(u, hw, c->cmd2, c->arg2, &fx[nfx], rep)) nfx++;
+                    if (out_fx(u, hw, medrpb, c->cmd, c->arg, &fx[nfx], rep)) nfx++;
+                    if (out_fx(u, hw, medrpb, c->cmd2, c->arg2, &fx[nfx], rep)) nfx++;
                     if (c->vol > 0) { fx[nfx].cmd = 0x0C; fx[nfx].arg = (uint8_t)(c->vol - 1); nfx++; }
                 }
                 buf_u8(out, note); buf_u8(out, insn);
@@ -501,12 +585,29 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
         buf_be32(out, cmd3x);
         buf_zero(out, 80 - 68);
     }
+    buf_zero(out, 64);                         /* OctaMED reads past the ext: a module that ends with it loses its blocks and instruments */
     put32(out, base + 4, out->size - base);
     return base;
 }
 
+int med_export_has_hw58(Song *s)
+{
+    int i, n = song_count(s), any = 0;
+    SubSong *scratch = (SubSong *)malloc(sizeof *scratch);
+    if (!scratch) return 0;
+    for (i = 0; i < n && !any; i++) {
+        const SubSong *u = song_view(s, i, scratch);
+        if (!(u->flags & SONGF_MED_MIX) && u->tracks >= 5 && u->tracks <= 8) any = 1;
+    }
+    free(scratch);
+    return any;
+}
+
 int med_export_mem(Song *s, int ver, IlaBuf *out, MedExportReport *rep, char *err, int errlen)
 {
+    int hw8 = (ver & MEDEXP_HW8) != 0;
+    ver &= 0xFF;
+    if (ver < 1 || ver > 3) ver = 3;
     int n = song_count(s), i, ok = 0;
     SubSong *scratch = (SubSong *)malloc(sizeof *scratch);
     SubSong *keep = (SubSong *)malloc(sizeof *keep);
@@ -521,7 +622,7 @@ int med_export_mem(Song *s, int ver, IlaBuf *out, MedExportReport *rep, char *er
         uint32_t nf = 0, at;
         const SubSong *u = song_view(s, i, scratch);
         memcpy(keep, u, sizeof *keep);
-        at = write_module(out, s, keep, ver, n, &nf, rep);
+        at = write_module(out, s, keep, ver, hw8, n, &nf, rep);
         if (at == 0xFFFFFFFFu || out->error) { if (err) snprintf(err, (size_t)errlen, "Out of memory or a module that cannot be written"); goto done; }
         if (i > 0) put32(out, prev_next, at);
         prev_next = nf;
@@ -561,6 +662,8 @@ void med_export_report_text(const MedExportReport *r, char *out, int outlen)
     if (r->octave_lowered) ADD("- %d instruments halved: their notes are above OctaMED's range.\n", r->octave_lowered);
     if (r->notes_clamped) ADD("- %d notes outside OctaMED's range.\n", r->notes_clamped);
     if (r->tempo_clamped) ADD("- %d tempo changes above 240 BPM were set to 240.\n", r->tempo_clamped);
+    if (r->mix_forced) ADD("- %d hardware-mode songs with more than 4 tracks written in Mix mode (OctaMED's 5-8 channel mode has only ten tempos).\n", r->mix_forced);
+    if (r->hw_over_8) ADD("- %d songs with more than 8 tracks in hardware mode: OctaMED plays 4 tracks there (8 in its 5-8 channel mode), the others may stay silent.\n", r->hw_over_8);
     if (r->mix_lost) ADD("- %d songs in Mix mode: this format has only the hardware mode (slides and vibrato behave as ProTracker's).\n", r->mix_lost);
     if (r->pan_lost) ADD("- %d songs with track pans: this format has none (Amiga left/right).\n", r->pan_lost);
     if (r->echo_lost) ADD("- %d songs with echo: not in this format.\n", r->echo_lost);

@@ -544,7 +544,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "assist")) return cmd_assist(argc, argv);
-    if (argc >= 4 && !strcmp(argv[1], "tomed")) return cmd_tomed(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 3);
+    if (argc >= 4 && !strcmp(argv[1], "tomed")) return cmd_tomed(argv[2], argv[3], argc > 4 ? atoi(argv[4]) | (strchr(argv[4], 'h') ? MEDEXP_HW8 : 0) : 3);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);

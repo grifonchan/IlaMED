@@ -352,7 +352,7 @@ static void export_med(const char *path)
     app_unlock();
     if (!ok) { snprintf(pending_report, sizeof pending_report, "OctaMED export failed: %.200s", err); app_status("OctaMED export failed"); return; }
     med_export_report_text(&rep, pending_report, sizeof pending_report);
-    app_status("Exported %s (MMD%d)", p, med_export_version);
+    app_status("Exported %s (MMD%d)", p, med_export_version & 0xFF);
 }
 
 static void load_sample(const char *path)

@@ -433,6 +433,13 @@ void export_med_asked(void)
                      "MMD3|MMD2|MMD1|Cancel");
     if (choice < 1 || choice > 3) return;
     med_version = 4 - choice;
+    if (med_version >= 2 && med_export_has_hw58(app.song)) {
+        choice = ask_yes(app.window, "Export OctaMED module",
+                         "Some songs are in hardware mode with 5-8 tracks.\nMix: exact tempo (slides on the frequency, mixed in software).\nHardware 8 channels: Paula sound, but only ten tempos (99-179 BPM).",
+                         "Mix|Hardware 8 channels|Cancel");
+        if (choice < 1 || choice > 2) return;
+        if (choice == 2) med_version |= MEDEXP_HW8;
+    }
     if (playing()) play_stop();
     safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 6);
     add_text(untitled + text_length(untitled), ".med");
