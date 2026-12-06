@@ -4,10 +4,17 @@
  *   ilarender render <song.ilmd|.mod> <out.wav> [max_seconds]
  *   ilarender tomod  <song> <out.mod> [mk4|8chn]
  *   ilarender toilmd <song> <out.ilmd>
+ *   ilarender join   <out.ilmd|out.mod> <song> [song ...]   one project from several files (shared instruments)
+ *   ilarender bake   <song> <out.ilb>   the compact game music file (player/ilb.h)
+ *   ilarender ilbplay <in.ilb> <out.wav> [song] [seconds]   play it with the C player
+ *   ilarender info   <song>             the songs of the project and its instruments
+ *   (ILA_SONG=n renders / tomod-s the project's song n)
  *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
  *
  * License: GPL-2.0-or-later
  */
+#include "../core/fmt_bake.h"
+#include "../player/ilb.h"
 #include "vgm/v2s_assist.h"
 #include "vgm/vgmplay.h"
 #include "ila_math.h"
@@ -106,6 +113,7 @@ static int cmd_render(const char *in, const char *out, int maxsec)
     uint32_t max = (uint32_t)maxsec * rate, pos = 0;
     int i;
     if (!load_any(s, in)) return 1;
+    if (getenv("ILA_SONG") && !song_select(s, atoi(getenv("ILA_SONG")))) { fprintf(stderr, "no such song\n"); return 1; }
     for (i = 1; i <= MAX_INSTR; i++) if (s->instr[i].type == INST_CHIP) instr_render_chip(&s->instr[i], rate, 0);
     if (getenv("ILA_SOLO")) {                 /* debug: hear one track only */
         int solo = atoi(getenv("ILA_SOLO"));
@@ -283,15 +291,87 @@ static int cmd_info(const char *in)
     Song *s = song_new();
     int i;
     if (!load_any(s, in)) { fprintf(stderr, "cannot load %s\n", in); song_free(s); return 1; }
-    printf("%s: %d tracks, %d blocks, seq %d, BPM %d TPL %d\n", s->name, s->tracks, s->num_blocks, s->seq_len, s->bpm, s->tpl);
+    printf("%s: %d songs\n", s->name, song_count(s));
+    {
+        int k, cur = s->cur_song;
+        for (k = 0; k < song_count(s); k++) {
+            song_select(s, k);
+            printf("  song %d \"%s\": %d tracks, %d blocks, seq %d, BPM %d TPL %d\n", k, s->name, s->tracks, s->num_blocks, s->seq_len, s->bpm, s->tpl);
+        }
+        song_select(s, cur);
+    }
     for (i = 1; i <= MAX_INSTR; i++) {
         Instrument *x = &s->instr[i];
         if (x->type == INST_EMPTY) continue;
-        printf("  %02X %-5s %-24.24s len %7lu rate %6lu loop %lu+%lu tr %d\n", i, x->type == INST_CHIP ? "chip" : "smp", x->name,
+        printf("  %02X %-5s %-24.24s hold %d/%d vol %d ft %d len %7lu rate %6lu loop %lu+%lu tr %d\n", i, x->type == INST_CHIP ? "chip" : "smp", x->name, x->hold, x->decay, x->volume, x->finetune,
                (unsigned long)x->smp.length, (unsigned long)x->smp.base_rate, (unsigned long)x->smp.loop_start, (unsigned long)x->smp.loop_len, x->transpose);
     }
     song_free(s);
     return 0;
+}
+
+static int cmd_bake(const char *in, const char *out)
+{
+    Song *s = song_new();
+    char rep[1024];
+    int ok;
+    if (!load_any(s, in)) return 1;
+    ok = bake_save(s, out, rep, sizeof rep);
+    printf("%s", rep);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+/* plays a baked file with the C player (software mixer) into a WAV: the check of the converter and the player */
+static int cmd_ilbplay(const char *in, const char *out, int song, int maxsec, int rate)
+{
+    FILE *f = fopen(in, "rb");
+    uint8_t *d;
+    long n;
+    Ilb *p = (Ilb *)malloc(sizeof *p);
+    int16_t *pcm;
+    uint32_t max = (uint32_t)maxsec * (uint32_t)rate, pos = 0;
+    if (!f) return 1;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    d = (uint8_t *)malloc((size_t)n);
+    if (fread(d, 1, (size_t)n, f) != (size_t)n) return 1;
+    fclose(f);
+    if (!ilb_open(p, d, (uint32_t)n)) { fprintf(stderr, "not an ILBK file\n"); return 1; }
+    if (!ilb_start(p, song, 0, (uint32_t)rate)) { fprintf(stderr, "no such song\n"); return 1; }
+    if (getenv("ILA_SOLO")) { int k, solo = atoi(getenv("ILA_SOLO")); for (k = 0; k < ILB_MAX_TRACKS; k++) if (k != solo) p->v[k].tvol = 0; }
+    pcm = (int16_t *)malloc((size_t)max * 4);
+    while (pos < max && !p->stopped) {
+        uint32_t k = max - pos > 1024 ? 1024 : max - pos;
+        ilb_mix(p, pcm + (size_t)pos * 2, k);
+        pos += k;
+    }
+    printf("played %u frames (%.2f s)\n", pos, pos / (double)rate);
+    write_wav(out, pcm, pos, (uint32_t)rate);
+    free(pcm); free(d); free(p);
+    return 0;
+}
+
+static int cmd_join(int argc, char **argv)
+{
+    Song *p = song_new();
+    int i, ok = 0, n = (int)strlen(argv[2]);
+    if (!load_any(p, argv[3])) return 1;
+    for (i = 4; i < argc; i++) {
+        Song *t = song_new();
+        if (!load_any(t, argv[i])) return 1;
+        if (song_merge(p, t) < 0) { fprintf(stderr, "%s: no room for its songs or instruments\n", argv[i]); return 1; }
+        song_free(t);
+    }
+    if (n > 4 && !strcmp(argv[2] + n - 4, ".mod")) {
+        ModExportOpts eo;
+        ModWarnings w;
+        modexp_default_opts(&eo, p);
+        ok = mod_export(p, &eo, argv[2], &w);
+        for (i = 0; i < w.count; i++) fprintf(stderr, "warning: %s\n", w.msg[i]);
+    } else ok = ilmd_save(p, argv[2]);
+    printf("%d songs written to %s\n", song_count(p), argv[2]);
+    song_free(p);
+    return ok ? 0 : 1;
 }
 
 /* 40 short sine "drums" on 4 tracks: exercises composite MOD samples */
@@ -444,6 +524,9 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);
+    if (argc >= 5 && !strcmp(argv[1], "join")) return cmd_join(argc, argv);
+    if (argc >= 4 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3]);
+    if (argc >= 4 && !strcmp(argv[1], "ilbplay")) return cmd_ilbplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, 44100);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);

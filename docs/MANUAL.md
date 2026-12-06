@@ -28,6 +28,8 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 18. [Limiti noti](#18-limiti-noti)
 19. [Versione Linux e Windows](#19-versione-linux-e-windows)
 20. [Versione FamiOS](#20-versione-famios)
+21. [Più brani in un progetto](#21-più-brani-in-un-progetto)
+22. [Musica per giochi (ILBK)](#22-musica-per-giochi-ilbk)
 
 ---
 
@@ -656,7 +658,8 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 | `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip e parametri MIDI, controller 31-3F e messaggi MIDI, VGM allegato) | sì | sì |
 | `.syx` (o qualunque file) | Messaggio MIDI grezzo, per la finestra MIDI | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
-| `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13 | sì | — |
+| `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | — |
+| `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | `ilarender bake` |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
 | `.wav` | Sample 8/16/24 bit | sì | sì |
@@ -935,3 +938,37 @@ all'echo; l'echo SNES si sceglie in Song > Mix settings..., che ne chiede anche 
 
 I plugin `.ilp` si caricano come nella versione Amiga, tranne quelli che portano un driver MIDI (il MIDI è quello di FamiOS).
 
+## 21. Più brani in un progetto
+
+Un progetto può contenere **più brani** (menu, livello 1, game over...) che **condividono lo stesso banco di strumenti**: uno strumento
+usato da due brani sta in memoria, e nel file, una volta sola.
+
+- **Amiga e desktop**: nel pannello principale il campo **Song** sceglie il brano, **Add song** ne aggiunge uno vuoto, **Remove song**
+  toglie quello aperto (gli strumenti restano). Sul desktop sono i bottoni del pannello; sull'Amiga le voci **Next song**,
+  **Previous song**, **Add a song**, **Remove this song** del menu Project. **FamiOS**: menu Song (le stesse voci); nella riga di
+  stato il brano è `2/3 "Nome"`. Cambiando brano la riproduzione si ferma, il cursore torna all'inizio e Annulla riparte da zero.
+- **.ilmd**: i brani dopo il primo sono blocchi `SBSG`. I lettori vecchi li saltano e vedono solo il primo brano.
+- **MOD**: i brani stanno uno dopo l'altro nella stessa lista d'ordine, con gli stessi 31 strumenti, e **ogni brano finisce con un
+  `Bxx` che torna al proprio inizio** (la convenzione dei giochi: il motore parte dalla posizione d'ordine di quel brano). Gli
+  altri lettori li riproducono in sequenza o in loop; IlaMED riconosce i brani dai salti, e in più il file ha in fondo un
+  elenco `ILMS` (nome e tracce di ogni brano). Il limite di 128 posizioni e 31 strumenti vale per tutti i brani insieme.
+- **OctaMED**: i moduli concatenati (`nextmod`, "multi-module" di OctaMED) diventano i brani del progetto; gli strumenti uguali
+  fra moduli vengono uniti. IlaMED non scrive file OctaMED.
+- **Da riga di comando**: `ilarender join out.ilmd a.mod b.med c.ilmd` mette più file in un solo progetto (gli strumenti identici
+  si uniscono); `out.mod` invece scrive un MOD multi-brano. `ilarender info` elenca brani e strumenti; `ILA_SONG=n` sceglie il
+  brano di `render`.
+
+## 22. Musica per giochi (ILBK)
+
+Per usare un brano in un gioco: `ilarender bake brano.ilmd brano.ilb` (accetta ogni formato che IlaMED legge) lo converte in un file
+compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula,
+pattern compressi. Il report dice quali effetti il player non ha (vengono tolti).
+
+Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`) ha due uscite:
+
+- **mixer software** (`ilb_mix`): qualunque numero di tracce (fino a 32), 68020 o più;
+- **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare.
+
+Effetti: arpeggio, slide, portamento, vibrato, hold/decay, salto/pausa, volume, velocità e tempo (anche frazionario), slide fini,
+note cut, sample offset, retrigger, pan. Provato: il file suonato dal player C e dall'originale dell'editor, e il player asm
+identico a quello C (68k sotto vamos); Paula su Amiberry con timer CIA (altezza giusta; 653 tick in 12 s a 136 BPM e 436 a 90 BPM, come previsto).

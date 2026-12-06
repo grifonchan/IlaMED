@@ -188,6 +188,9 @@ void app_unlock(void);
 void app_status(const char *fmt, ...);
 void app_set_modified(BOOL m);
 void app_new_song(void);
+void app_select_song(int idx);               /* another song of the project */
+void app_add_song(void);
+void app_remove_song(void);
 BOOL app_load_song(const char *path);
 BOOL app_save_song(const char *path);
 void app_play(PlayMode mode);

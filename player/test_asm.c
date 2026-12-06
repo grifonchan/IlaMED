@@ -1,0 +1,40 @@
+/* 68k check of ilb_play.s: the assembler player against the C player on the same file, mixing a few seconds: the two
+ * outputs must be identical (they are the same algorithm in integers). Run on the 68k (vamos or a real Amiga):
+ *   host/tests/ilb_asm_check.sh song.ilb [song] */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ilb.h"
+
+extern int  a_open(void *, const uint8_t *, uint32_t) __asm__("ilb_open");
+extern int  a_start(void *, int, int, uint32_t) __asm__("ilb_start");
+extern void a_mix(void *, int16_t *, uint32_t) __asm__("ilb_mix");
+
+static uint8_t filebuf[1800000] __attribute__((aligned(4)));
+static uint8_t ctxbuf[8192] __attribute__((aligned(4)));
+static Ilb c;
+static int16_t oc[1000 * 2], oa[1000 * 2];
+
+int main(int argc, char **argv)
+{
+    FILE *f;
+    long n = 0;
+    uint32_t total = 0, frames = 44100 * 20;
+    int song = argc > 2 ? atoi(argv[2]) : 0;
+    if (argc < 2 || !(f = fopen(argv[1], "rb"))) { fprintf(stderr, "usage: test_asm song.ilb [song]\n"); return 2; }
+    for (;;) { size_t got = fread(filebuf + n, 1, 4096, f); if (!got) break; n += (long)got; if ((size_t)n + 4096 > sizeof filebuf) break; }
+    fclose(f);
+    if (!ilb_open(&c, filebuf, (uint32_t)n) || !a_open(ctxbuf, filebuf, (uint32_t)n)) { fprintf(stderr, "not an ILBK file (or over %u bytes)\n", (unsigned)sizeof filebuf); return 2; }
+    if (!ilb_start(&c, song, 1, 44100) || !a_start(ctxbuf, song, 1, 44100)) { fprintf(stderr, "no such song\n"); return 2; }
+    while (total < frames) {
+        uint32_t k = 777, i;                                    /* an odd chunk: the ticks fall anywhere */
+        if (k > frames - total) k = frames - total;
+        ilb_mix(&c, oc, k);
+        a_mix(ctxbuf, oa, k);
+        for (i = 0; i < k * 2; i++)
+            if (oc[i] != oa[i]) { fprintf(stderr, "DIFFERENT at frame %u: C %d, assembler %d\n", total + i / 2, oc[i], oa[i]); return 1; }
+        total += k;
+    }
+    fprintf(stderr, "identical over %u frames\n", total);
+    return 0;
+}

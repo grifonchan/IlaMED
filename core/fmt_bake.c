@@ -1,0 +1,312 @@
+/* ILBK converter: a project (several songs, one instrument pool) -> the compact game music file (player/ilb.h). */
+#include "fmt_bake.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "../player/ilb.h"
+
+#define ILB_CELL_MAX 8
+
+#define PAL_CLOCK 3546895.0
+
+typedef struct { uint8_t *d; uint32_t n, cap; int bad; } Out;
+
+static void ob(Out *o, uint32_t v)
+{
+    if (o->n == o->cap) { o->cap = o->cap ? o->cap * 2 : 65536; o->d = (uint8_t *)realloc(o->d, o->cap); if (!o->d) { o->bad = 1; o->cap = o->n = 0; return; } }
+    o->d[o->n++] = (uint8_t)v;
+}
+static void o16(Out *o, uint32_t v) { ob(o, v >> 8); ob(o, v); }
+static void o32(Out *o, uint32_t v) { ob(o, v >> 24); ob(o, v >> 16); ob(o, v >> 8); ob(o, v); }
+static void put32(Out *o, uint32_t at, uint32_t v) { if (!o->bad && at + 4 <= o->n) { o->d[at] = (uint8_t)(v >> 24); o->d[at + 1] = (uint8_t)(v >> 16); o->d[at + 2] = (uint8_t)(v >> 8); o->d[at + 3] = (uint8_t)v; } }
+static void align2(Out *o) { if (o->n & 1) ob(o, 0); }
+
+/* the effects the player has */
+static int fx_ok(int cmd, int arg)
+{
+    switch (cmd) {
+    case 0x00: return arg != 0;
+    case 0x08: case 0x19: case 0x2E: return 1;
+    case 0x1F: return (arg & 15) && !(arg >> 4);
+    case 0x2C: return arg >= 8;
+    case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
+    case 0x11: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1B: case 0x1D: return 1;
+    case 0x0F: return arg <= 0xF0 || arg == 0xFE || arg == 0xFF;
+    }
+    return 0;
+}
+
+typedef struct { uint32_t off; uint32_t n; } Piece;
+
+typedef struct {
+    Out o;
+    uint32_t dropped[64], dropped_cmd;
+    uint32_t dropped_cells;
+    uint32_t high_notes;
+    uint32_t sample_bytes, shared_samples, shared_blocks;
+} Bk;
+
+static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
+{
+    int cm = k ? c->cmd2 : c->cmd, ar = k ? c->arg2 : c->arg;
+    if (!cm && !ar) return 0;
+    if (!fx_ok(cm, ar)) { if (cm == 0 && ar == 0) return 0; b->dropped[cm & 63]++; return 0; }
+    *cmd = cm; *arg = ar;
+    return 1;
+}
+
+/* a row of the block, packed; returns the length */
+static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Instrument *ins, const uint8_t *mute, uint8_t *dst, const double *pc2)
+{
+    uint32_t n = 0, last = 0, len = 1;
+    int t;
+    uint8_t cellb[ILB_CELL_MAX];
+    (void)ins;
+    for (t = 0; t < tracks; t++) {
+        const Cell *c = &bl->cells[(size_t)row * bl->tracks + t];
+        uint32_t m = 0, l = 1;
+        int cm, ar;
+        if (mute[t]) { if (c->note || c->instr || c->cmd || c->cmd2 || c->vol) b->dropped_cells++; goto empty; }
+        if (c->note) { cellb[l++] = c->note; m |= 1; }
+        if (c->instr) { cellb[l++] = c->instr; m |= 2; }
+        if (c->vol) { cellb[l++] = c->vol; m |= 4; }
+        if (pack_cell_fx(b, c, &cm, &ar, 0)) { cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 8; }
+        if (pack_cell_fx(b, c, &cm, &ar, 1)) { cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 16; }
+        if (c->note && c->note < 0x80 && c->instr && pc2[c->instr] > 0) {
+            double per = pc2[c->instr] * pow(2.0, -(c->note - 13) / 12.0);
+            if (per < 113.0) b->high_notes++;
+        }
+        cellb[0] = (uint8_t)m;
+        memcpy(dst + len, cellb, l); len += l; last = (uint32_t)t + 1;
+        continue;
+    empty:
+        cellb[0] = 0;
+        memcpy(dst + len, cellb, 1); len += 1;
+    }
+    /* the cells after the last full one are not stored */
+    n = last;
+    {   /* rebuild with only n cells: walk again */
+        uint32_t pos = 1, i;
+        for (i = 0; i < n; i++) {
+            uint8_t m = dst[pos++];
+            if (m & 1) pos++;
+            if (m & 2) pos++;
+            if (m & 4) pos++;
+            if (m & 8) pos += 2;
+            if (m & 16) pos += 2;
+        }
+        len = pos;
+    }
+    dst[0] = (uint8_t)n;
+    return len;
+}
+
+int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rlen)
+{
+    Bk b;
+    int nsongs = song_count(s), i, k, highest = 0, ninst = 0, ok = 0;
+    SubSong *scratch = (SubSong *)malloc(sizeof *scratch);
+    const SubSong *sv[MAX_SONGS];
+    uint8_t used[MAX_INSTR + 1];
+    double pc2[MAX_INSTR + 1];
+    uint32_t song_rec[MAX_SONGS], inst_tab, song_tab, inst_rec_off[MAX_INSTR + 1], data_off[MAX_INSTR + 1], data_len[MAX_INSTR + 1];
+    uint32_t sample_start[MAX_INSTR + 1];
+    int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0;
+    /* identical blocks are written once, over all the songs */
+    uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
+    char tmp[256];
+    memset(&b, 0, sizeof b);
+    if (report && rlen > 0) report[0] = 0;
+    if (!scratch) return 0;
+    if (nsongs > 255) nsongs = 255;
+    memset(used, 0, sizeof used);
+    memset(pc2, 0, sizeof pc2);
+    /* the songs and the instruments they use */
+    for (i = 0; i < nsongs; i++) {
+        const SubSong *u = song_view(s, i, i == s->cur_song ? scratch : scratch);
+        /* song_view of the current song fills the scratch from the live fields; keep a copy per song */
+        SubSong *keep = (SubSong *)malloc(sizeof *keep);
+        if (!keep) goto done;
+        memcpy(keep, u, sizeof *keep);
+        sv[i] = keep;
+    }
+    for (i = 0; i < nsongs; i++)
+        for (k = 0; k < sv[i]->seq_len; k++) {
+            const Block *bl = sv[i]->blocks[sv[i]->seq[k] < sv[i]->num_blocks ? sv[i]->seq[k] : 0];
+            int r, t;
+            if (!bl) continue;
+            for (r = 0; r < bl->rows; r++)
+                for (t = 0; t < sv[i]->tracks; t++) {
+                    const Cell *c = &bl->cells[(size_t)r * bl->tracks + t];
+                    if (c->instr) used[c->instr] = 1;
+                }
+        }
+    for (i = 1; i <= MAX_INSTR; i++) {
+        Instrument *in = &s->instr[i];
+        if (!used[i]) continue;
+        if (in->type == INST_CHIP) instr_render_chip(in, in->smp.base_rate ? in->smp.base_rate : 44100, 0);
+        if (in->type == INST_EMPTY || !in->smp.length || !in->smp.data) { used[i] = 0; empty_used++; continue; }
+        if (in->synth) synth_dropped++;
+        {
+            double rate = (double)in->smp.base_rate * pow(2.0, (in->transpose + in->finetune / 8.0) / 12.0);
+            pc2[i] = rate > 0 ? PAL_CLOCK / rate : 0;
+            if (pc2[i] > 30000.0) { pc2[i] = 30000.0; over_period++; }
+            if (pc2[i] < 1.0) pc2[i] = 1.0;
+        }
+        highest = i; ninst++;
+    }
+    for (i = 0; i < nsongs; i++) if (sv[i]->tracks > 4) paula = 0;
+    /* header */
+    ob(&b.o, 'I'); ob(&b.o, 'L'); ob(&b.o, 'B'); ob(&b.o, 'K');
+    ob(&b.o, 1); ob(&b.o, paula ? ILB_F_PAULA : 0); ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
+    o32(&b.o, 0); o32(&b.o, 0);
+    song_tab = b.o.n; for (i = 0; i < nsongs; i++) o32(&b.o, 0);
+    inst_tab = b.o.n; for (i = 0; i <= highest; i++) o32(&b.o, 0);
+    put32(&b.o, 8, song_tab); put32(&b.o, 12, inst_tab);
+    blk_off = (uint32_t *)calloc(4096 + 16, sizeof(uint32_t));
+    blk_len = (uint32_t *)calloc(4096 + 16, sizeof(uint32_t));
+    if (!blk_off || !blk_len) goto done;
+    for (i = 0; i < nsongs; i++) {
+        const SubSong *u = sv[i];
+        uint32_t rec, seq_at, blktab_at, trk_at;
+        uint16_t map[MAX_BLOCKS];
+        uint32_t map_off[MAX_BLOCKS];
+        int nb = 0, bi;
+        memset(map, 0xFF, sizeof map);
+        align2(&b.o);
+        rec = b.o.n; song_rec[i] = rec;
+        o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
+        o16(&b.o, (uint32_t)(u->bpm < 32 ? 125 : u->bpm)); ob(&b.o, (uint32_t)u->master_vol); ob(&b.o, 0); o16(&b.o, 0);
+        o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0);
+        put32(&b.o, song_tab + 4 * (uint32_t)i, rec);
+        trk_at = b.o.n;
+        for (k = 0; k < u->tracks; k++) { ob(&b.o, (uint32_t)u->track[k].volume); ob(&b.o, (uint32_t)(int8_t)u->track[k].pan); }
+        align2(&b.o);
+        seq_at = b.o.n;
+        /* number the blocks in the order the sequence uses them */
+        for (k = 0; k < u->seq_len; k++) {
+            int sb = u->seq[k] < u->num_blocks ? u->seq[k] : 0;
+            if (map[sb] == 0xFFFF) map[sb] = (uint16_t)nb++;
+            o16(&b.o, map[sb]);
+        }
+        blktab_at = b.o.n;
+        for (bi = 0; bi < nb; bi++) o32(&b.o, 0);
+        for (bi = 0; bi < u->num_blocks; bi++) {
+            const Block *bl;
+            uint8_t *tmpb;
+            uint32_t pos, r, len;
+            uint8_t mute[MAX_TRACKS];
+            if (map[bi] == 0xFFFF) continue;
+            bl = u->blocks[bi];
+            for (k = 0; k < MAX_TRACKS; k++) mute[k] = (uint8_t)(u->track[k].mute != 0);
+            tmpb = (uint8_t *)malloc(2 + (size_t)bl->rows * 2 + (size_t)bl->rows * (1 + (size_t)u->tracks * 8) + 8);
+            if (!tmpb) goto done;
+            pos = 2 + 2 * (uint32_t)bl->rows;
+            tmpb[0] = (uint8_t)(bl->rows >> 8); tmpb[1] = (uint8_t)bl->rows;
+            for (r = 0; r < bl->rows; r++) {
+                len = pack_row(&b, bl, (int)r, u->tracks, s->instr, mute, tmpb + pos, pc2);
+                tmpb[2 + 2 * r] = (uint8_t)(pos >> 8); tmpb[3 + 2 * r] = (uint8_t)pos;
+                pos += len;
+                if (pos > 65535) { snprintf(report, (size_t)rlen, "block %d of song %d is too big (64 KB)", bi, i); free(tmpb); goto done; }
+            }
+            /* the same block twice (in this file) is stored once */
+            {
+                uint32_t j, found = 0;
+                for (j = 0; j < nblk; j++) if (blk_len[j] == pos && !memcmp(b.o.d + blk_off[j], tmpb, pos)) { found = blk_off[j]; break; }
+                if (found) { map_off[map[bi]] = found; b.shared_blocks++; }
+                else {
+                    align2(&b.o);
+                    map_off[map[bi]] = b.o.n;
+                    if (nblk < 4096) { blk_off[nblk] = b.o.n; blk_len[nblk] = pos; nblk++; }
+                    for (r = 0; r < pos; r++) ob(&b.o, tmpb[r]);
+                }
+            }
+            free(tmpb);
+        }
+        for (bi = 0; bi < nb; bi++) put32(&b.o, blktab_at + 4 * (uint32_t)bi, map_off[bi]);
+        b.o.d[rec] = (uint8_t)(nb >> 8); b.o.d[rec + 1] = (uint8_t)nb;
+        put32(&b.o, rec + 12, seq_at); put32(&b.o, rec + 16, blktab_at); put32(&b.o, rec + 20, trk_at);
+    }
+    /* instruments */
+    align2(&b.o);
+    for (i = 1; i <= highest; i++) if (used[i]) { inst_rec_off[i] = b.o.n; for (k = 0; k < 24; k++) ob(&b.o, 0); put32(&b.o, inst_tab + 4 * (uint32_t)i, inst_rec_off[i]); }
+    for (i = 1; i <= highest; i++) {
+        const Instrument *in;
+        uint32_t len, ls, ll, j, found = 0xFFFFFFFFu;
+        int8_t *buf;
+        if (!used[i]) continue;
+        in = &s->instr[i];
+        len = in->smp.length; ls = in->smp.loop_start; ll = in->smp.loop_len;
+        if (ll && ls + ll > len) { ll = ls < len ? len - ls : 0; }
+        if (len > 0x1000000u) len = 0x1000000u;
+        buf = (int8_t *)malloc(len + 2);
+        if (!buf) goto done;
+        for (j = 0; j < len; j++) { int32_t v = in->smp.data[j]; buf[j] = (int8_t)(v >> 8); }
+        if (len & 1) buf[len++] = 0;
+        ls &= ~1u; ll &= ~1u; if (ll < 4) ll = 0;
+        if (ls + ll > len) ll = 0;
+        for (j = 1; j < (uint32_t)i; j++)
+            if (used[j] && data_len[j] == len && !memcmp(b.o.d + data_off[j], buf, len)) { found = data_off[j]; break; }
+        data_len[i] = len;
+        if (found != 0xFFFFFFFFu) { data_off[i] = found; b.shared_samples++; }
+        else {
+            align2(&b.o);
+            data_off[i] = b.o.n;
+            for (j = 0; j < len; j++) ob(&b.o, (uint8_t)buf[j]);
+            b.sample_bytes += len;
+        }
+        free(buf);
+        sample_start[i] = data_off[i];
+        put32(&b.o, inst_rec_off[i], data_off[i]); put32(&b.o, inst_rec_off[i] + 4, len);
+        put32(&b.o, inst_rec_off[i] + 8, ls); put32(&b.o, inst_rec_off[i] + 12, ll);
+        b.o.d[inst_rec_off[i] + 16] = (uint8_t)((uint32_t)(pc2[i] + 0.5) >> 8); b.o.d[inst_rec_off[i] + 17] = (uint8_t)((uint32_t)(pc2[i] + 0.5));
+        b.o.d[inst_rec_off[i] + 18] = in->volume > 64 ? 64 : in->volume;
+        b.o.d[inst_rec_off[i] + 20] = in->synth ? 0 : in->hold; b.o.d[inst_rec_off[i] + 21] = in->decay;
+    }
+    align2(&b.o); ob(&b.o, 0); ob(&b.o, 0);                 /* the last word: silence for Paula's loops (always zero) */
+    if (b.o.bad) goto done;
+    ok = 1;
+    *outp = b.o.d; *sizep = b.o.n;
+    if (report && rlen > 0) {
+        char *w = report; int left = rlen, nw;
+        uint32_t tot = 0;
+        nw = snprintf(w, (size_t)left, "ILBK: %d songs, %d instruments, %u bytes (samples %u, %u shared, %u blocks shared)\n", nsongs, ninst, b.o.n, b.sample_bytes, b.shared_samples, b.shared_blocks);
+        if (nw > 0 && nw < left) { w += nw; left -= nw; }
+        for (i = 0; i < 64; i++) tot += b.dropped[i];
+        if (tot) {
+            nw = snprintf(w, (size_t)left, "- effects the player does not have, left out (%u):", tot);
+            if (nw > 0 && nw < left) { w += nw; left -= nw; }
+            for (i = 0; i < 64; i++) if (b.dropped[i]) { nw = snprintf(w, (size_t)left, " %02X x%u", i, b.dropped[i]); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+            nw = snprintf(w, (size_t)left, "\n"); if (nw > 0 && nw < left) { w += nw; left -= nw; }
+        }
+        (void)tmp;
+        if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (over_period) { nw = snprintf(w, (size_t)left, "- %d instruments are too slow for a 16-bit period (clamped)\n", over_period); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (empty_used) { nw = snprintf(w, (size_t)left, "- %d instruments used in the songs have no sample\n", empty_used); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (paula && b.high_notes) { nw = snprintf(w, (size_t)left, "- %u notes are above what Paula can play (period < 113): they are clamped on the hardware\n", b.high_notes); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        nw = snprintf(w, (size_t)left, "- %s\n", paula ? "4 tracks or fewer: Paula can play it (flag set)" : "more than 4 tracks: software mixer only"); (void)nw;
+    }
+done:
+    for (i = 0; i < nsongs; i++) { free((void *)sv[i]); sv[i] = NULL; }
+    free(scratch); free(blk_off); free(blk_len);
+    if (!ok) free(b.o.d);
+    if (!ok && report && rlen > 0 && !report[0]) snprintf(report, (size_t)rlen, "cannot bake: out of memory");
+    return ok;
+}
+
+int bake_save(Song *s, const char *path, char *report, int rlen)
+{
+    uint8_t *d = NULL;
+    uint32_t n = 0;
+    FILE *f;
+    int ok;
+    if (!bake_project(s, &d, &n, report, rlen)) return 0;
+    f = fopen(path, "wb");
+    ok = f && fwrite(d, 1, n, f) == n;
+    if (f) { if (fclose(f)) ok = 0; }
+    free(d);
+    if (!ok && report && rlen > 0) snprintf(report, (size_t)rlen, "cannot write %s", path);
+    return ok;
+}

@@ -204,7 +204,9 @@ void draw_info(void)
     char *p;
     LONG i, x = inner_left + PAD;
     if (!app.window) return;
-    p = add_text(add_text(add_text(part[INFO_SONG], "\""), s->name[0] ? s->name : "Untitled"), "\"");
+    p = part[INFO_SONG];
+    if (song_count(s) > 1) p = add_text(add_number(add_text(add_number(p, (ULONG)s->cur_song + 1), "/"), (ULONG)song_count(s)), " ");
+    p = add_text(add_text(add_text(p, "\""), s->name[0] ? s->name : "Untitled"), "\"");
     p = add_text(add_number(add_text(part[INFO_TEMPO], "BPM "), (ULONG)s->bpm), "  TPL ");
     p = add_text(add_number(p, (ULONG)s->tpl), "  Tracks ");
     add_number(p, (ULONG)s->tracks);
@@ -353,7 +355,7 @@ enum {
     A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_CLOSE,
     A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
     A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
-    A_SONG_SETTINGS, A_RENAME_SONG, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
+    A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
     A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
     A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
@@ -403,6 +405,10 @@ static struct NewMenu menus[] = {
     {NM_TITLE, (STRPTR)"Song", NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Song settings...", NULL, 0, 0, (APTR)A_SONG_SETTINGS},
     {NM_ITEM, (STRPTR)"Rename the song...", NULL, 0, 0, (APTR)A_RENAME_SONG},
+    {NM_ITEM, (STRPTR)"Next song", NULL, 0, 0, (APTR)A_SONG_NEXT},
+    {NM_ITEM, (STRPTR)"Previous song", NULL, 0, 0, (APTR)A_SONG_PREV},
+    {NM_ITEM, (STRPTR)"Add a song", NULL, 0, 0, (APTR)A_SONG_ADD},
+    {NM_ITEM, (STRPTR)"Remove this song...", NULL, 0, 0, (APTR)A_SONG_DEL},
     {NM_ITEM, (STRPTR)"Mix settings...", NULL, 0, 0, (APTR)A_MIX_SETTINGS},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"New block", NULL, 0, 0, (APTR)A_BLOCK_NEW},
@@ -611,6 +617,50 @@ static void text_size_now(int size)
 }
 
 /* What an item, a button or a key does. False when the window is to close. */
+/* The project's songs. A song is brought in whole: the cursor goes home and Undo starts over (its steps belong to the
+ * blocks of the song that was open). */
+static void song_arrived(void)
+{
+    app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
+    solo_forget();
+    history_reset();
+    title_now();
+    menus_now();
+    draw_tools();
+    draw_info();
+    draw_view();
+}
+
+static void song_go(int idx)
+{
+    if (idx == app.song->cur_song || !audio_select_song(idx)) return;
+    song_arrived();
+    say2("Song: ", app.song->name[0] ? app.song->name : "Untitled");
+}
+
+static void song_add(void)
+{
+    const int n = song_new_song(app.song);
+    if (n < 0) { say("There is no room for another song."); return; }
+    song_touched();
+    song_go(n);
+}
+
+static void song_remove_asked(void)
+{
+    if (song_count(app.song) < 2) { say("The only song of the project cannot be removed."); return; }
+    if (!ask_yes(app.window, "Remove the song", "Remove this song from the project? The instruments stay.", "Remove")) return;
+    audio_lock();
+    player_stop(&app.player);
+    audio_unlock();
+    midi_sync(0);
+    if (!song_remove_song(app.song, app.song->cur_song)) return;
+    audio_select_song(app.song->cur_song);               /* the player starts again on the song now open */
+    song_touched();
+    song_arrived();
+    say("Song removed.");
+}
+
 static int act(LONG action)
 {
     switch (action) {
@@ -662,6 +712,10 @@ static int act(LONG action)
         break;
     case A_SONG_SETTINGS: song_settings_asked(); break;
     case A_RENAME_SONG: rename_song_asked(); break;
+    case A_SONG_NEXT: song_go((app.song->cur_song + 1) % song_count(app.song)); break;
+    case A_SONG_PREV: song_go((app.song->cur_song + song_count(app.song) - 1) % song_count(app.song)); break;
+    case A_SONG_ADD: song_add(); break;
+    case A_SONG_DEL: song_remove_asked(); break;
     case A_MIX_SETTINGS: mix_settings_asked(); break;
     case A_BLOCK_NEW: block_new_asked(); break;
     case A_BLOCK_CLONE: block_clone_asked(); break;

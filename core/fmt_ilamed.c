@@ -24,17 +24,11 @@ static void put_str(IlaBuf *b, const char *s, uint32_t n)
     buf_put(b, tmp, n);
 }
 
-int ilmd_save_mem(const Song *s, IlaBuf *b)
+/* One song's chunks: SONG, XTRA and its BLCKs (the first song of the project at the top level, the others inside SBSG) */
+static void put_song(IlaBuf *b, const SubSong *s)
 {
-    uint32_t form, c;
-    int i, k;
-    buf_init(b);
-    buf_put(b, "FORM", 4); buf_be32(b, 0);
-    form = b->size;
-    buf_put(b, "ILMD", 4);
-
-    c = chunk_begin(b, "VERS"); buf_be16(b, ILMD_VERSION); chunk_end(b, c);
-
+    uint32_t c;
+    int i;
     c = chunk_begin(b, "SONG");
     put_str(b, s->name, 64);
     put_str(b, s->author, 64);
@@ -86,6 +80,24 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
         chunk_end(b, c);
     }
 
+}
+
+int ilmd_save_mem(const Song *s, IlaBuf *b)
+{
+    uint32_t form, c;
+    int i, k;
+    buf_init(b);
+    buf_put(b, "FORM", 4); buf_be32(b, 0);
+    form = b->size;
+    buf_put(b, "ILMD", 4);
+
+    c = chunk_begin(b, "VERS"); buf_be16(b, ILMD_VERSION); chunk_end(b, c);
+
+    {
+        static SubSong scratch;     /* a SubSong is 3.5 KB: not on a small stack */
+        put_song(b, song_view(s, 0, &scratch));
+    }
+
     for (i = 1; i <= MAX_INSTR; i++) {
         const Instrument *in = &s->instr[i];
         if (in->type == INST_EMPTY && !in->smp.length && !in->midi_ch) continue;
@@ -124,6 +136,13 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
         }
     }
 
+    for (i = 1; i < song_count(s); i++) {         /* the other songs of the project */
+        static SubSong scratch;
+        c = chunk_begin(b, "SBSG");
+        put_song(b, song_view(s, i, &scratch));
+        chunk_end(b, c);
+    }
+
     {   /* MIDI controller commands 31-3F and messages (10xx) */
         int used = s->midi_nmsg > 0;
         for (i = 0; i < 15; i++) if (s->midi_ctl[i].type) used = 1;
@@ -156,12 +175,78 @@ int ilmd_probe(const uint8_t *d, uint32_t size)
     return size >= 12 && !memcmp(d, "FORM", 4) && !memcmp(d + 8, "ILMD", 4);
 }
 
+#define SERR(...) do { if (err) snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
+/* The chunks of one song (SONG, BLCK, XTRA), into the live fields of s: 1 handled, 0 not a song chunk, -1 bad. */
+static int song_chunk(Song *s, const uint8_t *id, const uint8_t *p, uint32_t len, int *pblk, int *got_song, char *err, int errlen)
+{
+    int i, nblk = *pblk;
+    if (0) {
+        } else if (!memcmp(id, "SONG", 4)) {
+            uint32_t need;
+            int sl, ntrs;
+            if (len < 138) SERR("Bad SONG chunk");
+            memcpy(s->name, p, 63); s->name[63] = 0;
+            memcpy(s->author, p + 64, 63); s->author[63] = 0;
+            s->tracks = p[128]; s->bpm = p[129]; s->tpl = p[130]; s->lpb = p[131]; s->master_vol = p[132];
+            if (s->tracks < 1 || s->tracks > MAX_TRACKS) s->tracks = 4;
+            if (s->tpl < 1) s->tpl = 6;
+            if (s->bpm < 32) s->bpm = 125;
+            sl = rd_be16(p + 136);
+            /* version 1 stored 8 track settings, version 2 stores MAX_TRACKS (64) */
+            need = 138 + (uint32_t)sl * 2 + 8 * 3;
+            if (len < need || sl > MAX_SEQ) SERR("Bad sequence");
+            s->seq_len = sl;
+            for (i = 0; i < sl; i++) s->seq[i] = rd_be16(p + 138 + i * 2);
+            ntrs = (int)((len - 138 - (uint32_t)sl * 2) / 3);
+            if (ntrs > MAX_TRACKS) ntrs = MAX_TRACKS;
+            for (i = 0; i < ntrs; i++) {
+                const uint8_t *t = p + 138 + sl * 2 + i * 3;
+                s->track[i].volume = (int8_t)t[0]; s->track[i].pan = (int8_t)t[1]; s->track[i].mute = t[2];
+            }
+            *got_song = 1;
+        } else if (!memcmp(id, "BLCK", 4)) {
+            int rows, ntr, csz, r, t;
+            Block *bl;
+            if (len < 36 || nblk >= MAX_BLOCKS) SERR("Bad block");
+            rows = rd_be16(p);
+            ntr = p[34]; csz = p[35];
+            if (rows < 1 || rows > MAX_ROWS || ntr < 1 || csz < 7 || len < 36 + (uint32_t)rows * ntr * csz) SERR("Bad block data");
+            bl = block_new(rows, ntr);
+            if (!bl) SERR("Out of memory");
+            memcpy(bl->name, p + 2, 31); bl->name[31] = 0;
+            for (r = 0; r < rows; r++)
+                for (t = 0; t < ntr && t < MAX_TRACKS; t++) {
+                    const uint8_t *raw = p + 36 + (r * ntr + t) * csz;
+                    Cell *ce = block_cell(bl, r, t);
+                    ce->note = raw[0]; ce->instr = raw[1]; ce->cmd = raw[2]; ce->arg = raw[3];
+                    ce->cmd2 = raw[4]; ce->arg2 = raw[5]; ce->vol = raw[6];
+                }
+            s->blocks[nblk++] = bl;
+            s->num_blocks = nblk;
+        } else if (!memcmp(id, "XTRA", 4)) {
+            if (len >= 2) { int bpm = rd_be16(p); if (bpm >= BPM_MIN && bpm <= BPM_MAX) s->bpm = bpm; }
+            if (len >= 6) s->flags = rd_be32(p + 2);
+            if (len >= 7 && p[6] < 100) s->bpm_frac = p[6];
+            if (len >= 11) { s->echo_type = p[7] <= 3 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
+            if (len >= 13) { int g = rd_be16(p + 11); s->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g); }
+            if (len >= 14) { int v = (int8_t)p[13]; s->med_sep = (int8_t)(v < -4 ? -4 : v > 4 ? 4 : v); }
+            if (len >= 16) { s->echo_level = p[14]; s->echo_fb = (int8_t)p[15]; }
+            if (len >= 32) {
+                int k;
+                memcpy(s->echo_fir, p + 16, 8);
+                for (k = 0; k < 64; k++) s->track[k].no_echo = (p[24 + k / 8] >> (k % 8)) & 1;
+            }
+    } else return 0;
+    *pblk = nblk;
+    return 1;
+}
+
 #define ERR(...) do { if (err) snprintf(err, (size_t)errlen, __VA_ARGS__); goto fail; } while (0)
 
 int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errlen)
 {
     uint32_t pos = 12, end;
-    int i, nblk = 0, got_song = 0;
+    int i, nblk = 0, got_song = 0, r;
     if (!ilmd_probe(d, size)) { if (err) snprintf(err, (size_t)errlen, "Not an IlaMED song"); return 0; }
     end = 8 + rd_be32(d + 4);
     if (end > size) end = size;
@@ -176,48 +261,35 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
         if (pos + 8 + len > end) ERR("Truncated chunk %.4s", id);
         if (!memcmp(id, "VERS", 4)) {
             if (len >= 2 && rd_be16(p) > ILMD_VERSION) ERR("File needs a newer IlaMED (format %d)", rd_be16(p));
-        } else if (!memcmp(id, "SONG", 4)) {
-            uint32_t need;
-            int sl, ntrs;
-            if (len < 138) ERR("Bad SONG chunk");
-            memcpy(s->name, p, 63); s->name[63] = 0;
-            memcpy(s->author, p + 64, 63); s->author[63] = 0;
-            s->tracks = p[128]; s->bpm = p[129]; s->tpl = p[130]; s->lpb = p[131]; s->master_vol = p[132];
-            if (s->tracks < 1 || s->tracks > MAX_TRACKS) s->tracks = 4;
-            if (s->tpl < 1) s->tpl = 6;
-            if (s->bpm < 32) s->bpm = 125;
-            sl = rd_be16(p + 136);
-            /* version 1 stored 8 track settings, version 2 stores MAX_TRACKS (64) */
-            need = 138 + (uint32_t)sl * 2 + 8 * 3;
-            if (len < need || sl > MAX_SEQ) ERR("Bad sequence");
-            s->seq_len = sl;
-            for (i = 0; i < sl; i++) s->seq[i] = rd_be16(p + 138 + i * 2);
-            ntrs = (int)((len - 138 - (uint32_t)sl * 2) / 3);
-            if (ntrs > MAX_TRACKS) ntrs = MAX_TRACKS;
-            for (i = 0; i < ntrs; i++) {
-                const uint8_t *t = p + 138 + sl * 2 + i * 3;
-                s->track[i].volume = (int8_t)t[0]; s->track[i].pan = (int8_t)t[1]; s->track[i].mute = t[2];
+        } else if ((r = song_chunk(s, id, p, len, &nblk, &got_song, err, errlen)) != 0) {
+            if (r < 0) goto fail;
+        } else if (!memcmp(id, "SBSG", 4)) {              /* a further song: its chunks, read into the live fields */
+            static SubSong keep;
+            SubSong *u;
+            uint32_t q = 0;
+            int nb = 0, got = 0, rr = 1, nt;
+            song_fields_park(s, &keep);
+            while (q + 8 <= len && rr >= 0) {
+                uint32_t l2 = rd_be32(p + q + 4);
+                if (q + 8 + l2 > len) { rr = -1; break; }
+                rr = song_chunk(s, p + q, p + q + 8, l2, &nb, &got, err, errlen);
+                q += 8 + l2 + (l2 & 1);
             }
-            got_song = 1;
-        } else if (!memcmp(id, "BLCK", 4)) {
-            int rows, ntr, csz, r, t;
-            Block *bl;
-            if (len < 36 || nblk >= MAX_BLOCKS) ERR("Bad block");
-            rows = rd_be16(p);
-            ntr = p[34]; csz = p[35];
-            if (rows < 1 || rows > MAX_ROWS || ntr < 1 || csz < 7 || len < 36 + (uint32_t)rows * ntr * csz) ERR("Bad block data");
-            bl = block_new(rows, ntr);
-            if (!bl) ERR("Out of memory");
-            memcpy(bl->name, p + 2, 31); bl->name[31] = 0;
-            for (r = 0; r < rows; r++)
-                for (t = 0; t < ntr && t < MAX_TRACKS; t++) {
-                    const uint8_t *raw = p + 36 + (r * ntr + t) * csz;
-                    Cell *ce = block_cell(bl, r, t);
-                    ce->note = raw[0]; ce->instr = raw[1]; ce->cmd = raw[2]; ce->arg = raw[3];
-                    ce->cmd2 = raw[4]; ce->arg2 = raw[5]; ce->vol = raw[6];
-                }
-            s->blocks[nblk++] = bl;
-            s->num_blocks = nblk;
+            nt = s->tracks;
+            if (rr >= 0 && (!got || !s->num_blocks || !song_set_tracks(s, nt))) { rr = -1; if (err) snprintf(err, (size_t)errlen, "Bad song in the project"); }
+            u = rr >= 0 ? (SubSong *)malloc(sizeof *u) : NULL;
+            if (rr >= 0 && !u) { rr = -1; if (err) snprintf(err, (size_t)errlen, "Out of memory"); }
+            if (rr >= 0) {
+                for (i = 0; i < s->seq_len; i++) if (s->seq[i] >= s->num_blocks) s->seq[i] = 0;
+                if (!s->seq_len) { s->seq_len = 1; s->seq[0] = 0; }
+                song_fields_park(s, u);
+            } else {
+                for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
+                s->num_blocks = 0;
+            }
+            song_fields_restore(s, &keep);
+            if (rr < 0) goto fail;
+            if (song_adopt_parked(s, u) < 0) { { for (i = 0; i < u->num_blocks; i++) block_free(u->blocks[i]); free(u); } goto fail; }
         } else if (!memcmp(id, "INST", 4)) {
             Instrument *in;
             uint32_t slen, off;
@@ -263,19 +335,6 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             medsynth_free(in->synth);
             in->synth = medsynth_load(p + 1, len - 1, in->hold, in->decay);
             if (!in->synth) ERR("Bad synth instrument %d", p[0]);
-        } else if (!memcmp(id, "XTRA", 4)) {
-            if (len >= 2) { int bpm = rd_be16(p); if (bpm >= BPM_MIN && bpm <= BPM_MAX) s->bpm = bpm; }
-            if (len >= 6) s->flags = rd_be32(p + 2);
-            if (len >= 7 && p[6] < 100) s->bpm_frac = p[6];
-            if (len >= 11) { s->echo_type = p[7] <= 3 ? p[7] : 0; s->echo_depth = p[8]; s->echo_ms = rd_be16(p + 9); }
-            if (len >= 13) { int g = rd_be16(p + 11); s->mix_gain = (uint16_t)(g < 1 ? 1 : g > 800 ? 800 : g); }
-            if (len >= 14) { int v = (int8_t)p[13]; s->med_sep = (int8_t)(v < -4 ? -4 : v > 4 ? 4 : v); }
-            if (len >= 16) { s->echo_level = p[14]; s->echo_fb = (int8_t)p[15]; }
-            if (len >= 32) {
-                int k;
-                memcpy(s->echo_fir, p + 16, 8);
-                for (k = 0; k < 64; k++) s->track[k].no_echo = (p[24 + k / 8] >> (k % 8)) & 1;
-            }
         } else if (!memcmp(id, "MIDI", 4)) {
             uint32_t q = 47;
             int n, k;

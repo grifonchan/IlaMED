@@ -200,6 +200,46 @@ void app_replace_song(Song *n)
     app_title_update();
 }
 
+/* The project's songs: the other one is brought in, the player starts again on it, the cursor goes home. */
+void app_select_song(int idx)
+{
+    app_lock();
+    player_stop(&app.player);
+    if (!song_select(app.song, idx)) { app_unlock(); return; }
+    player_init(&app.player, app.song, &app.mix);
+    plugins_attach();
+    app_unlock();
+    midi_sync(0);
+    reset_editor();
+    app_status("Song %d of %d: %s", app.song->cur_song + 1, song_count(app.song), app.song->name);
+    winmgr_update_all();
+    app_title_update();
+}
+
+void app_add_song(void)
+{
+    int n = song_new_song(app.song);
+    if (n < 0) { app_status("No room for another song (%d at most)", MAX_SONGS); return; }
+    app_set_modified(TRUE);
+    app_select_song(n);
+}
+
+void app_remove_song(void)
+{
+    app_lock();
+    player_stop(&app.player);
+    if (!song_remove_song(app.song, app.song->cur_song)) { app_unlock(); app_status("The only song cannot be removed"); return; }
+    player_init(&app.player, app.song, &app.mix);
+    plugins_attach();
+    app_unlock();
+    midi_sync(0);
+    reset_editor();
+    app_set_modified(TRUE);
+    app_status("Song removed: now song %d of %d", app.song->cur_song + 1, song_count(app.song));
+    winmgr_update_all();
+    app_title_update();
+}
+
 void app_new_song(void)
 {
     Song *n = song_new();
@@ -297,7 +337,7 @@ BOOL app_save_song(const char *path)
 enum {
     M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
-    M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS,
+    M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI,
     M_MIDI_CH = 100,        /* + channel 0-16 */
     M_PLUGIN = 200          /* + index */
@@ -310,6 +350,11 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Save", (STRPTR)"S", 0, 0, (APTR)M_SAVE },
     { NM_ITEM, (STRPTR)"Save As...", (STRPTR)"A", 0, 0, (APTR)M_SAVEAS },
     { NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)M_EXPORT },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Next song", NULL, 0, 0, (APTR)M_SONG_NEXT },
+    { NM_ITEM, (STRPTR)"Previous song", NULL, 0, 0, (APTR)M_SONG_PREV },
+    { NM_ITEM, (STRPTR)"Add a song", NULL, 0, 0, (APTR)M_SONG_ADD },
+    { NM_ITEM, (STRPTR)"Remove this song", NULL, 0, 0, (APTR)M_SONG_DEL },
     { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Screen mode...", NULL, 0, 0, (APTR)M_SCREEN },
     { NM_ITEM, (STRPTR)"About...", NULL, 0, 0, (APTR)M_ABOUT },
@@ -414,6 +459,10 @@ void app_handle_menu(UWORD code)
         id = (ULONG)GTMENUITEM_USERDATA(it);
         switch (id) {
         case M_NEW: if (confirm_discard()) app_new_song(); break;
+        case M_SONG_NEXT: app_select_song((app.song->cur_song + 1) % song_count(app.song)); break;
+        case M_SONG_PREV: app_select_song((app.song->cur_song + song_count(app.song) - 1) % song_count(app.song)); break;
+        case M_SONG_ADD: app_add_song(); break;
+        case M_SONG_DEL: app_remove_song(); break;
         case M_LOAD: {
             char path[512];
             strcpy(path, app.filename);

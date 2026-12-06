@@ -248,6 +248,8 @@ def main():
             xvfb.kill()
     with open(os.path.join(hd, 'amiberry.log'), 'w') as f:
         f.write(''.join(out))
+    keep = os.environ.get('ILA_AUDIO_OUT')                # ILA_SOUND=exact: keep what the emulated Amiga played (raw s16 stereo)
+    if keep and os.path.exists(os.path.join(work, 'audio.raw')): shutil.copy(os.path.join(work, 'audio.raw'), keep)
     shutil.rmtree(work, ignore_errors=True)
     print(f'amiga_run: {elapsed:.1f}s {"DONE" if done else "NOT DONE"}')
     if os.path.exists(result):

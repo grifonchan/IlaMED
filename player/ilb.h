@@ -1,0 +1,106 @@
+/* ILBK: the IlaMED game music format ("baked" songs) and its player.
+ *
+ * A song written in IlaMED (any format the editor reads: ILMD, MOD, OctaMED MMD, ...) is converted on the PC by
+ * `ilarender bake` into a compact, read-only file the player uses as it is: samples are 8-bit, pitches are Paula
+ * periods, the patterns are packed. The player needs no memory of its own for the music (the file is the data) and
+ * has two ways to make sound:
+ *   - the software mixer, ilb_mix(): any number of tracks (up to ILB_MAX_TRACKS), 68020 and up (C and 68k assembler);
+ *   - Paula, ilb_paula_*(): songs of 4 tracks or fewer play on the Amiga hardware channels, no mixing at all.
+ * The sequencer is the same for both: ilb_tick() runs one tick of the song (the "50 Hz" of ProTracker).
+ * The same player exists in 68k assembler (ilb_play.s, same calls, register-based).
+ *
+ * File layout (all numbers big-endian; offsets are from the start of the file):
+ *   header   0  'ILBK'   4 u8 version (1)   5 u8 flags (ILB_F_*)   6 u8 songs   7 u8 highest instrument number
+ *            8  u32 songtab (songs x u32 offset of a song record)   12 u32 insttab ((highest+1) x u32, 0 = none)
+ *   song     0  u16 blocks  2 u16 sequence length  4 u8 tracks  5 u8 ticks per line  6 u16 BPM  8 u8 master volume 0..64
+ *            12 u32 sequence (u16 per position: the block number)  16 u32 blocktab (blocks x u32)
+ *            20 u32 tracktab (tracks x [u8 volume 0..64, s8 pan -16..16])
+ *   block    0  u16 rows   2  rows x u16 offset of the row from the start of the block, then the rows.
+ *            A row is: u8 n (the first n tracks have a cell, the others are empty), n cells.
+ *            A cell is: u8 mask, then in this order the fields the mask names:
+ *              0x01 note (1..96, 0x80 = note off)  0x02 instrument (1..255)  0x04 volume column (1..65 = volume 0..64)
+ *              0x08 effect 1 (cmd, arg)  0x10 effect 2 (cmd, arg)   (OctaMED effect numbers)
+ *   instrument (24 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
+ *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it)
+ *            18 u8 volume 0..64  19 u8 pad  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u16 pad.
+ *            The sample data is signed 8-bit, 2-byte aligned.
+ *
+ *   The last 2 bytes of the file are zero: Paula plays them where a sample has no loop. The file must start at an even
+ *   address (in chip RAM for the hardware player).
+ *
+ * Effects the player knows (the converter drops the others and says so): 00 arpeggio, 01/02 slide up/down,
+ * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 09 ticks per line,
+ * 0A/0D volume slide, 0B position jump, 0C volume, 0F tempo (01..F0 BPM) / pattern break (00) / stop (FE) / voice off (FF),
+ * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row.
+ */
+#ifndef ILB_H
+#define ILB_H
+
+#include <stdint.h>
+
+#define ILB_MAX_TRACKS 32
+#define ILB_CHUNK      512         /* frames the mixer sums at a time */
+#define ILB_F_PAULA    0x01        /* the converter checked the song for the hardware: <= 4 tracks, even loops */
+
+typedef struct IlbVoice {
+    /* what the sound hardware (or the mixer) plays: read by ilb_paula_update() and ilb_mix() */
+    const int8_t *smp;             /* sample being played (NULL = silent) */
+    uint32_t len, lstart, llen;    /* its length, loop start, loop length in bytes */
+    int32_t  period;               /* Paula period */
+    int32_t  vol;                  /* 0..64 */
+    uint8_t  trig;                 /* a new sample started on this tick (the hardware restarts DMA) */
+    /* the mixer */
+    uint32_t pos, frac, step;      /* position in bytes, its fraction (16 bits), and the step (16.16) */
+    /* the sequencer */
+    int32_t  base;                 /* period without vibrato / arpeggio */
+    int32_t  target;               /* tone portamento target (0 = none) */
+    int16_t  hold, decay;          /* OctaMED hold / decay of the sample (-1 = off) */
+    uint8_t  hsus;                 /* the next row sustains the hold */
+    uint32_t last_offset;          /* 19xx: the last sample offset */
+    uint8_t  retrig;               /* 1F0y: the sample starts again every y ticks */
+    uint8_t  inst, porta, vspeed, vdepth, vpos, cmd[2], arg[2], cut, pad;
+    int8_t   pan;                  /* -16..16 */
+    uint8_t  tvol;                 /* the track's own volume 0..64 */
+} IlbVoice;
+
+typedef struct Ilb {
+    const uint8_t *file;
+    uint32_t       size;
+    const uint8_t *song;           /* the song record being played */
+    uint8_t        tracks, tpl, master, loop, shift;
+    uint16_t       bpm, seqlen, nblocks;
+    uint32_t       bpm100;                      /* tempo x 100 (22C gives fractions) */
+    uint16_t       seq_pos, row, tick;
+    int16_t        next_seq, next_row;     /* -1 = none */
+    uint16_t       rows;
+    const uint8_t *block;
+    uint32_t       rate, tick_len, tick_left;   /* mixer: output rate, frames per tick (24.8), left in this tick (24.8) */
+    uint32_t       kstep;                       /* (PAL clock << 16) / rate */
+    uint32_t       loops;                       /* how many times the song came to its end */
+    uint8_t        stopped;
+    IlbVoice       v[ILB_MAX_TRACKS];
+    int32_t        acc[ILB_CHUNK * 2];          /* the mixer's sums (a chunk of frames) */
+} Ilb;
+
+/* validate a file; returns the number of songs, or 0 if it is not a usable ILBK file */
+int  ilb_open(Ilb *p, const uint8_t *file, uint32_t size);
+/* start a song. rate = the software mixer's output rate (0 when the hardware plays). loop: start again at the end */
+int  ilb_start(Ilb *p, int song, int loop, uint32_t rate);
+void ilb_stop(Ilb *p);
+void ilb_set_master(Ilb *p, int vol);        /* 0..64 on top of the song's own: fades */
+/* one tick of the song. The Paula player calls it from a timer (ilb_tick_hz()); ilb_mix() calls it itself */
+void ilb_tick(Ilb *p);
+uint32_t ilb_tick_hz100(const Ilb *p);       /* ticks per second x 100 (BPM * 2 / 5) */
+/* software mixer: frames of 16-bit stereo (L, R interleaved) */
+void ilb_mix(Ilb *p, int16_t *out, uint32_t frames);
+
+/* Paula: the hardware channels play the first 4 voices. Needs the file (the samples) in chip RAM. */
+#define ILB_PAULA_CLOCK 3546895u
+void ilb_paula_init(void);                   /* DMA of the 4 channels off, volumes 0 */
+void ilb_paula_update(Ilb *p);               /* after ilb_tick(): sends the voices to the hardware */
+void ilb_paula_off(void);
+/* AmigaOS: a CIA-B timer calls ilb_tick() + ilb_paula_update() at the song's tempo, tempo changes included (ilb_cia.c) */
+int  ilb_cia_start(Ilb *p);                   /* 0 if the timer is taken */
+void ilb_cia_stop(void);
+
+#endif

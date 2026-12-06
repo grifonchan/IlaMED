@@ -16,7 +16,7 @@ HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MM
 
 INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc
 
-CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
+CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/fmt_bake.c player/ilb.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
          core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
@@ -116,7 +116,7 @@ $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -127,6 +127,12 @@ $(H)/%.o: %.cpp
 $(H)/libilacore.a: $(HOST_OBJS)
 	ar rcs $@ $^
 $(H)/chip_smoke: $(H)/host/tests/chip_smoke.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/multisong_test: $(H)/host/tests/multisong_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/ilb_test: $(H)/host/tests/ilb_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/chiplab_test: $(H)/host/tests/chiplab_test.o $(H)/libilacore.a

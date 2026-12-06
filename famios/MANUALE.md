@@ -86,6 +86,8 @@ sezione 6 del manuale.
 
 ## Novità
 
+- **Più brani in un progetto**: menu Song > Next song / Previous song / Add a song / Remove this song. Il brano aperto è nella riga
+  in alto (`2/3 "Nome"`); gli strumenti sono di tutti i brani. Cambiando brano la riproduzione si ferma e Annulla riparte da zero.
 - **Annulla e Ripeti** per tutto il brano: note, blocchi, sequenza, impostazioni, mixer, nomi, sample caricati o
   cancellati. Prima c'era solo nel Sample Editor.
 - **Appunti condivisi**: una traccia o un blocco copiati diventano testo, con la riga `IlaMED cells`. Si possono

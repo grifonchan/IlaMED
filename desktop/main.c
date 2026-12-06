@@ -136,6 +136,42 @@ static void swap_song(Song *n)
     app.cur_instr = 1;
 }
 
+/* The project's songs: the other one is brought in, the player starts again on it, the cursor goes home. */
+void app_select_song(int idx)
+{
+    app_lock();
+    player_stop(&app.player);
+    if (!song_select(app.song, idx)) { app_unlock(); return; }
+    player_init(&app.player, app.song, &app.mix);
+    app_unlock();
+    plugins_attach();
+    midi_sync(0);
+    app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
+    app_status("Song %d of %d: %s", app.song->cur_song + 1, song_count(app.song), app.song->name);
+}
+
+void app_add_song(void)
+{
+    int n = song_new_song(app.song);
+    if (n < 0) { app_status("No room for another song (%d at most)", MAX_SONGS); return; }
+    app_set_modified(1);
+    app_select_song(n);
+}
+
+void app_remove_song(void)
+{
+    app_lock();
+    player_stop(&app.player);
+    if (!song_remove_song(app.song, app.song->cur_song)) { app_unlock(); app_status("The only song cannot be removed"); return; }
+    player_init(&app.player, app.song, &app.mix);
+    app_unlock();
+    plugins_attach();
+    midi_sync(0);
+    app.cur_block = app.cur_seq = app.cur_row = app.cur_track = app.cur_col = 0;
+    app_set_modified(1);
+    app_status("Song removed: now song %d of %d", app.song->cur_song + 1, song_count(app.song));
+}
+
 void app_new_song(void)
 {
     Song *n = song_new();
@@ -510,6 +546,12 @@ static void main_draw(DWin *w, Rect r)
     if (ui_spin(x + 64 * fw, y, "LPB", 4, &v, 1, 32, NULL)) { s->lpb = v; app_set_modified(1); }
 
     y += bh + gap;
+    v = s->cur_song + 1;
+    if (ui_spin(x, y, "Song", 5, &v, 1, song_count(s), NULL)) app_select_song(v - 1);
+    if (ui_button((Rect){ x + 22 * fw, y, 9 * fw + 8, bh }, "Add song")) app_add_song();
+    if (ui_button((Rect){ x + 33 * fw, y, 12 * fw + 8, bh }, "Remove song")) app_remove_song();
+
+    y += bh + gap;
     v = app.cur_block;
     if (ui_spin(x, y, "Blk", 5, &v, 0, s->num_blocks - 1, "%02X")) { app.cur_block = v; app.cur_row = 0; }
     v = b->rows;
@@ -581,7 +623,7 @@ static void main_draw(DWin *w, Rect r)
 #undef NEXT
 }
 
-DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 16, 60, 6, 0, 1, main_draw, NULL, NULL, NULL };
+DWin win_main = { "main", "IlaMED", 0, 0, 0, 0, 1, 1, 98, 18, 60, 6, 0, 1, main_draw, NULL, NULL, NULL };
 
 /* ---------------- mixer ---------------- */
 static int mixer_first;

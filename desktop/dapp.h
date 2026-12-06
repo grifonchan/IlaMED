@@ -172,6 +172,9 @@ void app_play(PlayMode m);
 void app_continue(void);
 void app_stop(void);
 void app_new_song(void);
+void app_select_song(int idx);               /* another song of the project */
+void app_add_song(void);
+void app_remove_song(void);
 int  app_load_song(const char *path);
 int  app_save_song(const char *path);
 void app_request_load(void);

@@ -30,7 +30,8 @@ typedef struct {
     int  midi_ctrl_cmds;     /* 31-3F commands on MIDI tracks */
     int  midi_msgs;          /* MIDI messages (10xx) */
     int  skipped_instr;      /* packed / unreadable */
-    int  extra_songs;        /* songs after the first (not imported) */
+    int  extra_songs;        /* modules chained after the first (nextmod), imported as further songs */
+    int  songs_skipped;      /* chained modules that could not be imported */
     int  no_room;            /* commands lost: more than 2 per cell after the volume column */
     int  notes_clamped;      /* notes out of range */
     int  tempo_clamped;

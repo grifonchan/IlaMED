@@ -1,0 +1,58 @@
+/* ILBK player: the Paula driver in C (AmigaOS or bare metal, 68000 and up). The same as ilb_paula in ilb_play.s.
+ * Songs of 4 tracks or fewer play on the hardware channels; the file (the samples) must be in chip RAM. */
+#include "ilb.h"
+
+#define CUSTOM   ((volatile uint8_t *)0xDFF000)
+#define W(off)   (*(volatile uint16_t *)(CUSTOM + (off)))
+#define L(off)   (*(volatile uint32_t *)(CUSTOM + (off)))
+#define DMACON   0x096
+#define VHPOSR   0x006
+
+void ilb_paula_off(void)
+{
+    W(DMACON) = 0x000F;                 /* the 4 audio channels off */
+    W(0x0A8) = W(0x0B8) = W(0x0C8) = W(0x0D8) = 0;
+}
+
+void ilb_paula_init(void) { ilb_paula_off(); }
+
+static void wait_lines(int n)
+{
+    while (n-- > 0) { uint8_t v = CUSTOM[VHPOSR]; while (CUSTOM[VHPOSR] == v) { } }
+}
+
+void ilb_paula_update(Ilb *p)
+{
+    uint32_t ch, started = 0;
+    for (ch = 0; ch < p->tracks && ch < 4; ch++) {
+        IlbVoice *v = &p->v[ch];
+        uint32_t reg = 0x0A0 + ch * 16, per = (uint32_t)v->period, vol = 0;
+        if (per < 113) per = 113;
+        if (per > 65535) per = 65535;
+        W(reg + 6) = (uint16_t)per;                                     /* AUDxPER */
+        if (v->smp) vol = (uint32_t)(v->vol * v->tvol * p->master) >> 12;
+        W(reg + 8) = (uint16_t)vol;                                     /* AUDxVOL */
+        if (v->trig) {
+            uint32_t start = v->pos & ~1u, end = v->llen ? v->lstart + v->llen : v->len, words;
+            v->trig = 0;
+            W(DMACON) = (uint16_t)(1u << ch);                           /* this channel off */
+            if (!v->smp) continue;
+            L(reg) = (uint32_t)(uintptr_t)v->smp + start;               /* AUDxLC */
+            words = (end - start) >> 1;
+            W(reg + 4) = (uint16_t)(words ? words : 1);                 /* AUDxLEN */
+            started |= 1u << ch;
+        }
+    }
+    if (started) {
+        const uint8_t *silent = p->file + p->size - 2;
+        W(DMACON) = (uint16_t)(0x8200 | started);                       /* the new samples start */
+        wait_lines(4);                                                  /* the hardware has read their first words */
+        for (ch = 0; ch < 4; ch++) {
+            IlbVoice *v = &p->v[ch];
+            uint32_t reg = 0x0A0 + ch * 16;
+            if (!(started & (1u << ch))) continue;
+            if (v->llen) { L(reg) = (uint32_t)(uintptr_t)v->smp + v->lstart; W(reg + 4) = (uint16_t)(v->llen >> 1); }
+            else { L(reg) = (uint32_t)(uintptr_t)silent; W(reg + 4) = 1; }   /* no loop: the silent word at the end of the file */
+        }
+    }
+}

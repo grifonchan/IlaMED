@@ -91,6 +91,101 @@ static void pt_to_med(int fx, int par, uint8_t *cmd, uint8_t *arg)
     }
 }
 
+/* The songs of a multi-song MOD (the ILMS trailer, see the export): the whole thing was read as one song, now each song
+ * gets its own blocks (copies of the patterns it plays), its own sequence and its name. Instruments stay shared. */
+static void split_songs(Song *s, const uint8_t *t, uint32_t tlen, int n, int songlen)
+{
+    enum { REC = 29 };
+    static SubSong whole;
+    SubSong *made[MAX_SONGS];
+    int k, i, nm = 0;
+    if (n < 2 || n > MAX_SONGS || tlen < (uint32_t)n * REC) return;
+    song_fields_park(s, &whole);
+    for (k = 0; k < n; k++) {
+        const uint8_t *rec = t + k * REC;
+        int from = rd_be16(rec), cnt = rd_be16(rec + 2), tracks = rec[4], q, r, c, nb = 0;
+        static int map[256];
+        SubSong *u = (SubSong *)malloc(sizeof *u);
+        if (!u) break;
+        song_fields_restore(s, &whole);                   /* the whole song's settings as a start (name, tempo, tracks) */
+        s->num_blocks = 0; memset(s->blocks, 0, sizeof s->blocks);
+        s->seq_len = 0;
+        if (from < 0 || from >= songlen || cnt < 1) cnt = 0;
+        if (from + cnt > songlen) cnt = songlen - from;
+        memset(map, -1, sizeof map);
+        for (q = 0; q < cnt; q++) {
+            int pi = whole.seq[from + q];
+            Block *src = whole.blocks[pi], *cp;
+            if (map[pi] < 0) {
+                cp = block_new(src->rows, src->tracks);
+                if (!cp) break;
+                memcpy(cp->cells, src->cells, (size_t)src->rows * src->tracks * sizeof(Cell));
+                for (r = 0; r < cp->rows; r++)
+                    for (c = 0; c < cp->tracks; c++) {
+                        Cell *ce = block_cell(cp, r, c);
+                        if (ce->cmd == 0x0B) ce->arg = (uint8_t)(ce->arg >= from ? ce->arg - from : 0);
+                        if (ce->cmd2 == 0x0B) ce->arg2 = (uint8_t)(ce->arg2 >= from ? ce->arg2 - from : 0);
+                    }
+                map[pi] = nb;
+                s->blocks[nb++] = cp;
+            }
+            s->seq[s->seq_len++] = (uint16_t)map[pi];
+        }
+        if (cnt > 0 && nb) {          /* the loop-back that closes the song in the file (Bxx to its own start) is not part of the song */
+            Block *lb = s->blocks[s->seq[s->seq_len - 1]];
+            for (c = 0; c < lb->tracks; c++) {
+                Cell *ce = block_cell(lb, lb->rows - 1, c);
+                if (ce->cmd == 0x0B && ce->arg == 0) ce->cmd = ce->arg = 0;
+                if (ce->cmd2 == 0x0B && ce->arg2 == 0) ce->cmd2 = ce->arg2 = 0;
+            }
+        }
+        if (!nb) { s->blocks[0] = block_new(64, whole.tracks); nb = s->blocks[0] ? 1 : 0; s->seq[0] = 0; s->seq_len = 1; }
+        s->num_blocks = nb;
+        if (tracks > whole.tracks) tracks = whole.tracks;
+        if (tracks >= 1 && tracks <= MAX_TRACKS) song_set_tracks(s, tracks);
+        memcpy(s->name, rec + 5, 23); s->name[23] = 0;
+        song_fields_park(s, u);
+        made[nm++] = u;
+    }
+    for (i = 0; i < whole.num_blocks; i++) block_free(whole.blocks[i]);
+    if (!nm) { song_fields_restore(s, &whole); return; }
+    song_fields_restore(s, made[0]);
+    free(made[0]);
+    for (k = 1; k < nm; k++) song_adopt_parked(s, made[k]);
+}
+
+/* The usual multi-song MOD (game players start a song at an order position): every song ends with a Bxx that jumps back
+ * to the position where that song starts. Found that way, the songs are split like the ones of the ILMS trailer. */
+static int loop_songs(const Song *s, uint8_t *tr)
+{
+    int p, from = 0, n = 0, t, r;
+    for (p = 0; p < s->seq_len; p++) {
+        const Block *b = s->blocks[s->seq[p]];
+        int hit = 0;
+        for (r = 0; r < b->rows && !hit; r++)
+            for (t = 0; t < b->tracks; t++) {
+                const Cell *ce = block_cell((Block *)b, r, t);
+                if ((ce->cmd == 0x0B && ce->arg == from) || (ce->cmd2 == 0x0B && ce->arg2 == from)) hit = 1;
+            }
+        if (hit && p + 1 < s->seq_len && n < MAX_SONGS - 1) {
+            uint8_t *rec = tr + 6 + n * 29;
+            rec[0] = (uint8_t)(from >> 8); rec[1] = (uint8_t)from; rec[2] = (uint8_t)((p + 1 - from) >> 8); rec[3] = (uint8_t)(p + 1 - from);
+            rec[4] = (uint8_t)s->tracks;
+            snprintf((char *)rec + 5, 24, n ? "%.18s %d" : "%.20s", s->name, n + 1);
+            n++;
+            from = p + 1;
+        }
+    }
+    if (n) {
+        uint8_t *rec = tr + 6 + n * 29;
+        rec[0] = (uint8_t)(from >> 8); rec[1] = (uint8_t)from; rec[2] = (uint8_t)((s->seq_len - from) >> 8); rec[3] = (uint8_t)(s->seq_len - from);
+        rec[4] = (uint8_t)s->tracks;
+        snprintf((char *)rec + 5, 24, "%.18s %d", s->name, n + 1);
+        n++;
+    }
+    return n;
+}
+
 int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errlen)
 {
     int ch, npat = 0, i, songlen, p, r, c;
@@ -163,6 +258,12 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
             }
         }
         pos += (uint32_t)rd_be16(h + 22) * 2;
+    }
+    if (pos + 6 <= size && !memcmp(d + pos, "ILMS", 4) && d[pos + 4] == 1) split_songs(s, d + pos + 6, size - pos - 6, d[pos + 5], songlen);
+    else {
+        static uint8_t tr[6 + MAX_SONGS * 29];
+        int n = loop_songs(s, tr);
+        if (n >= 2) split_songs(s, tr + 6, (uint32_t)n * 29, n, songlen);
     }
     return 1;
 }
@@ -310,6 +411,9 @@ static int slot_try(const ModSlot *sl, const uint32_t *elen, int add, uint32_t *
     }
     return pos <= 131070;
 }
+
+/* where each sequence position of the song just exported starts in the MOD's order list (set by export_song) */
+static int mod_seq_pos[MAX_SEQ + 1];
 
 static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
@@ -923,11 +1027,13 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
     /* ---- order list ---- */
     for (seqi = 0; seqi < s->seq_len; seqi++) {
         int bi = s->seq[seqi], k;
+        mod_seq_pos[seqi] = nord;
         for (k = 0; k < blk_npat[bi]; k++) {
             if (nord >= 128) { warn(w, "Sequence longer than 128 patterns truncated"); break; }
             orders[nord++] = (uint8_t)(blk_first_pat[bi] + k);
         }
     }
+    mod_seq_pos[s->seq_len] = nord;
     if (nojump) warn(w, "A position jump replaced an effect");
     if (dropped_fx) warn(w, "%d effects not representable in ProTracker dropped", dropped_fx);
     if (dropped_vol) warn(w, "%d volume column entries dropped (effect slot busy)", dropped_vol);
@@ -1215,12 +1321,151 @@ fail:
     return s;
 }
 
+/* ---------------------------------------------------------------- several songs in one MOD
+ * The MOD holds the songs one after the other in a single order list and a single set of 31 samples (so the
+ * instruments are shared); IlaMED adds a trailer after the sample data, "ILMS", that says where each song starts.
+ * Other players ignore the trailer and play the songs one after the other.
+ *   "ILMS" u8 version(1) u8 songs, then per song: u16 first order position, u16 positions, u8 tracks, 24 name bytes */
+static int mod_export_one(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w);
+
+static Song *combine_songs(const Song *s, int *seq_off, int *nused, int *tempo_lost, ModWarnings *w)
+{
+    Song *c = song_new();
+    static SubSong scratch;
+    int k, i, blocks = 0, seqn = 0, tracks = 1;
+    if (!c) return NULL;
+    *nused = 0;
+    block_free(c->blocks[0]); c->blocks[0] = NULL; c->num_blocks = 0;
+    for (i = 1; i <= MAX_INSTR; i++) c->instr[i] = s->instr[i];          /* shared, put back after the export */
+    for (k = 0; k < song_count(s); k++) { const SubSong *v = song_view(s, k, &scratch); if (v->tracks > tracks) tracks = v->tracks; }
+    for (k = 0; k < song_count(s); k++) {
+        const SubSong *v = song_view(s, k, &scratch);
+        int base = blocks, q, r, t;
+        if (blocks + v->num_blocks > MAX_BLOCKS || seqn + v->seq_len > MAX_SEQ) { warn(w, "Too many blocks: songs from %d on left out", k + 1); break; }
+        if (k == 0) {
+            memcpy(c->name, v->name, sizeof c->name); memcpy(c->author, v->author, sizeof c->author);
+            c->bpm = v->bpm, c->bpm_frac = v->bpm_frac, c->tpl = v->tpl, c->lpb = v->lpb, c->master_vol = v->master_vol;
+            c->flags = v->flags, c->echo_type = v->echo_type, c->echo_depth = v->echo_depth, c->echo_ms = v->echo_ms;
+            c->echo_level = v->echo_level, c->echo_fb = v->echo_fb, c->med_sep = v->med_sep, c->mix_gain = v->mix_gain;
+            memcpy(c->echo_fir, v->echo_fir, sizeof c->echo_fir);
+            memcpy(c->track, v->track, sizeof c->track);
+        }
+        seq_off[k] = seqn;
+        *nused = k + 1;
+        for (q = 0; q < v->num_blocks; q++) {
+            Block *src = v->blocks[q], *nb = block_new(src->rows, tracks);
+            if (!nb) { c->num_blocks = blocks; return c; }
+            memcpy(nb->name, src->name, sizeof nb->name);
+            for (r = 0; r < src->rows; r++)
+                for (t = 0; t < src->tracks && t < tracks; t++) *block_cell(nb, r, t) = *block_cell(src, r, t);
+            for (r = 0; r < nb->rows; r++)                              /* position jumps: seq positions of this song */
+                for (t = 0; t < tracks; t++) {
+                    Cell *ce = block_cell(nb, r, t);
+                    if (ce->cmd == 0x0B) ce->arg = (uint8_t)(ce->arg + seqn);
+                    if (ce->cmd2 == 0x0B) ce->arg2 = (uint8_t)(ce->arg2 + seqn);
+                }
+            c->blocks[blocks++] = nb;
+        }
+        c->num_blocks = blocks;
+        for (q = 0; q < v->seq_len; q++) c->seq[seqn++] = (uint16_t)(v->seq[q] + base);
+        if (v->seq_len && blocks < MAX_BLOCKS) {
+            /* the song ends with a jump back to its start (the usual multi-song MOD: other players loop each song, a
+             * game starts it at its order position). The last position gets a block of its own: the same block
+             * played earlier must not jump. */
+            Block *src = c->blocks[c->seq[seqn - 1]], *nb = block_new(src->rows, tracks);
+            if (nb) {
+                int placed = 0;
+                memcpy(nb->cells, src->cells, (size_t)src->rows * tracks * sizeof(Cell));
+                memcpy(nb->name, src->name, sizeof nb->name);
+                for (t = 0; t < tracks && !placed; t++) {
+                    Cell *ce = block_cell(nb, nb->rows - 1, t);
+                    if (!ce->cmd && !ce->arg) ce->cmd = 0x0B, ce->arg = (uint8_t)seq_off[k], placed = 1;
+                    else if (!ce->cmd2 && !ce->arg2) ce->cmd2 = 0x0B, ce->arg2 = (uint8_t)seq_off[k], placed = 1;
+                }
+                if (placed) { c->blocks[blocks++] = nb; c->num_blocks = blocks; c->seq[seqn - 1] = (uint16_t)(blocks - 1); }
+                else { block_free(nb); warn(w, "Song %d: no free effect on its last row for the jump back to its start", k + 1); }
+            }
+        }
+        if (k > 0 && v->seq_len) {                                      /* the song's own speed and tempo */
+            Block *fb = c->blocks[c->seq[seq_off[k]]];
+            int need[2] = { 0x09, 0x0F }, args[2], n, ok_all = 1;
+            args[0] = v->tpl;
+            args[1] = v->bpm < 32 ? 32 : v->bpm > 240 ? 240 : v->bpm;
+            for (n = 0; n < 2; n++) {
+                int placed = 0;
+                if (n == 0 && v->tpl == 6 && (k == 0)) continue;
+                for (t = 0; t < tracks && !placed; t++) {
+                    Cell *ce = block_cell(fb, 0, t);
+                    if (!ce->cmd && !ce->arg) ce->cmd = (uint8_t)need[n], ce->arg = (uint8_t)args[n], placed = 1;
+                    else if (!ce->cmd2 && !ce->arg2) ce->cmd2 = (uint8_t)need[n], ce->arg2 = (uint8_t)args[n], placed = 1;
+                }
+                if (!placed) ok_all = 0;
+            }
+            if (!ok_all) (*tempo_lost)++;
+        }
+    }
+    seq_off[*nused] = seqn;
+    c->seq_len = seqn;
+    c->tracks = tracks;
+    return c;
+}
+
+static void free_combined(Song *c)
+{
+    int i;
+    for (i = 0; i < c->num_blocks; i++) block_free(c->blocks[i]);
+    free(c);
+}
+
+static int export_multi(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w, int (*one)(Song *, const ModExportOpts *, IlaBuf *, ModWarnings *))
+{
+    int seq_off[MAX_SONGS + 1], lost = 0, n = 0, k, i, ok, stored = 0;
+    int start[MAX_SONGS], count[MAX_SONGS];
+    static SubSong scratch;
+    Song *c = combine_songs(s, seq_off, &n, &lost, w);
+    if (!c) return 0;
+    if (lost) warn(w, "%d songs: no free effect slot on the first row for their tempo", lost);
+    ok = one(c, o, b, w);
+    for (i = 1; i <= MAX_INSTR; i++) s->instr[i] = c->instr[i];
+    if (ok) {
+        int total = mod_seq_pos[c->seq_len];
+        for (k = 0; k < n; k++) {
+            int from, to;
+            from = mod_seq_pos[seq_off[k]];
+            to = mod_seq_pos[seq_off[k + 1]];
+            if (from >= 128 || from >= total) { warn(w, "Song %d does not fit in the 128 positions of a MOD", k + 1); continue; }
+            start[stored] = from, count[stored] = to - from;
+            if (count[stored] < 1) count[stored] = 1;
+            stored++;
+        }
+        buf_put(b, "ILMS", 4); buf_u8(b, 1); buf_u8(b, (uint8_t)stored);
+        for (k = 0, i = 0; k < n && i < stored; k++) {
+            const SubSong *v = song_view(s, k, &scratch);
+            char nm[24];
+            if (mod_seq_pos[seq_off[k]] != start[i]) continue;
+            buf_be16(b, (uint16_t)start[i]); buf_be16(b, (uint16_t)count[i]); buf_u8(b, (uint8_t)v->tracks);
+            memset(nm, 0, sizeof nm); strncpy(nm, v->name, 23);
+            buf_put(b, nm, 24);
+            i++;
+        }
+        if (b->error) ok = 0;
+    }
+    free_combined(c);
+    return ok;
+}
+
 int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
+{
+    if (w) w->count = 0;
+    if (song_count(s) > 1) return export_multi(s, o, b, w, mod_export_one);
+    return mod_export_one(s, o, b, w);
+}
+
+static int mod_export_one(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
     ModExportOpts eo;
     Song *e;
     int ok, i;
-    if (w) w->count = 0;
     e = echo_song(s, o, &eo, w);
     ok = export_parts(e, &eo, b, w);
     if (e != s) {

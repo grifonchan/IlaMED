@@ -510,7 +510,9 @@ int med_probe(const uint8_t *d, uint32_t size)
     return size >= 52 && d[0] == 'M' && d[1] == 'M' && d[2] == 'D' && d[3] >= '0' && d[3] <= '3';
 }
 
-int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, char *err, int errlen)
+/* One module of the file, whose header is at base (0 for the first; the others are chained through nextmod). All the
+ * pointers inside a module are offsets from the start of the file. next: the offset of the next module, or 0. */
+static int med_import_at(Song *s, const uint8_t *d, uint32_t size, uint32_t base, uint32_t *next, MedReport *rep, char *err, int errlen)
 {
     static Ctx cx;
     static BlkInfo bi[MAX_BLOCKS];
@@ -529,10 +531,11 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     c->rep = rep;
     c->r.d = d; c->r.n = size;
     r = &c->r;
-    if (!med_probe(d, size)) { if (err) snprintf(err, (size_t)errlen, "Not an OctaMED module"); return 0; }
-    c->ver = d[3] - '0';
+    *next = 0;
+    if (base >= size || size - base < 52 || !((d[base] == 'M' && d[base + 1] == 'C' && d[base + 2] == 'N') || med_probe(d + base, size - base)) || d[base + 3] < '0' || d[base + 3] > '3') { if (err) snprintf(err, (size_t)errlen, "Not an OctaMED module"); return 0; }
+    c->ver = d[base + 3] - '0';
     rep->version = c->ver;
-    so = u32(r, 8); blkarr = u32(r, 16); smparr = u32(r, 24); ext = u32(r, 32);
+    so = u32(r, base + 8); blkarr = u32(r, base + 16); smparr = u32(r, base + 24); ext = u32(r, base + 32);
     sh = SONG_HDR(so);
     if (so < 52 || !in_range(r, sh, 284) || blkarr < 52) { if (err) snprintf(err, (size_t)errlen, "Bad MED header"); return 0; }
     if (ext && !in_range(r, ext, 80)) ext = 0;
@@ -541,7 +544,7 @@ int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, cha
     if (nsmp > 63 || nblocks < 1 || !in_range(r, blkarr, (uint32_t)nblocks * 4)) { if (err) snprintf(err, (size_t)errlen, "Bad MED song"); return 0; }
     if (nsmp && (!smparr || !in_range(r, smparr, (uint32_t)nsmp * 4))) { if (err) snprintf(err, (size_t)errlen, "Bad MED instrument table"); return 0; }
     if (nblocks > MAX_BLOCKS) { if (err) snprintf(err, (size_t)errlen, "%d blocks: IlaMED holds %d", nblocks, MAX_BLOCKS); return 0; }
-    if (ext && u32(r, ext + EX_NEXTMOD)) rep->extra_songs = (int)u8(r, 51);
+    if (ext) *next = u32(r, ext + EX_NEXTMOD);
 
     flags = (int)u8(r, sh + SG_FLAGS); flags2 = (int)u8(r, sh + SG_FLAGS2);
     c->mix = (flags2 & F2_MIX) != 0;
@@ -819,6 +822,32 @@ static const char *cmd_name(int c)
     return NULL;
 }
 
+/* A multi-module file: the first module is the song, the modules chained after it (nextmod) become the other songs of
+ * the project; an instrument two modules have in common is kept once. */
+int med_import_mem(Song *s, const uint8_t *d, uint32_t size, MedReport *rep, char *err, int errlen)
+{
+    uint32_t next = 0, last = 0;
+    MedReport dummy;
+    int n = 0, want;
+    if (!rep) rep = &dummy;
+    if (!med_import_at(s, d, size, 0, &next, rep, err, errlen)) return 0;
+    want = size > 51 ? d[51] : 0;                    /* extra_songs: the number of songs - 1 (nextmod alone can be garbage) */
+    while (next && want-- > 0 && next > last && next < size && n < MAX_SONGS - 1) {
+        Song *t = song_new();
+        MedReport r2;
+        uint32_t after = 0;
+        char e2[64];
+        if (!t) break;
+        last = next;
+        if (med_import_at(t, d, size, next, &after, &r2, e2, sizeof e2) && song_merge(s, t) >= 0) n++;
+        else rep->songs_skipped++;
+        song_free(t);
+        next = after;
+    }
+    rep->extra_songs = n;
+    return 1;
+}
+
 void med_report_text(const MedReport *r, char *out, int outlen)
 {
     int n = 0, i, k = 0;
@@ -834,7 +863,8 @@ void med_report_text(const MedReport *r, char *out, int outlen)
     if (r->skipped_instr) ADD("- %d instruments not loaded (packed or broken)\n", r->skipped_instr);
     if (r->midi_instr) ADD("- %d MIDI instruments (played on MIDI out)\n", r->midi_instr);
     if (r->midi_msgs) ADD("- %d MIDI messages (command 10)\n", r->midi_msgs);
-    if (r->extra_songs) ADD("- only the first of %d songs imported\n", r->extra_songs + 1);
+    if (r->extra_songs) ADD("- %d more songs of the file imported as songs of the project\n", r->extra_songs);
+    if (r->songs_skipped) ADD("- %d more songs could not be imported (no room or damaged)\n", r->songs_skipped);
     if (r->no_room) ADD("- %d commands lost (more than 2 in one cell)\n", r->no_room);
     if (r->notes_clamped) ADD("- %d notes out of range\n", r->notes_clamped);
     if (r->tempo_clamped) ADD("- %d tempos above the IlaMED range\n", r->tempo_clamped);

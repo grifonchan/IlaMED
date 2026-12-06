@@ -156,9 +156,27 @@ void song_free_midi_msgs(Song *s)
     s->midi_msg = NULL; s->midi_nmsg = 0;
 }
 
+static void sub_free(SubSong *u)
+{
+    int i;
+    if (!u) return;
+    for (i = 0; i < u->num_blocks; i++) block_free(u->blocks[i]);
+    free(u);
+}
+
+/* The parked songs go; the project is one song again (the current one is not touched). */
+static void song_drop_subs(Song *s)
+{
+    int i;
+    for (i = 0; i < MAX_SONGS; i++) { sub_free(s->sub[i]); s->sub[i] = NULL; }
+    s->nsongs = 1;
+    s->cur_song = 0;
+}
+
 void song_clear(Song *s)
 {
     int i;
+    song_drop_subs(s);
     song_free_midi_msgs(s);
     memset(s->midi_ctl, 0, sizeof(s->midi_ctl));
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
@@ -203,6 +221,7 @@ void song_free(Song *s)
 {
     int i;
     if (!s) return;
+    song_drop_subs(s);
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
     for (i = 0; i <= MAX_INSTR; i++) { free(s->instr[i].smp.data); medsynth_free(s->instr[i].synth); }
     song_free_midi_msgs(s);
@@ -249,4 +268,232 @@ void song_delete_block(Song *s, int idx)
     }
     s->seq_len = j ? j : 1;
     if (!j) s->seq[0] = 0;
+}
+
+/* ---------------------------------------------------------------- several songs in one project */
+static void sub_pack(const Song *s, SubSong *u)
+{
+    memset(u, 0, sizeof *u);
+    memcpy(u->name, s->name, sizeof u->name); memcpy(u->author, s->author, sizeof u->author);
+    u->tracks = s->tracks, u->bpm = s->bpm, u->bpm_frac = s->bpm_frac, u->tpl = s->tpl, u->lpb = s->lpb;
+    u->master_vol = s->master_vol, u->flags = s->flags;
+    u->echo_type = s->echo_type, u->echo_depth = s->echo_depth, u->echo_ms = s->echo_ms;
+    u->echo_level = s->echo_level, u->echo_fb = s->echo_fb;
+    memcpy(u->echo_fir, s->echo_fir, sizeof u->echo_fir);
+    u->med_sep = s->med_sep, u->mix_gain = s->mix_gain;
+    u->num_blocks = s->num_blocks;
+    memcpy(u->blocks, s->blocks, sizeof u->blocks);
+    u->seq_len = s->seq_len;
+    memcpy(u->seq, s->seq, sizeof u->seq);
+    memcpy(u->track, s->track, sizeof u->track);
+}
+
+static void sub_unpack(Song *s, const SubSong *u)
+{
+    memcpy(s->name, u->name, sizeof s->name); memcpy(s->author, u->author, sizeof s->author);
+    s->tracks = u->tracks, s->bpm = u->bpm, s->bpm_frac = u->bpm_frac, s->tpl = u->tpl, s->lpb = u->lpb;
+    s->master_vol = u->master_vol, s->flags = u->flags;
+    s->echo_type = u->echo_type, s->echo_depth = u->echo_depth, s->echo_ms = u->echo_ms;
+    s->echo_level = u->echo_level, s->echo_fb = u->echo_fb;
+    memcpy(s->echo_fir, u->echo_fir, sizeof s->echo_fir);
+    s->med_sep = u->med_sep, s->mix_gain = u->mix_gain;
+    s->num_blocks = u->num_blocks;
+    memcpy(s->blocks, u->blocks, sizeof s->blocks);
+    s->seq_len = u->seq_len;
+    memcpy(s->seq, u->seq, sizeof s->seq);
+    memcpy(s->track, u->track, sizeof s->track);
+}
+
+int song_count(const Song *s) { return s->nsongs < 1 ? 1 : s->nsongs; }
+
+int song_select(Song *s, int idx)
+{
+    SubSong *keep, *in;
+    if (idx < 0 || idx >= song_count(s)) return 0;
+    if (idx == s->cur_song) return 1;
+    in = s->sub[idx];
+    if (!in) return 0;
+    keep = (SubSong *)malloc(sizeof *keep);
+    if (!keep) return 0;
+    sub_pack(s, keep);
+    sub_unpack(s, in);
+    free(in);
+    s->sub[idx] = NULL;
+    s->sub[s->cur_song] = keep;
+    s->cur_song = idx;
+    return 1;
+}
+
+/* A song with the defaults of song_clear and no blocks. */
+static void sub_defaults(SubSong *u)
+{
+    int i;
+    memset(u, 0, sizeof *u);
+    strcpy(u->name, "Untitled");
+    u->tracks = 4, u->bpm = 125, u->tpl = 6, u->lpb = 4, u->master_vol = 64;
+    u->echo_depth = 2, u->echo_ms = 300, u->echo_level = 40, u->echo_fb = 48, u->echo_fir[0] = 127, u->mix_gain = 100;
+    for (i = 0; i < MAX_TRACKS; i++) {
+        u->track[i].volume = 64;
+        u->track[i].pan = (int8_t)(((i & 3) == 0 || (i & 3) == 3) ? -8 : 8);
+    }
+}
+
+int song_new_song(Song *s)
+{
+    SubSong *u;
+    Block *b;
+    int n = song_count(s);
+    if (n >= MAX_SONGS) return -1;
+    u = (SubSong *)malloc(sizeof *u);
+    b = block_new(64, 4);
+    if (!u || !b) { free(u); block_free(b); return -1; }
+    sub_defaults(u);
+    u->num_blocks = 1, u->blocks[0] = b;
+    u->seq_len = 1;
+    s->sub[n] = u;
+    s->nsongs = n + 1;
+    return n;
+}
+
+int song_remove_song(Song *s, int idx)
+{
+    int n = song_count(s), i;
+    if (n < 2 || idx < 0 || idx >= n) return 0;
+    if (idx == s->cur_song && !song_select(s, idx == n - 1 ? idx - 1 : idx + 1)) return 0;
+    sub_free(s->sub[idx]);
+    for (i = idx; i < n - 1; i++) s->sub[i] = s->sub[i + 1];
+    s->sub[n - 1] = NULL;
+    s->nsongs = n - 1;
+    if (s->cur_song > idx) s->cur_song--;
+    return 1;
+}
+
+const char *song_title(const Song *s, int idx)
+{
+    if (idx == s->cur_song || idx < 0 || idx >= song_count(s)) return s->name;
+    return s->sub[idx]->name;
+}
+
+void song_set_title(Song *s, int idx, const char *name)
+{
+    char *d;
+    if (idx < 0 || idx >= song_count(s)) return;
+    d = idx == s->cur_song ? s->name : s->sub[idx]->name;
+    strncpy(d, name, 63); d[63] = 0;
+}
+
+/* ---------------------------------------------------------------- the same instrument */
+static int instr_empty(const Instrument *in)
+{
+    return in->type == INST_EMPTY && !in->smp.length && !in->midi_ch && !in->synth;
+}
+
+int instr_same(const Instrument *a, const Instrument *b)
+{
+    int k;
+    if (a->type != b->type || a->volume != b->volume || a->transpose != b->transpose || a->finetune != b->finetune ||
+        a->hold != b->hold || a->decay != b->decay || a->midi_ch != b->midi_ch || a->midi_preset != b->midi_preset ||
+        a->midi_flags != b->midi_flags)
+        return 0;
+    if (a->smp.length != b->smp.length || a->smp.loop_start != b->smp.loop_start || a->smp.loop_len != b->smp.loop_len ||
+        a->smp.bits != b->smp.bits || a->smp.base_rate != b->smp.base_rate)
+        return 0;
+    if (a->smp.length && memcmp(a->smp.data, b->smp.data, (size_t)a->smp.length * sizeof(int16_t))) return 0;
+    if (a->type == INST_CHIP) {
+        uint8_t x[CHIPPATCH_SER_SIZE], y[CHIPPATCH_SER_SIZE];
+        chippatch_serialize(&a->patch, x);
+        chippatch_serialize(&b->patch, y);
+        if (memcmp(x, y, sizeof x) || a->chip_note != b->chip_note || a->chip_hold_ms != b->chip_hold_ms ||
+            a->chip_rel_ms != b->chip_rel_ms)
+            return 0;
+    }
+    if (!a->synth != !b->synth) return 0;
+    if (a->synth) {
+        const MedSynth *x = a->synth, *y = b->synth;
+        if (x->hybrid != y->hybrid || x->nwaves != y->nwaves || x->vol_len != y->vol_len || x->wf_len != y->wf_len ||
+            x->vol_speed != y->vol_speed || x->wf_speed != y->wf_speed || memcmp(x->vol_tbl, y->vol_tbl, 128) ||
+            memcmp(x->wf_tbl, y->wf_tbl, 128))
+            return 0;
+        for (k = 1; k < x->nwaves; k++)
+            if (x->wlen[k] != y->wlen[k] || (x->wlen[k] && memcmp(x->wave[k], y->wave[k], (size_t)x->wlen[k] * sizeof(int16_t))))
+                return 0;
+    }
+    return 1;
+}
+
+/* ---------------------------------------------------------------- joining projects */
+static void remap_blocks(Block **blk, int n, const uint8_t *map)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        Block *b = blk[i];
+        size_t j, nc = b ? (size_t)b->rows * b->tracks : 0;
+        for (j = 0; j < nc; j++) b->cells[j].instr = map[b->cells[j].instr];
+    }
+}
+
+int song_merge(Song *dst, Song *src)
+{
+    uint8_t map[MAX_INSTR + 1];
+    int need_new[MAX_INSTR + 1];
+    int i, j, nsrc = song_count(src), ndst = song_count(dst), nfree = 0, want = 0, first;
+    memset(map, 0, sizeof map);
+    memset(need_new, 0, sizeof need_new);
+    if (ndst + nsrc > MAX_SONGS) return -1;
+    for (i = 1; i <= MAX_INSTR; i++) {
+        if (instr_empty(&src->instr[i])) continue;
+        for (j = 1; j <= MAX_INSTR; j++)
+            if (!instr_empty(&dst->instr[j]) && instr_same(&src->instr[i], &dst->instr[j])) { map[i] = (uint8_t)j; break; }
+        if (!map[i]) need_new[i] = 1, want++;
+    }
+    for (j = 1; j <= MAX_INSTR; j++) if (instr_empty(&dst->instr[j])) nfree++;
+    if (want > nfree) return -1;
+    for (i = 1; i <= MAX_INSTR; i++) {
+        if (!need_new[i]) continue;
+        for (j = 1; j <= MAX_INSTR && !instr_empty(&dst->instr[j]); j++) {}
+        dst->instr[j] = src->instr[i];                     /* the instrument, with its data, moves */
+        memset(&src->instr[i], 0, sizeof src->instr[i]);
+        map[i] = (uint8_t)j;
+    }
+    first = ndst;
+    for (i = 0; i < nsrc; i++) {
+        SubSong *u;
+        if (i == src->cur_song) {
+            u = (SubSong *)malloc(sizeof *u);
+            if (!u) return -1;                              /* (out of memory: the instruments already moved) */
+            sub_pack(src, u);
+        } else u = src->sub[i], src->sub[i] = NULL;
+        remap_blocks(u->blocks, u->num_blocks, map);
+        dst->sub[ndst + i] = u;
+    }
+    dst->nsongs = ndst + nsrc;
+    src->num_blocks = 0;
+    memset(src->blocks, 0, sizeof src->blocks);
+    src->nsongs = 1, src->cur_song = 0;
+    return first;
+}
+
+const SubSong *song_view(const Song *s, int idx, SubSong *scratch)
+{
+    if (idx == s->cur_song || idx < 0 || idx >= song_count(s)) { sub_pack(s, scratch); return scratch; }
+    return s->sub[idx];
+}
+
+void song_fields_park(Song *s, SubSong *out)
+{
+    static SubSong fresh;
+    sub_pack(s, out);
+    sub_defaults(&fresh);
+    sub_unpack(s, &fresh);
+}
+
+void song_fields_restore(Song *s, const SubSong *from) { sub_unpack(s, from); }
+
+int song_adopt_parked(Song *s, SubSong *u)
+{
+    int n = song_count(s);
+    if (n >= MAX_SONGS) return -1;
+    s->sub[n] = u;
+    s->nsongs = n + 1;
+    return n;
 }

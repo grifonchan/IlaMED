@@ -1,0 +1,85 @@
+/* IlaMED - the baked game music: converter (core/fmt_bake.c) and the C player (player/ilb.c) */
+#include "song.h"
+#include "fmt_bake.h"
+#include "../../player/ilb.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
+
+static void sample(Instrument *in, int seed, int len)
+{
+    int16_t *d = (int16_t *)malloc((size_t)len * 2);
+    int i;
+    for (i = 0; i < len; i++) d[i] = (int16_t)(((i * seed) % 64 - 32) * 400);
+    instr_clear(in);
+    instr_set_sample(in, d, (uint32_t)len, 8287);
+    in->smp.loop_start = 0; in->smp.loop_len = (uint32_t)len;
+    free(d);
+}
+
+static void put(Song *s, int row, int track, int note, int instr, int cmd, int arg)
+{
+    Cell *c = block_cell(s->blocks[0], row, track);
+    c->note = (uint8_t)note, c->instr = (uint8_t)instr; c->cmd = (uint8_t)cmd; c->arg = (uint8_t)arg;
+}
+
+static uint32_t energy(const int16_t *o, uint32_t n)
+{
+    uint64_t e = 0; uint32_t i;
+    for (i = 0; i < n; i++) e += (uint64_t)((int32_t)o[i] * o[i]) >> 8;
+    return (uint32_t)(e > 0xFFFFFFFFu ? 0xFFFFFFFFu : e);
+}
+
+int main(void)
+{
+    Song *a = song_new(), *b = song_new();
+    uint8_t *img = NULL;
+    uint32_t size = 0, i;
+    char rep[1024] = "";
+    static Ilb p;
+    static int16_t pcm[44100 * 2];
+    uint32_t e0;
+
+    song_set_tracks(a, 4);
+    sample(&a->instr[1], 3, 400); sample(&a->instr[2], 5, 400);
+    a->instr[3] = a->instr[2];                     /* a copy: the same sound under another number */
+    a->instr[3].smp.data = (int16_t *)malloc(400 * 2); memcpy(a->instr[3].smp.data, a->instr[2].smp.data, 800);
+    a->bpm = 250; a->tpl = 6;
+    block_resize(a->blocks[0], 16);
+    put(a, 0, 0, 25, 1, 0x0C, 40); put(a, 4, 1, 30, 3, 0, 0); put(a, 8, 2, 30, 2, 0x08, 0x21); put(a, 12, 0, 0x80, 0, 0, 0);
+    put(a, 2, 3, 20, 1, 0x1F, 0x03);
+    put(a, 5, 1, 0, 0, 0x30, 1);                    /* an effect the player does not have */
+    song_set_tracks(b, 8);
+    sample(&b->instr[1], 9, 200);
+    put(b, 0, 7, 40, 1, 0, 0); put(b, 0, 6, 40, 1, 0x2E, 0x10);
+    CHECK(song_merge(a, b) >= 0, "merge a second song");
+    CHECK(song_count(a) == 2, "two songs");
+
+    CHECK(bake_project(a, &img, &size, rep, sizeof rep), "bake");
+    CHECK(strstr(rep, "30 x1") != NULL, "the report names the dropped effect");
+    CHECK(strstr(rep, "1 shared") != NULL, "the identical instruments share their sample data");
+    CHECK(ilb_open(&p, img, size) == 2, "the player opens the file");
+    CHECK(img[5] == 0, "8 tracks in one song: no Paula flag");
+    CHECK(!ilb_open(&p, img, 20) && !ilb_open(&p, img, size / 2), "a truncated file is refused");
+
+    CHECK(ilb_open(&p, img, size) == 2, "opens again");
+    CHECK(ilb_start(&p, 0, 1, 44100), "start song 0");
+    ilb_mix(&p, pcm, 44100);
+    e0 = energy(pcm, 44100 * 2);
+    CHECK(e0 > 100000, "song 0 makes sound");
+    CHECK(p.loops >= 1, "the song looped after one second (16 rows at 250 BPM / 6)");
+    CHECK(ilb_start(&p, 1, 0, 44100), "start song 1");
+    ilb_mix(&p, pcm, 4410);
+    CHECK(energy(pcm, 4410 * 2) > 1000, "song 1 makes sound");
+    CHECK(!ilb_start(&p, 2, 0, 44100), "no song 2");
+    for (i = 0; i < 20; i++) ilb_tick(&p);          /* the tick alone (the Paula way) does not need a rate */
+    CHECK(ilb_tick_hz100(&p) == 5000, "125 BPM = 50 ticks per second");   /* song 1 keeps the default tempo */
+
+    free(img);
+    song_free(a); song_free(b);
+    if (!fails) printf("ilb: ok\n");
+    return fails ? 1 : 0;
+}

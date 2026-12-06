@@ -183,6 +183,12 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
   restores frames and loop;
 - the Synth Editor (Stack 4096): Sample turned into Synth (waveform and script drawn), Add wave, Undo of the type change
   back to the sample. Not run: drawing the waveform, script editing keys, Speeds/Length panels, hybrid, Undo of those;
+- more screen tests (2026-12-06, Stack 4096): Sample Editor (a range dragged, Copy + Paste 8976 -> 11122 frames, Normalize,
+  the Gain and Resample panels, Undo); Synth Editor (Synth type, the waveform drawn with the mouse, Undo); VGM view
+  (Duplicate 4282 -> 4283 events and Undo, the Value... panel, the A and B marks); Chip Lab (Chip + through FM, PSG,
+  wave and PCM chips: operator table, macros, 32-step waveform, Codec); SNES conversion with its progress window;
+  the Paula/AHI switch and the filter item in Settings. Not run: MIDI with a device, Msg load/save/send, Chip Lab note
+  keys and bar drawing, the Synth script keys, Resample's result;
 - plugins (Stack 4096): PROGDIR:plugins/metronome.ilp loaded (a Plugins menu with Metronome), activated from the menu
   ("Metronome ON"), the song played with its tick hook running in the sound process; camdmidi.ilp, in the same folder,
   refused as designed. Not heard; no plugin with signals or put_note tried;

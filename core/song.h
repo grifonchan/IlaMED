@@ -116,6 +116,31 @@ typedef struct {
     uint8_t no_echo;     /* not sent to the song echo */
 } TrackSettings;
 
+/* A project holds several songs (one file, one instrument bank). The Song struct below is the project: its instruments,
+ * MIDI settings and embedded VGM are shared by every song, and the fields of the song being edited or played (the
+ * current one) live in it directly, so nothing that reads song->blocks, ->seq, ->bpm... changes. The other songs are
+ * parked in sub[] as SubSong and are swapped in by song_select(). */
+#define MAX_SONGS 64
+
+typedef struct SubSong {
+    char          name[64];
+    char          author[64];
+    int           tracks, bpm, bpm_frac, tpl, lpb, master_vol;
+    uint32_t      flags;
+    uint8_t       echo_type, echo_depth;
+    uint16_t      echo_ms;
+    uint8_t       echo_level;
+    int8_t        echo_fb;
+    int8_t        echo_fir[8];
+    int8_t        med_sep;
+    uint16_t      mix_gain;
+    int           num_blocks;
+    Block        *blocks[MAX_BLOCKS];
+    int           seq_len;
+    uint16_t      seq[MAX_SEQ];
+    TrackSettings track[MAX_TRACKS];
+} SubSong;
+
 typedef struct {
     char          name[64];
     char          author[64];
@@ -146,6 +171,10 @@ typedef struct {
     /* embedded raw VGM project data (VGM editor mode), may be NULL */
     uint8_t      *vgm_data;
     uint32_t      vgm_size;
+    /* the songs of the project: nsongs >= 1, cur_song is the one held in the fields above (sub[cur_song] is NULL) */
+    int           nsongs;
+    int           cur_song;
+    SubSong      *sub[MAX_SONGS];
 } Song;
 
 Song   *song_new(void);
@@ -165,6 +194,26 @@ static inline Cell *block_cell(Block *b, int row, int track)
 }
 /* Change the number of tracks of the song and of every block (keeps data) */
 int     song_set_tracks(Song *s, int tracks);
+/* Several songs in one project. Instruments are shared by number. */
+int     song_count(const Song *s);
+/* The fields of song idx as a SubSong: for the current one a copy of the live fields (the blocks are not copied: the
+ * pointers are shared, so do not free it), for another the parked one. */
+const SubSong *song_view(const Song *s, int idx, SubSong *scratch);
+/* For readers of files: park the live song's fields into out and leave the live song empty (no blocks); and back. */
+void    song_fields_park(Song *s, SubSong *out);
+void    song_fields_restore(Song *s, const SubSong *from);
+int     song_adopt_parked(Song *s, SubSong *u);    /* u (heap) becomes the project's last song: its index or -1 */
+int     song_select(Song *s, int idx);             /* park the current song, bring in idx: 1 on success */
+int     song_new_song(Song *s);                    /* appends an empty song (not selected): its index or -1 */
+int     song_remove_song(Song *s, int idx);        /* the last one cannot go; the current one moves to a neighbour */
+const char *song_title(const Song *s, int idx);    /* name of any song of the project */
+void    song_set_title(Song *s, int idx, const char *name);
+/* Instruments: the same sound (type, parameters, sample, loop, synth tables and waveforms; not the name). */
+int     instr_same(const Instrument *a, const Instrument *b);
+/* Move the songs of src into dst (src is left empty and must be freed): src's instruments that dst already has are
+ * not copied (their numbers in the cells are changed to dst's), the rest take free numbers in dst. Returns the index
+ * of the first song added, or -1 when dst has no room for the instruments or the songs (nothing is changed then). */
+int     song_merge(Song *dst, Song *src);
 int     song_add_block(Song *s, int rows);           /* returns index or -1 */
 int     song_clone_block(Song *s, int idx);          /* copy appended at the end, returns index or -1 */
 void    song_delete_block(Song *s, int idx);         /* fixes up sequence */

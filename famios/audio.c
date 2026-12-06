@@ -161,6 +161,24 @@ void instrument_silence(LONG i)
     }
 }
 
+/* Another song of the project: the player stops and starts again on it (the blocks, the sequence and the settings
+ * are swapped under the lock; the instruments are the same). */
+int audio_select_song(int idx)
+{
+    LONG v;
+    int ok;
+    midi_sync(0);
+    audio_lock();
+    player_stop(&app.player);
+    for (v = 0; v < MIX_VOICES; ++v) mixer_stop(&app.mix, (int)v);
+    ok = song_select(app.song, idx);
+    player_init(&app.player, app.song, &app.mix);
+    midi_attach();
+    plugins_attach();
+    audio_unlock();
+    return ok;
+}
+
 void audio_set_song(Song *song)
 {
     LONG v;
