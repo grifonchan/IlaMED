@@ -158,6 +158,13 @@ void app_replace_song(Song *n)
     update_title();
 }
 
+/* the progress bar while SNES music is played through */
+static void spc_progress(void *ud, int percent)
+{
+    (void)ud;
+    app_progress("Converting SNES music...", percent);
+}
+
 int app_load_song(const char *path)
 {
     uint32_t size;
@@ -181,7 +188,7 @@ int app_load_song(const char *path)
     else if (mod_probe(d, size)) ok = mod_import_mem(n, d, size, err, sizeof err);
     else if (spc_probe(d, size)) {
         char msg[256];
-        ok = spc_import_mem(n, d, size, msg, sizeof msg);
+        ok = spc_import_mem_progress(n, d, size, msg, sizeof msg, spc_progress, NULL);
         snprintf(ok ? pending_report : err, ok ? sizeof pending_report : sizeof err, "%.150s", msg);
     }
     else if (med_probe(d, size)) {

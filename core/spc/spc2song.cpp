@@ -183,8 +183,12 @@ static void bake_end(Ctx *x, Bake *b)
     b->buf = NULL;
 }
 
+static void (*progress_cb)(void *, int);
+static void *progress_ud;
+
 static int capture(Ctx *x, SNES_SPC *spc, uint32_t nsteps)
 {
+    int shown = -1;
     SPC_DSP &dsp = spc->ila_dsp();
     short out[STEP * 2];
     uint32_t t;
@@ -196,6 +200,10 @@ static int capture(Ctx *x, SNES_SPC *spc, uint32_t nsteps)
     for (t = 0; t < nsteps; t++) {
         int kon;
         int got;
+        if (progress_cb) {
+            const int pc = (int)((uint64_t)t * 100 / nsteps);
+            if (pc != shown) shown = pc, progress_cb(progress_ud, pc);
+        }
         if (spc->play(STEP * 2, out)) break;
         kon = dsp.take_kon();
         got = dsp.ila_tap_take();
@@ -490,6 +498,18 @@ extern "C" int spc_render(const uint8_t *d, uint32_t size, int16_t *out, uint32_
         }
     }
     delete spc;
+    return ok;
+}
+
+extern "C" int spc_import_mem(Song *song, const uint8_t *d, uint32_t size, char *msg, int msglen);
+
+extern "C" int spc_import_mem_progress(Song *song, const uint8_t *d, uint32_t size, char *msg, int msglen,
+                                       void (*progress)(void *ud, int percent), void *ud)
+{
+    int ok;
+    progress_cb = progress, progress_ud = ud;
+    ok = spc_import_mem(song, d, size, msg, msglen);
+    progress_cb = 0, progress_ud = 0;
     return ok;
 }
 

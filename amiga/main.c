@@ -215,6 +215,13 @@ void app_new_song(void)
 
 static const char *pending_report;   /* import report waiting for the GUI */
 
+/* the status line shows how far the SNES music has been played through */
+static void spc_progress(void *ud, int percent)
+{
+    (void)ud;
+    app_status("Converting SNES music... %d%%", percent);
+}
+
 BOOL app_load_song(const char *path)
 {
     Song *n = song_new();
@@ -239,7 +246,7 @@ BOOL app_load_song(const char *path)
     else if (spc_probe(d, size)) {
         static char spc_txt[256];
         app_status("Converting SNES music...");
-        ok = spc_import_mem(n, d, size, spc_txt, sizeof(spc_txt));
+        ok = spc_import_mem_progress(n, d, size, spc_txt, sizeof(spc_txt), spc_progress, NULL);
         if (ok) med_txt = spc_txt; else snprintf(err, sizeof(err), "%.120s", spc_txt);
     }
     else if (med_probe(d, size)) {

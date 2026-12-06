@@ -31,10 +31,24 @@ static void tell_text(const char *title, const char *words)
 /* ---------------------------------------------------------------- SNES music */
 struct SpcJob { Song *song; const UBYTE *data; ULONG size; char msg[256]; };
 
+static LONG show_spc_percent(void *data)
+{
+    progress_work_step((ULONG)*(int *)data, 100);
+    return 0;
+}
+
+static void spc_percent(void *ud, int percent)
+{
+    static int now;
+    (void)ud;
+    now = percent;
+    worker_call_main(show_spc_percent, &now);
+}
+
 static LONG spc_job(void *data)
 {
     struct SpcJob *const j = data;
-    return spc_import_mem(j->song, j->data, j->size, j->msg, sizeof j->msg);
+    return spc_import_mem_progress(j->song, j->data, j->size, j->msg, sizeof j->msg, spc_percent, NULL);
 }
 
 Song *convert_spc(const UBYTE *d, ULONG size)
@@ -44,7 +58,9 @@ Song *convert_spc(const UBYTE *d, ULONG size)
     j.song = song_new(), j.data = d, j.size = size, j.msg[0] = 0;
     if (!j.song) { say("There is not enough memory to convert."); return NULL; }
     say("Converting the SNES music: this takes a while...");
+    progress_work_begin(app.screen, app.info, "Converting the SNES music");
     ok = worker_run(spc_job, &j, CONVERT_STACK, 0);
+    progress_work_end();
     if (ok != 1) {
         song_free(j.song);
         tell_text("IlaMED - SNES music", ok < 0 || !j.msg[0] ? "The conversion could not run: memory may be short." : j.msg);
