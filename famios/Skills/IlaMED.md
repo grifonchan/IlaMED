@@ -10,7 +10,7 @@ of 1 to 256 rows, up to 64 tracks), a playing sequence of blocks, and up to 255 
 
 ## How the user works with it
 
-One window with eight views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4), VGM (Ctrl+5), MIDI (Ctrl+8: camd.library via core_midi; input options, instrument channel, controllers 31-3F, messages 10xx), Synth (Ctrl+7: synth and hybrid tables and waveforms, an Undo step each), Sample (Ctrl+6: waveform, range, cut/copy/paste/delete/crop/reverse/normalize/fades/gain/resample, each an Undo step).
+One window with nine views: Block editor (Ctrl+1), Sequence and blocks (Ctrl+2), Instruments (Ctrl+3), Mixer (Ctrl+4), VGM (Ctrl+5), Chip Sample Lab (Ctrl+9: chip patches edited and played live, rendered into the instrument as an Undo step), MIDI (Ctrl+8: camd.library via core_midi; input options, instrument channel, controllers 31-3F, messages 10xx), Synth (Ctrl+7: synth and hybrid tables and waveforms, an Undo step each), Sample (Ctrl+6: waveform, range, cut/copy/paste/delete/crop/reverse/normalize/fades/gain/resample, each an Undo step).
 F6 plays the song, F7 the block, F8 continues, F9 or Space stops; Space when stopped turns edit mode on, and the
 keyboard is a piano (Z to M, Q to P). Songs are saved as IlaMED projects (.ilmd); File > Export ProTracker MOD writes
 a .mod. Files dropped on the window open: a song, or a sample into the current instrument.
@@ -36,3 +36,5 @@ Opening a .spc (SNES music) converts it to a song. Opening a .vgm or .vgz loads 
 chooses channels, row and rate, then Convert, or Assisted (tempo, speed, patterns and size set in a panel, then a
 ProTracker .mod saved). Mixer: E sends a track to the echo; Song > Mix
 settings... with Echo SNES also asks its level and feedback.
+
+Plugins: the AmigaOS version's .ilp plugins in PROGDIR:plugins/ are loaded and listed in the Plugins menu; MIDI driver plugins (midi_out) are not loaded, MIDI is FamiOS's own.

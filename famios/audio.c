@@ -71,6 +71,7 @@ int audio_begin(int paula_only, const char **why)
     }
     player_init(&app.player, app.song, &app.mix);
     midi_init();
+    plugins_attach();
     ready = 1;
     if (!started) p = add_text(words, "No sound");
     else {
@@ -82,6 +83,7 @@ int audio_begin(int paula_only, const char **why)
 
 void audio_end(void)
 {
+    chiplab_leave();                 /* the lab's stream leaves the mixer */
     midi_shutdown();                 /* the note offs go, then the clock ends */
     if (started) asio_stop(&asio);
     started = 0;
@@ -145,6 +147,7 @@ void audio_set_song(Song *song)
     app.song = song;
     player_init(&app.player, song, &app.mix);
     midi_attach();
+    plugins_attach();
     audio_unlock();
 }
 
@@ -216,7 +219,7 @@ void freeze_chip_instruments(void)
         copy = *in;
         copy.smp.data = NULL;          /* the render must not free the live sample */
         copy.synth = NULL;
-        if (!instr_render_chip(&copy, app.mix.rate, 1)) continue;   /* an FM chip: see ila_nofm.c */
+        if (!instr_render_chip(&copy, app.mix.rate, 1)) continue;  
         history_drop_sample(i);
         audio_lock();
         instrument_silence(i);

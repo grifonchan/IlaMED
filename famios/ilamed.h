@@ -33,7 +33,7 @@ struct TextFont;
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
 /* The views of the window, in the order of the View menu and the tool bar. */
-enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEWS };
+enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEW_CHIPLAB, VIEWS };
 
 struct App {
     Song *song;
@@ -212,6 +212,16 @@ void mixer_end(void);
 
 UBYTE *read_file(const char *path, ULONG *size);   /* files.c: the whole file (FreeVec it), NULL after saying why */
 
+/* ---- plugins.c: .ilp plugins ---- */
+void plugins_load(void);
+void plugins_attach(void);                      /* after every player_init(), under the sound's lock */
+void plugins_unload(void);
+int  plugins_count(void);
+const char *plugins_name(int i);
+void plugins_activate(int i);
+ULONG plugins_signals(void);
+void plugins_signal(ULONG sigs);
+
 /* ---- midi.c, view_midi.c: MIDI ---- */
 extern int midi_in_active, midi_read_vol, midi_read_keyups, midi_thru, midi_kill_cc, midi_in_ch;
 void midi_init(void);
@@ -238,6 +248,18 @@ void midi_wheel(int down);
 void midi_tick(ULONG seconds, ULONG micros);
 const char *midi_tip(LONG x, LONG y);
 void midi_end(void);
+
+/* ---- view_chiplab.c: the Chip Sample Lab ---- */
+void chiplab_place(void);
+void chiplab_draw(void);
+void chiplab_leave(void);
+int  chiplab_press(LONG x, LONG y, UWORD qualifier);
+void chiplab_move(LONG x, LONG y);
+void chiplab_release(void);
+int  chiplab_key(UWORD code, UWORD qualifier);
+void chiplab_key_up(UWORD code);
+void chiplab_wheel(int down);
+const char *chiplab_tip(LONG x, LONG y);
 
 /* ---- view_synth.c: the Synth Editor ---- */
 void synth_place(void);

@@ -97,17 +97,17 @@ static void ui_text(struct RastPort *rp, const char *text, LONG left, LONG top, 
 #define STATUS_TALL ui_tall(22)
 
 enum { B_NEW, B_OPEN, B_SAVE, B_UNDO, B_REDO, B_PLAY_SONG, B_PLAY_BLOCK, B_CONTINUE, B_STOP, B_EDIT,
-       B_VIEW_BLOCK, B_VIEW_SEQUENCE, B_VIEW_INSTRUMENTS, B_VIEW_MIXER, B_VIEW_VGM, B_VIEW_SAMPLE, B_VIEW_SYNTH, B_VIEW_MIDI, BUTTONS };
+       B_VIEW_BLOCK, B_VIEW_SEQUENCE, B_VIEW_INSTRUMENTS, B_VIEW_MIXER, B_VIEW_VGM, B_VIEW_SAMPLE, B_VIEW_SYNTH, B_VIEW_MIDI, B_VIEW_CHIPLAB, BUTTONS };
 static const int glyphs[BUTTONS] = {GLYPH_PAGE_NEW, GLYPH_OPEN, GLYPH_SAVE, GLYPH_UNDO, GLYPH_REDO, GLYPH_PLAY, GLYPH_LOOP,
                                     GLYPH_NEXT, GLYPH_HALT, GLYPH_RECORD, GLYPH_TABLE, GLYPH_LIST_NUMBERS, GLYPH_SPECTRUM,
-                                    GLYPH_MIXER, GLYPH_CONSOLE, GLYPH_SPECTRUM, GLYPH_EFFECTS, GLYPH_PLUG};
+                                    GLYPH_MIXER, GLYPH_CONSOLE, GLYPH_SPECTRUM, GLYPH_EFFECTS, GLYPH_PLUG, GLYPH_BUILD};
 static const char *const tips[BUTTONS] = {
     "New song (Ctrl+N)", "Open a song (Ctrl+O)", "Save the song (Ctrl+S)", "Undo (Ctrl+Z)", "Redo (Ctrl+Y)",
     "Play the song from the current position (F6)", "Play the block in a loop (F7)", "Continue where it stopped (F8)",
     "Stop (F9)", "Edit mode: the keys write notes (Space)", "Block editor (Ctrl+1)", "Sequence and blocks (Ctrl+2)",
-    "Instruments (Ctrl+3)", "Mixer (Ctrl+4)", "VGM editor and conversion (Ctrl+5)", "Sample editor (Ctrl+6)", "Synth editor (Ctrl+7)", "MIDI (Ctrl+8)"};
+    "Instruments (Ctrl+3)", "Mixer (Ctrl+4)", "VGM editor and conversion (Ctrl+5)", "Sample editor (Ctrl+6)", "Synth editor (Ctrl+7)", "MIDI (Ctrl+8)", "Chip Sample Lab (Ctrl+9)"};
 /* A small gap after these buttons: the groups of the bar. */
-static const UBYTE group_end[BUTTONS] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+static const UBYTE group_end[BUTTONS] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 static LONG button_left[BUTTONS], button_right[BUTTONS];
 static LONG inner_left, inner_top, inner_right, inner_bottom, info_top, status_top;
 
@@ -138,6 +138,7 @@ static void lay_out(void)
     sample_place();
     synth_place();
     midi_place();
+    chiplab_place();
 }
 
 /* ---------------------------------------------------------------- drawing */
@@ -151,7 +152,7 @@ static int button_style(LONG b)
     case B_CONTINUE: return playing() ? TOOL_OFF : TOOL_PLAIN;
     case B_EDIT: return app.edit_mode ? TOOL_STRONG : TOOL_PLAIN;
     default:
-        if (b >= B_VIEW_BLOCK && b <= B_VIEW_MIDI) return app.view == b - B_VIEW_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
+        if (b >= B_VIEW_BLOCK && b <= B_VIEW_CHIPLAB) return app.view == b - B_VIEW_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
         return TOOL_PLAIN;
     }
 }
@@ -256,6 +257,7 @@ void draw_view(void)
     case VIEW_SAMPLE: sample_draw(); break;
     case VIEW_SYNTH: synth_draw(); break;
     case VIEW_MIDI: midi_draw(); break;
+    case VIEW_CHIPLAB: chiplab_draw(); break;
     }
 }
 
@@ -310,6 +312,7 @@ void set_view(int view)
 {
     if (view < 0 || view >= VIEWS) return;
     if (view != app.view && app.view == VIEW_INSTRUMENTS) instruments_release();
+    if (view != app.view && app.view == VIEW_CHIPLAB) chiplab_leave();
     app.view = view;
     menus_now();
     draw_tools();
@@ -337,12 +340,13 @@ void choose_instrument(LONG instr)
 enum {
     A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_CLOSE,
     A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
-    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_FOLLOW, A_EXT_COLS,
+    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
     A_SONG_SETTINGS, A_RENAME_SONG, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
     A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
     A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
     A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA,
+    A_PLUGIN = 700,
     A_QUIT = 900
 };
 static struct NewMenu menus[] = {
@@ -372,14 +376,15 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"Insert a row (Return)", NULL, 0, 0, (APTR)A_INSERT_ROW},
     {NM_ITEM, (STRPTR)"Delete a row (Backspace)", NULL, 0, 0, (APTR)A_DELETE_ROW},
     {NM_TITLE, (STRPTR)"View", NULL, 0, 0, NULL},
-    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT, 0xfe, (APTR)A_VIEW_BLOCK},
-    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT, 0xfd, (APTR)A_VIEW_SEQUENCE},
-    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT, 0xfb, (APTR)A_VIEW_INSTRUMENTS},
-    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT, 0xf7, (APTR)A_VIEW_MIXER},
-    {NM_ITEM, (STRPTR)"VGM editor and conversion", (STRPTR)"5", CHECKIT, 0xef, (APTR)A_VIEW_VGM},
-    {NM_ITEM, (STRPTR)"Sample editor", (STRPTR)"6", CHECKIT, 0xdf, (APTR)A_VIEW_SAMPLE},
-    {NM_ITEM, (STRPTR)"Synth editor", (STRPTR)"7", CHECKIT, 0xbf, (APTR)A_VIEW_SYNTH},
-    {NM_ITEM, (STRPTR)"MIDI", (STRPTR)"8", CHECKIT, 0x7f, (APTR)A_VIEW_MIDI},
+    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT, 0x1fe, (APTR)A_VIEW_BLOCK},
+    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT, 0x1fd, (APTR)A_VIEW_SEQUENCE},
+    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT, 0x1fb, (APTR)A_VIEW_INSTRUMENTS},
+    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT, 0x1f7, (APTR)A_VIEW_MIXER},
+    {NM_ITEM, (STRPTR)"VGM editor and conversion", (STRPTR)"5", CHECKIT, 0x1ef, (APTR)A_VIEW_VGM},
+    {NM_ITEM, (STRPTR)"Sample editor", (STRPTR)"6", CHECKIT, 0x1df, (APTR)A_VIEW_SAMPLE},
+    {NM_ITEM, (STRPTR)"Synth editor", (STRPTR)"7", CHECKIT, 0x1bf, (APTR)A_VIEW_SYNTH},
+    {NM_ITEM, (STRPTR)"MIDI", (STRPTR)"8", CHECKIT, 0x17f, (APTR)A_VIEW_MIDI},
+    {NM_ITEM, (STRPTR)"Chip sample lab", (STRPTR)"9", CHECKIT, 0xff, (APTR)A_VIEW_CHIPLAB},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Follow the song", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FOLLOW},
     {NM_ITEM, (STRPTR)"Second effect and volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_EXT_COLS},
@@ -419,7 +424,22 @@ static struct NewMenu menus[] = {
     {NM_SUB, (STRPTR)"Medium", NULL, CHECKIT, 0x5, (APTR)A_TEXT_MEDIUM},
     {NM_SUB, (STRPTR)"Large", NULL, CHECKIT, 0x3, (APTR)A_TEXT_LARGE},
     {NM_ITEM, (STRPTR)"Sound through Paula only (next start)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_PAULA},
-    {NM_END, NULL, NULL, 0, 0, NULL}};
+    {NM_END, NULL, NULL, 0, 0, NULL}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
+
+/* The Plugins menu after the others, one item for each plugin that loaded. */
+static void menus_add_plugins(void)
+{
+    LONG at = 0, i;
+    if (!plugins_count()) return;
+    while (menus[at].nm_Type != NM_END) ++at;
+    menus[at].nm_Type = NM_TITLE, menus[at].nm_Label = (STRPTR)"Plugins", menus[at].nm_CommKey = NULL;
+    for (i = 0; i < plugins_count() && i < 16; ++i) {
+        ++at;
+        menus[at].nm_Type = NM_ITEM, menus[at].nm_Label = (STRPTR)plugins_name(i), menus[at].nm_CommKey = NULL;
+        menus[at].nm_Flags = 0, menus[at].nm_MutualExclude = 0, menus[at].nm_UserData = (APTR)(A_PLUGIN + i);
+    }
+    menus[++at].nm_Type = NM_END;
+}
 
 /* Ticks set in the list before menubar_attach makes the menus from it. */
 static void menu_ticks_into_list(void)
@@ -432,7 +452,7 @@ static void menu_ticks_into_list(void)
         else if (a == A_EXT_COLS) on = app.ext_cols;
         else if (a == A_EDIT_MODE) on = app.edit_mode;
         else if (a == A_PAULA) on = paula_only;
-        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_MIDI) on = app.view == a - A_VIEW_BLOCK;
+        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_CHIPLAB) on = app.view == a - A_VIEW_BLOCK;
         else if (a >= A_QUALITY_NEAREST && a <= A_QUALITY_SINC) on = quality == a - A_QUALITY_NEAREST;
         else if (a >= A_TEXT_SMALL && a <= A_TEXT_LARGE) on = text_size == a - A_TEXT_SMALL;
         if (on >= 0) menus[i].nm_Flags = on ? (UWORD)(menus[i].nm_Flags | CHECKED) : (UWORD)(menus[i].nm_Flags & ~CHECKED);
@@ -473,7 +493,7 @@ void menus_now(void)
     check_item(A_FOLLOW, app.follow);
     check_item(A_EXT_COLS, app.ext_cols);
     check_item(A_PAULA, paula_only);
-    for (a = A_VIEW_BLOCK; a <= A_VIEW_MIDI; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
+    for (a = A_VIEW_BLOCK; a <= A_VIEW_CHIPLAB; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
     for (a = A_QUALITY_NEAREST; a <= A_QUALITY_SINC; ++a) check_item(a, quality == a - A_QUALITY_NEAREST);
     for (a = A_TEXT_SMALL; a <= A_TEXT_LARGE; ++a) check_item(a, text_size == a - A_TEXT_SMALL);
 }
@@ -537,8 +557,7 @@ static void about(void)
                              "OctaMED (MMD0-MMD3), ProTracker MOD and IlaMED projects.\n\n"
                              "License: GPL-2.0-or-later.\n"
                              "PSG cores: emu2149 and emu76489 by Mitsutaka Okazaki (MIT).\n"
-                             "This version has no FM chips, Chip Sample Lab, VGM editor,\n"
-                             "sample or synth editor, MIDI or plugins (see MANUALE.md).\n\nSound: ");
+                             "Sound: ");
     add_text(p, audio_words());
     ask_yes(app.window, "About IlaMED", text, "OK");
 }
@@ -582,6 +601,9 @@ static int act(LONG action)
     switch (action) {
     case A_CLOSE: return may_lose_work() ? app_close() : 1;
     case A_QUIT: return !may_lose_work();
+    case A_PLUGIN: case A_PLUGIN + 1: case A_PLUGIN + 2: case A_PLUGIN + 3: case A_PLUGIN + 4: case A_PLUGIN + 5: case A_PLUGIN + 6:
+    case A_PLUGIN + 7: case A_PLUGIN + 8: case A_PLUGIN + 9: case A_PLUGIN + 10: case A_PLUGIN + 11: case A_PLUGIN + 12:
+    case A_PLUGIN + 13: case A_PLUGIN + 14: case A_PLUGIN + 15: plugins_activate((int)(action - A_PLUGIN)); break;
     case A_AGENT: ask_agent(); break;
     case A_ABOUT: about(); break;
     case A_NEW: if (may_lose_work()) new_song(); break;
@@ -609,7 +631,7 @@ static int act(LONG action)
         draw_tools();
         if (app.view == VIEW_BLOCK) block_draw_rows();
         break;
-    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: case A_VIEW_SAMPLE: case A_VIEW_SYNTH: case A_VIEW_MIDI: set_view((int)(action - A_VIEW_BLOCK)); break;
+    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: case A_VIEW_SAMPLE: case A_VIEW_SYNTH: case A_VIEW_MIDI: case A_VIEW_CHIPLAB: set_view((int)(action - A_VIEW_BLOCK)); break;
     case A_FOLLOW:
         app.follow = !app.follow;
         option_set(PROGRAM_NAME, "Follow", app.follow);
@@ -655,7 +677,7 @@ static int act(LONG action)
 }
 
 static const LONG button_actions[BUTTONS] = {A_NEW, A_OPEN, A_SAVE, A_UNDO, A_REDO, A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE,
-                                             A_STOP, A_EDIT_MODE, A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI};
+                                             A_STOP, A_EDIT_MODE, A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB};
 
 /* ---------------------------------------------------------------- the play position, the meters */
 static LONG shown_block = -1, shown_seq = -1;
@@ -722,6 +744,7 @@ void jam_key_down(UWORD code, UWORD qualifier)
 static void key_up(UWORD code)
 {
     code &= (UWORD)~IECODE_UP_PREFIX;
+    if (app.view == VIEW_CHIPLAB) chiplab_key_up(code);
     if (jam_key >= 0 && code == jam_key) {
         if (!playing() || !app.edit_mode) jam_off(0);
         jam_key = -1;
@@ -762,7 +785,7 @@ static int on_key(UWORD code, UWORD qualifier)
     if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
     if (key_command(qualifier)) {
         const UWORD typed = key_plain(code, qualifier);
-        if (typed >= '1' && typed <= '8') { set_view(typed - '1'); return 1; }
+        if (typed >= '1' && typed <= '9') { set_view(typed - '1'); return 1; }
         if ((typed | 0x20) >= 'a' && (typed | 0x20) <= 'z') {
             r = menubar_shortcut(app.window, typed, qualifier, act);
             if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
@@ -779,6 +802,7 @@ static int on_key(UWORD code, UWORD qualifier)
     case VIEW_SAMPLE: if (sample_key(code, qualifier)) return 1; break;
     case VIEW_SYNTH: if (synth_key(code, qualifier)) return 1; break;
     case VIEW_MIDI: if (midi_key(code)) return 1; break;
+    case VIEW_CHIPLAB: if (chiplab_key(code, qualifier)) return 1; break;
     }
     if (!key_command(qualifier)) jam_key_down(code, qualifier);
     return 1;
@@ -809,6 +833,7 @@ static const char *tip_at(LONG x, LONG y)
     case VIEW_SAMPLE: return sample_tip(x, y);
     case VIEW_SYNTH: return synth_tip(x, y);
     case VIEW_MIDI: return midi_tip(x, y);
+    case VIEW_CHIPLAB: return chiplab_tip(x, y);
     }
     return NULL;
 }
@@ -847,6 +872,7 @@ static int on_press(LONG x, LONG y, UWORD qualifier)
     case VIEW_SAMPLE: sample_press(x, y, qualifier); break;
     case VIEW_SYNTH: synth_press(x, y, qualifier); break;
     case VIEW_MIDI: midi_press(x, y, qualifier); break;
+    case VIEW_CHIPLAB: chiplab_press(x, y, qualifier); break;
     }
     return 1;
 }
@@ -864,6 +890,7 @@ static void on_release(void)
     case VIEW_SAMPLE: sample_release(); break;
     case VIEW_SYNTH: synth_release(); break;
     case VIEW_MIDI: midi_release(); break;
+    case VIEW_CHIPLAB: chiplab_release(); break;
     default: break;
     }
 }
@@ -880,6 +907,7 @@ static void on_move(LONG x, LONG y)
     case VIEW_SAMPLE: sample_move(x, y); break;
     case VIEW_SYNTH: synth_move(x, y); break;
     case VIEW_MIDI: midi_move(x, y); break;
+    case VIEW_CHIPLAB: chiplab_move(x, y); break;
     default: break;
     }
 }
@@ -893,6 +921,7 @@ static void on_wheel(int down)
     case VIEW_SAMPLE: sample_wheel(down); break;
     case VIEW_SYNTH: synth_wheel(down); break;
     case VIEW_MIDI: midi_wheel(down); break;
+    case VIEW_CHIPLAB: chiplab_wheel(down); break;
     case VIEW_SEQUENCE: sequence_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
     case VIEW_INSTRUMENTS: instruments_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
     }
@@ -971,16 +1000,17 @@ static int window_messages(void)
 static void run(void)
 {
     const ULONG window_signal = 1UL << app.window->UserPort->mp_SigBit, drop_signal = drop_begin(app.window);
-    const ULONG position_signal = audio_signal(), port_signal = app_signal(), midi_signal = midi_in_signal();
+    const ULONG position_signal = audio_signal(), port_signal = app_signal(), midi_signal = midi_in_signal(), plugin_signals = plugins_signals();
     int open = 1;
     while (open) {
-        const ULONG got = Wait(window_signal | drop_signal | position_signal | port_signal | midi_signal | SIGBREAKF_CTRL_C);
+        const ULONG got = Wait(window_signal | drop_signal | position_signal | port_signal | midi_signal | plugin_signals | SIGBREAKF_CTRL_C);
         if ((got & SIGBREAKF_CTRL_C) && may_lose_work()) open = 0;
         /* Started again: the running IlaMED comes to the front with the file given; QUIT as File > Quit. */
         if (open && (got & port_signal) && !app_commands(open_given) && may_lose_work()) open = 0;
         if (open && (got & drop_signal)) take_drops();
         if (open && (got & position_signal)) follow_play();
         if (open && (got & midi_signal)) midi_in_handle();
+        if (open && (got & plugin_signals)) plugins_signal(got & plugin_signals);
         if (open && (got & window_signal)) open = window_messages();
     }
     drop_end();
@@ -1025,6 +1055,7 @@ static void start(const char *first, const char *why)
                 app.cell_wide = app.mono->tf_XSize, app.cell_tall = app.mono->tf_YSize + 2, app.cell_base = app.mono->tf_Baseline + 1;
             }
             menu_ticks_into_list();
+            menus_add_plugins();
             lay_out();
             splash_step(4, 5, first ? "Opening the song" : "Ready");
             menubar_attach(app.window, menus, PROGRAM_NAME, A_AGENT, A_ABOUT);
@@ -1119,8 +1150,13 @@ static int program(struct Process *self, struct WBStartup *startup)
         } else {
             app.mix.interp = quality;
             history_reset();
+            plugins_load();
+            audio_lock();
+            plugins_attach();
+            audio_unlock();
             start(first, why);
         }
+        plugins_unload();
         audio_end();
         history_let_go(app.song);
         history_end();

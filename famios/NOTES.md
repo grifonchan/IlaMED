@@ -43,6 +43,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
 | `ila_libc.c`, `ila_libc.h`, `libc/` | the C library the portable core is written against (see below) |
+| `view_chiplab.c` | the Chip Sample Lab view (core `chiplab.c`: live polyphonic preview through the mixer, parameter cells, operator table, waveform and macros drawn with the mouse, render into the instrument as an Undo step) |
+| `plugins.c` | the `.ilp` plugins of the AmigaOS version (`amiga/ila_plugin.h`): LoadSeg from PROGDIR:plugins/, Plugins menu, on_tick from the sound process, signals; a plugin with `midi_out` is refused (MIDI is `core_midi`'s) |
 | `midi.c` | MIDI through `core_midi` (camd.library): the clock process that sends the player's messages when due (`core/midiq.c`), MIDI in (notes played and written) |
 | `view_midi.c` | the MIDI view: input options, instrument MIDI values, controller commands 31-3F, messages 10xx (load, save, send) |
 | `view_synth.c` | the Synth Editor view (waveform drawn with the mouse, volume and waveform scripts, core `synthedit.c`; edits are Undo steps via the sample piece) |
@@ -93,8 +95,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as eight views: Block editor, Sequence and
-  blocks, Instruments, Mixer, the VGM, Sample and Synth editors and MIDI (View menu, Ctrl+1 to Ctrl+8, the tool bar's last icons).
+- One window (FamiOS programs have one), the AmigaOS version's windows as nine views: Block editor, Sequence and
+  blocks, Instruments, Mixer, the VGM, Sample and Synth editors MIDI and the Chip Sample Lab (View menu, Ctrl+1 to Ctrl+9, the tool bar's last icons).
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
   Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
@@ -128,8 +130,6 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is missing (compared with the AmigaOS and desktop versions)
 
-- **Chip Sample Lab**: chip instruments are rendered (FM too) but their patches cannot be edited.
-- **Plugins** (.ilp): IlaMED's own plugin API is not loaded; FamiOS's plugins are a different API.
 - **The Amiga's low-pass filter** button, **screen mode** and **screen font** (FamiOS chooses the screen; the editor's
   letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
 - MIDI controller definitions (31-3F), MIDI messages and an instrument's MIDI values are edited in the MIDI view but are
@@ -140,7 +140,6 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 - During a conversion the progress window's Stop does not stop it; the SPC conversion has no bar and the window is not
   redrawn until it ends.
-- `ila_nofm.c` is no longer built (the FM chips are in): the file can be deleted.
 - Loading and saving run on the window's task, not in `core_worker`: a large module or a slow disk keeps the window
   from redrawing until it is read (the status line says "Loading" first). The export holds the sound's lock (it lends
   instruments to free slots for a moment), so playing is stopped first.
@@ -184,6 +183,13 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
   restores frames and loop;
 - the Synth Editor (Stack 4096): Sample turned into Synth (waveform and script drawn), Add wave, Undo of the type change
   back to the sample. Not run: drawing the waveform, script editing keys, Speeds/Length panels, hybrid, Undo of those;
+- plugins (Stack 4096): PROGDIR:plugins/metronome.ilp loaded (a Plugins menu with Metronome), activated from the menu
+  ("Metronome ON"), the song played with its tick hook running in the sound process; camdmidi.ilp, in the same folder,
+  refused as designed. Not heard; no plugin with signals or put_note tried;
+- the Chip Sample Lab (Stack 4096): Ctrl+9 opens it on a YM2612 patch (operator table, Alg, FB...), a cell dragged, Render >
+  Instr gives a YM2612 sample with its envelope (the FM chip runs on the 68k), Undo brings the SNES sample back. Not run:
+  the live note keys, PSG/wave chips with their bars, Load/Save patch, Codec on a PCM chip, the clock panel. The patch's
+  name cannot be edited here (the instrument takes the chip's name, rename it in the Instruments view);
 - MIDI (Stack 4096, camd.library with the global variables IlaMED.MidiIn and IlaMED.MidiOut both "ilamed.loop", so what is
   sent comes back): the MIDI view opens ("MIDI: camd.library, in all channels"), an instrument given MIDI channel 1, then in edit
   mode a typed note goes out through the clock and comes back in as a second note written one row down with the volume 0C40

@@ -69,7 +69,7 @@ ILA_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips -I$(ROOT)/third_party/emu2149
 CORE_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips
 
 # The program's own files: the one with PROGRAM() first.
-APP_SRC := ilamed.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c view_block.c view_sequence.c view_instruments.c view_mixer.c
+APP_SRC := ilamed.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c
 APP_HDR := $(wildcard *.h)
 # The C library layer of the portable core, and the FM chips' missing back end (compiled as the core is).
 RUNTIME_SRC := ila_libc.c

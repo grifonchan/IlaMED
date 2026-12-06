@@ -27,7 +27,7 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
   sono modifiche.
 - Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
 
-## Una finestra, otto viste
+## Una finestra, nove viste
 
 Le finestre della versione Amiga diventano **viste** della stessa finestra:
 
@@ -41,8 +41,9 @@ Le finestre della versione Amiga diventano **viste** della stessa finestra:
 | Sample Editor | Ctrl+6 | Amiga-8 |
 | Synth Editor | Ctrl+7 | Amiga-9 |
 | MIDI | Ctrl+8 | Amiga-0 |
+| Chip Sample Lab | Ctrl+9 | Amiga-4 |
 
-Le viste si scelgono anche dal menu **View** e con le ultime otto icone della barra.
+Le viste si scelgono anche dal menu **View** e con le ultime nove icone della barra.
 
 Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
 cliccare:
@@ -117,6 +118,25 @@ per i livelli, lettere per i comandi, Invio inserisce, Canc cancella); spento, i
 Pulsanti: Speeds..., Wave -/+, Length..., Add wave, Copy wave, Del wave, i preset (Sine, Saw, Ramp, Square, Triangle,
 Noise, Clear), Instr -/+. Ogni modifica è un passo di Annulla/Ripeti.
 
+## Chip Sample Lab
+
+La vista **Chip Sample Lab** (Ctrl+9) crea strumenti dai chip delle schede arcade (FM, PSG, wavetable; per i chip PCM c'è
+il codec). Chip - / Chip + scelgono il chip (con la sua patch di partenza), Clock... il clock. Le celle dei parametri si
+cambiano trascinando su e giù, con la rotella o con le frecce (Maiusc: passi di 8); per l'FM c'è la tabella degli
+operatori, per WSG e SCC la forma d'onda di 32 passi, per PSG e wavetable le macro di volume e arpeggio, che si
+disegnano col mouse. Mentre la vista è aperta i tasti delle note suonano la patch dal vivo, a più voci.
+**Render > Instr** (**Codec** sui chip PCM) mette il risultato nello strumento scelto, con Note -/+ e Render settings...
+(durata, rilascio, frequenza) che dicono come; è un passo di Annulla. Get instr prende la patch dello strumento, Default
+quella di partenza del chip, Load patch... e Save patch... (.ilpatch, .tfi per l'FM a 4 operatori) i file. Il nome
+della patch non si modifica qui: lo strumento prende il nome del chip, si rinomina nella vista Strumenti. La patch in
+corso di modifica non fa parte di Annulla.
+
+## Plugin
+
+I plugin `.ilp` sono quelli della versione Amiga (`docs/PLUGINS.md`, stessa API): si mettono in `PROGDIR:plugins/`, si
+caricano all'avvio e ognuno ha una voce nel menu **Plugins**. Il MIDI però è quello di FamiOS (`core_midi`): un plugin che
+porta un driver MIDI, come `camdmidi.ilp`, non viene caricato, per non aprire due volte `camd.library`.
+
 ## MIDI
 
 Il MIDI passa per `camd.library` (qualunque driver CAMD: interfacce seriali, USB MIDI, schede audio), con la parte
@@ -160,7 +180,5 @@ se è stata trovata.
 
 ## Cosa non c'è in questa versione
 
-- **Chip Sample Lab**: gli strumenti chip (anche FM) suonano, ma non se ne modificano i parametri.
-- **Plugin** `.ilp`.
 - Il tasto **Filter**, Screen mode, Screen font, posizioni delle finestre.
 - L'apertura di un progetto dalla sua icona sul Workbench.

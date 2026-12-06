@@ -110,8 +110,7 @@ static void type_words(const Instrument *in, char *to)
     char *p;
     if (in->type == INST_CHIP) {
         const ChipInfo *const chip = chip_info(in->patch.chip);
-        p = add_text(add_text(to, "Chip: "), chip ? chip->name : "?");
-        if (chip && chip->family == CHIPFAM_FM) add_text(p, " (plays its frozen sample: no FM chips here)");
+        add_text(add_text(to, "Chip: "), chip ? chip->name : "?");
     } else if (in->synth) {
         p = add_text(to, in->synth->hybrid ? "OctaMED hybrid, " : "OctaMED synth, ");
         add_text(add_number(p, in->synth->nwaves), " waveforms");
