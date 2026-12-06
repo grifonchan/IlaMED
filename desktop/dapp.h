@@ -180,6 +180,7 @@ int  app_save_song(const char *path);
 void app_request_load(void);
 void app_request_save(int ask);
 void app_request_export(void);
+void app_request_export_med(int version);   /* OctaMED MMD1/2/3 */
 void app_request_assist_save(void);
 void assist_save_mod(const char *path);           /* win_vgm.c */
 void app_request_sample(void);

@@ -6,6 +6,7 @@
  */
 #include "../ila_amiga.h"
 #include "fmt_mod.h"
+#include "fmt_medexp.h"
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <stdio.h>
@@ -80,4 +81,33 @@ void export_mod_dialog(void)
     }
     req_message("Export ProTracker MOD", "%s", body);
     app_status(ok ? "MOD exported" : "MOD export failed");
+}
+
+/* An OctaMED module (MMD3 SoundStudio, MMD2 OctaMED 5, MMD1 OctaMED 4): every song of the project, one module each */
+void export_med_dialog(void)
+{
+    static MedExportReport rep;
+    static char text[2048], err[96];
+    char path[256];
+    Song *s = app.song;
+    LONG r;
+    int ver, ok;
+    r = choose("Export OctaMED module",
+               "MMD3|MMD2|MMD1|Cancel",
+               "MMD3: OctaMED SoundStudio (Mix mode, 64 tracks,\n"
+               "pan, echo). MMD2: OctaMED 5. MMD1: OctaMED 4\n"
+               "(hardware mode, no echo or pan).\n"
+               "Every song of the project becomes a module.");
+    if (r == 0) return;
+    ver = r == 1 ? 3 : r == 2 ? 2 : 1;
+    snprintf(path, sizeof(path), "%s.med", s->name[0] ? s->name : "song");
+    if (!req_file("Export OctaMED module as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
+    app_stop();
+    app_lock();
+    ok = med_export(s, ver, path, &rep, err, sizeof err);
+    app_unlock();
+    if (!ok) snprintf(text, sizeof text, "Export failed: %s", err);
+    else { snprintf(text, sizeof text, "Exported to %s\n\n", path); med_export_report_text(&rep, text + strlen(text), (int)sizeof text - (int)strlen(text)); }
+    req_message("Export OctaMED module", "%s", text);
+    app_status(ok ? "OctaMED module exported" : "OctaMED export failed");
 }

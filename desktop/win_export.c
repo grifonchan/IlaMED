@@ -89,6 +89,15 @@ static void export_draw(DWin *w, Rect r)
         b.x += b.w + gap * 3; b.w = 12 * fw;
         if (ui_button(b, "Export...")) app_request_export();
     }
+    y += bh + gap;
+    {   /* OctaMED modules: every song of the project, MMD3 (SoundStudio), MMD2 (OctaMED 5) or MMD1 (OctaMED 4) */
+        Rect b = { x, y, 18 * fw, bh };
+        ui_text(x, y + 3, PEN_BLACK, -1, "OctaMED module:");
+        b.x = x + 16 * fw; b.w = 9 * fw;
+        if (ui_button(b, "MMD3...")) app_request_export_med(3);
+        b.x += b.w + gap; if (ui_button(b, "MMD2...")) app_request_export_med(2);
+        b.x += b.w + gap; if (ui_button(b, "MMD1...")) app_request_export_med(1);
+    }
     y += bh + gap * 2;
     if (last_msg[0]) {
         ui_text(x, y, PEN_BLACK, -1, last_msg);

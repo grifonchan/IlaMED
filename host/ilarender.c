@@ -24,6 +24,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
+#include "fmt_medexp.h"
 #include "../core/spc/spc.h"
 #include <stdio.h>
 #include <time.h>
@@ -164,6 +165,20 @@ static int cmd_toilmd(const char *in, const char *out)
     int ok;
     if (!load_any(s, in)) return 1;
     ok = ilmd_save(s, out);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
+static int cmd_tomed(const char *in, const char *out, int ver)
+{
+    Song *s = song_new();
+    MedExportReport rep;
+    char err[128], text[2048];
+    int ok;
+    if (!load_any(s, in)) return 1;
+    ok = med_export(s, ver, out, &rep, err, sizeof err);
+    if (!ok) fprintf(stderr, "%s\n", err);
+    else { med_export_report_text(&rep, text, sizeof text); fputs(text, stderr); }
     song_free(s);
     return ok ? 0 : 1;
 }
@@ -529,6 +544,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "assist")) return cmd_assist(argc, argv);
+    if (argc >= 4 && !strcmp(argv[1], "tomed")) return cmd_tomed(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 3);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);

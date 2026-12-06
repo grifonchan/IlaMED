@@ -335,7 +335,7 @@ BOOL app_save_song(const char *path)
 /* Menus                                                               */
 /* ------------------------------------------------------------------ */
 enum {
-    M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SCREEN, M_ABOUT, M_QUIT,
+    M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_EXPORT_MED, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
     M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI,
@@ -350,6 +350,7 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Save", (STRPTR)"S", 0, 0, (APTR)M_SAVE },
     { NM_ITEM, (STRPTR)"Save As...", (STRPTR)"A", 0, 0, (APTR)M_SAVEAS },
     { NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)M_EXPORT },
+    { NM_ITEM, (STRPTR)"Export OctaMED module...", NULL, 0, 0, (APTR)M_EXPORT_MED },
     { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Next song", NULL, 0, 0, (APTR)M_SONG_NEXT },
     { NM_ITEM, (STRPTR)"Previous song", NULL, 0, 0, (APTR)M_SONG_PREV },
@@ -482,6 +483,7 @@ void app_handle_menu(UWORD code)
             break;
         }
         case M_EXPORT: { extern void export_mod_dialog(void); export_mod_dialog(); break; }
+        case M_EXPORT_MED: { extern void export_med_dialog(void); export_med_dialog(); break; }
         case M_SCREEN: if (screen_ask_mode()) { reopen_screen(); return; } break;
         case M_FONT:
             if (screen_ask_font()) {

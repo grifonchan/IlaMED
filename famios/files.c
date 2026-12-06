@@ -399,3 +399,69 @@ void export_mod_asked(void)
     say2("Exported: ", file_part(path));
     ask_yes(app.window, "Export ProTracker MOD", report, "OK");
 }
+
+/* ---------------------------------------------------------------- the OctaMED export (MMD3, MMD2, MMD1) */
+static int med_version = 3;
+static MedExportReport med_report;
+static int med_exported;
+
+static int write_med(const char *path, void *data)
+{
+    IlaBuf b;
+    int ok;
+    char err[96];
+    (void)data;
+    buf_init(&b);
+    freeze_chip_instruments();
+    audio_lock();
+    ok = med_export_mem(app.song, med_version, &b, &med_report, err, sizeof err);
+    audio_unlock();
+    ok = ok && !b.error && save_whole(path, b.data, b.size, NULL);
+    buf_free(&b);
+    med_exported = ok;
+    return ok;
+}
+
+void export_med_asked(void)
+{
+    static struct SaveAsKind kind = {"Export as an OctaMED module", "#?.med", ".med", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80], report[2400];
+    int choice, done;
+    if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
+    choice = ask_yes(app.window, "Export OctaMED module",
+                     "MMD3: OctaMED SoundStudio (Mix mode, pan, echo).\nMMD2: OctaMED 5.\nMMD1: OctaMED 4 (hardware mode, no echo or pan).\nEvery song of the project becomes a module.",
+                     "MMD3|MMD2|MMD1|Cancel");
+    if (choice < 1 || choice > 3) return;
+    med_version = 4 - choice;
+    if (playing()) play_stop();
+    safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 6);
+    add_text(untitled + text_length(untitled), ".med");
+    kind.untitled = untitled;
+    kind.drawer = song_drawer[0] ? song_drawer : NULL;
+    copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
+    say("Exporting...");
+    med_exported = 0;
+    done = saveas_ask(app.window, &kind, path, sizeof path, write_med, NULL);
+    if (done == SAVEAS_FAILED) {
+        tell("The module could not be exported to ", path, med_exported ? ": the disk may be full or write-protected." : ": memory may be short.");
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    add_text_room(add_text_room(report, report + sizeof report, "Exported as "), report + sizeof report, file_part(path));
+    {   /* the report text of the core uses stdio; here only the headline and the counts that matter */
+        char *p = report + text_length(report), *const end = report + sizeof report;
+        const MedExportReport *r = &med_report;
+        p = add_text_room(add_number(add_text_room(p, end, "\n"), (ULONG)r->songs), end, " song(s).\n");
+        if (r->instr_over_63) p = add_text_room(add_number(add_text_room(p, end, "- instruments above 63 left out: "), (ULONG)r->instr_over_63), end, "\n");
+        if (r->octave_lowered) p = add_text_room(add_number(add_text_room(p, end, "- instruments lowered by octaves: "), (ULONG)r->octave_lowered), end, "\n");
+        if (r->snes_echo) p = add_text_room(add_number(add_text_room(p, end, "- songs with the SNES echo (not written): "), (ULONG)r->snes_echo), end, "\n");
+        if (r->mix_lost) p = add_text_room(p, end, "- Mix mode is not in this format.\n");
+        if (r->pan_lost) p = add_text_room(p, end, "- Track pans are not in this format.\n");
+        if (r->echo_lost) p = add_text_room(p, end, "- The echo is not in this format.\n");
+        if (r->notes_clamped) p = add_text_room(add_number(add_text_room(p, end, "- notes out of range: "), (ULONG)r->notes_clamped), end, "\n");
+        (void)p;
+    }
+    text_wrap(report, 70);
+    say2("Exported: ", file_part(path));
+    ask_yes(app.window, "Export OctaMED module", report, "OK");
+}

@@ -79,6 +79,7 @@ Le scorciatoie sono **Ctrl+tasto**; Amiga destro + tasto fa lo stesso.
 | Taglia / copia il blocco | Shift+Amiga-X / C | **Ctrl+Shift+X / Ctrl+Shift+C** |
 | Incolla | Amiga-V | Ctrl+V |
 | Export MOD | Amiga-E | Ctrl+E |
+| Export OctaMED (MMD3 / MMD2 / MMD1) | – | – (menu File, "Export OctaMED module...") |
 | Menu da tastiera | – | F10 |
 
 I tasti dell'editor sono quelli di OctaMED: note, Del, Backspace, Return, frecce, F1–F9, Spazio, Tab. Vedi la

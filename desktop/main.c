@@ -8,6 +8,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
+#include "fmt_medexp.h"
 #include "spc/spc.h"
 #include "fmt_sample.h"
 #include "vgm/vgmplay.h"
@@ -263,7 +264,8 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED };
+static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
 static char req_path[1024];
@@ -294,6 +296,8 @@ void app_request_save(int ask)
     SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAVE, window, ilmd_filter, 1, NULL);
 }
 void app_request_export(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL); }
+static const SDL_DialogFileFilter med_filter[] = { { "OctaMED", "med;mmd1;mmd2;mmd3" } };
+void app_request_export_med(int version) { med_export_version = version; SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_MED, window, med_filter, 1, NULL); }
 void app_request_assist_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_ASSIST, window, mod_filter, 1, NULL); }
 static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
 void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
@@ -333,6 +337,22 @@ static void export_mod(const char *path)
     export_set_result(msg, &w);
     app_status("%s", msg);
     win_open(&win_export);
+}
+
+static void export_med(const char *path)
+{
+    MedExportReport rep;
+    char err[128] = "", p[1024];
+    size_t n = strlen(path);
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 4 || SDL_strcasecmp(path + n - 4, ".med")) ? ".med" : "");
+    app_stop();
+    app_lock();
+    ok = med_export(app.song, med_export_version, p, &rep, err, sizeof err);
+    app_unlock();
+    if (!ok) { snprintf(pending_report, sizeof pending_report, "OctaMED export failed: %.200s", err); app_status("OctaMED export failed"); return; }
+    med_export_report_text(&rep, pending_report, sizeof pending_report);
+    app_status("Exported %s (MMD%d)", p, med_export_version);
 }
 
 static void load_sample(const char *path)
@@ -384,6 +404,7 @@ static void handle_requests(void)
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
     case REQ_VGM_SAVE: vgmed_save_file(p); break;
     case REQ_ASSIST: assist_save_mod(p); break;
+    case REQ_EXPORT_MED: export_med(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
     case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }
@@ -550,6 +571,11 @@ static void main_draw(DWin *w, Rect r)
     if (ui_spin(x, y, "Song", 5, &v, 1, song_count(s), NULL)) app_select_song(v - 1);
     if (ui_button((Rect){ x + 22 * fw, y, 9 * fw + 8, bh }, "Add song")) app_add_song();
     if (ui_button((Rect){ x + 33 * fw, y, 12 * fw + 8, bh }, "Remove song")) app_remove_song();
+    {   /* the open song's name, edited in place */
+        static char song_name_id;
+        int nx = x + 47 * fw, nw = r.x + r.w - 6 - nx;
+        if (nw >= 12 * fw && ui_text_field((Rect){ nx, y, nw, bh }, &song_name_id, s->name, 63)) app_set_modified(1);
+    }
 
     y += bh + gap;
     v = app.cur_block;

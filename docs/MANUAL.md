@@ -21,6 +21,7 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 11. [Conversione VGM → modulo](#11-conversione-vgm--modulo)
 12. [Export ProTracker (MOD)](#12-export-protracker-mod)
 13. [Import OctaMED (MED)](#13-import-octamed-med)
+    - [13b. Export OctaMED (MMD3, MMD2, MMD1)](#13b-export-octamed-mmd3-mmd2-mmd1)
 14. [Formati di file](#14-formati-di-file)
 15. [Menu e scorciatoie](#15-menu-e-scorciatoie)
 16. [Plugin](#16-plugin)
@@ -645,11 +646,29 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 | Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) su tracce **non** MIDI | Non hanno effetto (come in OctaMED) e vengono scartati; il report dice quanti sono. |
 | **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: il filtro si comanda solo a mano, con **Filter** nel pannello principale (sezione 5). |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
-| Più canzoni nello stesso file | Si importa solo la prima. |
+| Più canzoni nello stesso file (multi-modulo) | Diventano i brani del progetto (sezione 21). |
 
 **Riproduzione**: il riferimento dei test è OpenMPT. Tutti i 700 moduli SoundStudio di prova si caricano. Su 60 di questi, scelti a caso tra quelli senza strumenti synth, lo spettro coincide in media al 99%. Nei brani che si scostavano di più, il confronto traccia per traccia dà quasi sempre una correlazione sopra 0,9. Sui brani con strumenti synth (per esempio Space Station, Moods-Yeah, Synthese) l'andamento del volume coincide con OpenMPT tra 0,9 e 0,99. Una differenza nota: OpenMPT suona i moduli MED circa lo 0,1-0,4% più veloce del tempo scritto nel file; IlaMED segue il tempo del file.
 
 ---
+
+## 13b. Export OctaMED (MMD3, MMD2, MMD1)
+
+**Project ▸ Export OctaMED module...** (Amiga e FamiOS, nel menu File: scelta del formato **MMD3**, **MMD2** o **MMD1**, poi il nome del file; desktop: i tre bottoni **MMD3...**, **MMD2...**, **MMD1...** nella finestra Export; da riga di comando `ilarender tomed in.ilmd out.med [3|2|1]`). Ogni brano del progetto diventa un modulo, e i moduli sono concatenati con `nextmod` come i multi-modulo di OctaMED. Alla fine un riquadro elenca quello che il formato non può tenere.
+
+| Formato | Programma | Cosa tiene |
+|---|---|---|
+| **MMD3** | OctaMED SoundStudio | tutto quello che segue: Mix mode, 64 tracce, pan di traccia, eco (Normale e Cross), volume adjust, separazione stereo |
+| **MMD2** | OctaMED 5 | come MMD3; in modalità hardware (brani non Mix) senza pan |
+| **MMD1** | OctaMED 4 | solo modalità hardware (Paula), niente eco né pan né volume adjust; i volumi di traccia solo per le prime 16 |
+
+**Come vengono scritti**: strumenti campione a 8 o 16 bit con loop; il nome e i parametri hold/decay, finetune, MIDI; i comandi con i numeri OctaMED (quelli senza equivalente sono contati nel rapporto); la colonna volume e il secondo comando vanno nelle pagine di comandi extra del blocco; nomi di blocco, sequenza, tempo (anche frazionario, scegliendo le righe per battuta che ci si avvicinano di più, se il brano non ha comandi di tempo), messaggi MIDI e controller 31-3F.
+
+**Altezza delle note**: OctaMED suona il Do-2 a 8372 Hz (Mix) o 8363 Hz (hardware) e ha un limite in alto (Do-5 in Mix, Do-4 in hardware). IlaMED porta la frequenza del campione sulla sua con un numero intero di semitoni, e il resto (fino a 1/16 di semitono) nel finetune (a passi di 1/8). Gli strumenti le cui note superano il limite si dimezzano di un'ottava (o più) e le loro note scendono di 12; in MMD2 e MMD1, che non scendono sotto la nota 1, i campioni che servono più in basso si raddoppiano per interpolazione lineare.
+
+**Non passano**: gli strumenti sopra il 63 (il formato ne ha 63), l'eco SNES, i comandi 2B/2C e quelli senza numero OctaMED, il mute di traccia (il file non lo ha), gli strumenti chip e synth restano come campione (la forma d'onda 0 per i synth), il BPM sopra 240 nei comandi 0F.
+
+**Verifica**: il modulo riletto da IlaMED e da OpenMPT (lettore indipendente) suona come l'originale (correlazione dell'inviluppo 0,97-1,00 su brani di OctaMED veri, con il Mix mode, MMD3 e MMD2 con lo stesso volume; MMD1 più forte, perché non ha il volume adjust). Il test è nella suite (`host/tests/run.sh`).
 
 ## 14. Formati di file
 
@@ -658,7 +677,7 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 | `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip e parametri MIDI, controller 31-3F e messaggi MIDI, VGM allegato) | sì | sì |
 | `.syx` (o qualunque file) | Messaggio MIDI grezzo, per la finestra MIDI | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
-| `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | — |
+| `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | sì: MMD3, MMD2, MMD1 (sezione 13b) |
 | `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | `ilarender bake` |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
@@ -943,7 +962,7 @@ I plugin `.ilp` si caricano come nella versione Amiga, tranne quelli che portano
 Un progetto può contenere **più brani** (menu, livello 1, game over...) che **condividono lo stesso banco di strumenti**: uno strumento
 usato da due brani sta in memoria, e nel file, una volta sola.
 
-- **Amiga e desktop**: nel pannello principale il campo **Song** sceglie il brano, **Add song** ne aggiunge uno vuoto, **Remove song**
+- **Amiga e desktop**: nel pannello principale il campo **Song** sceglie il brano (sull'Amiga il campo di testo accanto cambia il nome del brano; sul desktop il campo a destra dei bottoni), **Add song** ne aggiunge uno vuoto, **Remove song**
   toglie quello aperto (gli strumenti restano). Sul desktop sono i bottoni del pannello; sull'Amiga le voci **Next song**,
   **Previous song**, **Add a song**, **Remove this song** del menu Project. **FamiOS**: menu Song (le stesse voci); nella riga di
   stato il brano è `2/3 "Nome"`. Cambiando brano la riproduzione si ferma, il cursore torna all'inizio e Annulla riparte da zero.
@@ -953,7 +972,7 @@ usato da due brani sta in memoria, e nel file, una volta sola.
   altri lettori li riproducono in sequenza o in loop; IlaMED riconosce i brani dai salti, e in più il file ha in fondo un
   elenco `ILMS` (nome e tracce di ogni brano). Il limite di 128 posizioni e 31 strumenti vale per tutti i brani insieme.
 - **OctaMED**: i moduli concatenati (`nextmod`, "multi-module" di OctaMED) diventano i brani del progetto; gli strumenti uguali
-  fra moduli vengono uniti. IlaMED non scrive file OctaMED.
+  fra moduli vengono uniti. Si esporta l'inverso: **Export OctaMED module** (sezione 13b) scrive un modulo per brano, concatenati con `nextmod`.
 - **Da riga di comando**: `ilarender join out.ilmd a.mod b.med c.ilmd` mette più file in un solo progetto (gli strumenti identici
   si uniscono); `out.mod` invece scrive un MOD multi-brano. `ilarender info` elenca brani e strumenti; `ILA_SONG=n` sceglie il
   brano di `render`.

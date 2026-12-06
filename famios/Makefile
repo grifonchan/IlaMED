@@ -79,7 +79,7 @@ APP_HDR := $(wildcard *.h) $(CORE_HDR)
 RUNTIME_SRC := ila_libc.c
 # IlaMED's portable core, unchanged, compiled from core/ (what the FamiOS version uses; see NOTES.md).
 ILA_SRC := core/ila_buf.c core/midiq.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c \
-           core/fmt_med.c core/medsynth.c core/chiplab.c core/synthedit.c core/chips/patchfile.c \
+           core/fmt_med.c core/fmt_medexp.c core/medsynth.c core/chiplab.c core/synthedit.c core/chips/patchfile.c \
            core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/fmt_sample.c core/sampleops.c core/chips/chip.c \
            core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c core/chips/chippatch.c \
            third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c

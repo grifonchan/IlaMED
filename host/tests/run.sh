@@ -56,6 +56,20 @@ if [ -d "$MED" ]; then
     $B/ilarender render "$f" $O/bk_ref.wav 20 >/dev/null 2>&1
     python3 host/tests/compare_wav.py $O/bk_ref.wav $O/bk_ilb.wav 0.9 1.25 || fail=1
   done
+  for t in "Cyril" "-3 Degrees"; do                 # OctaMED export (MMD3, MMD2, MMD1): read back by IlaMED and by OpenMPT
+    f=$(find testdata/med -name "$t.med" | head -1); [ -n "$f" ] || continue
+    $B/ilarender render "$f" $O/mx_ref.wav 20 >/dev/null 2>&1
+    for v in 3 2 1; do
+      lv=1.3; [ $v = 1 ] && lv=2.5                  # MMD1 has no volume adjust / mix halving: louder, as reported
+      step "OctaMED export MMD$v of $t, read back by IlaMED"
+      $B/ilarender tomed "$f" $O/mx.med $v >/dev/null 2>&1 && $B/ilarender render $O/mx.med $O/mx_back.wav 20 >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/mx_ref.wav $O/mx_back.wav 0.95 $lv || fail=1
+      if command -v openmpt123 >/dev/null; then
+        step "OctaMED export MMD$v of $t, read by OpenMPT"
+        rm -f $O/mx.med.wav; openmpt123 -q --render --no-float --samplerate 44100 --force --end-time 20 $O/mx.med >/dev/null 2>&1
+        python3 host/tests/compare_wav.py $O/mx_ref.wav $O/mx.med.wav 0.85 || fail=1
+      fi
+    done
+  done
   if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc" ] && command -v vasmm68k_mot >/dev/null; then
     f=$(find testdata/med -name "Universal Death.med" | head -1)
     if [ -n "$f" ]; then
