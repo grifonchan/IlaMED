@@ -649,7 +649,7 @@ static void song_add(void)
 static void song_remove_asked(void)
 {
     if (song_count(app.song) < 2) { say("The only song of the project cannot be removed."); return; }
-    if (!ask_yes(app.window, "Remove the song", "Remove this song from the project? The instruments stay.", "Remove")) return;
+    if (ask_yes(app.window, "Remove the song", "Remove this song from the project? The instruments stay.", "Remove|Cancel") != 1) return;
     audio_lock();
     player_stop(&app.player);
     audio_unlock();

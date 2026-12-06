@@ -49,12 +49,12 @@ if [ -d "$MED" ]; then
     $B/ilarender toilmd "$f" $O/med_rt.ilmd >/dev/null 2>&1 && $B/ilarender info $O/med_rt.ilmd >/dev/null 2>&1 || { bad=$((bad+1)); echo "  failed: $f" >>$O/med_fail.txt; }
   done
   [ $bad = 0 ] && echo "OK ($n files)" || ko "($bad of $n, see $O/med_fail.txt)"
-  for t in "Universal Death" "Beat-Sweet-Baby"; do        # the baked file played by the C player against the editor's own render
-    f=$(find testdata/med -name "$t.med" | head -1); [ -n "$f" ] || continue
+  for t in "Universal Death" "Beat-Sweet-Baby" "Superstitious" "The Seven Spoons"; do        # the baked file played by the C player against the editor's own render
+    f=$(find testdata/med -name "$t*.med" | head -1); [ -n "$f" ] || continue
     step "baked ILBK vs the editor: $t"
     $B/ilarender bake "$f" $O/bk.ilb >/dev/null 2>&1 && $B/ilarender ilbplay $O/bk.ilb $O/bk_ilb.wav 0 20 >/dev/null 2>&1
     $B/ilarender render "$f" $O/bk_ref.wav 20 >/dev/null 2>&1
-    python3 host/tests/compare_wav.py $O/bk_ref.wav $O/bk_ilb.wav 0.9 || fail=1
+    python3 host/tests/compare_wav.py $O/bk_ref.wav $O/bk_ilb.wav 0.9 1.25 || fail=1
   done
   if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc" ] && command -v vasmm68k_mot >/dev/null; then
     f=$(find testdata/med -name "Universal Death.med" | head -1)

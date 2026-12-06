@@ -337,6 +337,10 @@ static int cmd_ilbplay(const char *in, const char *out, int song, int maxsec, in
     if (fread(d, 1, (size_t)n, f) != (size_t)n) return 1;
     fclose(f);
     if (!ilb_open(p, d, (uint32_t)n)) { fprintf(stderr, "not an ILBK file\n"); return 1; }
+    if (!getenv("ILA_NOECHO")) {                 /* the song's echo, if it has one */
+        uint32_t fr = ilb_echo_frames(p, song, (uint32_t)rate);
+        if (fr) ilb_set_echo_buffer(p, (int32_t *)calloc(fr * 2, sizeof(int32_t)), fr);
+    }
     if (!ilb_start(p, song, 0, (uint32_t)rate)) { fprintf(stderr, "no such song\n"); return 1; }
     if (getenv("ILA_SOLO")) { int k, solo = atoi(getenv("ILA_SOLO")); for (k = 0; k < ILB_MAX_TRACKS; k++) if (k != solo) p->v[k].tvol = 0; }
     pcm = (int16_t *)malloc((size_t)max * 4);
@@ -344,6 +348,10 @@ static int cmd_ilbplay(const char *in, const char *out, int song, int maxsec, in
         uint32_t k = max - pos > 1024 ? 1024 : max - pos;
         ilb_mix(p, pcm + (size_t)pos * 2, k);
         pos += k;
+        if (getenv("ILA_POS")) {                  /* debug: when each sequence position starts */
+            static int last = -1;
+            if (p->seq_pos != last) { last = p->seq_pos; fprintf(stderr, "%8.3f s  seq %3d  bpm %u tpl %d\n", pos / (double)rate, p->seq_pos, (unsigned)p->bpm, p->tpl); }
+        }
     }
     printf("played %u frames (%.2f s)\n", pos, pos / (double)rate);
     write_wav(out, pcm, pos, (uint32_t)rate);

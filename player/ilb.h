@@ -10,9 +10,16 @@
  * The same player exists in 68k assembler (ilb_play.s, same calls, register-based).
  *
  * File layout (all numbers big-endian; offsets are from the start of the file):
- *   header   0  'ILBK'   4 u8 version (1)   5 u8 flags (ILB_F_*)   6 u8 songs   7 u8 highest instrument number
+ *   header   0  'ILBK'   4 u8 version (2)   5 u8 flags (ILB_F_*)   6 u8 songs   7 u8 highest instrument number
  *            8  u32 songtab (songs x u32 offset of a song record)   12 u32 insttab ((highest+1) x u32, 0 = none)
  *   song     0  u16 blocks  2 u16 sequence length  4 u8 tracks  5 u8 ticks per line  6 u16 BPM  8 u8 master volume 0..64
+ *            9 u8 BPM fraction 0..99 (hundredths: a tempo of 143.99 is 143 + 99; 0 in a file made before it existed)
+ *            10 u16 gain (1/256 units: the editor's mix volume adjust x song master / 64, halved for OctaMED "halve" songs;
+ *            256 = the editor's level of a song at 100%. 0 = the old rule, 512 >> headroom shift by track count)
+ *            24 s8 OctaMED stereo separation -4..4 (the editor's: L -= R >> (5 - |sep|), R -= L >> (5 - |sep|); + when negative)
+ *            32 u8 echo type (0 none, 1 echo, 2 cross echo, 3 SNES echo)  33 u8 depth (each repeat is 1/2^depth)  34 u16 delay in ms
+ *            36 u8 level (SNES)  37 s8 feedback (SNES)  38 s8[8] FIR taps (SNES)   (the record is 48 bytes)
+ *            The track table's volume byte: bit 7 = the track is not sent to the echo.
  *            12 u32 sequence (u16 per position: the block number)  16 u32 blocktab (blocks x u32)
  *            20 u32 tracktab (tracks x [u8 volume 0..64, s8 pan -16..16])
  *   block    0  u16 rows   2  rows x u16 offset of the row from the start of the block, then the rows.
@@ -20,9 +27,11 @@
  *            A cell is: u8 mask, then in this order the fields the mask names:
  *              0x01 note (1..96, 0x80 = note off)  0x02 instrument (1..255)  0x04 volume column (1..65 = volume 0..64)
  *              0x08 effect 1 (cmd, arg)  0x10 effect 2 (cmd, arg)   (OctaMED effect numbers)
- *   instrument (24 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
- *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it)
- *            18 u8 volume 0..64  19 u8 pad  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u16 pad.
+ *   instrument (28 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
+ *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it), 22 u8 its fraction (1/256)
+ *            18 u8 volume 0..64  19 s8 fine tune (-8..7, already in the period of C-2; 15xx replaces it)  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u8 period fraction  23 u8 lowest period the instrument may play (0 = 16; 1 = a rendered chip
+ *            instrument, which has no lowest note)  24 s8 transposition (it is in the period of C-2; the player needs it for the limits of
+ *            the note range: note + transposition is held between 1 and 96, 1 only for samples)  25..27 pad.
  *            The sample data is signed 8-bit, 2-byte aligned.
  *
  *   The last 2 bytes of the file are zero: Paula plays them where a sample has no loop. The file must start at an even
@@ -31,7 +40,8 @@
  * Effects the player knows (the converter drops the others and says so): 00 arpeggio, 01/02 slide up/down,
  * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 09 ticks per line,
  * 0A/0D volume slide, 0B position jump, 0C volume, 0F tempo (01..F0 BPM) / pattern break (00) / stop (FE) / voice off (FF),
- * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row.
+ * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row,
+ * 15 fine tune of this note (-8..7, 1/8 semitone), 0FFD new pitch without striking the sample again.
  */
 #ifndef ILB_H
 #define ILB_H
@@ -61,6 +71,8 @@ typedef struct IlbVoice {
     uint8_t  inst, porta, vspeed, vdepth, vpos, cmd[2], arg[2], cut, pad;
     int8_t   pan;                  /* -16..16 */
     uint8_t  tvol;                 /* the track's own volume 0..64 */
+    uint8_t  dry;                  /* not sent to the song's echo */
+    uint8_t  minper;               /* lowest period of the instrument */
 } IlbVoice;
 
 typedef struct Ilb {
@@ -68,6 +80,12 @@ typedef struct Ilb {
     uint32_t       size;
     const uint8_t *song;           /* the song record being played */
     uint8_t        tracks, tpl, master, loop, shift;
+    int8_t         sep;                         /* OctaMED stereo separation */
+    uint8_t        echo_type, echo_depth, echo_level, echo_on;   /* the song's echo (0 off, 1 echo, 2 cross, 3 SNES); on = it has its buffer */
+    int8_t         echo_fb, echo_fir[8];
+    int32_t       *echo_buf;                    /* the delay line, given by ilb_set_echo_buffer() */
+    uint32_t       echo_cap, echo_len, echo_pos;   /* frames it holds, frames of the delay, where it is */
+    uint16_t       gain;                        /* the song's mix gain, 1/256 units */
     uint16_t       bpm, seqlen, nblocks;
     uint32_t       bpm100;                      /* tempo x 100 (22C gives fractions) */
     uint16_t       seq_pos, row, tick;
@@ -82,6 +100,11 @@ typedef struct Ilb {
     int32_t        acc[ILB_CHUNK * 2];          /* the mixer's sums (a chunk of frames) */
 } Ilb;
 
+/* The song's echo needs a delay line in RAM (stereo int32: 8 bytes a frame). ilb_echo_frames() says how many frames the song
+ * wants at a mixing rate (0 = no echo); give the buffer with ilb_set_echo_buffer() BEFORE ilb_start(). Without it the song
+ * plays dry. */
+uint32_t ilb_echo_frames(const Ilb *p, int song, uint32_t rate);
+void ilb_set_echo_buffer(Ilb *p, int32_t *buf, uint32_t frames);
 /* validate a file; returns the number of songs, or 0 if it is not a usable ILBK file */
 int  ilb_open(Ilb *p, const uint8_t *file, uint32_t size);
 /* start a song. rate = the software mixer's output rate (0 when the hardware plays). loop: start again at the end */

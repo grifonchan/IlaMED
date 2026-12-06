@@ -47,12 +47,18 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 
 - Note, strumenti, colonna volume, due colonne effetto (numeri OctaMED): 00 arpeggio, 01/02 slide, 03 portamento, 04/14 vibrato,
   05/06 con slide di volume, 08 hold/decay, 09 velocità, 0A/0D volume, 0B salto, 0C volume, 0F tempo/pausa/stop/voce spenta,
-  11/12 slide fini, 18 note cut, 19 sample offset, 1A/1B volume fine, 1D salto a riga, 1F0y retrigger, 2C tempo fine, 2E pan.
-  Gli altri vengono tolti dal convertitore, che li elenca.
+  0FFD cambio di altezza senza ripartire, 11/12 slide fini, 15 finetune della nota, 18 note cut, 19 sample offset,
+  1A/1B volume fine, 1D salto a riga, 1F0y retrigger, 2C tempo fine, 2E pan. Gli altri vengono tolti dal convertitore, che li elenca.
+- Come l'editor: tempo frazionario, livello del mix (mix gain, master, "halve"), pan lineare (16 ± pan), separazione stereo OctaMED,
+  limite di nota (nota + transpose tra 1 e 96, 1 solo per i campioni) e di periodo (57 per i campioni).
+- **Eco** (Normal, Cross, SNES con filtro): serve una delay line in RAM (8 byte a frame). `ilb_echo_frames(&p, song, rate)` dice quanti
+  frame vuole il brano (0 = niente eco); si dà il buffer con `ilb_set_echo_buffer(&p, buf, frames)` **prima** di `ilb_start`. Senza buffer
+  il brano suona asciutto. Solo con il mixer software (con Paula non c'è eco).
 - Strumenti: campioni a 8 bit, loop; gli strumenti sintetici (synth/hybrid OctaMED) suonano solo la prima forma d'onda.
-- Il mixer è "come Paula": niente interpolazione, un campione per passo.
-- Il mixer lascia margine in base alle tracce (4: nessuno, 8: metà...): il volume non si satura con molte tracce.
+- Il mixer è "come Paula": niente interpolazione, un campione per passo, periodi interi: l'altezza può differire dall'editor fino a
+  circa 0,5% sulle note molto acute.
 - Loop del brano: `loop = 1` ricomincia; `p.loops` conta le volte che è arrivato in fondo.
+- Il formato è alla versione 2 (record strumento da 28 byte, record brano da 48): i file della versione 1 vanno rifatti con `bake`.
 
 ## Verifiche
 

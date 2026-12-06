@@ -79,6 +79,60 @@ int main(void)
     CHECK(ilb_tick_hz100(&p) == 5000, "125 BPM = 50 ticks per second");   /* song 1 keeps the default tempo */
 
     free(img);
+
+    /* fidelity details: BPM fraction, mix gain, 15xx fine tune, 0FFD, echo */
+    {
+        Song *c = song_new();
+        uint8_t *im2 = NULL; uint32_t sz2 = 0;
+        static Ilb q;
+        static int16_t o1[22050 * 2], o2[22050 * 2];
+        uint32_t k;
+        song_set_tracks(c, 4);
+        sample(&c->instr[1], 3, 400);
+        block_resize(c->blocks[0], 16);
+        c->bpm = 143; c->bpm_frac = 99;
+        put(c, 0, 0, 25, 1, 0, 0);
+        CHECK(bake_project(c, &im2, &sz2, rep, sizeof rep) && ilb_open(&q, im2, sz2) && ilb_start(&q, 0, 1, 44100), "bake a fractional tempo");
+        CHECK(ilb_tick_hz100(&q) == (14399u * 2) / 5, "the BPM fraction is kept (143.99)");
+        ilb_mix(&q, o1, 22050);
+        free(im2);
+        c->mix_gain = 200; c->bpm_frac = 0;
+        CHECK(bake_project(c, &im2, &sz2, rep, sizeof rep) && ilb_open(&q, im2, sz2) && ilb_start(&q, 0, 1, 44100), "bake a gain of 200%");
+        ilb_mix(&q, o2, 22050);
+        { uint32_t e1 = energy(o1, 22050 * 2), e2 = energy(o2, 22050 * 2);
+          CHECK(e2 > e1 * 3 && e2 < e1 * 5, "a mix gain of 200% makes the song twice as loud (four times the energy)"); }
+        free(im2);
+        /* 15xx: the period changes by the fine tune; 0FFD: the pitch changes, the sample is not struck again */
+        c->mix_gain = 100;
+        put(c, 4, 0, 25, 0, 0x15, 0xF8);                         /* -8 = one semitone down in period terms: higher pitch */
+        put(c, 8, 0, 25, 0, 0x0F, 0xFD);
+        CHECK(bake_project(c, &im2, &sz2, rep, sizeof rep) && strstr(rep, "15 x") == NULL && strstr(rep, "0F x") == NULL, "15xx and 0FFD are not dropped");
+        CHECK(ilb_open(&q, im2, sz2) && ilb_start(&q, 0, 0, 0), "start without a mixer");
+        {
+            int32_t p0, p4;
+            ilb_tick(&q);
+            p0 = q.v[0].period;
+            for (k = 1; k < 25; k++) ilb_tick(&q);              /* tick 24 = row 4 (6 ticks a line) */
+            p4 = q.v[0].period;
+            CHECK(p0 > 100 && p4 > p0 && (double)p4 / p0 > 1.055 && (double)p4 / p0 < 1.064, "15F8: the period is 2^(8/96) longer (one semitone lower)");
+            q.v[0].trig = 0;
+            for (k = 25; k < 49; k++) ilb_tick(&q);             /* tick 48 = row 8: 0FFD */
+            CHECK(q.v[0].trig == 0 && q.v[0].period == p0, "0FFD: the pitch is the note's, the sample is not struck again");
+        }
+        free(im2);
+        /* echo: the delay line comes from the caller; without it the song plays dry */
+        c->echo_type = 1; c->echo_depth = 1; c->echo_ms = 100;
+        CHECK(bake_project(c, &im2, &sz2, rep, sizeof rep) && ilb_open(&q, im2, sz2), "bake an echo");
+        CHECK(ilb_echo_frames(&q, 0, 44100) == 4410, "100 ms at 44100 Hz = 4410 frames");
+        CHECK(ilb_start(&q, 0, 1, 44100), "start dry");
+        ilb_mix(&q, o1, 22050);
+        { static int32_t line[4410 * 2]; ilb_set_echo_buffer(&q, line, 4410);
+          CHECK(ilb_start(&q, 0, 1, 44100) && q.echo_on, "start with the delay line");
+          ilb_mix(&q, o2, 22050);
+          CHECK(memcmp(o1, o2, sizeof o1) != 0 && energy(o2, 22050 * 2) > energy(o1, 22050 * 2), "the echo adds to the sound"); }
+        free(im2);
+        song_free(c);
+    }
     song_free(a); song_free(b);
     if (!fails) printf("ilb: ok\n");
     return fails ? 1 : 0;

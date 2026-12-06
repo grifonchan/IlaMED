@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two renders of the same song: duration, loudness envelope
 correlation and dominant pitch per window. Exit 1 if they differ too much.
-usage: compare_wav.py a.wav b.wav [min_corr]"""
+usage: compare_wav.py a.wav b.wav [min_corr [max_level_ratio]]"""
 import sys, wave
 import numpy as np
 
@@ -51,8 +51,11 @@ def main():
         if fa.sum() > 1e-3 and fb.sum() > 1e-3:
             sims.append(float(fa @ fb / (np.linalg.norm(fa) * np.linalg.norm(fb))))
     spec = float(np.mean(sims)) if sims else 0.0
-    ok = corr >= min_corr and spec >= min_corr and abs(la - lb) < 0.5
-    print(f'len {la:.2f}s vs {lb:.2f}s  envelope corr {corr:.3f}  spectral sim {spec:.3f}  {"OK" if ok else "FAIL"}')
+    # overall level: the second render over the first (a tempo or gain that was left out shows here)
+    level = float(np.std(b[:n]) / max(np.std(a[:n]), 1e-9))
+    max_level = float(sys.argv[4]) if len(sys.argv) > 4 else 0
+    ok = corr >= min_corr and spec >= min_corr and abs(la - lb) < 0.5 and (not max_level or 1 / max_level <= level <= max_level)
+    print(f'len {la:.2f}s vs {lb:.2f}s  envelope corr {corr:.3f}  spectral sim {spec:.3f}  level {level:.2f}  {"OK" if ok else "FAIL"}')
     sys.exit(0 if ok else 1)
 
 

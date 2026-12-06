@@ -20,6 +20,15 @@ static void ob(Out *o, uint32_t v)
 static void o16(Out *o, uint32_t v) { ob(o, v >> 8); ob(o, v); }
 static void o32(Out *o, uint32_t v) { ob(o, v >> 24); ob(o, v >> 16); ob(o, v >> 8); ob(o, v); }
 static void put32(Out *o, uint32_t at, uint32_t v) { if (!o->bad && at + 4 <= o->n) { o->d[at] = (uint8_t)(v >> 24); o->d[at + 1] = (uint8_t)(v >> 16); o->d[at + 2] = (uint8_t)(v >> 8); o->d[at + 3] = (uint8_t)v; } }
+/* The editor's level of the whole mix: out = voices x mix gain/100 x master/64, halved for the OctaMED "halve" songs.
+ * In 1/256 units (256 = unity); 0 asks the player for its own headroom rule. */
+static uint32_t song_gain(const SubSong *u)
+{
+    double g = 256.0 * (u->mix_gain ? u->mix_gain : 100) / 100.0 * (u->master_vol > 0 ? u->master_vol : 64) / 64.0;
+    if (u->flags & SONGF_MED_HALVE) g /= 2;
+    return g < 1 ? 1 : g > 65535 ? 65535 : (uint32_t)(g + 0.5);
+}
+
 static void align2(Out *o) { if (o->n & 1) ob(o, 0); }
 
 /* the effects the player has */
@@ -27,12 +36,12 @@ static int fx_ok(int cmd, int arg)
 {
     switch (cmd) {
     case 0x00: return arg != 0;
-    case 0x08: case 0x19: case 0x2E: return 1;
+    case 0x08: case 0x15: case 0x19: case 0x2E: return 1;
     case 0x1F: return (arg & 15) && !(arg >> 4);
     case 0x2C: return arg >= 8;
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
     case 0x11: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1B: case 0x1D: return 1;
-    case 0x0F: return arg <= 0xF0 || arg == 0xFE || arg == 0xFF;
+    case 0x0F: return arg <= 0xF0 || arg == 0xFD || arg == 0xFE || arg == 0xFF;
     }
     return 0;
 }
@@ -112,7 +121,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     double pc2[MAX_INSTR + 1];
     uint32_t song_rec[MAX_SONGS], inst_tab, song_tab, inst_rec_off[MAX_INSTR + 1], data_off[MAX_INSTR + 1], data_len[MAX_INSTR + 1];
     uint32_t sample_start[MAX_INSTR + 1];
-    int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0;
+    int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0, echo_songs = 0;
     /* identical blocks are written once, over all the songs */
     uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
     char tmp[256];
@@ -159,7 +168,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     for (i = 0; i < nsongs; i++) if (sv[i]->tracks > 4) paula = 0;
     /* header */
     ob(&b.o, 'I'); ob(&b.o, 'L'); ob(&b.o, 'B'); ob(&b.o, 'K');
-    ob(&b.o, 1); ob(&b.o, paula ? ILB_F_PAULA : 0); ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
+    ob(&b.o, 2); ob(&b.o, paula ? ILB_F_PAULA : 0);       /* version 2: 28-byte instrument records, 48-byte song records */ ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
     o32(&b.o, 0); o32(&b.o, 0);
     song_tab = b.o.n; for (i = 0; i < nsongs; i++) o32(&b.o, 0);
     inst_tab = b.o.n; for (i = 0; i <= highest; i++) o32(&b.o, 0);
@@ -177,11 +186,15 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         align2(&b.o);
         rec = b.o.n; song_rec[i] = rec;
         o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
-        o16(&b.o, (uint32_t)(u->bpm < 32 ? 125 : u->bpm)); ob(&b.o, (uint32_t)u->master_vol); ob(&b.o, 0); o16(&b.o, 0);
-        o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0);
+        o16(&b.o, (uint32_t)(u->bpm < 32 ? 125 : u->bpm)); ob(&b.o, (uint32_t)u->master_vol); ob(&b.o, (uint32_t)(u->bpm >= 32 && u->bpm_frac < 100 ? u->bpm_frac : 0)); o16(&b.o, song_gain(u));
+        o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, (uint32_t)(uint8_t)(int8_t)u->med_sep << 24); o32(&b.o, 0);
+        ob(&b.o, u->echo_type); ob(&b.o, u->echo_depth); o16(&b.o, u->echo_ms); ob(&b.o, u->echo_level); ob(&b.o, (uint32_t)(uint8_t)u->echo_fb);
+        for (k = 0; k < 8; k++) ob(&b.o, (uint32_t)(uint8_t)u->echo_fir[k]);
+        o16(&b.o, 0);
+        if (u->echo_type) echo_songs++;
         put32(&b.o, song_tab + 4 * (uint32_t)i, rec);
         trk_at = b.o.n;
-        for (k = 0; k < u->tracks; k++) { ob(&b.o, (uint32_t)u->track[k].volume); ob(&b.o, (uint32_t)(int8_t)u->track[k].pan); }
+        for (k = 0; k < u->tracks; k++) { ob(&b.o, (uint32_t)u->track[k].volume | (u->track[k].no_echo ? 0x80u : 0)); ob(&b.o, (uint32_t)(int8_t)u->track[k].pan); }
         align2(&b.o);
         seq_at = b.o.n;
         /* number the blocks in the order the sequence uses them */
@@ -230,7 +243,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     }
     /* instruments */
     align2(&b.o);
-    for (i = 1; i <= highest; i++) if (used[i]) { inst_rec_off[i] = b.o.n; for (k = 0; k < 24; k++) ob(&b.o, 0); put32(&b.o, inst_tab + 4 * (uint32_t)i, inst_rec_off[i]); }
+    for (i = 1; i <= highest; i++) if (used[i]) { inst_rec_off[i] = b.o.n; for (k = 0; k < 28; k++) ob(&b.o, 0); put32(&b.o, inst_tab + 4 * (uint32_t)i, inst_rec_off[i]); }
     for (i = 1; i <= highest; i++) {
         const Instrument *in;
         uint32_t len, ls, ll, j, found = 0xFFFFFFFFu;
@@ -260,8 +273,14 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         sample_start[i] = data_off[i];
         put32(&b.o, inst_rec_off[i], data_off[i]); put32(&b.o, inst_rec_off[i] + 4, len);
         put32(&b.o, inst_rec_off[i] + 8, ls); put32(&b.o, inst_rec_off[i] + 12, ll);
-        b.o.d[inst_rec_off[i] + 16] = (uint8_t)((uint32_t)(pc2[i] + 0.5) >> 8); b.o.d[inst_rec_off[i] + 17] = (uint8_t)((uint32_t)(pc2[i] + 0.5));
+        {   /* the period of C-2 with 8 fraction bits: the whole part at 16, the fraction at 22 */
+            uint32_t q = (uint32_t)(pc2[i] * 256.0 + 0.5);
+            b.o.d[inst_rec_off[i] + 16] = (uint8_t)(q >> 16); b.o.d[inst_rec_off[i] + 17] = (uint8_t)(q >> 8); b.o.d[inst_rec_off[i] + 22] = (uint8_t)q;
+        }
         b.o.d[inst_rec_off[i] + 18] = in->volume > 64 ? 64 : in->volume;
+        b.o.d[inst_rec_off[i] + 19] = (uint8_t)(int8_t)in->finetune;
+        b.o.d[inst_rec_off[i] + 24] = (uint8_t)(int8_t)in->transpose;
+        b.o.d[inst_rec_off[i] + 23] = in->type == INST_CHIP ? 1 : 57;     /* the lowest period: the editor's limit (PT's 113, an octave higher) */
         b.o.d[inst_rec_off[i] + 20] = in->synth ? 0 : in->hold; b.o.d[inst_rec_off[i] + 21] = in->decay;
     }
     align2(&b.o); ob(&b.o, 0); ob(&b.o, 0);                 /* the last word: silence for Paula's loops (always zero) */
@@ -283,6 +302,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         (void)tmp;
         if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (echo_songs) { nw = snprintf(w, (size_t)left, "- %d songs use the editor's echo: give the player a delay line (ilb_set_echo_buffer), or they play dry\n", echo_songs); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (over_period) { nw = snprintf(w, (size_t)left, "- %d instruments are too slow for a 16-bit period (clamped)\n", over_period); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (empty_used) { nw = snprintf(w, (size_t)left, "- %d instruments used in the songs have no sample\n", empty_used); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (paula && b.high_notes) { nw = snprintf(w, (size_t)left, "- %u notes are above what Paula can play (period < 113): they are clamped on the hardware\n", b.high_notes); if (nw > 0 && nw < left) { w += nw; left -= nw; } }

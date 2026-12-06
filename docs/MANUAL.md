@@ -961,14 +961,30 @@ usato da due brani sta in memoria, e nel file, una volta sola.
 ## 22. Musica per giochi (ILBK)
 
 Per usare un brano in un gioco: `ilarender bake brano.ilmd brano.ilb` (accetta ogni formato che IlaMED legge) lo converte in un file
-compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula,
-pattern compressi. Il report dice quali effetti il player non ha (vengono tolti).
+compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula
+(il periodo di base dello strumento ha una frazione), pattern compressi. Il report dice cosa il player non ha (viene tolto) e se il brano ha l'eco.
 
 Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`) ha due uscite:
 
 - **mixer software** (`ilb_mix`): qualunque numero di tracce (fino a 32), 68020 o più;
-- **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare.
+- **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare,
+  pilotato da un timer CIA (`ilb_cia.c`, in C) che segue il tempo del brano.
 
-Effetti: arpeggio, slide, portamento, vibrato, hold/decay, salto/pausa, volume, velocità e tempo (anche frazionario), slide fini,
-note cut, sample offset, retrigger, pan. Provato: il file suonato dal player C e dall'originale dell'editor, e il player asm
-identico a quello C (68k sotto vamos); Paula su Amiberry con timer CIA (altezza giusta; 653 tick in 12 s a 136 BPM e 436 a 90 BPM, come previsto).
+**Cosa segue dell'editor**: tempo (anche frazionario e i cambi di tempo), livello del mix (volume adjust e master, il dimezzamento
+"halve" di OctaMED), pan, separazione stereo, **eco** (Normal, Cross e SNES con il suo filtro; vuole un buffer di RAM dato dal
+chiamante con `ilb_set_echo_buffer`, senza il brano suona asciutto), limiti di nota e di periodo degli strumenti.
+
+**Effetti**: arpeggio, slide, portamento, vibrato, hold/decay, salto/pausa, volume, velocità e tempo, slide fini, note cut, sample
+offset, retrigger, pan, **15xx** (finetune) e **0FFD** (cambia altezza senza ripartire: li usano le conversioni da SNES e VGM).
+
+**Verifiche** (`sh host/tests/run.sh`): il file suonato dal player C contro il render dell'editor (correlazione dell'inviluppo e
+livello) su brani veri, `ilb_test` (formato, dedup, tempo frazionario, guadagno, 15xx, 0FFD, eco) e il player asm identico a quello C
+sotto vamos (anche con eco). Sui brani SNES (SPC) il baked segue l'editor con correlazione dell'inviluppo 0,97-0,999 su 7 di 8 file
+provati; sui brani OctaMED con eco o con molte tracce 0,90-0,997.
+
+**Differenze che restano**: l'altezza è quantizzata al periodo intero di Paula (fino a circa 0,5% sulle note molto acute, 9 cent), l'editor
+usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia in più sopra gli 8 kHz); gli strumenti synth/hybrid di
+OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 16, 1E, 20, 2B, 2F, né 0F F1-F5 (il report li elenca).
+Il report del convertitore va letto prima di usare un brano. La qualità della conversione SPC→brano (editor contro l'SPC originale)
+è un'altra cosa: su alcuni file (sfondi rumorosi, effetti) è bassa già nell'editor.
+

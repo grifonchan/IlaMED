@@ -70,7 +70,11 @@ CORE_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips
 
 # The program's own files: the one with PROGRAM() first.
 APP_SRC := ilamed.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c
-APP_HDR := $(wildcard *.h)
+# Every header the core and the third-party code can include: a change in any of them recompiles every file (coarse, but
+# make cannot know the real includes of a file compiled to assembly; this is what once left the version number stale).
+CORE_HDR := $(wildcard $(ROOT)/core/*.h $(ROOT)/core/*/*.h $(ROOT)/third_party/emu2149/*.h $(ROOT)/third_party/emu76489/*.h \
+            $(ROOT)/third_party/ymfm/src/*.h $(ROOT)/third_party/snes_spc/*.h)
+APP_HDR := $(wildcard *.h) $(CORE_HDR)
 # The C library layer of the portable core, and the FM chips' missing back end (compiled as the core is).
 RUNTIME_SRC := ila_libc.c
 # IlaMED's portable core, unchanged, compiled from core/ (what the FamiOS version uses; see NOTES.md).
@@ -117,22 +121,22 @@ $(A)/app_%.s: %.c $(APP_HDR) | $(A) $(B)/wine-run
 	$(call compile,$<,$(PROGRAM_INCLUDE) $(CORE_INCLUDE))
 
 # ila_libc.c is the core's C library: it sees libc/ as the core does
-$(call asm_name,app,ila_libc.c): ila_libc.c ila_libc.h $(wildcard libc/*.h) | $(A) $(B)/wine-run
+$(call asm_name,app,ila_libc.c): ila_libc.c ila_libc.h $(wildcard libc/*.h) $(CORE_HDR) | $(A) $(B)/wine-run
 	$(call compile,$<,$(PROGRAM_INCLUDE),$(LIBC_FIRST))
 define ila_rule
-$(call asm_name,ila,$(1)): $(ROOT)/$(1) $(wildcard libc/*.h) | $(A) $(B)/wine-run
+$(call asm_name,ila,$(1)): $(ROOT)/$(1) $(wildcard libc/*.h) $(CORE_HDR) | $(A) $(B)/wine-run
 	$$(call compile,$$<,$(ILA_INCLUDE),$(LIBC_FIRST))
 endef
 $(foreach f,$(ILA_SRC),$(eval $(call ila_rule,$(f))))
 
 define cxx_rule
-$(call asm_name,cxx,$(1)): $(ROOT)/$(1) $(wildcard cxx/*) $(wildcard libc/*.h) | $(A) $(B)/wine-run
+$(call asm_name,cxx,$(1)): $(ROOT)/$(1) $(wildcard cxx/*) $(wildcard libc/*.h) $(CORE_HDR) | $(A) $(B)/wine-run
 	$$(CXX) $$(CXX_INCLUDE) $$(CXXFLAGS) -S $$< -o $$@.tmp
 	$$(PYTHON) $$(SDK)/tools/emu68_mul_fix.py $$@.tmp > /dev/null
 	@mv $$@.tmp $$@
 endef
 $(foreach f,$(CXX_SRC),$(eval $(call cxx_rule,$(f))))
-$(A)/cxx_run.s: ila_cxx.cpp $(wildcard cxx/*) | $(A) $(B)/wine-run
+$(A)/cxx_run.s: ila_cxx.cpp $(wildcard cxx/*) $(CORE_HDR) | $(A) $(B)/wine-run
 	$(CXX) $(CXX_INCLUDE) $(CXXFLAGS) -S $< -o $@.tmp
 	$(PYTHON) $(SDK)/tools/emu68_mul_fix.py $@.tmp > /dev/null
 	@mv $@.tmp $@

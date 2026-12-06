@@ -20,7 +20,7 @@ int ilb_open(Ilb *p, const uint8_t *f, uint32_t size)
 {
     uint32_t i;
     p->file = 0;
-    if (size < 16 || f[0] != 'I' || f[1] != 'L' || f[2] != 'B' || f[3] != 'K' || f[4] != 1) return 0;
+    if (size < 16 || f[0] != 'I' || f[1] != 'L' || f[2] != 'B' || f[3] != 'K' || f[4] != 2) return 0;
     if (!f[6]) return 0;
     if (be32(f + 8) + 4u * f[6] > size || be32(f + 12) + 4u * ((uint32_t)f[7] + 1) > size) return 0;
     for (i = 0; i < f[6]; i++) {                 /* every song, its sequence, its blocks */
@@ -33,7 +33,7 @@ int ilb_open(Ilb *p, const uint8_t *f, uint32_t size)
     }
     for (i = 1; i <= f[7]; i++) {                /* every instrument and its data */
         uint32_t io = be32(f + be32(f + 12) + 4 * i);
-        if (io && (io + 24 > size || be32(f + io) + be32(f + io + 4) > size)) return 0;
+        if (io && (io + 28 > size || be32(f + io) + be32(f + io + 4) > size)) return 0;
     }
     p->file = f;
     p->size = size;
@@ -78,7 +78,7 @@ int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
     if (p->tracks > ILB_MAX_TRACKS) p->tracks = ILB_MAX_TRACKS;
     p->tpl = p->song[5] ? p->song[5] : 6;
     p->bpm = (uint16_t)be16(p->song + 6);
-    p->bpm100 = (uint32_t)p->bpm * 100;
+    p->bpm100 = (uint32_t)p->bpm * 100 + (p->song[9] < 100 ? p->song[9] : 0);
     p->master = 64;
     p->loop = (uint8_t)loop;
     p->rate = rate;
@@ -88,6 +88,22 @@ int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
     p->loops = 0;
     p->tick_left = 0;
     p->shift = (uint8_t)(p->tracks > 16 ? 3 : p->tracks > 8 ? 2 : p->tracks > 4 ? 1 : 0);   /* headroom for the voices summed */
+    p->echo_type = p->song[32]; p->echo_depth = p->song[33]; p->echo_level = p->song[36]; p->echo_fb = (int8_t)p->song[37];
+    for (i = 0; i < 8; i++) p->echo_fir[i] = (int8_t)p->song[38 + i];
+    p->echo_len = 0; p->echo_pos = 0; p->echo_on = 0;
+    if (p->echo_type >= 1 && p->echo_type <= 3 && rate && p->echo_buf) {
+        uint32_t ms = be16(p->song + 34);
+        uint32_t len = (uint32_t)(((uint64_t)rate * (ms ? ms : 1)) / 1000);
+        if (!len) len = 1;
+        if (len <= p->echo_cap) {
+            p->echo_len = len; p->echo_on = 1;
+            for (i = 0; i < len * 2; i++) p->echo_buf[i] = 0;
+        }
+    }
+    p->sep = (int8_t)p->song[24];
+    if (p->sep < -4 || p->sep > 4) p->sep = 0;
+    p->gain = (uint16_t)be16(p->song + 10);
+    if (!p->gain) p->gain = (uint16_t)(512 >> p->shift);
     p->stopped = (uint8_t)(p->seqlen == 0 || p->nblocks == 0);
     calc_tick_len(p);
     tt = p->file + be32(p->song + 20);
@@ -97,7 +113,7 @@ int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
         uint8_t *z = (uint8_t *)v;
         for (k = 0; k < sizeof *v; k++) z[k] = 0;
         v->hold = v->decay = -1;
-        if (i < p->tracks) { v->tvol = tt[2 * i]; v->pan = (int8_t)tt[2 * i + 1]; }
+        if (i < p->tracks) { v->tvol = tt[2 * i] & 0x7F; v->dry = tt[2 * i] >> 7; v->pan = (int8_t)tt[2 * i + 1]; }
     }
     if (!p->stopped) load_block(p);
     return 1;
@@ -110,10 +126,20 @@ uint32_t ilb_tick_hz100(const Ilb *p) { return p->bpm100 * 2u / 5u; }
 /* period of a note for an instrument record */
 static int32_t note_period(const uint8_t *in, int note)
 {
-    int32_t k = note - NOTE_BASE, pc2 = (int32_t)be16(in + 16);
-    if (k >= 0) return (int32_t)((((uint32_t)pc2 * dn16[k % 12] + 32768) >> 16) >> (k / 12));
+    int32_t k = note - NOTE_BASE;
+    uint64_t pc2 = ((uint64_t)be16(in + 16) << 8) | in[22];        /* the period of C-2, 8 fraction bits */
+    if (k >= 0) return (int32_t)((pc2 * dn16[k % 12] + ((uint64_t)1 << (23 + k / 12))) >> (24 + k / 12));
     k = -k;
-    return (int32_t)(((((uint32_t)pc2 * up12[k % 12]) + 32768) >> 16) << (k / 12));
+    return (int32_t)(((pc2 * up12[k % 12] << (k / 12)) + ((uint64_t)1 << 23)) >> 24);
+}
+
+/* 15xx: the period times 2^(-d/96), d = the note's fine tune minus the instrument's (that one is already in the period) */
+static const uint32_t ftm[32] = { 73562, 73032, 72507, 71985, 71468, 70953, 70443, 69936, 69433, 68933, 68438, 67945, 67456, 66971, 66489, 66011, 65536, 65065, 64596, 64132, 63670, 63212, 62757, 62306, 61858, 61413, 60971, 60532, 60097, 59664, 59235, 58809 };
+static int32_t fine_period(int32_t per, int d)
+{
+    if (d < -16) d = -16;
+    if (d > 15) d = 15;
+    return (int32_t)(((uint64_t)(uint32_t)per * ftm[d + 16] + 32768) >> 16);
 }
 
 static void trigger(Ilb *p, IlbVoice *v, uint32_t offset)
@@ -146,7 +172,7 @@ static void porta_step(IlbVoice *v)
     if (v->base == v->target) v->target = 0;
 }
 
-static int32_t clamp_period(int32_t per) { return per < 16 ? 16 : per > 65535 ? 65535 : per; }
+static int32_t clamp_period(const IlbVoice *v, int32_t per) { int32_t lo = v->minper ? v->minper : 16; return per < lo ? lo : per > 65535 ? 65535 : per; }
 
 /* OctaMED hold / decay, once per tick: the hold counts down, then the volume falls by decay per tick (0: silence at once).
  * A row that has an instrument without a note, or a note with portamento, sustains the hold. */
@@ -210,8 +236,19 @@ static void do_row(Ilb *p)
         else if (note) {
             const uint8_t *in = inst_rec(p, v->inst);
             if (in) {
-                int32_t per = clamp_period(note_period(in, note));
+                int tr = (int8_t)in[24], nn = note + tr, fd = 0;
+                int32_t per;
+                if (nn < 1 && in[23] != 1) nn = 1;            /* a sample has a lowest note; a rendered chip instrument has none */
+                if (nn > 96) nn = 96;
+                per = note_period(in, nn - tr);
+                for (k = 0; k < 2; k++) {
+                    if (v->cmd[k] == 0x15) per = fine_period(per, (int8_t)v->arg[k] - (int8_t)in[19]);
+                    if (v->cmd[k] == 0x0F && v->arg[k] == 0xFD) fd = 1;
+                }
+                v->minper = in[23];
+                per = clamp_period(v, per);
                 if (tp && v->base) v->target = per;
+                else if (fd) { v->base = per; v->target = 0; }      /* 0FFD: the pitch changes, the sample goes on */
                 else {
                     v->base = per; v->vpos = 0; trigger(p, v, off);
                     if ((mask & 2) && !(v->cmd[0] == 0x0F && v->arg[0] == 0xFD) && !(v->cmd[1] == 0x0F && v->arg[1] == 0xFD)) { v->hold = in[20] ? in[20] : -1; v->decay = in[20] ? in[21] : -1; }
@@ -242,8 +279,8 @@ static void do_row(Ilb *p)
             case 0x1F: if ((arg & 15) && !(arg >> 4)) v->retrig = (uint8_t)(arg & 15); break;
             case 0x2C: if (arg >= 8) { p->bpm100 = ((uint32_t)arg * 100000u + 132u) / 264u; p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2E: { int pn = (int8_t)arg; v->pan = (int8_t)(pn < -16 ? -16 : pn > 16 ? 16 : pn); break; }
-            case 0x11: v->base = clamp_period(v->base - arg); break;
-            case 0x12: v->base = clamp_period(v->base + arg); break;
+            case 0x11: v->base = clamp_period(v, v->base - arg); break;
+            case 0x12: v->base = clamp_period(v, v->base + arg); break;
             case 0x18: if (arg) v->cut = (uint8_t)arg; else v->vol = 0; break;
             case 0x1A: v->vol = vclamp(v->vol + arg); break;
             case 0x1B: v->vol = vclamp(v->vol - arg); break;
@@ -269,8 +306,8 @@ static void tick_fx(Ilb *p, IlbVoice *v)
                 if (x) arp = (int32_t)(((uint32_t)v->base * dn16[x]) >> 16) - v->base;
             }
             break;
-        case 0x01: v->base = clamp_period(v->base - arg); break;
-        case 0x02: v->base = clamp_period(v->base + arg); break;
+        case 0x01: v->base = clamp_period(v, v->base - arg); break;
+        case 0x02: v->base = clamp_period(v, v->base + arg); break;
         case 0x03: porta_step(v); break;
         case 0x05: porta_step(v); volslide(v, arg); break;
         case 0x04: case 0x14: case 0x06: {
@@ -286,7 +323,7 @@ static void tick_fx(Ilb *p, IlbVoice *v)
     if (v->retrig && p->tick % v->retrig == 0 && v->inst) trigger(p, v, 0);
     if (v->hold >= 0) hold_tick(v);
     if (v->cut && p->tick == v->cut) { v->vol = 0; v->cut = 0; }
-    v->period = clamp_period(v->base + vib + arp);
+    v->period = clamp_period(v, v->base + vib + arp);
 }
 
 static void advance(Ilb *p)
@@ -315,7 +352,109 @@ void ilb_tick(Ilb *p)
     if (++p->tick >= p->tpl) { p->tick = 0; advance(p); }
 }
 
+uint32_t ilb_echo_frames(const Ilb *p, int song, uint32_t rate)
+{
+    const uint8_t *s;
+    uint32_t ms, len;
+    if (!p->file || song < 0 || song >= p->file[6]) return 0;
+    s = p->file + be32(p->file + be32(p->file + 8) + 4 * (uint32_t)song);
+    if (s[32] < 1 || s[32] > 3) return 0;
+    ms = be16(s + 34);
+    len = (uint32_t)(((uint64_t)rate * (ms ? ms : 1)) / 1000);
+    return len ? len : 1;
+}
+
+void ilb_set_echo_buffer(Ilb *p, int32_t *buf, uint32_t frames) { p->echo_buf = buf; p->echo_cap = frames; }
+
+static int32_t eclip(int32_t v, int32_t lim) { return v > lim ? lim : v < -lim ? -lim : v; }
+
+/* y[n] = x[n] + y[n - D] / 2^depth (type 2: the delayed sides are swapped) */
+static void echo_plain(Ilb *p, uint32_t n)
+{
+    int32_t *acc = p->acc;
+    uint32_t pos = p->echo_pos, i;
+    int sh = p->echo_depth < 1 ? 1 : p->echo_depth > 9 ? 9 : p->echo_depth, cross = p->echo_type == 2;
+    for (i = 0; i < n; i++, acc += 2) {
+        int32_t *e = p->echo_buf + pos * 2;
+        int32_t dl = cross ? e[1] : e[0], dr = cross ? e[0] : e[1];
+        int32_t yl = eclip(acc[0] + (dl >> sh), 0x3fffffff), yr = eclip(acc[1] + (dr >> sh), 0x3fffffff);
+        e[0] = yl; e[1] = yr;
+        acc[0] = yl; acc[1] = yr;
+        if (++pos >= p->echo_len) pos = 0;
+    }
+    p->echo_pos = pos;
+}
+
+/* the SNES echo: e = FIR(line[n - D ..]); y = x + e * level; line[n] = x + e * feedback */
+static void echo_snes(Ilb *p, uint32_t n)
+{
+    int32_t *acc = p->acc;
+    uint32_t pos = p->echo_pos, len = p->echo_len, i, off[8], frac[8], step;
+    int c, k, plain;
+    step = (uint32_t)(((uint64_t)p->rate << 8) / 32000);
+    for (k = 0; k < 8; k++) { off[k] = (k * step) >> 8; frac[k] = (k * step) & 255; }
+    plain = off[7] + 2 > len;
+    for (k = 1; k < 8; k++) if (p->echo_fir[k]) break;
+    if (k == 8) plain = 1;
+    for (i = 0; i < n; i++, acc += 2) {
+        int32_t *line = p->echo_buf + pos * 2;
+        int32_t e[2];
+        if (plain) {
+            for (c = 0; c < 2; c++) e[c] = (line[c] >> 7) * p->echo_fir[0];
+        } else {
+            e[0] = e[1] = 0;
+            for (k = 0; k < 8; k++) {
+                uint32_t a, b;
+                if (!p->echo_fir[k]) continue;
+                a = pos + off[k]; if (a >= len) a -= len;
+                b = a + 1; if (b >= len) b = 0;
+                for (c = 0; c < 2; c++) {
+                    int32_t s = p->echo_buf[a * 2 + c];
+                    s += ((p->echo_buf[b * 2 + c] - s) >> 8) * (int32_t)frac[k];
+                    e[c] += (s >> 7) * p->echo_fir[k];
+                }
+            }
+        }
+        for (c = 0; c < 2; c++) {
+            int32_t x = acc[c], v = eclip(e[c], 0x1fffffff);
+            line[c] = eclip(x + (v >> 7) * p->echo_fb, 0x1fffffff);
+            acc[c] = eclip(x + (v >> 7) * (int32_t)p->echo_level, 0x1fffffff);
+        }
+        if (++pos >= len) pos = 0;
+    }
+    p->echo_pos = pos;
+}
+
 /* ---- software mixer ---- */
+static void mix_voice(Ilb *p, IlbVoice *v, uint32_t n)
+{
+    int32_t vol, lv, rv;
+    uint32_t pos, frac, end, sint, sfrac, i;
+    int32_t *o = p->acc;
+    if (!v->smp || !v->step) return;
+    vol = (v->vol * v->tvol * p->master) >> 12;      /* 0..64 */
+    lv = ((vol * (16 - v->pan) >> 4) * (int32_t)p->gain) >> 8;      /* gains, the song's mix gain folded in */
+    rv = ((vol * (16 + v->pan) >> 4) * (int32_t)p->gain) >> 8;
+    pos = v->pos; frac = v->frac;
+    sint = v->step >> 16; sfrac = v->step & 0xFFFF;
+    end = v->llen ? v->lstart + v->llen : v->len;
+    for (i = 0; i < n; i++) {
+        int32_t s;
+        if (pos >= end) {
+            if (v->llen) pos -= v->llen;
+            else { v->smp = 0; break; }
+        }
+        s = v->smp[pos];
+        o[0] += s * lv;
+        o[1] += s * rv;
+        o += 2;
+        frac += sfrac;
+        pos += sint + (frac >> 16);
+        frac &= 0xFFFF;
+    }
+    v->pos = pos; v->frac = frac;
+}
+
 void ilb_mix(Ilb *p, int16_t *out, uint32_t frames)
 {
     while (frames) {
@@ -339,33 +478,22 @@ void ilb_mix(Ilb *p, int16_t *out, uint32_t frames)
         if (n > ILB_CHUNK) n = ILB_CHUNK;
         p->tick_left = p->tick_left > (n << 8) ? p->tick_left - (n << 8) : 0;
         for (i = 0; i < n * 2; i++) p->acc[i] = 0;
-        for (t = 0; t < p->tracks; t++) {
-            IlbVoice *v = &p->v[t];
-            int32_t vol, lv, rv;
-            uint32_t pos, frac, end, sint, sfrac;
-            int32_t *o = p->acc;
-            if (!v->smp || !v->step) continue;
-            vol = (v->vol * v->tvol * p->master) >> 12;      /* 0..64 */
-            lv = ((vol * (v->pan > 0 ? 16 - v->pan : 16) >> 4) * 2) >> p->shift;      /* gains, the headroom folded in */
-            rv = ((vol * (v->pan < 0 ? 16 + v->pan : 16) >> 4) * 2) >> p->shift;
-            pos = v->pos; frac = v->frac;
-            sint = v->step >> 16; sfrac = v->step & 0xFFFF;
-            end = v->llen ? v->lstart + v->llen : v->len;
-            for (i = 0; i < n; i++) {
-                int32_t s;
-                if (pos >= end) {
-                    if (v->llen) pos -= v->llen;
-                    else { v->smp = 0; break; }
-                }
-                s = v->smp[pos];
-                o[0] += s * lv;
-                o[1] += s * rv;
-                o += 2;
-                frac += sfrac;
-                pos += sint + (frac >> 16);
-                frac &= 0xFFFF;
+        {   /* the voices sent to the echo, the echo, then the dry ones (with no echo: all in one pass) */
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                for (t = 0; t < p->tracks; t++)
+                    if ((p->echo_on ? p->v[t].dry : 0) == pass) mix_voice(p, &p->v[t], n);
+                if (pass || !p->echo_on) break;
+                if (p->echo_type == 3) echo_snes(p, n); else echo_plain(p, n);
             }
-            v->pos = pos; v->frac = frac;
+        }
+        if (p->sep) {
+            int sh = 5 - (p->sep > 0 ? p->sep : -p->sep);
+            for (i = 0; i < n; i++) {
+                int32_t l = p->acc[i * 2], r = p->acc[i * 2 + 1];
+                if (p->sep > 0) { p->acc[i * 2] = l - (r >> sh); p->acc[i * 2 + 1] = r - (l >> sh); }
+                else { p->acc[i * 2] = l + (r >> sh); p->acc[i * 2 + 1] = r + (l >> sh); }
+            }
         }
         for (i = 0; i < n * 2; i++) { int32_t a = p->acc[i]; out[i] = (int16_t)(a > 32767 ? 32767 : a < -32768 ? -32768 : a); }
         out += n * 2;

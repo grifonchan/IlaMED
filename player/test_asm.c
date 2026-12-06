@@ -10,8 +10,12 @@ extern int  a_open(void *, const uint8_t *, uint32_t) __asm__("ilb_open");
 extern int  a_start(void *, int, int, uint32_t) __asm__("ilb_start");
 extern void a_mix(void *, int16_t *, uint32_t) __asm__("ilb_mix");
 
+extern uint32_t a_echo_frames(void *, int, uint32_t) __asm__("ilb_echo_frames");
+extern void a_set_echo(void *, int32_t *, uint32_t) __asm__("ilb_set_echo_buffer");
+#define ECHO_FRAMES 40000                                       /* 0.9 s at 44100: enough for the songs checked */
+static int32_t echo_c[ECHO_FRAMES * 2], echo_a[ECHO_FRAMES * 2];
 static uint8_t filebuf[1800000] __attribute__((aligned(4)));
-static uint8_t ctxbuf[8192] __attribute__((aligned(4)));
+static uint8_t ctxbuf[16384] __attribute__((aligned(4)));
 static Ilb c;
 static int16_t oc[1000 * 2], oa[1000 * 2];
 
@@ -25,6 +29,13 @@ int main(int argc, char **argv)
     for (;;) { size_t got = fread(filebuf + n, 1, 4096, f); if (!got) break; n += (long)got; if ((size_t)n + 4096 > sizeof filebuf) break; }
     fclose(f);
     if (!ilb_open(&c, filebuf, (uint32_t)n) || !a_open(ctxbuf, filebuf, (uint32_t)n)) { fprintf(stderr, "not an ILBK file (or over %u bytes)\n", (unsigned)sizeof filebuf); return 2; }
+    {   /* the song's echo: each player gets a delay line of its own */
+        uint32_t fr = ilb_echo_frames(&c, song, 44100), fa = a_echo_frames(ctxbuf, song, 44100);
+        if (fr != fa) { fprintf(stderr, "echo frames differ: C %u, assembler %u\n", (unsigned)fr, (unsigned)fa); return 1; }
+        if (fr) fprintf(stderr, "echo: %u frames\n", (unsigned)fr);
+        ilb_set_echo_buffer(&c, echo_c, ECHO_FRAMES);
+        a_set_echo(ctxbuf, echo_a, ECHO_FRAMES);
+    }
     if (!ilb_start(&c, song, 1, 44100) || !a_start(ctxbuf, song, 1, 44100)) { fprintf(stderr, "no such song\n"); return 2; }
     while (total < frames) {
         uint32_t k = 777, i;                                    /* an odd chunk: the ticks fall anywhere */

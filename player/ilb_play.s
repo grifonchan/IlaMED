@@ -50,7 +50,21 @@ c_tick          rs.w 1
 c_rows          rs.w 1
 c_nextseq       rs.w 1
 c_nextrow       rs.w 1
-c_pad           rs.w 2
+c_gain          rs.w 1
+c_sep           rs.b 1
+c_pad           rs.b 1
+c_etype         rs.b 1
+c_edepth        rs.b 1
+c_elevel        rs.b 1
+c_eon           rs.b 1
+c_efb           rs.b 1
+c_pass          rs.b 1
+c_efir          rs.b 8
+c_epad          rs.b 2
+c_ebuf          rs.l 1
+c_ecap          rs.l 1
+c_elen          rs.l 1
+c_epos          rs.l 1
 c_voices        rs.b 0
 
         rsreset
@@ -84,15 +98,18 @@ v_cut           rs.b 1
 v_pan           rs.b 1
 v_tvol          rs.b 1
 v_pad           rs.b 1
+v_dry           rs.b 1
+v_minper        rs.b 1
+v_pad2          rs.b 2
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
 ILB_CTX_SIZE    equ c_acc+ILB_CHUNK*2*4
 
         xdef    ILB_CTX_SIZE
-        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix
+        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_echo_frames,_ilb_set_echo_buffer
         xdef    _ilb_paula_init,_ilb_paula_update,_ilb_paula_off
-        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix
+        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_echo_frames,ilb_set_echo_buffer
         xdef    ilb_paula_init,ilb_paula_update,ilb_paula_off
 
         section ilb_code,code
@@ -129,10 +146,14 @@ vclamp:
 .e:     rts
 
 ; d0 = period -> clamped to 16..65535
-clamp_period:
-        cmp.l   #16,d0
+clamp_period:                           ; a2 = voice: its instrument's lowest period (16 when unknown)
+        moveq   #0,d1
+        move.b  v_minper(a2),d1
+        bne   .m
+        moveq   #16,d1
+.m:     cmp.l   d1,d0
         bge   .a
-        moveq   #16,d0
+        move.l  d1,d0
         rts
 .a:     cmp.l   #65535,d0
         ble   .e
@@ -153,15 +174,95 @@ calc_tick_len:
         move.l  d0,c_ticklen(a5)
 .e:     rts
 
+; d0 = note, a4 = instrument record -> d0 = the note to take the period of: note + transposition is held between 1 (samples only) and 96,
+; and the transposition taken out again (it is in the period of C-2). Keeps d2, d3.
+notefix:
+        movem.l d2/d3,-(sp)
+        move.b  24(a4),d3
+        ext.w   d3
+        ext.l   d3                      ; transposition
+        and.l   #$ff,d0
+        move.l  d0,d2
+        add.l   d3,d2                   ; note + transposition
+        cmp.b   #1,23(a4)
+        beq   .nf1                      ; a chip instrument has no lowest note
+        tst.l   d2
+        bgt   .nf1
+        moveq   #1,d2
+.nf1:   cmp.l   #96,d2
+        ble   .nf2
+        moveq   #96,d2
+.nf2:   sub.l   d3,d2
+        move.l  d2,d0
+        movem.l (sp)+,d2/d3
+        rts
+
+; d0 = period, a2 = voice, a4 = instrument record -> d0 = the period with a 15xx fine tune of this cell (d0 * 2^(-d/96), d = the cell's
+; fine tune minus the instrument's); bit 9 of d5 is set when the cell has 0FFD. Keeps d2, d3.
+finecell:
+        movem.l d2/d3,-(sp)
+        moveq   #0,d2
+        cmp.b   #$15,v_cmd0(a2)
+        bne   .fc1
+        move.b  v_arg0(a2),d3
+        moveq   #1,d2
+.fc1:   cmp.b   #$15,v_cmd1(a2)
+        bne   .fc2
+        move.b  v_arg1(a2),d3
+        moveq   #1,d2
+.fc2:   cmp.b   #$0f,v_cmd0(a2)
+        bne   .fc3
+        cmp.b   #$fd,v_arg0(a2)
+        bne   .fc3
+        bset    #9,d5
+.fc3:   cmp.b   #$0f,v_cmd1(a2)
+        bne   .fc4
+        cmp.b   #$fd,v_arg1(a2)
+        bne   .fc4
+        bset    #9,d5
+.fc4:   tst.b   d2
+        beq   .fcx
+        ext.w   d3
+        ext.l   d3
+        move.b  19(a4),d1
+        ext.w   d1
+        ext.l   d1
+        sub.l   d1,d3                   ; d
+        cmp.l   #-16,d3
+        bge   .fc5
+        moveq   #-16,d3
+.fc5:   cmp.l   #15,d3
+        ble   .fc6
+        moveq   #15,d3
+.fc6:   add.l   #16,d3
+        lea     ftm(pc),a1
+        move.l  (a1,d3.l*4),d1
+        mulu.l  d1,d3:d0                ; 64-bit product in d3:d0
+        add.l   #32768,d0
+        moveq   #0,d1
+        addx.l  d1,d3
+        lsr.l   #8,d0
+        lsr.l   #8,d0
+        swap    d3
+        clr.w   d3
+        or.l    d3,d0
+.fcx:   movem.l (sp)+,d2/d3
+        rts
+
 ; d0 = note, a0 = instrument record -> d0 = Paula period
 note_period:
-        move.l  d2,-(sp)
+        movem.l d2-d4,-(sp)
         bsr   note_period1
-        move.l  (sp)+,d2
+        movem.l (sp)+,d2-d4
         rts
+; the period of C-2 has 8 fraction bits (16(a0) the whole part, 22(a0) the fraction): the product with the semitone factor is 64 bits
 note_period1:
         moveq   #0,d2
-        move.w  16(a0),d2               ; period of C-2
+        move.w  16(a0),d2
+        lsl.l   #8,d2
+        moveq   #0,d1
+        move.b  22(a0),d1
+        or.l    d1,d2                   ; pc2 * 256
         sub.w   #13,d0
         bge   .up
         neg.w   d0
@@ -172,14 +273,11 @@ note_period1:
         and.l   #$ffff,d1
         lea     up12(pc),a1
         move.l  (a1,d1.l*4),d1
-        mulu.l  d1,d2
-        add.l   #32768,d2
-        lsr.l   #8,d2
-        lsr.l   #8,d2
+        mulu.l  d1,d3:d2                ; d3:d2 = pc2 * 256 * factor (24 fraction bits)
         and.l   #$ffff,d0
-        lsl.l   d0,d2
-        move.l  d2,d0
-        rts
+        moveq   #24,d4
+        sub.l   d0,d4                   ; the product is shifted right by 24 - octaves (the octaves go up)
+        bra   .fin
 .up:    and.l   #$ffff,d0
         divu.w  #12,d0
         move.l  d0,d1
@@ -187,12 +285,22 @@ note_period1:
         and.l   #$ffff,d1
         lea     dn16(pc),a1
         move.l  (a1,d1.l*4),d1
-        mulu.l  d1,d2
-        add.l   #32768,d2
-        lsr.l   #8,d2
-        lsr.l   #8,d2
+        mulu.l  d1,d3:d2
         and.l   #$ffff,d0
-        lsr.l   d0,d2
+        moveq   #24,d4
+        add.l   d0,d4                   ; shifted right by 24 + octaves
+.fin:   moveq   #1,d1
+        move.l  d4,d0
+        subq.l  #1,d0
+        lsl.l   d0,d1                   ; rounding: half of the last bit
+        add.l   d1,d2
+        moveq   #0,d1
+        addx.l  d1,d3
+        lsr.l   d4,d2
+        moveq   #32,d1
+        sub.l   d4,d1
+        lsl.l   d1,d3
+        or.l    d3,d2
         move.l  d2,d0
         rts
 
@@ -621,6 +729,7 @@ do_row:
         move.b  (a3)+,v_arg1(a2)
 .scan:  moveq   #0,d2                   ; sample offset
         bclr    #8,d5                   ; (bit 8: tone portamento on this row)
+        bclr    #9,d5                   ; (bit 9: 0FFD on this row)
         move.b  v_cmd0(a2),d0
         cmp.b   #3,d0
         beq   .tp0
@@ -666,13 +775,21 @@ do_row:
         move.l  a0,a4                   ; the instrument record
         moveq   #0,d0
         move.b  d4,d0
+        bsr     notefix
         bsr     note_period
+        bsr     finecell                ; 15xx, and bit 9 of d5 for 0FFD
+        move.b  23(a4),v_minper(a2)
         bsr     clamp_period
         btst    #8,d5
-        beq   .strike
+        beq   .ntp
         tst.l   v_base(a2)
-        beq   .strike
+        beq   .ntp
         move.l  d0,v_target(a2)
+        bra   .vc
+.ntp:   btst    #9,d5
+        beq   .strike
+        move.l  d0,v_base(a2)           ; 0FFD: the pitch changes, the sample goes on
+        clr.l   v_target(a2)
         bra   .vc
 .strike: move.l d0,v_base(a2)
         clr.b   v_vpos(a2)
@@ -982,7 +1099,7 @@ ilb_open:
         blo   .no
         cmp.l   #'ILBK',(a0)
         bne   .no
-        cmp.b   #1,4(a0)
+        cmp.b   #2,4(a0)
         bne   .no
         move.b  6(a0),d0
         beq   .no
@@ -1036,7 +1153,12 @@ ilb_start:
         move.w  6(a1),d1
         move.w  d1,c_bpm(a5)
         mulu.w  #100,d1
-        move.l  d1,c_bpm100(a5)
+        moveq   #0,d0
+        move.b  9(a1),d0                ; the BPM fraction (hundredths)
+        cmp.b   #100,d0
+        bhs     .nofr
+        add.l   d0,d1
+.nofr:  move.l  d1,c_bpm100(a5)
         move.b  #64,c_master(a5)
         move.b  d3,c_loop(a5)
         move.l  d4,c_rate(a5)
@@ -1068,6 +1190,58 @@ ilb_start:
         bls   .sh
         moveq   #3,d1
 .sh:    move.b  d1,c_shift(a5)
+        move.w  10(a1),d0               ; the song's gain, or the headroom rule: 512 >> shift
+        bne   .gn
+        move.w  #512,d0
+        lsr.w   d1,d0
+.gn:    move.w  d0,c_gain(a5)
+        move.b  24(a1),d0               ; stereo separation, -4..4
+        cmp.b   #4,d0
+        ble   .sp1
+        moveq   #0,d0
+.sp1:   cmp.b   #-4,d0
+        bge   .sp2
+        moveq   #0,d0
+.sp2:   move.b  d0,c_sep(a5)
+        move.b  32(a1),c_etype(a5)      ; the echo of the song
+        move.b  33(a1),c_edepth(a5)
+        move.b  36(a1),c_elevel(a5)
+        move.b  37(a1),c_efb(a5)
+        lea     38(a1),a0
+        lea     c_efir(a5),a3
+        moveq   #7,d0
+.ef:    move.b  (a0)+,(a3)+
+        dbra    d0,.ef
+        clr.b   c_eon(a5)
+        clr.l   c_elen(a5)
+        clr.l   c_epos(a5)
+        move.b  c_etype(a5),d0
+        cmp.b   #1,d0
+        blo   .noe
+        cmp.b   #3,d0
+        bhi   .noe
+        tst.l   d4
+        beq   .noe
+        tst.l   c_ebuf(a5)
+        beq   .noe
+        moveq   #0,d0
+        move.w  34(a1),d0
+        bne   .ems
+        moveq   #1,d0
+.ems:   mulu.l  d4,d0                   ; frames of the delay = rate * ms / 1000
+        divu.l  #1000,d0
+        bne   .el1
+        moveq   #1,d0
+.el1:   cmp.l   c_ecap(a5),d0
+        bhi   .noe
+        move.l  d0,c_elen(a5)
+        move.b  #1,c_eon(a5)
+        move.l  c_ebuf(a5),a0
+        add.l   d0,d0
+.ecl:   clr.l   (a0)+                   ; the delay line is cleared
+        subq.l  #1,d0
+        bgt   .ecl
+.noe:
         moveq   #1,d1
         tst.w   c_seqlen(a5)
         beq   .st
@@ -1091,7 +1265,12 @@ ilb_start:
         move.w  #-1,v_decay(a2)
         cmp.b   c_tracks(a5),d5
         bhs   .nv
-        move.b  (a3)+,v_tvol(a2)
+        move.b  (a3)+,d0
+        move.b  d0,d1
+        and.b   #$7f,d0
+        move.b  d0,v_tvol(a2)
+        lsr.b   #7,d1
+        move.b  d1,v_dry(a2)
         move.b  (a3)+,v_pan(a2)
 .nv:    lea     v_size(a2),a2
         addq.b  #1,d5
@@ -1173,10 +1352,17 @@ ilb_mix:
 .cl:    move.l  d1,(a0)+
         move.l  d1,(a0)+
         dbra    d0,.cl
-        lea     c_voices(a5),a2
+        clr.b   c_pass(a5)
+.pass:  lea     c_voices(a5),a2         ; pass 0: the voices sent to the echo (all of them when there is none), pass 1: the dry ones
         moveq   #0,d4
 .vo:    cmp.b   c_tracks(a5),d4
-        bhs   .out
+        bhs   .vend
+        moveq   #0,d0
+        tst.b   c_eon(a5)
+        beq   .sel
+        move.b  v_dry(a2),d0
+.sel:   cmp.b   c_pass(a5),d0
+        bne   .nextv
         tst.l   v_smp(a2)
         beq   .nextv
         tst.l   v_step(a2)
@@ -1185,7 +1371,41 @@ ilb_mix:
 .nextv: lea     v_size(a2),a2
         addq.b  #1,d4
         bra   .vo
-.out:   lea     c_acc(a5),a0            ; sums -> 16 bits, clipped
+.vend:  tst.b   c_pass(a5)
+        bne   .out
+        tst.b   c_eon(a5)
+        beq   .out
+        bsr     echo
+        move.b  #1,c_pass(a5)
+        bra   .pass
+.out:   move.b  c_sep(a5),d0
+        beq   .nosep
+        ext.w   d0
+        ext.l   d0
+        bpl   .sepa
+        neg.l   d0
+.sepa:  moveq   #5,d2
+        sub.l   d0,d2                   ; shift = 5 - |sep|
+        lea     c_acc(a5),a0
+        move.l  d6,d1
+        subq.l  #1,d1
+.sepl:  move.l  (a0),d0                 ; L
+        move.l  4(a0),d3                ; R
+        move.l  d3,d4
+        asr.l   d2,d4                   ; R >> shift
+        move.l  d0,d5
+        asr.l   d2,d5                   ; L >> shift
+        tst.b   c_sep(a5)
+        bmi   .sepp
+        sub.l   d4,d0
+        sub.l   d5,d3
+        bra   .seps
+.sepp:  add.l   d4,d0
+        add.l   d5,d3
+.seps:  move.l  d0,(a0)+
+        move.l  d3,(a0)+
+        dbra    d1,.sepl
+.nosep: lea     c_acc(a5),a0            ; sums -> 16 bits, clipped
         move.l  d6,d0
         add.l   d0,d0
         subq.l  #1,d0
@@ -1202,6 +1422,267 @@ ilb_mix:
         sub.l   d6,d7
         bra     .loop
 .exit:  movem.l (sp)+,REGS
+        rts
+
+; ---- the echo -----------------------------------------------------------------------------------------------
+; ilb_echo_frames(ctx, song, rate) -> d0 = frames of delay line the song wants (0 = no echo)
+_ilb_echo_frames:
+ilb_echo_frames:
+        move.l  4(sp),a0
+        move.l  c_file(a0),a1
+        move.l  a1,d0
+        beq   .z
+        move.l  8(sp),d1
+        moveq   #0,d0
+        move.b  6(a1),d0
+        cmp.l   d0,d1
+        bhs   .z
+        move.l  8(a1),d0
+        lea     (a1,d0.l),a0
+        move.l  (a0,d1.l*4),d0
+        lea     (a1,d0.l),a1            ; the song record
+        moveq   #0,d0
+        move.b  32(a1),d0
+        beq   .z
+        cmp.b   #3,d0
+        bhi   .z
+        moveq   #0,d0
+        move.w  34(a1),d0
+        bne   .e1
+        moveq   #1,d0
+.e1:    mulu.l  12(sp),d0
+        divu.l  #1000,d0
+        bne   .e2
+        moveq   #1,d0
+.e2:    rts
+.z:     moveq   #0,d0
+        rts
+
+; ilb_set_echo_buffer(ctx, buf, frames)
+_ilb_set_echo_buffer:
+ilb_set_echo_buffer:
+        move.l  4(sp),a0
+        move.l  8(sp),c_ebuf(a0)
+        move.l  12(sp),c_ecap(a0)
+        rts
+
+clip1f: cmp.l   #$1fffffff,d0
+        ble   .a
+        move.l  #$1fffffff,d0
+        rts
+.a:     cmp.l   #-$1fffffff,d0
+        bge   .b
+        move.l  #-$1fffffff,d0
+.b:     rts
+clip3f: cmp.l   #$3fffffff,d0
+        ble   .a
+        move.l  #$3fffffff,d0
+        rts
+.a:     cmp.l   #-$3fffffff,d0
+        bge   .b
+        move.l  #-$3fffffff,d0
+.b:     rts
+
+; d6 = frames in the sums: the echo of the song over c_acc (d6, d7, a4, a5 are kept)
+echo:
+        movem.l d2-d7/a0-a4/a6,-(sp)
+        cmp.b   #3,c_etype(a5)
+        beq     echo_snes
+        ; types 1 and 2: y = x + delayed >> depth (type 2: the delayed sides swapped)
+        lea     c_acc(a5),a0
+        move.l  c_ebuf(a5),a1
+        move.l  c_epos(a5),d2
+        move.l  c_elen(a5),d3
+        moveq   #0,d4
+        move.b  c_edepth(a5),d4
+        cmp.b   #1,d4
+        bhs   .d1
+        moveq   #1,d4
+.d1:    cmp.b   #9,d4
+        bls   .d2
+        moveq   #9,d4
+.d2:    moveq   #0,d5
+        cmp.b   #2,c_etype(a5)
+        bne   .d3
+        moveq   #1,d5
+.d3:    move.l  d6,d7
+.pl:    lea     (a1,d2.l*8),a2
+        move.l  (a2),d0
+        move.l  4(a2),d1
+        tst.b   d5
+        beq   .nx
+        exg     d0,d1
+.nx:    asr.l   d4,d0
+        asr.l   d4,d1
+        add.l   (a0),d0
+        add.l   4(a0),d1
+        bsr     clip3f
+        exg     d0,d1
+        bsr     clip3f
+        exg     d0,d1
+        move.l  d0,(a2)
+        move.l  d1,4(a2)
+        move.l  d0,(a0)+
+        move.l  d1,(a0)+
+        addq.l  #1,d2
+        cmp.l   d3,d2
+        blo   .p2
+        moveq   #0,d2
+.p2:    subq.l  #1,d7
+        bgt   .pl
+        move.l  d2,c_epos(a5)
+        movem.l (sp)+,d2-d7/a0-a4/a6
+        rts
+
+L_OFF   equ -32
+L_FRAC  equ -64
+L_PLAIN equ -68
+L_N     equ -72
+L_F     equ -76
+L_FB    equ -80
+L_LV    equ -84
+L_F0    equ -88
+
+; the SNES echo: e = FIR(line[n - D ..]); y = x + e * level; line[n] = x + e * feedback
+echo_snes:
+        link    a6,#-88
+        lea     c_acc(a5),a0
+        move.l  c_ebuf(a5),a1
+        lea     c_efir(a5),a3
+        move.l  c_epos(a5),d2
+        move.l  c_elen(a5),d3
+        move.l  d6,L_N(a6)
+        move.b  c_efb(a5),d0
+        ext.w   d0
+        ext.l   d0
+        move.l  d0,L_FB(a6)
+        moveq   #0,d0
+        move.b  c_elevel(a5),d0
+        move.l  d0,L_LV(a6)
+        move.b  (a3),d0
+        ext.w   d0
+        ext.l   d0
+        move.l  d0,L_F0(a6)
+        move.l  c_rate(a5),d4           ; where the 8 taps fall at the mixing rate: step = rate * 256 / 32000
+        lsl.l   #8,d4
+        divu.l  #32000,d4
+        moveq   #0,d5
+        moveq   #0,d1
+.st:    move.l  d5,d0
+        lsr.l   #8,d0
+        move.l  d0,L_OFF(a6,d1.w*4)
+        move.l  d5,d0
+        and.l   #255,d0
+        move.l  d0,L_FRAC(a6,d1.w*4)
+        add.l   d4,d5
+        addq.w  #1,d1
+        cmp.w   #8,d1
+        blo   .st
+        moveq   #0,d7                   ; plain = the taps fall outside the line, or only the first tap is used
+        move.l  L_OFF+28(a6),d0
+        addq.l  #2,d0
+        cmp.l   d3,d0
+        bls   .pl1
+        moveq   #1,d7
+.pl1:   tst.b   d7
+        bne   .pl3
+        moveq   #1,d1
+.pl2:   tst.b   (a3,d1.w)
+        bne   .pl4
+        addq.w  #1,d1
+        cmp.w   #8,d1
+        blo   .pl2
+        moveq   #1,d7
+        bra   .pl3
+.pl4:   moveq   #0,d7
+.pl3:   move.l  d7,L_PLAIN(a6)
+.sl:    tst.l   L_PLAIN(a6)
+        beq   .fir
+        lea     (a1,d2.l*8),a2
+        move.l  (a2),d4
+        asr.l   #7,d4
+        muls.l  L_F0(a6),d4
+        move.l  4(a2),d5
+        asr.l   #7,d5
+        muls.l  L_F0(a6),d5
+        bra     .fin
+.fir:   moveq   #0,d4
+        moveq   #0,d5
+        moveq   #0,d1
+.tp:    move.b  (a3,d1.w),d0
+        ext.w   d0
+        beq   .tn
+        ext.l   d0
+        move.l  d0,L_F(a6)
+        move.l  L_OFF(a6,d1.w*4),d0
+        add.l   d2,d0
+        cmp.l   d3,d0
+        blo   .ta
+        sub.l   d3,d0
+.ta:    lea     (a1,d0.l*8),a2
+        addq.l  #1,d0
+        cmp.l   d3,d0
+        blo   .tb
+        moveq   #0,d0
+.tb:    lea     (a1,d0.l*8),a4
+        move.l  L_FRAC(a6,d1.w*4),d6
+        move.l  (a2),d0
+        move.l  (a4),d7
+        sub.l   d0,d7
+        asr.l   #8,d7
+        muls.l  d6,d7
+        add.l   d7,d0
+        asr.l   #7,d0
+        muls.l  L_F(a6),d0
+        add.l   d0,d4
+        move.l  4(a2),d0
+        move.l  4(a4),d7
+        sub.l   d0,d7
+        asr.l   #8,d7
+        muls.l  d6,d7
+        add.l   d7,d0
+        asr.l   #7,d0
+        muls.l  L_F(a6),d0
+        add.l   d0,d5
+.tn:    addq.w  #1,d1
+        cmp.w   #8,d1
+        blo   .tp
+.fin:   lea     (a1,d2.l*8),a2
+        move.l  d4,d0                   ; left
+        bsr     clip1f
+        asr.l   #7,d0
+        move.l  d0,d7
+        muls.l  L_FB(a6),d0
+        add.l   (a0),d0
+        bsr     clip1f
+        move.l  d0,(a2)
+        move.l  d7,d0
+        muls.l  L_LV(a6),d0
+        add.l   (a0),d0
+        bsr     clip1f
+        move.l  d0,(a0)+
+        move.l  d5,d0                   ; right
+        bsr     clip1f
+        asr.l   #7,d0
+        move.l  d0,d7
+        muls.l  L_FB(a6),d0
+        add.l   (a0),d0
+        bsr     clip1f
+        move.l  d0,4(a2)
+        move.l  d7,d0
+        muls.l  L_LV(a6),d0
+        add.l   (a0),d0
+        bsr     clip1f
+        move.l  d0,(a0)+
+        addq.l  #1,d2
+        cmp.l   d3,d2
+        blo   .nw
+        moveq   #0,d2
+.nw:    subq.l  #1,L_N(a6)
+        bgt   .sl
+        move.l  d2,c_epos(a5)
+        unlk    a6
+        movem.l (sp)+,d2-d7/a0-a4/a6
         rts
 
 ; a2 = voice, a5 = ctx, d6 = frames: adds the voice to the sums (d4, d6, d7, a4 are kept)
@@ -1222,25 +1703,19 @@ mixvoice:
         lsr.l   #4,d0
         move.b  v_pan(a2),d2
         ext.w   d2
-        moveq   #0,d4
-        move.b  c_shift(a5),d4
-        moveq   #16,d1                  ; left: lv = vol * (pan > 0 ? 16 - pan : 16) >> 4, doubled, >> shift
-        tst.w   d2
-        ble   .l1
+        moveq   #16,d1                  ; left: lv = (vol * (16 - pan) >> 4) * gain >> 8 (the editor's linear pan law: 32 at the extreme)
         sub.w   d2,d1
-.l1:    mulu.w  d0,d1
+        mulu.w  d0,d1
         lsr.l   #4,d1
-        add.l   d1,d1
-        lsr.l   d4,d1
+        mulu.w  c_gain(a5),d1
+        lsr.l   #8,d1
         move.l  d1,d3                   ; left gain
-        moveq   #16,d1
-        tst.w   d2
-        bge   .r1
+        moveq   #16,d1                  ; right: (16 + pan)
         add.w   d2,d1
-.r1:    mulu.w  d0,d1
+        mulu.w  d0,d1
         lsr.l   #4,d1
-        add.l   d1,d1
-        lsr.l   d4,d1
+        mulu.w  c_gain(a5),d1
+        lsr.l   #8,d1
         move.l  d1,d7                   ; right gain
         move.l  v_pos(a2),d2
         move.l  v_frac(a2),d5
@@ -1408,4 +1883,5 @@ sine:   dc.b    0,24,49,74,97,120,141,161,180,197,212,224,235,244,250,253
         dc.b    255,253,250,244,235,224,212,197,180,161,141,120,97,74,49,24
         even
 up12:   dc.l    65536,69433,73562,77936,82570,87480,92682,98193,104032,110218,116772,123715
+ftm:    dc.l    73562, 73032, 72507, 71985, 71468, 70953, 70443, 69936, 69433, 68933, 68438, 67945, 67456, 66971, 66489, 66011, 65536, 65065, 64596, 64132, 63670, 63212, 62757, 62306, 61858, 61413, 60971, 60532, 60097, 59664, 59235, 58809
 dn16:   dc.l    65536,61858,58386,55109,52016,49097,46341,43740,41285,38968,36781,34716,32768,30929,29193,27554

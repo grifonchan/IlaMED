@@ -554,6 +554,7 @@ static void main_draw(DWin *w, Rect r)
     y += bh + gap;
     v = app.cur_block;
     if (ui_spin(x, y, "Blk", 5, &v, 0, s->num_blocks - 1, "%02X")) { app.cur_block = v; app.cur_row = 0; }
+    b = app_block();                 /* the song or the block just changed above: the pointer taken at the top may be freed */
     v = b->rows;
     if (ui_spin(x + 22 * fw, y, "Len", 4, &v, 1, MAX_ROWS, NULL)) {
         app_lock(); block_resize(b, v); app_unlock();
