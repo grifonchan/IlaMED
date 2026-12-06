@@ -130,7 +130,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is missing (compared with the AmigaOS and desktop versions)
 
-- **The Amiga's low-pass filter** button, **screen mode** and **screen font** (FamiOS chooses the screen; the editor's
+- **Screen mode** and **screen font** (FamiOS chooses the screen; the editor's
   letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
 - MIDI controller definitions (31-3F), MIDI messages and an instrument's MIDI values are edited in the MIDI view but are
   not covered by Undo; the MIDI options are not kept between sessions.

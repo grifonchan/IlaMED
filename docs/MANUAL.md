@@ -728,7 +728,7 @@ La conversione richiede qualche secondo di calcolo, e più tempo sulle macchine 
 **Settings**
 
 - **Show 2nd effect + volume columns**
-- **Use Paula instead of AHI** (vale dal riavvio successivo)
+- **Use Paula instead of AHI** (vale subito: ferma il play e riapre l'uscita audio)
 - **Screen font...** (sezione 3)
 - **Save settings**
 

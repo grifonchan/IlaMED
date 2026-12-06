@@ -97,7 +97,8 @@ sezione 6 del manuale.
 - **Settings**:
   - **Mixing quality**: Nearest, Linear, Cubic, Sinc.
   - **Editor letters**: piccole (topaz 8), medie o grandi (FamiMono).
-  - **Sound through Paula only**: vale dal prossimo avvio.
+  - **Sound through Paula only**: vale subito (ferma il play e riapre l'uscita audio).
+  - **Amiga audio filter**: accende o spegne il filtro passa-basso dell'Amiga (il bit del LED); la scelta si ricorda e all'uscita il filtro torna com'era all'avvio.
   - Le scelte restano tra un avvio e l'altro.
 - Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
 

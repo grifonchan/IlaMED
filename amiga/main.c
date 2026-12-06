@@ -6,6 +6,7 @@
  *     SNAPSHOT  write a PPM screenshot of the screen once the GUI is up
  *     QUIT      quit right after start-up (used by automated tests)
  *     ASKMODE   show the screen mode requester
+ *     SWITCHTEST  (tests) with PLAYSTOP: switch AHI/Paula and play again, twice, logging each result
  *     PLAYSTOP=n  (tests) play the song for n seconds, then stop it as the Stop button does
  *
  * License: GPL-2.0-or-later
@@ -670,7 +671,7 @@ static void event_loop(void)
 static int real_main(int argc, char **argv)
 {
     const char *song_arg = NULL, *snap = NULL;
-    BOOL quit_after = FALSE, ask_mode = FALSE, no_audio = FALSE, force_paula = FALSE;
+    BOOL switchtest = FALSE, quit_after = FALSE, ask_mode = FALSE, no_audio = FALSE, force_paula = FALSE;
     int i, rc = 0, playstop = 0;
     int filter_found = -1;           /* filter state to give back at exit */
     char wbargs[160], *wbv[12];
@@ -692,6 +693,7 @@ static int real_main(int argc, char **argv)
         if (!strncmp(argv[i], "SNAPSHOT=", 9)) snap = argv[i] + 9;
         else if (!strcmp(argv[i], "QUIT")) quit_after = TRUE;
         else if (!strncmp(argv[i], "PLAYSTOP=", 9)) playstop = atoi(argv[i] + 9);
+        else if (!strcmp(argv[i], "SWITCHTEST")) switchtest = TRUE;
         else if (!strcmp(argv[i], "ASKMODE")) ask_mode = TRUE;
         else if (!strcmp(argv[i], "NOAUDIO")) no_audio = TRUE;
         else if (!strcmp(argv[i], "PAULA")) force_paula = TRUE;
@@ -786,6 +788,15 @@ static int real_main(int argc, char **argv)
         ila_log("test: stopped");
         Delay(100);
         ila_log("test: 2 s after stop");
+        for (i = 0; switchtest && i < 2; i++) {
+            app.prefs.audio_paula = !app.prefs.audio_paula;
+            app_audio_switch();
+            ila_log("test: switched, audio is now: %s", app.audio_name);
+            app_play(PLAY_SONG);
+            Delay(playstop * 50);
+            ila_log("test: playing, mixer rate %lu", (unsigned long)app.mix.rate);
+            app_stop();
+        }
         ila_log("test: audio filter after stop: %s", app_filter_get() ? "on" : "off");
     }
     if (!quit_after) event_loop();
