@@ -74,14 +74,15 @@ typedef struct { uint8_t cmd, arg; } Fx;
 
 /* one IlaMED command to the OctaMED (cmd, param) of the file; returns 0 when it has none */
 /* the 0Fxx value of a BPM in a file whose tempo scale is rpb (BPM = value * rpb / 4); inexact: 1 when it had to round */
-static const uint8_t tempos8[10] = { 179, 164, 152, 141, 131, 123, 116, 110, 104, 99 };   /* OctaMED 8-channel mode, tempo 1-10 */
+/* OctaMED 8-channel mode, tempo 1-10: a tick lasts 1.28 ms x (10 + tempo) (measured on SoundStudio 1.03c), BPM 177.6 .. 97.7 */
+#define TEMPO8(k) (1953.125 / (10 + (k)))
 static int tempo_value(double bpm, int rpb, int *inexact, int *clamped)
 {
     int v;
     if (rpb == 0) {                            /* 8-channel mode: the nearest of its ten tempos */
         int k, best = 0;
-        for (k = 1; k < 10; k++) if (dabs(tempos8[k] - bpm) < dabs(tempos8[best] - bpm)) best = k;
-        *inexact = dabs(tempos8[best] - bpm) > 0.5;
+        for (k = 1; k < 10; k++) if (dabs(TEMPO8(k + 1) - bpm) < dabs(TEMPO8(best + 1) - bpm)) best = k;
+        *inexact = dabs(TEMPO8(best + 1) - bpm) > 0.005;
         *clamped = 0;
         return best + 1;
     }

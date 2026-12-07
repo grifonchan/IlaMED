@@ -54,12 +54,12 @@ enum {                                        /* MMD0Exp */
 /* ---- tempo (OctaMED tempo modes to ProTracker-style BPM) ---- */
 static double med_bpm(unsigned t, int is8ch, int mix, int bpmmode, int rpb)
 {
-    static const uint8_t tempos[10] = { 179, 164, 152, 141, 131, 123, 116, 110, 104, 99 };
     if (bpmmode && !is8ch) {
         if (t < 7) return 111.5;              /* observed in OctaMED 5 / SoundStudio */
         return t * rpb / 4.0;
     }
-    if (is8ch && t > 0) { if (t > 10) t = 10; return tempos[t - 1]; }
+    /* 8-channel mode: a tick lasts 1.28 ms x (10 + tempo), measured on OctaMED SoundStudio 1.03c (tempos 1-10) */
+    if (is8ch && t > 0) { if (t > 10) t = 10; return 1953.125 / (10 + t); }
     if (!mix && t > 0 && t <= 10) return (6.0 * 1773447.0 / 14500.0) / t;   /* SoundTracker tempo */
     if (mix && t < 8) return 157.86;
     return t / 0.264;

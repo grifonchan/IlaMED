@@ -435,7 +435,7 @@ void export_med_asked(void)
     med_version = 4 - choice;
     if (med_version >= 2 && med_export_has_hw58(app.song)) {
         choice = ask_yes(app.window, "Export OctaMED module",
-                         "Some songs are in hardware mode with 5-8 tracks.\nMix: exact tempo (slides on the frequency, mixed in software).\nHardware 8 channels: Paula sound, but only ten tempos (99-179 BPM).",
+                         "Some songs are in hardware mode with 5-8 tracks.\nMix: exact tempo (slides on the frequency, mixed in software).\nHardware 8 channels: Paula sound, but only ten tempos (98-178 BPM).",
                          "Mix|Hardware 8 channels|Cancel");
         if (choice < 1 || choice > 2) return;
         if (choice == 2) med_version |= MEDEXP_HW8;

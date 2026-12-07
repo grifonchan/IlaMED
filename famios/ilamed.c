@@ -1210,6 +1210,8 @@ static int program(struct Process *self, struct WBStartup *startup)
     const char *first;
     struct RDArgs *read;
     int quit = 0;
+
+    (void)*(volatile const char *)version_tag;   /* used, so --gc-sections keeps the $VER: tag for the Version command */
     (void)self;
     read = startup ? NULL : args_read(&arg_spec, arguments, 3, &quit);
     if (quit) return 0;

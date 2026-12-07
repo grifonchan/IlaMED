@@ -105,7 +105,7 @@ void export_med_dialog(void)
                "Some songs are in hardware mode with 5-8 tracks.\n"
                "Mix: exact tempo (slides on the frequency, mixed\n"
                "in software). Hardware 8 channels: Paula sound,\n"
-               "but only ten tempos (99-179 BPM).");
+               "but only ten tempos (98-178 BPM).");
         if (r == 0) return;
         if (r == 2) ver |= MEDEXP_HW8;
     }

@@ -36,7 +36,7 @@ typedef struct {
 } MedExportReport;
 
 /* MEDEXP_HW8 added to the version: hardware-mode songs of 5-8 tracks stay in OctaMED's 8-channel mode (Paula sound, but
- * only ten tempos, 99-179 BPM); without it they are written in Mix mode (exact tempo). MMD1 always uses the 8-channel mode. */
+ * only ten tempos, 98-178 BPM); without it they are written in Mix mode (exact tempo). MMD1 always uses the 8-channel mode. */
 #define MEDEXP_HW8 0x100
 /* 1 when a song of the project is in hardware mode with 5-8 tracks (the choice above matters) */
 int  med_export_has_hw58(Song *s);
