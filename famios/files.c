@@ -455,18 +455,10 @@ void export_med_asked(void)
     }
     if (done != SAVEAS_SAVED) { say("Not exported."); return; }
     add_text_room(add_text_room(report, report + sizeof report, "Exported as "), report + sizeof report, file_part(path));
-    {   /* the report text of the core uses stdio; here only the headline and the counts that matter */
-        char *p = report + text_length(report), *const end = report + sizeof report;
-        const MedExportReport *r = &med_report;
-        p = add_text_room(add_number(add_text_room(p, end, "\n"), (ULONG)r->songs), end, " song(s).\n");
-        if (r->instr_over_63) p = add_text_room(add_number(add_text_room(p, end, "- instruments above 63 left out: "), (ULONG)r->instr_over_63), end, "\n");
-        if (r->octave_lowered) p = add_text_room(add_number(add_text_room(p, end, "- instruments lowered by octaves: "), (ULONG)r->octave_lowered), end, "\n");
-        if (r->snes_echo) p = add_text_room(add_number(add_text_room(p, end, "- songs with the SNES echo (not written): "), (ULONG)r->snes_echo), end, "\n");
-        if (r->mix_lost) p = add_text_room(p, end, "- Mix mode is not in this format.\n");
-        if (r->pan_lost) p = add_text_room(p, end, "- Track pans are not in this format.\n");
-        if (r->echo_lost) p = add_text_room(p, end, "- The echo is not in this format.\n");
-        if (r->notes_clamped) p = add_text_room(add_number(add_text_room(p, end, "- notes out of range: "), (ULONG)r->notes_clamped), end, "\n");
-        (void)p;
+    add_text_room(report + text_length(report), report + sizeof report, "\n\n");
+    {   /* the same report as the other front ends (the core's text) */
+        int used = (int)text_length(report);
+        med_export_report_text(&med_report, report + used, (int)sizeof report - used);
     }
     text_wrap(report, 70);
     say2("Exported: ", file_part(path));

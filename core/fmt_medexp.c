@@ -662,28 +662,30 @@ void med_export_report_text(const MedExportReport *r, char *out, int outlen)
     int n = 0, c;
     char *w = out;
 #define ADD(...) do { if (n < outlen - 1) { int k_ = snprintf(w + n, (size_t)(outlen - n), __VA_ARGS__); if (k_ > 0) n += k_; } } while (0)
+#define PL(k) ((k) == 1 ? "" : "s")
     if (outlen < 1) return;
     out[0] = 0;
     ADD("%s\n", r->msg);
-    if (r->instr_over_63) ADD("- %d instrument numbers above 63: OctaMED has 63, the notes play nothing.\n", r->instr_over_63);
-    if (r->chip_as_sample) ADD("- %d chip instruments written as their rendered sample.\n", r->chip_as_sample);
-    if (r->synth_as_sample) ADD("- %d synth/hybrid instruments: only the first waveform.\n", r->synth_as_sample);
-    if (r->empty_used) ADD("- %d instruments used but without sound.\n", r->empty_used);
-    if (r->octave_lowered) ADD("- %d instruments halved: their notes are above OctaMED's range.\n", r->octave_lowered);
-    if (r->notes_clamped) ADD("- %d notes outside OctaMED's range.\n", r->notes_clamped);
-    if (r->tempo_clamped) ADD("- %d tempo changes above 240 BPM were set to 240.\n", r->tempo_clamped);
-    if (r->mix_forced) ADD("- %d hardware-mode songs with more than 4 tracks written in Mix mode (OctaMED's 5-8 channel mode has only ten tempos).\n", r->mix_forced);
-    if (r->hw_over_8) ADD("- %d songs with more than 8 tracks in hardware mode: OctaMED plays 4 tracks there (8 in its 5-8 channel mode), the others may stay silent.\n", r->hw_over_8);
-    if (r->mix_lost) ADD("- %d songs in Mix mode: this format has only the hardware mode (slides and vibrato behave as ProTracker's).\n", r->mix_lost);
-    if (r->pan_lost) ADD("- %d songs with track pans: this format has none (Amiga left/right).\n", r->pan_lost);
-    if (r->echo_lost) ADD("- %d songs with echo: not in this format.\n", r->echo_lost);
-    if (r->gain_lost) ADD("- %d songs with volume adjust or stereo separation: not in this format.\n", r->gain_lost);
-    if (r->tracks_over_16) ADD("- %d songs with more than 16 tracks: track volumes only for the first 16.\n", r->tracks_over_16);
-    if (r->seq_cut) ADD("- %d songs with more than 256 positions: cut at 256.\n", r->seq_cut);
-    if (r->snes_echo) ADD("- %d songs with the SNES echo: not written.\n", r->snes_echo);
-    if (r->bpm_fraction) ADD("- %d songs whose BPM could not be written exactly.\n", r->bpm_fraction);
+    if (r->instr_over_63) ADD("- %d instrument number%s above 63: OctaMED has 63, the notes play nothing.\n", r->instr_over_63, PL(r->instr_over_63));
+    if (r->chip_as_sample) ADD("- %d chip instrument%s written as the rendered sample.\n", r->chip_as_sample, PL(r->chip_as_sample));
+    if (r->synth_as_sample) ADD("- %d synth/hybrid instrument%s: only the first waveform.\n", r->synth_as_sample, PL(r->synth_as_sample));
+    if (r->empty_used) ADD("- %d instrument%s used but without sound.\n", r->empty_used, PL(r->empty_used));
+    if (r->octave_lowered) ADD("- %d instrument%s halved: the notes are above OctaMED's range.\n", r->octave_lowered, PL(r->octave_lowered));
+    if (r->notes_clamped) ADD("- %d note%s outside OctaMED's range.\n", r->notes_clamped, PL(r->notes_clamped));
+    if (r->tempo_clamped) ADD("- %d tempo change%s above 240 BPM set to 240.\n", r->tempo_clamped, PL(r->tempo_clamped));
+    if (r->mix_forced) ADD("- %d hardware-mode song%s with more than 4 tracks written in Mix mode (OctaMED's 5-8 channel mode has only ten tempos).\n", r->mix_forced, PL(r->mix_forced));
+    if (r->hw_over_8) ADD("- %d song%s with more than 8 tracks in hardware mode: OctaMED plays 4 tracks there (8 in its 5-8 channel mode), the others may stay silent.\n", r->hw_over_8, PL(r->hw_over_8));
+    if (r->mix_lost) ADD("- %d song%s in Mix mode: this format has only the hardware mode (slides and vibrato behave as ProTracker's).\n", r->mix_lost, PL(r->mix_lost));
+    if (r->pan_lost) ADD("- %d song%s with track pans: this format has none (Amiga left/right).\n", r->pan_lost, PL(r->pan_lost));
+    if (r->echo_lost) ADD("- %d song%s with echo: not in this format.\n", r->echo_lost, PL(r->echo_lost));
+    if (r->gain_lost) ADD("- %d song%s with volume adjust or stereo separation: not in this format.\n", r->gain_lost, PL(r->gain_lost));
+    if (r->tracks_over_16) ADD("- %d song%s with more than 16 tracks: track volumes only for the first 16.\n", r->tracks_over_16, PL(r->tracks_over_16));
+    if (r->seq_cut) ADD("- %d song%s with more than 256 positions: cut at 256.\n", r->seq_cut, PL(r->seq_cut));
+    if (r->snes_echo) ADD("- %d song%s with the SNES echo: not written.\n", r->snes_echo, PL(r->snes_echo));
+    if (r->bpm_fraction) ADD("- %d song%s whose BPM could not be written exactly.\n", r->bpm_fraction, PL(r->bpm_fraction));
     if (r->muted_tracks) ADD("- Muted tracks play in OctaMED (the file has no mute).\n");
     for (c = 0; c < 256; c++)
-        if (r->cmd_dropped[c]) ADD("- command %02X: %u times, no OctaMED equivalent.\n", c, (unsigned)r->cmd_dropped[c]);
+        if (r->cmd_dropped[c]) ADD("- command %02X: %u time%s, no OctaMED equivalent.\n", c, (unsigned)r->cmd_dropped[c], PL(r->cmd_dropped[c]));
 #undef ADD
+#undef PL
 }
