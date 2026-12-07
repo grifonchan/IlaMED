@@ -120,7 +120,7 @@ typedef struct { uint8_t cmd, arg; } Fx;
 static int is_global_fx(int cmd)
 {
     return cmd == 0x09 || cmd == 0x0B || cmd == 0x0F || cmd == 0x16 || cmd == 0x1D || cmd == 0x1E ||
-           cmd == 0x2B || cmd == 0x2C || cmd == 0x2F;
+           cmd == 0x2B || cmd == 0x2C || cmd == 0x2D || cmd == 0x2F;
 }
 
 static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx *fx, int *vol)
@@ -159,6 +159,7 @@ static int conv_fx(Ctx *c, int cmd, int p, int p2, int has_note, int vol7bit, Fx
         if (p <= 0xF0) {
             int bpm;
             if (!c->bpmmode && !c->is8ch && c->mix && p >= 8) { fx->cmd = 0x2C; return 1; }   /* SPD tempo, exact */
+            if (c->is8ch && !c->mix && p >= 1) { fx->cmd = 0x2D; fx->arg = (uint8_t)(p > 10 ? 10 : p); return 1; }   /* 8-channel tempo, exact */
             bpm = p < 3 && !(c->is8ch && !c->mix) ? 0x70 : iround(med_bpm((unsigned)p, c->is8ch, c->mix, c->bpmmode, c->rpb));
             if (bpm < BPM_MIN) bpm = BPM_MIN;
             if (bpm <= 0xF0) { fx->arg = (uint8_t)bpm; return 1; }

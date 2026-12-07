@@ -605,7 +605,7 @@ row_fx:
         move.b  d0,v_retrig(a2)
         rts
 .f2c:   cmp.b   #$2c,d0
-        bne   .f2e
+        bne   .f2d
         and.l   #$ff,d1
         cmp.l   #8,d1
         blo   .ret
@@ -615,6 +615,22 @@ row_fx:
         move.l  d1,c_bpm100(a5)
         divu.l  #100,d1
         move.w  d1,c_bpm(a5)
+        bra     calc_tick_len
+.f2d:   cmp.b   #$2d,d0                 ; OctaMED 8-channel tempo: bpm100 = (390625 + t) / (2t), t = 10 + min(xx, 10)
+        bne   .f2e
+        and.l   #$ff,d1
+        beq   .ret
+        cmp.l   #10,d1
+        bls   .t8ok
+        moveq   #10,d1
+.t8ok:  add.l   #10,d1
+        move.l  d1,d0
+        add.l   #390625,d0
+        add.l   d1,d1
+        divu.l  d1,d0
+        move.l  d0,c_bpm100(a5)
+        divu.l  #100,d0
+        move.w  d0,c_bpm(a5)
         bra     calc_tick_len
 .f2e:   cmp.b   #$2e,d0
         bne   .f11

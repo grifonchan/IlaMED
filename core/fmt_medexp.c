@@ -99,6 +99,13 @@ static int out_fx(const SubSong *u, int hw, int rpb, int cmd, int arg, Fx *f, Me
     int ix, cl;
     f->cmd = (uint8_t)cmd; f->arg = (uint8_t)arg;
     if (!cmd && !arg) return 0;
+    if (cmd == 0x2D) {                                                  /* OctaMED 8-channel tempo */
+        if (!arg) return 0;
+        f->cmd = 0x0F;
+        if (rpb == 0) f->arg = (uint8_t)(arg > 10 ? 10 : arg);
+        else { f->arg = (uint8_t)tempo_value(TEMPO8(arg > 10 ? 10 : arg), rpb, &ix, &cl); if (cl) rep->tempo_clamped++; }
+        return 1;
+    }
     if (cmd == 0x2B || (cmd == 0x0F && arg >= 3 && arg <= 0xF0)) {      /* tempo, on the scale of the file */
         f->cmd = 0x0F;
         f->arg = (uint8_t)tempo_value(cmd == 0x2B ? 240.0 + arg : (double)arg, rpb, &ix, &cl);
@@ -372,6 +379,8 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
                         const Cell *c = &bl->cells[k];
                         if (c->cmd == 0x2B || (c->cmd == 0x0F && c->arg >= 3 && c->arg <= 0xF0)) { tempo_value(c->cmd == 0x2B ? 240.0 + c->arg : c->arg, rb2, &ix, &cl); cost += (ix || cl) * 1000; }
                         if (c->cmd2 == 0x2B || (c->cmd2 == 0x0F && c->arg2 >= 3 && c->arg2 <= 0xF0)) { tempo_value(c->cmd2 == 0x2B ? 240.0 + c->arg2 : c->arg2, rb2, &ix, &cl); cost += (ix || cl) * 1000; }
+                        if (c->cmd == 0x2D && c->arg) { tempo_value(TEMPO8(c->arg > 10 ? 10 : c->arg), rb2, &ix, &cl); cost += (ix || cl) * 1000; }
+                        if (c->cmd2 == 0x2D && c->arg2) { tempo_value(TEMPO8(c->arg2 > 10 ? 10 : c->arg2), rb2, &ix, &cl); cost += (ix || cl) * 1000; }
                     }
                 }
                 cost += (long)(err * 100.0);

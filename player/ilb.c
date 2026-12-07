@@ -277,6 +277,7 @@ static void do_row(Ilb *p)
                 else if (arg == 0xFF) { v->smp = 0; v->trig = 0; }
                 break;
             case 0x1F: if ((arg & 15) && !(arg >> 4)) v->retrig = (uint8_t)(arg & 15); break;
+            case 0x2D: if (arg) { uint32_t t = 10u + (arg > 10 ? 10 : arg); p->bpm100 = (390625u + t) / (2u * t); p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2C: if (arg >= 8) { p->bpm100 = ((uint32_t)arg * 100000u + 132u) / 264u; p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2E: { int pn = (int8_t)arg; v->pan = (int8_t)(pn < -16 ? -16 : pn > 16 ? 16 : pn); break; }
             case 0x11: v->base = clamp_period(v, v->base - arg); break;

@@ -40,7 +40,7 @@
  * Effects the player knows (the converter drops the others and says so): 00 arpeggio, 01/02 slide up/down,
  * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 09 ticks per line,
  * 0A/0D volume slide, 0B position jump, 0C volume, 0F tempo (01..F0 BPM) / pattern break (00) / stop (FE) / voice off (FF),
- * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row,
+ * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2D OctaMED 8-channel tempo (1..10), 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row,
  * 15 fine tune of this note (-8..7, 1/8 semitone), 0FFD new pitch without striking the sample again.
  */
 #ifndef ILB_H

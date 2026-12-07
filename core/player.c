@@ -546,6 +546,13 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         case 0x1E: if (!p->repeat_line) p->repeat_line = arg + 1; break;
         case 0x1F: if (arg & 15) t->retrig = arg & 15; break;
         case 0x2B: p->bpm = 240 + arg; p->bpm_frac = 0; calc_tick_len(p); break;
+        case 0x2D:
+            if (arg) {
+                uint32_t b100 = (390625u + (10u + (arg > 10 ? 10 : arg))) / (2u * (10u + (arg > 10 ? 10 : arg)));
+                p->bpm = (int)(b100 / 100); p->bpm_frac = (int)(b100 % 100);
+                calc_tick_len(p);
+            }
+            break;
         case 0x2C:
             if (arg >= 8) {
                 uint32_t b100 = ((uint32_t)arg * 100000u + 132u) / 264u;
@@ -824,6 +831,10 @@ static void initial_tempo(Player *p)
             else if (cmd == 0x2B) { p->bpm = 240 + arg; p->bpm_frac = 0; }
             else if (cmd == 0x2C && arg >= 8) {
                 uint32_t b100 = ((uint32_t)arg * 100000u + 132u) / 264u;
+                p->bpm = (int)(b100 / 100); p->bpm_frac = (int)(b100 % 100);
+            }
+            else if (cmd == 0x2D && arg) {
+                uint32_t t = 10u + (arg > 10 ? 10 : arg), b100 = (390625u + t) / (2u * t);
                 p->bpm = (int)(b100 / 100); p->bpm_frac = (int)(b100 % 100);
             }
         }

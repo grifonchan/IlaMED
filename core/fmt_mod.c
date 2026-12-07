@@ -358,6 +358,9 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
         if (arg < 8) return 0;
         *fx = 0xF; *par = bpm > 255 ? 255 : bpm < 32 ? 32 : bpm; return 1;
     }
+    case 0x2D:                                        /* OctaMED 8-channel tempo: the nearest whole BPM */
+        if (!arg) return 0;
+        *fx = 0xF; *par = (int)(1953.125 / (10 + (arg > 10 ? 10 : arg)) + 0.5); return 1;
     case 0x2E: {                                      /* pan -16..16 -> 8xx 00..FF (not in original PT) */
         int pn = (int8_t)arg;
         if (pn < -16) pn = -16;

@@ -18,6 +18,7 @@
  *  21xx / 22xx slide up / down by a fixed ratio: frequency * (1 +- xx/2048) per tick
  *  2FE1-E6 echo depth (E1 = 1/64 .. E6 = 1/2, as OctaMED)   2FD0-D4/DC-DF OctaMED stereo separation
  *  2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
+ *  2Dxx OctaMED 8-channel tempo xx = 1..10 (BPM 1953.125/(10+xx): a tick of 1.28 ms x (10+xx))
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
  *
  * On a track whose instrument has a MIDI channel the note goes to MIDI out
