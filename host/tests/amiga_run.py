@@ -218,6 +218,12 @@ def main():
                 print(f'waitfile {path} {text!r}: {time.monotonic() - tw:.1f}s')
             elif cmd == 'shot':
                 print(f'shot {arg}: {ipc("SCREENSHOT\t" + os.path.abspath(arg))}')
+            elif cmd == 'xshot':              # xshot FILE: the private Xvfb's screen (IPC shots of an RTG screen can come out black)
+                if xvfb:
+                    r = subprocess.run(['import', '-display', env['DISPLAY'], '-window', 'root', os.path.abspath(arg)], capture_output=True)
+                    print(f'xshot {arg}: {"OK" if r.returncode == 0 else r.stderr.decode(errors="replace").strip()}')
+                else:
+                    print('xshot: no Xvfb (use --xvfb)')
             elif cmd == 'ipc':
                 print(f'ipc {arg}: {ipc(arg.replace(chr(92) + "t", chr(9)))}')
     while time.monotonic() - t0 < a.timeout and proc.poll() is None:

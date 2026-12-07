@@ -101,7 +101,7 @@ static void export_draw(DWin *w, Rect r)
         b.x += b.w + gap; if (ui_button(b, "MMD2...")) app_request_export_med(2 | f);
         b.x += b.w + gap; if (ui_button(b, "MMD1...")) app_request_export_med(1 | f);
         y += bh + gap;
-        b.x = x + 16 * fw; b.w = 40 * fw;
+        b.x = x + 16 * fw; b.y = y; b.w = 40 * fw;
         hw8 = ui_toggle(b, "5-8 hw tracks: 8 channels, not Mix", hw8);   /* Mix: exact tempo; 8 channels: Paula, ten tempos */
     }
     y += bh + gap * 2;
