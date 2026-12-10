@@ -217,6 +217,8 @@ void audio_stop(void);
 
 /* requesters */
 BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, BOOL save, char *dir);
+int  req_files(const char *title, char **out, int max, const char *pattern, char *dir);   /* multi-select, malloc()ed paths */
+void app_import_vgm_files(char **paths, int n);   /* each VGM a song of the project, instruments shared */
 void req_message(const char *title, const char *fmt, ...);
 BOOL req_confirm(const char *title, const char *fmt, ...);
 

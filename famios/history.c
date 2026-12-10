@@ -28,7 +28,7 @@ enum { HISTORY_BUDGET = 4 * 1024 * 1024 };
 struct BlockPiece {
     LONG refs;
     ULONG bytes;
-    UWORD rows, tracks;
+    UWORD rows, tracks, width;
     char name[32];
     Cell cells[1];
 };
@@ -97,7 +97,7 @@ static struct BlockPiece *block_piece_of(const Block *b, long *made)
     if (!p) return NULL;
     p->refs = 1;    /* live_block's */
     p->bytes = bytes;
-    p->rows = b->rows, p->tracks = b->tracks;
+    p->rows = b->rows, p->tracks = b->tracks, p->width = b->width;
     bytes_copy(p->name, b->name, sizeof p->name);
     bytes_copy(p->cells, b->cells, cells * sizeof(Cell));
     *made += (long)bytes;
@@ -252,6 +252,7 @@ static void snapshot_restore(void *context, const void *snapshot)
         song->blocks[i] = fresh[i];
         bytes_copy(fresh[i]->name, p->name, sizeof fresh[i]->name);
         bytes_copy(fresh[i]->cells, p->cells, (ULONG)p->rows * p->tracks * sizeof(Cell));
+        fresh[i]->width = p->width;
         forget_block(i);
         live_block[i] = s->block[i];
         live_block[i]->refs++;

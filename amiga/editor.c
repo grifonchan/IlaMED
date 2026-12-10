@@ -69,10 +69,10 @@ static void move_col(int d)
     int nc = tracker_ncols();
     app.cur_col += d;
     if (app.cur_col < 0) {
-        app.cur_track = (app.cur_track + app.song->tracks - 1) % app.song->tracks;
+        app.cur_track = (app.cur_track + block_width(app_block()) - 1) % block_width(app_block());
         app.cur_col = nc - 1;
     } else if (app.cur_col >= nc) {
-        app.cur_track = (app.cur_track + 1) % app.song->tracks;
+        app.cur_track = (app.cur_track + 1) % block_width(app_block());
         app.cur_col = 0;
     }
 }
@@ -257,16 +257,16 @@ void app_handle_key(struct IntuiMessage *m)
         break;
     case 0x4F: /* left */
         if (ctrl) { if (app.cur_instr > 1) app.cur_instr--; winmgr_update_all(); return; }
-        if (shift) { app.cur_track = (app.cur_track + s->tracks - 1) % s->tracks; app.cur_col = 0; }
+        if (shift) { app.cur_track = (app.cur_track + block_width(app_block()) - 1) % block_width(app_block()); app.cur_col = 0; }
         else move_col(-1);
         break;
     case 0x4E: /* right */
         if (ctrl) { if (app.cur_instr < MAX_INSTR) app.cur_instr++; winmgr_update_all(); return; }
-        if (shift) { app.cur_track = (app.cur_track + 1) % s->tracks; app.cur_col = 0; }
+        if (shift) { app.cur_track = (app.cur_track + 1) % block_width(app_block()); app.cur_col = 0; }
         else move_col(1);
         break;
     case 0x42: /* tab */
-        app.cur_track = shift ? (app.cur_track + s->tracks - 1) % s->tracks : (app.cur_track + 1) % s->tracks;
+        app.cur_track = shift ? (app.cur_track + block_width(app_block()) - 1) % block_width(app_block()) : (app.cur_track + 1) % block_width(app_block());
         app.cur_col = 0;
         break;
     case 0x40: /* space */

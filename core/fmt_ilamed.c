@@ -66,17 +66,18 @@ static void put_song(IlaBuf *b, const SubSong *s)
 
     for (i = 0; i < s->num_blocks; i++) {
         const Block *bl = s->blocks[i];
-        uint32_t ncell = (uint32_t)bl->rows * bl->tracks, j;
+        int w = block_width(bl), r, t;            /* only the tracks the block uses: its width comes back from it */
         c = chunk_begin(b, "BLCK");
         buf_be16(b, bl->rows);
         put_str(b, bl->name, 32);
-        buf_u8(b, (uint8_t)bl->tracks);
+        buf_u8(b, (uint8_t)w);
         buf_u8(b, sizeof(Cell));
-        for (j = 0; j < ncell; j++) {
-            const Cell *ce = &bl->cells[j];
-            uint8_t raw[8] = { ce->note, ce->instr, ce->cmd, ce->arg, ce->cmd2, ce->arg2, ce->vol, 0 };
-            buf_put(b, raw, 8);
-        }
+        for (r = 0; r < bl->rows; r++)
+            for (t = 0; t < w; t++) {
+                const Cell *ce = &bl->cells[(size_t)r * bl->tracks + t];
+                uint8_t raw[8] = { ce->note, ce->instr, ce->cmd, ce->arg, ce->cmd2, ce->arg2, ce->vol, 0 };
+                buf_put(b, raw, 8);
+            }
         chunk_end(b, c);
     }
 
@@ -177,6 +178,14 @@ int ilmd_probe(const uint8_t *d, uint32_t size)
 
 #define SERR(...) do { if (err) snprintf(err, (size_t)errlen, __VA_ARGS__); return -1; } while (0)
 /* The chunks of one song (SONG, BLCK, XTRA), into the live fields of s: 1 handled, 0 not a song chunk, -1 bad. */
+/* A block saved with all the song's tracks follows the song's tracks (width 0); a narrower one keeps its own */
+static void full_width(Song *s)
+{
+    int i;
+    for (i = 0; i < s->num_blocks; i++)
+        if (s->blocks[i] && s->blocks[i]->width >= s->tracks) s->blocks[i]->width = 0;
+}
+
 static int song_chunk(Song *s, const uint8_t *id, const uint8_t *p, uint32_t len, int *pblk, int *got_song, char *err, int errlen)
 {
     int i, nblk = *pblk;
@@ -221,6 +230,7 @@ static int song_chunk(Song *s, const uint8_t *id, const uint8_t *p, uint32_t len
                     ce->note = raw[0]; ce->instr = raw[1]; ce->cmd = raw[2]; ce->arg = raw[3];
                     ce->cmd2 = raw[4]; ce->arg2 = raw[5]; ce->vol = raw[6];
                 }
+            bl->width = (uint16_t)ntr;        /* narrower than the song: the block uses only these tracks */
             s->blocks[nblk++] = bl;
             s->num_blocks = nblk;
         } else if (!memcmp(id, "XTRA", 4)) {
@@ -277,6 +287,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             }
             nt = s->tracks;
             if (rr >= 0 && (!got || !s->num_blocks || !song_set_tracks(s, nt))) { rr = -1; if (err) snprintf(err, (size_t)errlen, "Bad song in the project"); }
+            if (rr >= 0) full_width(s);
             u = rr >= 0 ? (SubSong *)malloc(sizeof *u) : NULL;
             if (rr >= 0 && !u) { rr = -1; if (err) snprintf(err, (size_t)errlen, "Out of memory"); }
             if (rr >= 0) {
@@ -378,6 +389,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
     }
     if (!got_song || !s->num_blocks) ERR("Missing song or blocks");
     { int nt = s->tracks; if (!song_set_tracks(s, nt)) ERR("Out of memory"); }
+    full_width(s);
     for (i = 0; i < s->seq_len; i++) if (s->seq[i] >= s->num_blocks) s->seq[i] = 0;
     if (!s->seq_len) { s->seq_len = 1; s->seq[0] = 0; }
     return 1;

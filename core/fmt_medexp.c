@@ -434,6 +434,7 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
     for (b = 0; b < nb; b++) {
         const Block *bl = u->blocks[b];
         int rows = bl ? bl->rows : 1, np = 0, k;
+        const int bw = bl && block_width(bl) < tracks ? block_width(bl) : tracks;   /* the block's own tracks */
         uint32_t binfo, pages, pgp[2];
         uint8_t *pg[2] = { NULL, NULL };
         blkoff[b] = out->size;
@@ -442,16 +443,16 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
         /* extra pages needed */
         if (bl)
             for (r = 0; r < rows; r++)
-                for (t = 0; t < tracks; t++) {
+                for (t = 0; t < bw; t++) {
                     const Cell *c = &bl->cells[(size_t)r * bl->tracks + t];
                     int n = (c->cmd || c->arg) + (c->cmd2 || c->arg2) + (c->vol > 0);
                     if (n - 1 > np) np = n - 1 > 2 ? 2 : n - 1;
                 }
-        buf_be16(out, (uint16_t)tracks); buf_be16(out, (uint16_t)(rows - 1));
+        buf_be16(out, (uint16_t)bw); buf_be16(out, (uint16_t)(rows - 1));
         binfo = out->size; buf_be32(out, 0);
-        for (k = 0; k < np; k++) { pg[k] = (uint8_t *)calloc(((size_t)rows * tracks * 2 + 2), 1); if (!pg[k]) return 0xFFFFFFFFu; }
+        for (k = 0; k < np; k++) { pg[k] = (uint8_t *)calloc(((size_t)rows * bw * 2 + 2), 1); if (!pg[k]) return 0xFFFFFFFFu; }
         for (r = 0; r < rows; r++)
-            for (t = 0; t < tracks; t++) {
+            for (t = 0; t < bw; t++) {
                 const Cell *c = bl ? &bl->cells[(size_t)r * bl->tracks + t] : NULL;
                 uint8_t note = 0, insn = 0;
                 Fx fx[3];
@@ -475,13 +476,13 @@ static uint32_t write_module(IlaBuf *out, const Song *s, const SubSong *u, int v
                 }
                 buf_u8(out, note); buf_u8(out, insn);
                 buf_u8(out, nfx ? fx[0].cmd : 0); buf_u8(out, nfx ? fx[0].arg : 0);
-                for (j = 1; j < nfx && j <= np; j++) { pg[j - 1][((size_t)r * tracks + t) * 2] = fx[j].cmd; pg[j - 1][((size_t)r * tracks + t) * 2 + 1] = fx[j].arg; }
+                for (j = 1; j < nfx && j <= np; j++) { pg[j - 1][((size_t)r * bw + t) * 2] = fx[j].cmd; pg[j - 1][((size_t)r * bw + t) * 2 + 1] = fx[j].arg; }
             }
         /* BlockInfo (36 bytes) + name + page table */
         align4(out);
         pages = 0;
         if (np) {
-            for (k = 0; k < np; k++) { pgp[k] = out->size; buf_put(out, pg[k], (uint32_t)rows * tracks * 2); align4(out); }
+            for (k = 0; k < np; k++) { pgp[k] = out->size; buf_put(out, pg[k], (uint32_t)rows * bw * 2); align4(out); }
             pages = out->size;
             buf_be16(out, (uint16_t)np); buf_be16(out, 0);
             for (k = 0; k < np; k++) buf_be32(out, pgp[k]);

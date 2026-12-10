@@ -12,6 +12,7 @@
 #include "spc/spc.h"
 #include "fmt_sample.h"
 #include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 
 void export_get_opts(ModExportOpts *o);                       /* win_export.c */
 void export_set_result(const char *msg, const ModWarnings *w);
@@ -20,7 +21,6 @@ void export_set_result(const char *msg, const ModWarnings *w);
 #include <string.h>
 #include <stdarg.h>
 
-#define ILA_DESKTOP_VERSION ILA_VERSION_STR
 
 App app;
 static SDL_Window *window;
@@ -264,7 +264,7 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -280,13 +280,103 @@ static void SDLCALL dialog_cb(void *ud, const char *const *list, int filter)
     SDL_UnlockMutex(req_lock);
 }
 
+/* several VGM files at once: the whole list is kept */
+#define BATCH_MAX 256
+static char *batch_list[BATCH_MAX];
+static int   batch_n;
+
+static void SDLCALL batch_cb(void *ud, const char *const *list, int filter)
+{
+    int i;
+    (void)ud; (void)filter;
+    if (!list || !list[0]) return;
+    SDL_LockMutex(req_lock);
+    for (i = 0; i < batch_n; i++) SDL_free(batch_list[i]);
+    for (batch_n = 0; list[batch_n] && batch_n < BATCH_MAX; batch_n++) batch_list[batch_n] = SDL_strdup(list[batch_n]);
+    req_kind = REQ_VGM_BATCH;
+    SDL_UnlockMutex(req_lock);
+}
+
+static const SDL_DialogFileFilter vgm_batch_filters[] = { { "VGM music (VGM, VGZ)", "vgm;vgz" }, { "All files", "*" } };
+void app_request_vgm_batch(void) { SDL_ShowOpenFileDialog(batch_cb, NULL, window, vgm_batch_filters, 2, NULL, true); }
+
+typedef struct { int k, n; const char *name; } BatchProgress;
+static void batch_progress(void *ud, int percent)
+{
+    const BatchProgress *b = (const BatchProgress *)ud;
+    char what[160];
+    snprintf(what, sizeof what, "Converting %d of %d: %.100s", b->k + 1, b->n, b->name);
+    app_progress(what, (b->k * 100 + percent) / b->n);
+}
+
+static int count_instruments(const Song *s)
+{
+    int c = 0, i;
+    for (i = 1; i <= MAX_INSTR; i++) c += s->instr[i].type != INST_EMPTY || s->instr[i].smp.length;
+    return c;
+}
+
+static int cmp_path(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+/* each file becomes a song of the project; instruments that sound the same are shared (core/vgm/v2s_batch.c) */
+void app_import_vgm_files(char **paths, int n)
+{
+    V2SOptions o;
+    BatchProgress bp;
+    int k, first = -1, done = 0, shared = 0, failed = 0;
+    size_t len = 0;
+    if (n <= 0) return;
+    qsort(paths, (size_t)n, sizeof *paths, cmp_path);       /* the dialog's order is not the folder's */
+    app_stop();
+    vgmed_store_to_song();
+    v2s_defaults(&o);
+    o.progress = batch_progress;
+    o.progress_ud = &bp;
+    pending_report[0] = 0;
+    for (k = 0; k < n; k++) {
+        V2SReport r;
+        char msg[400];
+        const char *base = strrchr(paths[k], '/'), *bs = strrchr(paths[k], '\\');
+        int sh = 0, at;
+        if (bs > base) base = bs;
+        bp.k = k; bp.n = n; bp.name = base ? base + 1 : paths[k];
+        app_lock();
+        player_stop(&app.player);
+        {   /* keyboard notes too: a shared instrument may be rendered again (its sample freed) */
+            int v;
+            for (v = 0; v < 4; v++) mixer_stop(&app.mix, MIX_JAM + v);
+        }
+        at = v2s_add_file(app.song, paths[k], &o, &r, &sh, msg, sizeof msg);
+        app_unlock();
+        if (at < 0) {
+            failed++;
+            if (len < sizeof pending_report - 1) len += (size_t)snprintf(pending_report + len, sizeof pending_report - len, "FAILED %.120s\n", msg);
+            if (len >= sizeof pending_report) len = sizeof pending_report - 1;
+            continue;
+        }
+        if (first < 0) first = at;
+        done++;
+        shared += sh;
+    }
+    if (len < sizeof pending_report - 1)
+        snprintf(pending_report + len, sizeof pending_report - len,
+                 "%d of %d files converted into songs (%d songs in the project).\n"
+                 "%d instruments shared between songs, %d in the project.",
+                 done, n, song_count(app.song), shared, count_instruments(app.song));
+    if (done) {
+        app_set_modified(1);
+        app_select_song(first);
+    }
+    app_status("VGM import: %d songs added%s", done, failed ? ", some files failed" : "");
+}
+
 static const SDL_DialogFileFilter song_filters[] = {
     { "Songs (IlaMED, MOD, MED, VGM, SPC)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz;spc" }, { "All files", "*" } };
 static const SDL_DialogFileFilter ilmd_filter[] = { { "IlaMED song", "ilmd" } };
 static const SDL_DialogFileFilter mod_filter[] = { { "ProTracker MOD", "mod" } };
 static const SDL_DialogFileFilter smp_filters[] = { { "Samples (WAV, IFF, RAW)", "wav;iff;8svx;raw;smp" }, { "All files", "*" } };
 
-void app_request_load(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_LOAD, window, song_filters, 2, NULL, false); }
+void app_request_load(void) { if (!app_ask_discard()) return; SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_LOAD, window, song_filters, 2, NULL, false); }
 void app_request_save(int ask)
 {
     if (!ask && app.filename[0]) {
@@ -394,6 +484,15 @@ static void handle_requests(void)
     k = req_kind; req_kind = REQ_NONE;
     snprintf(p, sizeof(p), "%s", req_path);
     SDL_UnlockMutex(req_lock);
+    if (k == REQ_VGM_BATCH) {
+        int i;
+        app_import_vgm_files(batch_list, batch_n);
+        SDL_LockMutex(req_lock);
+        for (i = 0; i < batch_n; i++) SDL_free(batch_list[i]);
+        batch_n = 0;
+        SDL_UnlockMutex(req_lock);
+        return;
+    }
     switch (k) {
     case REQ_LOAD: app_load_song(p); break;
     case REQ_SAVE: app_save_song(p); break;
@@ -426,6 +525,12 @@ int ui_confirm(const char *msg)
     d.numbuttons = 2; d.buttons = bt;
     if (!SDL_ShowMessageBox(&d, &id)) return 0;
     return id == 1;
+}
+
+/* New, Load and Quit: a modified song is not lost without asking (as on the Amiga) */
+int app_ask_discard(void)
+{
+    return !app.modified || getenv("ILA_SNAPSHOT") || ui_confirm("The song has been modified.\nDiscard changes?");
 }
 
 /* ---------------- settings ---------------- */
@@ -519,7 +624,7 @@ static void main_draw(DWin *w, Rect r)
 #define NEXT(cw) x += (cw) * fw + 8 + gap
 
     x = r.x + 4; y = r.y + 4;
-    if (ui_button(BTN(6), "New")) app_new_song();
+    if (ui_button(BTN(6), "New") && app_ask_discard()) app_new_song();
     NEXT(6);
     if (ui_button(BTN(6), "Load")) app_request_load();
     NEXT(6);
@@ -589,6 +694,12 @@ static void main_draw(DWin *w, Rect r)
     }
     v = app.cur_seq;
     if (ui_spin(x + 43 * fw, y, "Seq", 4, &v, 0, s->seq_len > 0 ? s->seq_len - 1 : 0, NULL)) app.cur_seq = v;
+    v = block_width(b);              /* the block's own tracks (OctaMED's tracks of a block) */
+    if (ui_spin(x + 75 * fw, y, "BTrk", 4, &v, 1, s->tracks, NULL)) {
+        app_lock(); block_set_width(b, v); app_unlock();
+        if (app.cur_track >= block_width(b)) app.cur_track = block_width(b) - 1;
+        app_set_modified(1);
+    }
     {
         Rect nb = { x + 64 * fw, y, 9 * fw + 8, bh };
         if (ui_button(nb, "New Blk")) {
@@ -812,21 +923,35 @@ static void mixer_draw(DWin *w, Rect r)
 
 DWin win_mixer = { "mixer", "Mixer", 0, 0, 0, 0, 30, 54, 70, 24, 56, 15, 0, 1, mixer_draw, NULL, NULL, NULL };
 
+/* ---------------- for the menus ---------------- */
+int app_fullscreen(void) { return window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0; }
+void app_toggle_fullscreen(void) { if (window) SDL_SetWindowFullscreen(window, !app_fullscreen()); }
+void app_save_prefs(void) { prefs_save(); }
+
+void app_about(void)
+{
+    snprintf(pending_report, sizeof(pending_report),
+             "IlaMED %s\nOctaMED-style tracker for Linux and Windows\n"
+             "with arcade sound chip sample creation.\n\n"
+             "FM cores: ymfm (BSD-3, Aaron Giles)\n"
+             "PSG cores: emu2149, emu76489 (MIT, M. Okazaki)\n"
+             "SNES: snes_spc (LGPL, Shay Green)\n"
+             "License: GPL-2.0-or-later\n\nAudio: %s",
+             ILA_DESKTOP_VERSION, app.audio_ok ? "ok" : "not available");
+}
+
 /* ---------------- main loop ---------------- */
 static int global_key(const SDL_KeyboardEvent *e)
 {
     int ctrl = (e->mod & SDL_KMOD_CTRL) != 0, shift = (e->mod & SDL_KMOD_SHIFT) != 0;
-    if (e->scancode == SDL_SCANCODE_F11) {
-        SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
-        return 1;
-    }
+    if (e->scancode == SDL_SCANCODE_F11) { app_toggle_fullscreen(); return 1; }
     if (!ctrl) return 0;
     switch (e->scancode) {
     case SDL_SCANCODE_O: app_request_load(); return 1;
     case SDL_SCANCODE_S: app_request_save(shift); return 1;
-    case SDL_SCANCODE_N: app_new_song(); return 1;
+    case SDL_SCANCODE_N: if (app_ask_discard()) app_new_song(); return 1;
     case SDL_SCANCODE_E: win_open(&win_export); return 1;
-    case SDL_SCANCODE_Q: app.quit = 1; return 1;
+    case SDL_SCANCODE_Q: if (app_ask_discard()) app.quit = 1; return 1;
     case SDL_SCANCODE_1: win_toggle(&win_main); return 1;
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
     case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
@@ -900,8 +1025,10 @@ static void frame(void)
     }
     ui_noclip();
     ui_fill(0, 0, w, h, PEN_DARK);           /* screen backdrop */
+    menu_mouse();            /* the menus take the mouse before the windows see it */
     win_mouse();
     win_draw_all();
+    menu_draw();
     present();
     ui_in.pressed = ui_in.released = ui_in.rpressed = 0;
     ui_in.wheel = 0;
@@ -957,6 +1084,7 @@ int main(int argc, char **argv)
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
     if (!win_tracker.open) win_open(&win_tracker);
+    menu_test_open(getenv("ILA_MENU"));
 
     {
         static const char *names[] = { "roms/qsound.zip", "roms/dl-1425.bin", "qsound.zip", "dl-1425.bin", NULL };
@@ -978,6 +1106,15 @@ int main(int argc, char **argv)
     audio_open();
     app_status("Ready");
     if (song_arg) app_load_song(song_arg);
+    if (getenv("ILA_VGM_BATCH")) {          /* automated tests: "a.vgz;b.vgz" as if picked in the dialog */
+        static char lst[4096];
+        char *paths[64], *t;
+        int n = 0;
+        snprintf(lst, sizeof lst, "%s", getenv("ILA_VGM_BATCH"));
+        for (t = strtok(lst, ";"); t && n < 64; t = strtok(NULL, ";")) paths[n++] = t;
+        app_import_vgm_files(paths, n);
+        if (getenv("ILA_REPORT_OUT")) { FILE *f = fopen(getenv("ILA_REPORT_OUT"), "w"); if (f) { fputs(pending_report, f); fclose(f); } }
+    }
     update_title();
     /* automated tests: ILA_PLAYSTOP=seconds plays the song, stops, quits a second later */
     if (getenv("ILA_PLAYSTOP")) { playstop_end = SDL_GetTicks() + (Uint64)(atof(getenv("ILA_PLAYSTOP")) * 1000); app_play(PLAY_SONG); }
@@ -987,7 +1124,7 @@ int main(int argc, char **argv)
         int got = SDL_WaitEventTimeout(&ev, 15);
         while (got) {
             switch (ev.type) {
-            case SDL_EVENT_QUIT: app.quit = 1; break;
+            case SDL_EVENT_QUIT: if (app_ask_discard()) app.quit = 1; break;
             case SDL_EVENT_MOUSE_MOTION:
                 ui_in.mx = (int)(ev.motion.x * SDL_GetWindowPixelDensity(window) / app.zoom);
                 ui_in.my = (int)(ev.motion.y * SDL_GetWindowPixelDensity(window) / app.zoom);
@@ -1005,7 +1142,8 @@ int main(int argc, char **argv)
                 ui_in.wheel += ev.wheel.y > 0 ? 1 : ev.wheel.y < 0 ? -1 : 0;
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (ui_text_focused()) ui_text_key(&ev.key);
+                if ((menu_is_open() || !ui_text_focused() || ev.key.scancode == SDL_SCANCODE_F10) && menu_key(&ev.key)) ;
+                else if (ui_text_focused()) ui_text_key(&ev.key);
                 else if (!global_key(&ev.key)) {
                     DWin *a = win_active();
                     if (!(a && a->key && a->key(a, &ev.key))) editor_key(&ev.key);
@@ -1020,7 +1158,11 @@ int main(int argc, char **argv)
                 editor_key_up(&ev.key);
                 break;
             case SDL_EVENT_DROP_FILE:
-                if (ev.drop.data) app_load_song(ev.drop.data);
+                if (ev.drop.data) {     /* a VGM opens in the VGM editor: the song stays */
+                    size_t n = strlen(ev.drop.data);
+                    int vgm = n > 4 && (!SDL_strcasecmp(ev.drop.data + n - 4, ".vgm") || !SDL_strcasecmp(ev.drop.data + n - 4, ".vgz"));
+                    if (vgm || app_ask_discard()) app_load_song(ev.drop.data);
+                }
                 break;
             }
             /* a click is handled in the frame it happened */

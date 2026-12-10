@@ -12,6 +12,8 @@
 #include <dos/dos.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/asl.h>
+#include <libraries/asl.h>
 #include "core/core.h"
 #include "core/core_save.h"
 #include "core/core_saveas.h"
@@ -199,6 +201,15 @@ int open_song_file(const char *path)
     return ok;
 }
 
+/* AmigaDOS order: case does not count */
+static int name_before(const char *a, const char *b)
+{
+    for (;; ++a, ++b) {
+        int x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != y || !x) return x < y;
+    }
+}
+
 void open_song_asked(void)
 {
     static char chosen[PATH_BYTES];
@@ -207,6 +218,47 @@ void open_song_asked(void)
     if (asl_ask_file(app.window, "Open a song, a VGM or an SPC", chosen, sizeof chosen, 0, NULL, song_drawer[0] ? song_drawer : NULL))
         open_song_file(chosen);
     else if (asl_failed()) say("The file requester could not be opened: memory may be short.");
+}
+
+/* File > Import VGM files as songs: several files of one drawer (Shift-click in the requester) */
+void import_vgm_files_asked(void)
+{
+    static char chosen[64][PATH_BYTES];
+    struct TagItem tags[] = {{ASLFR_TitleText, (ULONG)"Import VGM files as songs (Shift-click: several)"}, {ASLFR_Window, 0},
+                             {ASLFR_SleepWindow, TRUE}, {ASLFR_DoMultiSelect, TRUE}, {ASLFR_DoPatterns, TRUE},
+                             {ASLFR_InitialPattern, (ULONG)"#?.(vgm|vgz)"}, {ASLFR_InitialDrawer, 0}, {TAG_DONE, 0}};
+    struct FileRequester *request;
+    int n = 0;
+    LONG i;
+    if (!AslBase) { say("Importing needs asl.library, which comes with AmigaOS."); return; }
+    tags[1].ti_Data = (ULONG)app.window;
+    if (song_drawer[0]) tags[6].ti_Data = (ULONG)song_drawer; else tags[6].ti_Tag = TAG_IGNORE;
+    request = AllocAslRequest(ASL_FileRequest, tags);
+    if (!request) { say("The file requester could not be opened: memory may be short."); return; }
+    if (AslRequest(request, NULL)) {
+        if (request->fr_NumArgs > 0) {
+            for (i = 0; i < request->fr_NumArgs && n < 64; ++i) {
+                copy_text(chosen[n], (const char *)request->fr_Drawer, PATH_BYTES);
+                if (AddPart((STRPTR)chosen[n], (CONST_STRPTR)request->fr_ArgList[i].wa_Name, PATH_BYTES)) n++;
+            }
+        } else if (request->fr_File[0]) {
+            copy_text(chosen[0], (const char *)request->fr_Drawer, PATH_BYTES);
+            if (AddPart((STRPTR)chosen[0], request->fr_File, PATH_BYTES)) n = 1;
+        }
+        if (request->fr_NumArgs > 64) say("Only 64 files are imported at a time: the others can follow in another import.");
+        if (request->fr_Drawer) copy_text(song_drawer, (const char *)request->fr_Drawer, sizeof song_drawer);
+    }
+    FreeAslRequest(request);
+    if (n) {
+        /* in name order: the requester gives them in the order they were clicked */
+        int a, b;
+        static char swap[PATH_BYTES];
+        for (a = 1; a < n; ++a)
+            for (b = a; b > 0 && name_before(chosen[b], chosen[b - 1]); --b) {
+                copy_text(swap, chosen[b], PATH_BYTES); copy_text(chosen[b], chosen[b - 1], PATH_BYTES); copy_text(chosen[b - 1], swap, PATH_BYTES);
+            }
+        convert_vgm_batch(chosen, n);
+    }
 }
 
 void take_drop(const char *path)

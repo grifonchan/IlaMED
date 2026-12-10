@@ -74,7 +74,7 @@ static void draw_header(struct Window *w, const Geo *g)
     RectFill(rp, g->x0, g->y0, g->x1, g->y0 + g->header_h - 1);
     sprintf(buf, "%03d", app.cur_block);
     draw_text(rp, g->x0, g->y0 + 2, PEN_BLACK, PEN_BG, buf, 3);
-    for (t = 0; t < g->tracks_vis && first_track + t < s->tracks; t++) {
+    for (t = 0; t < g->tracks_vis && first_track + t < block_width(app_block()); t++) {
         int tr = first_track + t;
         WORD x = g->x0 + GUTTER * app.fw + t * tw;
         int pk = app.mix.peak[tr] >> 9;   /* 0..63 */
@@ -110,7 +110,9 @@ static void draw_rows(struct Window *w)
     /* keep cursor track visible */
     if (app.cur_track < first_track) first_track = app.cur_track;
     if (app.cur_track >= first_track + g.tracks_vis) first_track = app.cur_track - g.tracks_vis + 1;
-    if (first_track > s->tracks - 1) first_track = 0;
+    if (app.cur_track >= block_width(b)) app.cur_track = block_width(b) - 1;     /* the block's own tracks */
+    if (app.cur_track < first_track) first_track = app.cur_track;
+    if (first_track > block_width(b) - 1) first_track = 0;
 
     if (playing && app.player.vis_block == app.cur_block) play_row = app.player.vis_row;
     draw_header(w, &g);
@@ -131,7 +133,7 @@ static void draw_rows(struct Window *w)
         RectFill(rp, g.x0, y, g.x1, y + app.fh - 1);
         sprintf(buf, "%03d", row);
         draw_text(rp, g.x0, y, PEN_ED_TEXT, bg, buf, 3);
-        for (t = 0; t < g.tracks_vis && first_track + t < s->tracks; t++) {
+        for (t = 0; t < g.tracks_vis && first_track + t < block_width(b); t++) {
             int tr = first_track + t;
             Cell *c = block_cell(b, row, tr);
             WORD x = g.x0 + GUTTER * app.fw + t * tw;
@@ -179,7 +181,7 @@ static void click(IlaWin *w, WORD mx, WORD my)
     tw = (track_chars() + 1) * app.fw;
     if (mx < g.x0 + GUTTER * app.fw) return;
     t = (mx - g.x0 - GUTTER * app.fw) / tw;
-    if (t >= g.tracks_vis || first_track + t >= s->tracks) return;
+    if (t >= g.tracks_vis || first_track + t >= block_width(app_block())) return;
     if (my < g.y0 + g.header_h) {          /* header: toggle mute */
         s->track[first_track + t].mute = !s->track[first_track + t].mute;
         draw_rows(w->win);

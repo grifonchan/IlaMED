@@ -24,6 +24,15 @@ Block *block_new(int rows, int tracks)
 
 void block_free(Block *b) { if (b) { free(b->cells); free(b); } }
 
+void block_set_width(Block *b, int width)
+{
+    int r, t;
+    if (width <= 0 || width >= b->tracks) { b->width = 0; return; }
+    for (r = 0; r < b->rows; r++)
+        for (t = width; t < b->tracks; t++) memset(&b->cells[(size_t)r * b->tracks + t], 0, sizeof(Cell));
+    b->width = (uint16_t)width;
+}
+
 int block_resize(Block *b, int rows)
 {
     Cell *n;
@@ -53,6 +62,7 @@ int block_set_tracks(Block *b, int tracks)
     free(b->cells);
     b->cells = n;
     b->tracks = (uint16_t)tracks;
+    if (b->width >= b->tracks) b->width = 0;      /* as wide as the song again */
     return 1;
 }
 
@@ -251,6 +261,7 @@ int song_clone_block(Song *s, int idx)
     if (!block_set_tracks(dst, src->tracks)) return n;
     memcpy(dst->cells, src->cells, (size_t)src->rows * src->tracks * sizeof(Cell));
     memcpy(dst->name, src->name, sizeof(dst->name));
+    dst->width = src->width;
     return n;
 }
 
@@ -432,7 +443,9 @@ static void remap_blocks(Block **blk, int n, const uint8_t *map)
     }
 }
 
-int song_merge(Song *dst, Song *src)
+int song_merge(Song *dst, Song *src) { return song_merge_map(dst, src, NULL); }
+
+int song_merge_map(Song *dst, Song *src, const uint8_t *premap)
 {
     uint8_t map[MAX_INSTR + 1];
     int need_new[MAX_INSTR + 1];
@@ -442,6 +455,7 @@ int song_merge(Song *dst, Song *src)
     if (ndst + nsrc > MAX_SONGS) return -1;
     for (i = 1; i <= MAX_INSTR; i++) {
         if (instr_empty(&src->instr[i])) continue;
+        if (premap && premap[i] && !instr_empty(&dst->instr[premap[i]])) { map[i] = premap[i]; continue; }
         for (j = 1; j <= MAX_INSTR; j++)
             if (!instr_empty(&dst->instr[j]) && instr_same(&src->instr[i], &dst->instr[j])) { map[i] = (uint8_t)j; break; }
         if (!map[i]) need_new[i] = 1, want++;

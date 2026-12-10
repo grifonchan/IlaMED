@@ -54,6 +54,8 @@ typedef struct {
     uint16_t tracks;    /* width of the cell array (kept equal to Song.tracks) */
     char     name[32];
     Cell    *cells;     /* rows * tracks */
+    uint16_t width;     /* tracks this block uses, as OctaMED's tracks of a block: 0 = all (Song.tracks). The cells
+                         * past it are always empty: block_cell() reads them as empty and does not write them */
 } Block;
 
 #define MIDIF_NO_NOTEOFF 0x01   /* OctaMED "Suppress NoteOff" */
@@ -185,11 +187,15 @@ Block  *block_new(int rows, int tracks);
 void    block_free(Block *b);
 int     block_resize(Block *b, int rows);
 int     block_set_tracks(Block *b, int tracks);
-/* A track outside the block reads as an empty cell (scratch, never stored) */
+/* The tracks a block uses (its width), 1..tracks */
+static inline int block_width(const Block *b) { return b->width && b->width < b->tracks ? b->width : b->tracks; }
+/* Set it (0 or >= the song's tracks = all): the cells of the tracks taken away are cleared */
+void    block_set_width(Block *b, int width);
+/* A track outside the block (or past its width) reads as an empty cell (scratch, never stored) */
 extern Cell block_cell_none;
 static inline Cell *block_cell(Block *b, int row, int track)
 {
-    if ((unsigned)track >= b->tracks || (unsigned)row >= b->rows) { Cell z = { 0 }; block_cell_none = z; return &block_cell_none; }
+    if ((unsigned)track >= (unsigned)block_width(b) || (unsigned)row >= b->rows) { Cell z = { 0 }; block_cell_none = z; return &block_cell_none; }
     return &b->cells[row * b->tracks + track];
 }
 /* Change the number of tracks of the song and of every block (keeps data) */
@@ -214,6 +220,9 @@ int     instr_same(const Instrument *a, const Instrument *b);
  * not copied (their numbers in the cells are changed to dst's), the rest take free numbers in dst. Returns the index
  * of the first song added, or -1 when dst has no room for the instruments or the songs (nothing is changed then). */
 int     song_merge(Song *dst, Song *src);
+/* The same, but premap[i] != 0 (when premap is given) makes src's instrument i play as dst's premap[i]: the caller has
+ * already made its cells fit that instrument (src's copy is left behind and freed with src). */
+int     song_merge_map(Song *dst, Song *src, const uint8_t *premap);
 int     song_add_block(Song *s, int rows);           /* returns index or -1 */
 int     song_clone_block(Song *s, int idx);          /* copy appended at the end, returns index or -1 */
 void    song_delete_block(Song *s, int idx);         /* fixes up sequence */

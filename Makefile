@@ -18,7 +18,7 @@ INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_p
 
 CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c player/ilb.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
-         core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c \
+         core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
@@ -44,7 +44,7 @@ dist: amiga plugins linux windows
 	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/menu.c desktop/font_data.c
 L = build/linux
 linux: $(L)/ilamed $(L)/plugins/metronome.so $(L)/plugins/hostmidi.so
 
@@ -92,6 +92,9 @@ $(W)/core/%.o: core/%.c
 $(W)/core/%.o: core/%.cpp
 	@mkdir -p $(dir $@)
 	$(WIN_CXX) $(WIN_FLAGS) -std=c++14 $(INC) -c $< -o $@
+$(W)/player/%.o: player/%.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) $(WIN_FLAGS) $(INC) -c $< -o $@
 $(W)/third_party/%.o: third_party/%.c
 	@mkdir -p $(dir $@)
 	$(WIN_CC) $(WIN_FLAGS) $(INC) -c $< -o $@

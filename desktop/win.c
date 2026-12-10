@@ -24,15 +24,15 @@ void win_register(DWin *w) { if (nall < MAX_WINS) all[nall++] = w; }
 
 static void clamp(DWin *w)
 {
-    int minw = w->min_w * ui_fw(), minh = w->min_h * ui_fh() + title_h();
+    int minw = w->min_w * ui_fw(), minh = w->min_h * ui_fh() + title_h(), top = menu_bar_h();
     if (w->w < minw) w->w = minw;
     if (w->h < minh) w->h = minh;
     if (w->w > ui_w()) w->w = ui_w();
-    if (w->h > ui_h()) w->h = ui_h();
+    if (w->h > ui_h() - top) w->h = ui_h() - top;
     if (w->x + w->w > ui_w()) w->x = ui_w() - w->w;
     if (w->y + w->h > ui_h()) w->y = ui_h() - w->h;
     if (w->x < 0) w->x = 0;
-    if (w->y < 0) w->y = 0;
+    if (w->y < top) w->y = top;      /* below the menu bar */
 }
 
 static void remove_order(DWin *w)

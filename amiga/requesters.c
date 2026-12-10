@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 static struct Window *ref_window(void)
 {
@@ -45,6 +46,46 @@ BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, B
     }
     FreeAslRequest(fr);
     return ok;
+}
+
+/* several files of one drawer (Shift-click in the requester): full paths, malloc()ed, in out[]; returns how many */
+int req_files(const char *title, char **out, int max, const char *pattern, char *dir)
+{
+    struct FileRequester *fr;
+    int n = 0, i;
+    if (!AslBase) { req_message("IlaMED", "asl.library not found"); return 0; }
+    fr = (struct FileRequester *)AllocAslRequestTags(ASL_FileRequest,
+            ASLFR_TitleText, (ULONG)title,
+            ASLFR_Screen, (ULONG)app.scr,
+            ASLFR_Window, (ULONG)ref_window(),
+            ASLFR_InitialDrawer, (ULONG)(dir && dir[0] ? dir : ""),
+            ASLFR_InitialPattern, (ULONG)(pattern ? pattern : "#?"),
+            ASLFR_DoPatterns, pattern != NULL,
+            ASLFR_DoMultiSelect, TRUE,
+            ASLFR_RejectIcons, TRUE,
+            TAG_END);
+    if (!fr) return 0;
+    if (AslRequest(fr, NULL)) {
+        if (dir) { strncpy(dir, (const char *)fr->fr_Drawer, 255); dir[255] = 0; }
+        if (fr->fr_NumArgs > 0) {
+            for (i = 0; i < fr->fr_NumArgs && n < max; i++) {
+                char *p = (char *)malloc(512);
+                if (!p) break;
+                strncpy(p, (const char *)fr->fr_Drawer, 511); p[511] = 0;
+                AddPart((STRPTR)p, fr->fr_ArgList[i].wa_Name, 512);
+                out[n++] = p;
+            }
+        } else if (fr->fr_File[0] && max > 0) {      /* typed in, or a single file */
+            char *p = (char *)malloc(512);
+            if (p) {
+                strncpy(p, (const char *)fr->fr_Drawer, 511); p[511] = 0;
+                AddPart((STRPTR)p, fr->fr_File, 512);
+                out[n++] = p;
+            }
+        }
+    }
+    FreeAslRequest(fr);
+    return n;
 }
 
 static LONG easy(const char *title, const char *gadgets, const char *body)

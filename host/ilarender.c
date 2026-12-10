@@ -239,11 +239,26 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     v2s_defaults(&o);
     if (maxtr) o.max_tracks = maxtr;
     o.row_samples = rowsmp;
+    if (getenv("ILA_V2S_KEEP")) o.keep_tracks = 1;      /* one track per chip channel, as before */
+    if (getenv("ILA_TAIL_DB")) o.tail_floor_db = atoi(getenv("ILA_TAIL_DB"));
     s = song_new();
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;
     ok = vgm_to_song(&v, &o, s, &r);
     printf("%s\n", r.msg);
     printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
+    if (ok) {   /* tracks that are empty in a whole block */
+        int b, t, rr, empty = 0, stored = 0;
+        for (b = 0; b < s->num_blocks; b++)
+            for (t = 0, stored += block_width(s->blocks[b]); t < block_width(s->blocks[b]); t++) {
+                int used = 0;
+                for (rr = 0; rr < s->blocks[b]->rows && !used; rr++) {
+                    const Cell *c = block_cell(s->blocks[b], rr, t);
+                    used = c->note || c->instr || c->vol || c->cmd || c->arg || c->cmd2 || c->arg2;
+                }
+                empty += !used;
+            }
+        printf("tracks %d, blocks %d, empty block tracks %d of %d stored (%d at full width)\n", s->tracks, s->num_blocks, empty, stored, s->tracks * s->num_blocks);
+    }
     for (i = 0; i < r.nchan; i++)
         printf("  %-18s notes %5d  %s\n", r.chan[i].name, r.chan[i].notes, r.chan[i].track >= 0 ? "-> track" : "(not converted)");
     for (i = 0; i < r.nchan; i++)             /* for scripts: chip, instance, channel, track, notes */
@@ -252,6 +267,32 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (ok) ok = ilmd_save(s, out);
     song_free(s);
     vgm_free(&v);
+    return ok ? 0 : 1;
+}
+
+/* vgmbatch out.ilmd in1.vgm in2.vgz ...: every file a song of one project, instruments shared */
+static int cmd_vgmbatch(int argc, char **argv)
+{
+    Song *p = song_new();
+    V2SOptions o;
+    int i, ok = 0, shared_total = 0, ninstr = 0, sum_instr = 0;
+    v2s_defaults(&o);
+    if (getenv("ILA_V2S_KEEP")) o.keep_tracks = 1;
+    for (i = 3; i < argc; i++) {
+        V2SReport r;
+        char msg[512];
+        int sh = 0, at = v2s_add_file(p, argv[i], &o, &r, &sh, msg, sizeof msg);
+        printf("%s%s\n", at < 0 ? "FAILED " : "", msg);
+        if (at < 0) continue;
+        ok++;
+        shared_total += sh;
+        sum_instr += r.instruments;
+        if (sh) printf("  %d instruments shared with the songs before\n", sh);
+    }
+    for (i = 1; i <= MAX_INSTR; i++) if (p->instr[i].type != INST_EMPTY || p->instr[i].smp.length) ninstr++;
+    printf("%d songs, %d instruments in the project (%d converted, %d shared)\n", song_count(p), ninstr, sum_instr, shared_total);
+    if (ok) ok = song_select(p, 0) && ilmd_save(p, argv[2]);
+    song_free(p);
     return ok ? 0 : 1;
 }
 
@@ -554,6 +595,7 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
+    if (argc >= 4 && !strcmp(argv[1], "vgmbatch")) return cmd_vgmbatch(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);

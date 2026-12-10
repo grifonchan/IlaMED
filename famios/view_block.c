@@ -24,6 +24,9 @@
 #include "core/core_scrollbar.h"
 #include "ilamed.h"
 
+/* the tracks of the block in the editor (its own width, OctaMED's tracks of a block) */
+static LONG block_tracks(void) { return block_width(app.song->blocks[app.cur_block]); }
+
 enum { GUTTER = 4 };
 static const UBYTE col_x_compact[7] = {0, 4, 5, 7, 8, 9, 10};
 static const UBYTE col_x_ext[13] = {0, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15, 17, 18};
@@ -59,7 +62,7 @@ void block_place(void)
 /* The first track in view keeps the cursor's track in view. */
 static void keep_cursor_in_view(void)
 {
-    const LONG tracks = app.song->tracks;
+    const LONG tracks = block_tracks();
     if (app.cur_track >= tracks) app.cur_track = tracks - 1;
     if (app.cur_track < 0) app.cur_track = 0;
     if (app.cur_track < first_track) first_track = app.cur_track;
@@ -93,7 +96,7 @@ static void draw_header(struct RastPort *rp)
     draw_fill(rp, app.left, y, app.right, y + header_tall - 1, pen_back);
     add_padded(text, (ULONG)app.cur_block, 3);
     mono_text(rp, app.left, y + 2, text, 3, pen_dim, pen_back);
-    for (i = 0; i < tracks_shown && first_track + i < s->tracks; ++i) {
+    for (i = 0; i < tracks_shown && first_track + i < block_tracks(); ++i) {
         const LONG t = first_track + i, x = app.left + GUTTER * app.cell_wide + i * tw, wide = track_chars() * app.cell_wide;
         const int muted = s->track[t].mute;
         const LONG meter_left = x + 7 * app.cell_wide, meter_right = x + wide - 2;
@@ -136,7 +139,7 @@ static void draw_rows(struct RastPort *rp)
         draw_fill(rp, app.left, y, app.right, y + app.cell_tall - 1, back_pen);
         add_padded(number, (ULONG)row, 3);
         mono_text(rp, app.left, y, number, 3, row == app.cur_row ? pen_on_accent : pen_dim, back_pen);
-        for (k = 0; k < tracks_shown && first_track + k < s->tracks; ++k) {
+        for (k = 0; k < tracks_shown && first_track + k < block_tracks(); ++k) {
             const LONG t = first_track + k, x = app.left + GUTTER * app.cell_wide + k * tw, cw = app.cell_wide;
             const Cell *const c = block_cell(b, (int)row, (int)t);
             const int muted = s->track[t].mute;
@@ -162,8 +165,8 @@ static void draw_rows(struct RastPort *rp)
 
 static void draw_bar(struct RastPort *rp)
 {
-    bar.total = (ULONG)app.song->tracks;
-    bar.shown = (ULONG)(tracks_shown < app.song->tracks ? tracks_shown : app.song->tracks);
+    bar.total = (ULONG)block_tracks();
+    bar.shown = (ULONG)(tracks_shown < block_tracks() ? tracks_shown : block_tracks());
     bar.first = (ULONG)first_track;
     draw_fill(rp, app.left, bar.top, app.right, bar.bottom, pen_back);
     scrollbar_draw(rp, &bar);
@@ -199,7 +202,7 @@ static void move_row(LONG d)
 
 static void move_col(LONG d)
 {
-    const LONG columns = editor_columns(), tracks = app.song->tracks;
+    const LONG columns = editor_columns(), tracks = block_tracks();
     app.cur_col += d;
     if (app.cur_col < 0) {
         app.cur_track = (app.cur_track + tracks - 1) % tracks;
@@ -253,7 +256,7 @@ static void edited(void)
 static void shift_rows(LONG from, int insert, int all_tracks)
 {
     Block *const b = cur_block();
-    const LONG t0 = all_tracks ? 0 : app.cur_track, t1 = all_tracks ? app.song->tracks - 1 : app.cur_track;
+    const LONG t0 = all_tracks ? 0 : app.cur_track, t1 = all_tracks ? block_tracks() - 1 : app.cur_track;
     LONG t, r;
     audio_lock();
     for (t = t0; t <= t1; ++t) {
@@ -397,16 +400,16 @@ int block_key(UWORD code, UWORD qualifier)
         break;
     case RAW_LEFT:
         if (ctrl) { choose_instrument(app.cur_instr - 1); return 1; }
-        if (shift) app.cur_track = (app.cur_track + s->tracks - 1) % s->tracks, app.cur_col = 0;
+        if (shift) app.cur_track = (app.cur_track + block_tracks() - 1) % block_tracks(), app.cur_col = 0;
         else move_col(-1);
         break;
     case RAW_RIGHT:
         if (ctrl) { choose_instrument(app.cur_instr + 1); return 1; }
-        if (shift) app.cur_track = (app.cur_track + 1) % s->tracks, app.cur_col = 0;
+        if (shift) app.cur_track = (app.cur_track + 1) % block_tracks(), app.cur_col = 0;
         else move_col(1);
         break;
     case RAW_TAB:
-        app.cur_track = shift ? (app.cur_track + s->tracks - 1) % s->tracks : (app.cur_track + 1) % s->tracks;
+        app.cur_track = shift ? (app.cur_track + block_tracks() - 1) % block_tracks() : (app.cur_track + 1) % block_tracks();
         app.cur_col = 0;
         break;
     case RAW_DELETE:
@@ -450,7 +453,6 @@ void block_wheel(int down)
 /* ---------------------------------------------------------------- the mouse */
 int block_press(LONG x, LONG y, UWORD qualifier)
 {
-    Song *const s = app.song;
     const LONG tw = track_wide(), cx0 = app.left + GUTTER * app.cell_wide;
     LONG t, row, cx, c;
     (void)qualifier;
@@ -466,7 +468,7 @@ int block_press(LONG x, LONG y, UWORD qualifier)
     }
     if (x < cx0) return 1;
     t = (x - cx0) / tw;
-    if (t >= tracks_shown || first_track + t >= s->tracks) return 1;
+    if (t >= tracks_shown || first_track + t >= block_tracks()) return 1;
     if (y < rows_top) {                                    /* a track's name: mute */
         track_set_mute(first_track + t, !track_muted(first_track + t));
         block_draw();
@@ -519,7 +521,7 @@ enum { CELL_CHARS = 19, SEPARATOR_CHARS = 3 };
 void block_copy(int whole_block, int cut)
 {
     Block *const b = cur_block();
-    const LONG tracks = whole_block ? app.song->tracks : 1, t0 = whole_block ? 0 : app.cur_track;
+    const LONG tracks = whole_block ? block_tracks() : 1, t0 = whole_block ? 0 : app.cur_track;
     const ULONG bytes = 32 + (ULONG)b->rows * ((ULONG)tracks * (CELL_CHARS + SEPARATOR_CHARS) + 1);
     char *const text = AllocVec(bytes, MEMF_ANY), *p;
     char cell[24];
@@ -632,12 +634,12 @@ void block_paste(void)
     t0 = tracks == 1 ? app.cur_track : 0;
     audio_lock();
     for (r = 0; r < rows && r < b->rows; ++r)
-        for (t = 0; t < tracks && t0 + t < app.song->tracks; ++t) *block_cell(b, (int)r, (int)(t0 + t)) = cells[r * tracks + t];
+        for (t = 0; t < tracks && t0 + t < block_tracks(); ++t) *block_cell(b, (int)r, (int)(t0 + t)) = cells[r * tracks + t];
     audio_unlock();
     FreeVec(cells);
     history_changed(CHANGED_CELLS, app.cur_block);
     if (app.view == VIEW_BLOCK) block_draw_rows();
-    if (rows > b->rows || t0 + tracks > app.song->tracks) say("Pasted; what did not fit in the block was left out.");
+    if (rows > b->rows || t0 + tracks > block_tracks()) say("Pasted; what did not fit in the block was left out.");
     else say(tracks == 1 ? "The track is pasted." : "The block is pasted.");
     return;
 refused:

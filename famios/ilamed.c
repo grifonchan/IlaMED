@@ -43,7 +43,7 @@ struct Library *DiskfontBase;    /* FamiMono.font from the disk (core_font) */
 struct App app;
 
 #define VERSION_WORDS ILA_VERSION_STR
-static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (07.12.2026)";
+static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (10.12.2026)";
 
 /* ---------------------------------------------------------------- the program's choices, kept (core_option) */
 static int quality = MIX_INTERP_SINC, text_size = 1, paula_only;
@@ -352,7 +352,7 @@ void choose_instrument(LONG instr)
 
 /* ---------------------------------------------------------------- the menus */
 enum {
-    A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_CLOSE,
+    A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_VGM_BATCH, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_CLOSE,
     A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
     A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
     A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
@@ -374,6 +374,7 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"Save the sample...", NULL, 0, 0, (APTR)A_SAVE_SAMPLE},
     {NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)A_EXPORT},
     {NM_ITEM, (STRPTR)"Export OctaMED module...", NULL, 0, 0, (APTR)A_EXPORT_MED},
+    {NM_ITEM, (STRPTR)"Import VGM files as songs...", NULL, 0, 0, (APTR)A_VGM_BATCH},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Close", (STRPTR)"W", 0, 0, (APTR)A_CLOSE},
     {NM_ITEM, (STRPTR)"Quit", (STRPTR)"Q", 0, 0, (APTR)A_QUIT},
@@ -415,7 +416,7 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"New block", NULL, 0, 0, (APTR)A_BLOCK_NEW},
     {NM_ITEM, (STRPTR)"Clone the block", NULL, 0, 0, (APTR)A_BLOCK_CLONE},
     {NM_ITEM, (STRPTR)"Delete the block...", NULL, 0, 0, (APTR)A_BLOCK_DELETE},
-    {NM_ITEM, (STRPTR)"Block rows...", NULL, 0, 0, (APTR)A_BLOCK_SETTINGS},
+    {NM_ITEM, (STRPTR)"Block rows and tracks...", NULL, 0, 0, (APTR)A_BLOCK_SETTINGS},
     {NM_ITEM, (STRPTR)"Rename the block...", NULL, 0, 0, (APTR)A_BLOCK_RENAME},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Insert the block in the sequence", NULL, 0, 0, (APTR)A_SEQ_INSERT},
@@ -639,6 +640,13 @@ static void song_go(int idx)
     say2("Song: ", app.song->name[0] ? app.song->name : "Untitled");
 }
 
+void song_imported(int idx)
+{
+    audio_select_song(idx);
+    song_arrived();
+    song_touched();
+}
+
 static void song_add(void)
 {
     const int n = song_new_song(app.song);
@@ -674,6 +682,7 @@ static int act(LONG action)
     case A_ABOUT: about(); break;
     case A_NEW: if (may_lose_work()) new_song(); break;
     case A_OPEN: open_song_asked(); break;
+    case A_VGM_BATCH: import_vgm_files_asked(); break;
     case A_SAVE: save_song(0); break;
     case A_SAVE_AS: save_song(1); break;
     case A_IMPORT_SAMPLE: load_sample_asked(); break;

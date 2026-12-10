@@ -16,6 +16,9 @@
 #include "player.h"
 #include "mixer.h"
 #include "font_data.h"
+#include "ila_types.h"
+
+#define ILA_DESKTOP_VERSION ILA_VERSION_STR
 
 /* ---------------- palette (same as the Amiga version) ---------------- */
 enum {
@@ -67,6 +70,7 @@ int  ui_slider(Rect r, int *v, int vmin, int vmax);                /* 1 when cha
 int  ui_text_field(Rect r, const void *id, char *buf, int maxlen);
 int  ui_int_field(Rect r, const void *id, long *v, long vmin, long vmax);
 int  ui_text_focused(void);
+void ui_text_commit(void);                                         /* commit the field in edit at its next draw */
 int  ui_text_key(const SDL_KeyboardEvent *e);
 void ui_text_input(const char *s);
 int  ui_confirm(const char *msg);                                  /* main.c: Yes/No box */
@@ -148,7 +152,23 @@ void midi_send_now(const uint8_t *data, int len);
 int  midi_active(void);
 void midi_in_put(const unsigned char *msg, int len);
 void midi_in_handle(void);
-void editor_midi_note(int note, int vol, int on);   /* editor.c */
+void editor_midi_note(int note, int vol, int on);   /* menu.c: pull-down menus across the top of the screen */
+int  menu_bar_h(void);
+void menu_mouse(void);        /* before the windows: takes the mouse on the menus */
+void menu_draw(void);         /* after the windows */
+int  menu_key(const SDL_KeyboardEvent *e);   /* 1 = taken (every key while a menu is open) */
+int  menu_is_open(void);
+void menu_test_open(const char *spec);
+/* main.c, for the menus */
+void app_about(void);
+int  app_ask_discard(void);                  /* 1 = go on (not modified, or the user said Yes) */
+void app_request_vgm_batch(void);            /* file dialog: several VGM files, each a song of the project */
+void app_import_vgm_files(char **paths, int n);
+void app_save_prefs(void);
+int  app_fullscreen(void);
+void app_toggle_fullscreen(void);
+
+/* editor.c */
 void app_request_midimsg(int save);                 /* main.c: file dialog for the MIDI window */
 void midiwin_load_msg(const char *path);            /* win_midi.c */
 void midiwin_save_msg(const char *path);
@@ -191,6 +211,19 @@ void chiplab_save_patch(const char *path);
 void app_set_font(int idx);
 void app_set_zoom(int z);
 Block *app_block(void);
+
+/* menu.c: pull-down menus across the top of the screen */
+int  menu_bar_h(void);
+void menu_mouse(void);        /* before the windows: takes the mouse on the menus */
+void menu_draw(void);         /* after the windows */
+int  menu_key(const SDL_KeyboardEvent *e);   /* 1 = taken (every key while a menu is open) */
+int  menu_is_open(void);
+void menu_test_open(const char *spec);
+/* main.c, for the menus */
+void app_about(void);
+void app_save_prefs(void);
+int  app_fullscreen(void);
+void app_toggle_fullscreen(void);
 
 /* editor.c */
 int  editor_key(const SDL_KeyboardEvent *e);

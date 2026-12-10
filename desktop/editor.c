@@ -23,6 +23,9 @@ static SDL_Scancode jam_key = SDL_SCANCODE_UNKNOWN;
 static Cell *clip;
 static int clip_rows, clip_tracks;
 
+/* the tracks of the block being edited (its own width) */
+static int ntracks(void) { return block_width(app_block()); }
+
 static const unsigned char col_x_compact[7] = { 0, 4, 5, 7, 8, 9, 10 };
 static const unsigned char col_x_ext[13]    = { 0, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15, 17, 18 };
 int tracker_ncols(void) { return app.ext_cols ? 13 : 7; }
@@ -83,8 +86,8 @@ static void move_col(int d)
 {
     int nc = tracker_ncols();
     app.cur_col += d;
-    if (app.cur_col < 0) { app.cur_track = (app.cur_track + app.song->tracks - 1) % app.song->tracks; app.cur_col = nc - 1; }
-    else if (app.cur_col >= nc) { app.cur_track = (app.cur_track + 1) % app.song->tracks; app.cur_col = 0; }
+    if (app.cur_col < 0) { app.cur_track = (app.cur_track + ntracks() - 1) % ntracks(); app.cur_col = nc - 1; }
+    else if (app.cur_col >= nc) { app.cur_track = (app.cur_track + 1) % ntracks(); app.cur_col = 0; }
 }
 
 static void advance(void) { if (app.step) move_row(app.step); }
@@ -106,7 +109,7 @@ static void clear_column(Cell *c, int col, int all)
 static void shift_rows(int from, int insert, int all_tracks)
 {
     Block *b = app_block();
-    int t0 = all_tracks ? 0 : app.cur_track, t1 = all_tracks ? b->tracks - 1 : app.cur_track, t, r;
+    int t0 = all_tracks ? 0 : app.cur_track, t1 = all_tracks ? block_width(b) - 1 : app.cur_track, t, r;
     app_lock();
     for (t = t0; t <= t1; t++) {
         if (insert) {
@@ -123,7 +126,7 @@ static void shift_rows(int from, int insert, int all_tracks)
 static void clip_copy(int whole, int cut)
 {
     Block *b = app_block();
-    int tracks = whole ? b->tracks : 1, t0 = whole ? 0 : app.cur_track, r, t;
+    int tracks = whole ? block_width(b) : 1, t0 = whole ? 0 : app.cur_track, r, t;
     Cell *n = (Cell *)malloc((size_t)b->rows * tracks * sizeof(Cell));
     if (!n) return;
     app_lock();
@@ -146,7 +149,7 @@ static void clip_paste(void)
     if (!clip) return;
     app_lock();
     for (r = 0; r < clip_rows && r < b->rows; r++)
-        for (t = 0; t < clip_tracks && t0 + t < b->tracks; t++)
+        for (t = 0; t < clip_tracks && t0 + t < block_width(b); t++)
             *block_cell(b, r, t0 + t) = clip[r * clip_tracks + t];
     app_unlock();
     app_set_modified(1);
@@ -232,13 +235,13 @@ int editor_key(const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_HOME: app.cur_row = 0; return 1;
     case SDL_SCANCODE_END: app.cur_row = b->rows - 1; return 1;
     case SDL_SCANCODE_LEFT:
-        if (shift) { app.cur_track = (app.cur_track + s->tracks - 1) % s->tracks; app.cur_col = 0; } else move_col(-1);
+        if (shift) { app.cur_track = (app.cur_track + ntracks() - 1) % ntracks(); app.cur_col = 0; } else move_col(-1);
         return 1;
     case SDL_SCANCODE_RIGHT:
-        if (shift) { app.cur_track = (app.cur_track + 1) % s->tracks; app.cur_col = 0; } else move_col(1);
+        if (shift) { app.cur_track = (app.cur_track + 1) % ntracks(); app.cur_col = 0; } else move_col(1);
         return 1;
     case SDL_SCANCODE_TAB:
-        app.cur_track = shift ? (app.cur_track + s->tracks - 1) % s->tracks : (app.cur_track + 1) % s->tracks;
+        app.cur_track = shift ? (app.cur_track + ntracks() - 1) % ntracks() : (app.cur_track + 1) % ntracks();
         app.cur_col = 0;
         return 1;
     case SDL_SCANCODE_SPACE:
@@ -344,7 +347,7 @@ static void tracker_draw(DWin *w, Rect r)
     int fw = ui_fw(), fh = ui_fh(), header_h = fh + 4;
     int tw = (track_chars() + 1) * fw;
     int rows_vis = (r.h - header_h) / fh, tracks_vis = (r.w - GUTTER * fw) / tw;
-    int i, t, center, play_row = -1, playing = app.player.mode != PLAY_STOP;
+    int i, t, nt, center, play_row = -1, playing = app.player.mode != PLAY_STOP;
     char buf[24];
     (void)w;
     if (rows_vis < 1) rows_vis = 1;
@@ -357,16 +360,17 @@ static void tracker_draw(DWin *w, Rect r)
     }
     b = app_block();
     if (app.cur_row >= b->rows) app.cur_row = b->rows - 1;
-    if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
+    nt = block_width(b);              /* the block's own tracks */
+    if (app.cur_track >= nt) app.cur_track = nt - 1;
     if (app.cur_track < first_track) first_track = app.cur_track;
     if (app.cur_track >= first_track + tracks_vis) first_track = app.cur_track - tracks_vis + 1;
-    if (first_track > s->tracks - 1 || first_track < 0) first_track = 0;
+    if (first_track > nt - 1 || first_track < 0) first_track = 0;
     if (playing && app.player.vis_block == app.cur_block) play_row = app.player.vis_row;
 
     ui_fill(r.x, r.y, r.w, r.h, PEN_ED_BG);
     /* header: track numbers, click = mute */
     ui_fill(r.x, r.y, r.w, header_h, PEN_BG);
-    for (t = 0; t < tracks_vis && first_track + t < s->tracks; t++) {
+    for (t = 0; t < tracks_vis && first_track + t < nt; t++) {
         int tr = first_track + t;
         Rect h = { r.x + GUTTER * fw + t * tw, r.y, track_chars() * fw, header_h };
         snprintf(buf, sizeof(buf), "Track %d%s", tr + 1, s->track[tr].mute ? " (M)" : "");
@@ -390,7 +394,7 @@ static void tracker_draw(DWin *w, Rect r)
         ui_fill(r.x, y, r.w, fh, bg);
         snprintf(buf, sizeof(buf), "%03d", row);
         ui_text(r.x + 2, y, PEN_ED_TEXT, -1, buf);
-        for (t = 0; t < tracks_vis && first_track + t < s->tracks; t++) {
+        for (t = 0; t < tracks_vis && first_track + t < nt; t++) {
             int tr = first_track + t, muted = s->track[tr].mute;
             Cell *c = block_cell(b, row, tr);
             int x = r.x + GUTTER * fw + t * tw;
@@ -422,7 +426,7 @@ static void tracker_draw(DWin *w, Rect r)
                 if (row >= 0 && row < b->rows) app.cur_row = row;
                 if (px >= 0) {
                     int tt = px / tw, cx = (px % tw) / fw, c, best = 0;
-                    if (first_track + tt < s->tracks) {
+                    if (first_track + tt < nt) {
                         app.cur_track = first_track + tt;
                         for (c = 0; c < tracker_ncols(); c++) if (col_x(c) <= cx) best = c;
                         app.cur_col = best;

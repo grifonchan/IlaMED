@@ -4,6 +4,7 @@
  * while the program waits, with the progress window for VGM. License: GPL-2.0-or-later */
 #include <exec/types.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include "core/core.h"
 #include "core/core_params.h"
 #include "core/core_progress.h"
@@ -15,6 +16,7 @@
 #include "fmt_mod.h"
 #include "spc/spc.h"
 #include "vgm/v2s_assist.h"
+#include "vgm/vgm2song.h"
 
 #define CONVERT_STACK (4 * WORKER_STACK)
 
@@ -247,4 +249,145 @@ void convert_vgm_save(const char *drawer)
     mod_waiting = 0;
     save_module(drawer);
     buf_free(&module);
+}
+
+/* ---------------------------------------------------------------- several VGM files, a song each
+ * Each file is read and converted in the worker (the long part, with the progress window); the converted song is
+ * added to the project on the main process, under the sound's lock with the player stopped, because a shared
+ * instrument may be rendered again there (core/vgm/v2s_batch.c). */
+static char *add_dec(char *to, ULONG v)
+{
+    char d[12];
+    int n = 0;
+    do d[n++] = (char)('0' + v % 10), v /= 10; while (v);
+    while (n) *to++ = d[--n];
+    *to = 0;
+    return to;
+}
+static char *add_words(char *to, const char *w) { while (*w) *to++ = *w++; *to = 0; return to; }
+
+struct BatchJob {
+    char (*paths)[PATH_BYTES];
+    int n, k, done, failed, shared, first;
+    Song *one;                  /* the file being added */
+    V2SReport rep;
+    char text[1400];
+    LONG len;
+};
+
+static void batch_append(struct BatchJob *j, const char *a, const char *b)
+{
+    while (*a && j->len + 2 < (LONG)sizeof j->text) j->text[j->len++] = *a++;
+    while (b && *b && j->len + 2 < (LONG)sizeof j->text) j->text[j->len++] = *b++;
+    j->text[j->len] = 0;
+}
+
+static LONG batch_add_main(void *data)          /* on the main process */
+{
+    struct BatchJob *const j = data;
+    LONG v;
+    int sh = 0, at;
+    audio_lock();
+    player_stop(&app.player);
+    for (v = 0; v < MIX_VOICES; ++v) mixer_stop(&app.mix, (int)v);
+    at = v2s_add_to_project(app.song, j->one, options.render_rate, &sh);
+    audio_unlock();
+    if (at < 0) { j->failed++; batch_append(j, "FAILED (the project is full): ", (const char *)FilePart((STRPTR)j->paths[j->k])), batch_append(j, "\n", NULL); }
+    else { if (j->first < 0) j->first = at; j->done++; j->shared += sh; }
+    return at >= 0;
+}
+
+static LONG show_batch_step(void *data)
+{
+    const ULONG *const at = data;
+    progress_work_step(at[0], at[1]);
+    return 0;
+}
+
+static struct BatchJob *g_batch;
+static void batch_percent(void *ud, int percent)
+{
+    static ULONG now[2];
+    (void)ud;
+    now[0] = (ULONG)(g_batch->k * 100 + percent), now[1] = (ULONG)g_batch->n * 100;
+    worker_call_main(show_batch_step, now);
+}
+
+/* the file is read by the program's own process, as for the other conversions: the worker only converts */
+static struct { const char *path; uint8_t *data; uint32_t size; } reading;
+static LONG read_main(void *data)
+{
+    (void)data;
+    reading.data = ila_load_file(reading.path, &reading.size);
+    return reading.data != NULL;
+}
+
+static LONG batch_job(void *data)
+{
+    struct BatchJob *const j = data;
+    for (j->k = 0; j->k < j->n; j->k++) {
+        const char *const path = j->paths[j->k];
+        uint32_t size;
+        uint8_t *d;
+        reading.path = path, reading.data = NULL, reading.size = 0;
+        worker_call_main(read_main, NULL);
+        d = reading.data, size = reading.size;
+        static VgmFile v;
+        static char err[96];
+        if (!d) { j->failed++; batch_append(j, "FAILED (cannot read): ", (const char *)FilePart((STRPTR)path)), batch_append(j, "\n", NULL); continue; }
+        if (!vgm_parse(&v, d, size, err, sizeof err)) {
+            ila_free(d);
+            j->failed++; batch_append(j, "FAILED (not a VGM): ", (const char *)FilePart((STRPTR)path)), batch_append(j, "\n", NULL);
+            continue;
+        }
+        ila_free(d);
+        j->one = song_new();
+        if (!j->one) { vgm_free(&v); j->failed++; batch_append(j, "FAILED (memory): ", (const char *)FilePart((STRPTR)path)), batch_append(j, "\n", NULL); continue; }
+        if (!vgm_to_song(&v, &options, j->one, &j->rep)) {
+            j->failed++; batch_append(j, "FAILED: ", (const char *)FilePart((STRPTR)path)), batch_append(j, " - ", j->rep.msg), batch_append(j, "\n", NULL);
+        } else {
+            if (!v.title[0]) {          /* no GD3 title: the file name without its extension */
+                char *dot;
+                copy_text(j->one->name, (const char *)FilePart((STRPTR)path), sizeof j->one->name);
+                dot = j->one->name;
+                while (*dot) ++dot;
+                while (dot > j->one->name && *dot != '.') --dot;
+                if (dot > j->one->name) *dot = 0;
+            }
+            worker_call_main(batch_add_main, j);
+        }
+        song_free(j->one);
+        j->one = NULL;
+        vgm_free(&v);
+    }
+    return 1;
+}
+
+void convert_vgm_batch(char (*paths)[PATH_BYTES], int n)
+{
+    static struct BatchJob j;
+    static char line[160];
+    int i, instruments = 0;
+    if (n <= 0) return;
+    bytes_fill(&j, 0, sizeof j);
+    j.paths = paths, j.n = n, j.first = -1;
+    g_batch = &j;
+    v2s_defaults(&options);
+    options.progress = batch_percent;
+    audio_select_song(app.song->cur_song);      /* the player stops (and starts again on the same song) */
+    progress_work_begin(app.screen, app.info, "Converting the VGM files");
+    worker_run(batch_job, &j, CONVERT_STACK, 0);
+    progress_work_end();
+    for (i = 1; i <= MAX_INSTR; i++) instruments += app.song->instr[i].type != INST_EMPTY || app.song->instr[i].smp.length;
+    {
+        char *p = line;
+        p = add_dec(p, (ULONG)j.done), p = add_words(p, " of "), p = add_dec(p, (ULONG)n);
+        p = add_words(p, " files converted into songs ("), p = add_dec(p, (ULONG)song_count(app.song));
+        p = add_words(p, " songs in the project). "), p = add_dec(p, (ULONG)j.shared);
+        p = add_words(p, " instruments shared between songs, "), p = add_dec(p, (ULONG)instruments);
+        add_words(p, " in the project.");
+    }
+    batch_append(&j, line, NULL);
+    if (j.done) song_imported(j.first);
+    tell_text("IlaMED - VGM files to songs", j.text);
 }

@@ -13,6 +13,7 @@
  */
 #include "ila_amiga.h"
 #include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 #include "fmt_ilamed.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
@@ -40,7 +41,7 @@ struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *Utili
 
 App app;
 
-static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (7.12.2026)";
+static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (10.12.2026)";
 
 static const char *log_path;
 static struct SignalSemaphore log_sem;
@@ -255,6 +256,75 @@ void app_new_song(void)
 
 static const char *pending_report;   /* import report waiting for the GUI */
 
+/* ---- several VGM files: one song each (core/vgm/v2s_batch.c) ---- */
+typedef struct { int k, n; const char *name; } BatchProgress;
+static void batch_progress(void *ud, int percent)
+{
+    const BatchProgress *b = (const BatchProgress *)ud;
+    app_status("Converting %d of %d: %.60s  %d%%", b->k + 1, b->n, b->name, percent);
+}
+
+static int cmp_path(const void *a, const void *b)       /* AmigaDOS names: case does not count */
+{
+    const unsigned char *x = *(const unsigned char *const *)a, *y = *(const unsigned char *const *)b;
+    for (;; x++, y++) {
+        int cx = *x >= 'A' && *x <= 'Z' ? *x + 32 : *x, cy = *y >= 'A' && *y <= 'Z' ? *y + 32 : *y;
+        if (cx != cy || !cx) return cx - cy;
+    }
+}
+
+void app_import_vgm_files(char **paths, int n)
+{
+    static char report[1200];
+    V2SOptions o;
+    BatchProgress bp;
+    int k, first = -1, done = 0, shared = 0, failed = 0, ninstr = 0, i;
+    size_t len = 0;
+    if (n <= 0) return;
+    qsort(paths, (size_t)n, sizeof *paths, cmp_path);
+    app_stop();
+    vgmed_store_to_song();
+    v2s_defaults(&o);
+    o.progress = batch_progress;
+    o.progress_ud = &bp;
+    report[0] = 0;
+    for (k = 0; k < n; k++) {
+        V2SReport r;
+        char msg[300];
+        int sh = 0, at;
+        bp.k = k; bp.n = n; bp.name = (const char *)FilePart((STRPTR)paths[k]);
+        app_lock();
+        player_stop(&app.player);
+        {   /* keyboard notes too: a shared instrument may be rendered again (its sample freed) */
+            int v;
+            for (v = 0; v < 4; v++) mixer_stop(&app.mix, MIX_JAM + v);
+        }
+        at = v2s_add_file(app.song, paths[k], &o, &r, &sh, msg, sizeof msg);
+        app_unlock();
+        if (at < 0) {
+            failed++;
+            if (len < sizeof report - 1) len += (size_t)snprintf(report + len, sizeof report - len, "FAILED %.100s\n", msg);
+            if (len >= sizeof report) len = sizeof report - 1;
+            continue;
+        }
+        if (first < 0) first = at;
+        done++;
+        shared += sh;
+    }
+    for (i = 1; i <= MAX_INSTR; i++) ninstr += app.song->instr[i].type != INST_EMPTY || app.song->instr[i].smp.length;
+    if (len < sizeof report - 1)
+        snprintf(report + len, sizeof report - len,
+                 "%d of %d files converted into songs\n(%d songs in the project).\n"
+                 "%d instruments shared between songs,\n%d in the project.",
+                 done, n, song_count(app.song), shared, ninstr);
+    if (done) {
+        app_set_modified(TRUE);
+        app_select_song(first);
+    }
+    app_status("VGM import: %d songs added%s", done, failed ? ", some files failed" : "");
+    req_message("Import VGM files", "%s", report);
+}
+
 /* the status line shows how far the SNES music has been played through */
 static void spc_progress(void *ud, int percent)
 {
@@ -335,7 +405,7 @@ BOOL app_save_song(const char *path)
 /* Menus                                                               */
 /* ------------------------------------------------------------------ */
 enum {
-    M_NEW = 1, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_EXPORT_MED, M_SCREEN, M_ABOUT, M_QUIT,
+    M_NEW = 1, M_VGM_BATCH, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_EXPORT_MED, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
     M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI,
@@ -351,6 +421,7 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Save As...", (STRPTR)"A", 0, 0, (APTR)M_SAVEAS },
     { NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)M_EXPORT },
     { NM_ITEM, (STRPTR)"Export OctaMED module...", NULL, 0, 0, (APTR)M_EXPORT_MED },
+    { NM_ITEM, (STRPTR)"Import VGM files as songs...", NULL, 0, 0, (APTR)M_VGM_BATCH },
     { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Next song", NULL, 0, 0, (APTR)M_SONG_NEXT },
     { NM_ITEM, (STRPTR)"Previous song", NULL, 0, 0, (APTR)M_SONG_PREV },
@@ -480,6 +551,13 @@ void app_handle_menu(UWORD code)
                 if (!strstr(path, ".ilmd") && strlen(path) < sizeof(path) - 6) strcat(path, ".ilmd");
             }
             app_save_song(path);
+            break;
+        }
+        case M_VGM_BATCH: {
+            static char *files[64];
+            int nf = req_files("Import VGM files as songs (Shift-click: several)", files, 64, "#?.(vgm|vgz)", app.prefs.song_dir), q;
+            if (nf > 0) app_import_vgm_files(files, nf);
+            for (q = 0; q < nf; q++) { free(files[q]); files[q] = NULL; }
             break;
         }
         case M_EXPORT: { extern void export_mod_dialog(void); export_mod_dialog(); break; }

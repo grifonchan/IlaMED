@@ -61,7 +61,7 @@ di FamiOS, uno slider con il numero accanto:
 
 - **Song ▸ Song settings...**: Tracks, BPM, TPL, LPB.
 - **Song ▸ Mix settings...**: eco, profondità, ritardo, separazione, OctaMED mix, Halve.
-- **Song ▸ Block rows...**: le righe del blocco.
+- **Song ▸ Block rows and tracks...**: le righe del blocco e le sue tracce (da 1 a quelle del brano; l'editor mostra solo quelle, le altre non si salvano).
 - **Instrument ▸ Instrument settings...**: volume, transpose, finetune, C-2 Hz, loop.
 
 ## Tasti che cambiano
@@ -80,6 +80,7 @@ Le scorciatoie sono **Ctrl+tasto**; Amiga destro + tasto fa lo stesso.
 | Incolla | Amiga-V | Ctrl+V |
 | Export MOD | Amiga-E | Ctrl+E |
 | Export OctaMED (MMD3 / MMD2 / MMD1) | – | – (menu File, "Export OctaMED module...") |
+| Import VGM files as songs | – | – (menu File, "Import VGM files as songs...": fino a 64 VGM/VGZ, Shift-clic nel requester; ognuno diventa un brano del progetto, strumenti condivisi dove il suono è lo stesso) |
 | Menu da tastiera | – | F10 |
 
 I tasti dell'editor sono quelli di OctaMED: note, Del, Backspace, Return, frecce, F1–F9, Spazio, Tab. Vedi la

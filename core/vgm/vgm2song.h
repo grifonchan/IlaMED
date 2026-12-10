@@ -40,6 +40,8 @@ typedef struct {
     uint32_t render_rate;     /* sample rate for chip instruments, default 22050 */
     int      bpm, tpl;        /* 0 = chosen by the converter; both set = the rows follow them */
     uint32_t start, end;      /* time range in samples (0,0 = whole file, up to the loop end) */
+    int      tail_floor_db;   /* condensing: a sample's tail below this level (dB, < 0; 0 = -54) may be cut by the next note */
+    int      keep_tracks;     /* 1 = one track per chip channel; 0 (default) = condensed into as few tracks as possible */
     /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
     void   (*progress)(void *ud, int percent);
     void    *progress_ud;
@@ -73,6 +75,14 @@ void v2s_defaults(V2SOptions *o);
 int  vgm_analyse(const VgmFile *v, const V2SOptions *o, V2SReport *r);
 /* Convert into an empty song (song_clear()ed by the function). */
 int  vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *s, V2SReport *r);
+
+/* v2s_batch.c: many VGM files into one project, one song each, instruments shared when they sound the same.
+ * v2s_add_to_project() moves the songs of src (a conversion) into dst and leaves src empty (free it); when dst is
+ * blank (a new project) its empty song goes. Returns the index of the new song in dst, -1 when dst is full.
+ * *shared = instruments of src that play as one dst already had. render_rate as V2SOptions (0 = 22050). */
+int  v2s_add_to_project(Song *dst, Song *src, uint32_t render_rate, int *shared);
+/* Load, convert and add one file. msg gets "file: report" or the error. Returns the song index or -1. */
+int  v2s_add_file(Song *dst, const char *path, const V2SOptions *o, V2SReport *r, int *shared, char *msg, int msglen);
 
 #ifdef __cplusplus
 }

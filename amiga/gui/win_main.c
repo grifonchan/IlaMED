@@ -17,7 +17,7 @@ void export_mod_dialog(void);     /* win_export.c */
 
 enum {
     G_PLAYSONG = 1, G_PLAYBLOCK, G_CONT, G_STOP, G_EDIT, G_OCT, G_STEP,
-    G_SONGNAME, G_TRACKS, G_BPM, G_TPL, G_LPB,
+    G_SONGNAME, G_TRACKS, G_BPM, G_TPL, G_LPB, G_BLKTRKS,
     G_BLKPREV, G_BLKTXT, G_BLKNEXT, G_BLKNEW, G_BLKDEL, G_BLKROWS, G_BLKNAME,
     G_SEQPREV, G_SEQTXT, G_SEQNEXT, G_SEQBLK, G_SEQINS, G_SEQDEL,
     G_INSPREV, G_INSTXT, G_INSNEXT, G_INSNAME, G_INSWIN, G_LABWIN, G_VGMWIN,
@@ -99,7 +99,8 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x, y, fw * 5, gh, "New", G_BLKNEW, PLACETEXT_IN, TAG_END); x += fw * 5 + 2;
     g = mk(g, BUTTON_KIND, x, y, fw * 5, gh, "Del", G_BLKDEL, PLACETEXT_IN, TAG_END); x += fw * 5 + fw * 6;
     g = mk(g, INTEGER_KIND, x, y, fw * 5, gh, "Rows", G_BLKROWS, PLACETEXT_LEFT, GTIN_Number, app_block()->rows, GTIN_MaxChars, 3, TAG_END); x += fw * 5 + fw * 6;
-    g = mk(g, STRING_KIND, x, y, fw * 16, gh, "Name", G_BLKNAME, PLACETEXT_LEFT, GTST_String, (ULONG)app_block()->name, GTST_MaxChars, 31, TAG_END);
+    g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Trks", G_BLKTRKS, PLACETEXT_LEFT, GTIN_Number, block_width(app_block()), GTIN_MaxChars, 2, TAG_END); x += fw * 4 + fw * 6;
+    g = mk(g, STRING_KIND, x, y, fw * 10, gh, "Name", G_BLKNAME, PLACETEXT_LEFT, GTST_String, (ULONG)app_block()->name, GTST_MaxChars, 31, TAG_END);
     y += gh + 4;
 
     /* row 3: sequence */
@@ -161,6 +162,7 @@ static void update(IlaWin *w)
     set_int(G_TPL, s->tpl);
     set_int(G_LPB, s->lpb);
     set_int(G_BLKROWS, app_block()->rows);
+    set_int(G_BLKTRKS, block_width(app_block()));
     set_str(G_BLKNAME, app_block()->name);
     set_int(G_SEQBLK, s->seq[app.cur_seq]);
     set_str(G_INSNAME, in->name);
@@ -245,6 +247,13 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         int rows = clampi(get_int(G_BLKROWS), 1, MAX_ROWS);
         app_lock(); block_resize(app_block(), rows); app_unlock();
         if (app.cur_row >= rows) app.cur_row = rows - 1;
+        app_set_modified(TRUE);
+        break;
+    }
+    case G_BLKTRKS: {       /* the block's own tracks (1 to the song's) */
+        int n = clampi(get_int(G_BLKTRKS), 1, s->tracks);
+        app_lock(); block_set_width(app_block(), n); app_unlock();
+        if (app.cur_track >= block_width(app_block())) app.cur_track = block_width(app_block()) - 1;
         app_set_modified(TRUE);
         break;
     }

@@ -128,7 +128,7 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
 
 IlaMED segue la terminologia di OctaMED:
 
-- **Blocco**: un pattern da 1 a 256 righe, con fino a 64 tracce (come OctaMED SoundStudio). Tutti i blocchi del brano hanno lo stesso numero di tracce: cambiandolo nel pannello (**Trks**) si allargano o si stringono tutti, e le tracce tolte vanno perse.
+- **Blocco**: un pattern da 1 a 256 righe, con fino a 64 tracce (come OctaMED SoundStudio). **Trks** nel pannello è il numero di tracce del brano: cambiandolo si allargano o si stringono tutti i blocchi, e le tracce tolte vanno perse. Ogni blocco può però usarne di meno, come in OctaMED: le **tracce del blocco** (le prime, dalla 1) si cambiano nel pannello (Amiga: **Trks** nella riga del blocco; Linux e Windows: **BTrk**; FamiOS: Song > Block rows and tracks...). L'editor mostra solo quelle, il player tratta le altre come vuote e il file non le salva; togliendo tracce a un blocco le loro note vanno perse. Un blocco con tutte le tracce del brano segue il brano quando **Trks** cresce, uno più stretto resta com'è.
 - **Sequenza**: l'ordine in cui i blocchi vengono suonati, fino a 999 posizioni.
 - **Strumento**: fino a **255**, numerati da 01 a FF. Uno strumento può essere:
   - **sample**: un campione caricato (WAV, IFF 8SVX o RAW) oppure estratto da un VGM;
@@ -150,7 +150,7 @@ IlaMED segue la terminologia di OctaMED:
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
 | **Filter** | Solo Amiga: accende o spegne il filtro passa-basso dell'audio (quello legato al LED di alimentazione: LED pieno = filtro acceso). Agisce sull'uscita di Paula, con AHI come con il driver Paula; non ha effetto su un audio che non passa da Paula. La casella mostra lo stato vero del filtro. Alcuni driver AHI lo spengono all'apertura dell'audio: finché non tocchi il tasto, IlaMED lo lascia così; dopo, applica la tua scelta (ricordata anche al prossimo avvio). All'uscita rimette il filtro com'era all'avvio. |
 | **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo (BPM 32-999). |
-| Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Name** il nome. |
+| Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Trks** le tracce del blocco (da 1 a quelle del brano, sezione 4); **Name** il nome. |
 | Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
 | Riga **strumento** | `<` `>` scelgono lo strumento corrente; poi il nome e il bottone **Instruments...** |
 | **Load / Save / Save As** | Progetti `.ilmd`, moduli `.mod`, VGM. |
@@ -541,6 +541,7 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
    - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce, con un sample per ogni impostazione;
    - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
 4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota.
+5. **Condensa le tracce**: invece di lasciare una traccia per ogni canale del chip, divide ogni canale in frasi e le ridistribuisce, perché ogni blocco usi meno tracce possibile. Una frase comincia con una nota con il suo strumento e dura finché il suono è finito: lo stop, il volume a 0 (i chip PSG tacciono così), oppure la fine del sample se nessuno lo ferma; i valori di volume, gli stop, i cambi di altezza (0FFD) e le note senza strumento restano con la frase del loro canale. Ogni frase va sulla traccia **più bassa** che a quel punto è libera; se non ce n'è una libera, o se quella libera allargherebbe il blocco, IlaMED cerca prima una traccia su cui resta solo una **coda** sotto la soglia di udibilità (-54 dB: la coda di un sample che si spegne, la fine di una dissolvenza) e la taglia con la nota nuova; solo se non la trova usa una traccia in più. Una frase va solo su tracce che suonano come quella del suo canale: stesso volume, stesso **pan** (lato sinistro o destro), mute ed eco. Un suono che alla fine del brano prosegue dopo il salto al loop ritrova la sua traccia; se non si può, il brano resta con una traccia per canale. Alla fine ogni blocco prende come **tracce del blocco** (sezione 4) la sua ultima traccia usata: le tracce vuote dopo di essa non vengono salvate. Sui 208 brani di prova le tracce-blocco salvate scendono del 10,5% (da 95061 a 85119), e nei 178 brani cambiati il suono è identico, campione per campione, su entrambi i canali. Le code da tagliare sono rarissime: il numero di tracce del brano resta quello dei canali che suonano insieme nel punto più denso, ma molti blocchi diventano più stretti.
 
 ### La finestra
 
@@ -564,6 +565,16 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 **Volumi**: ogni traccia riceve un volume (finestra Mixer) che riproduce il rapporto tra i chip dell'originale, e il guadagno del brano viene alzato di conseguenza.
 
 **Tempo risultante**: BPM e TPL vengono scelti in modo che la durata di riga sia il più possibile esatta.
+
+### Più file VGM in una volta
+
+**Project → Import VGM files as songs...** (Amiga e desktop; su FamiOS **File → Import VGM files as songs...**, fino a 64 file per volta) sceglie più file VGM/VGZ (sull'Amiga: **Shift**-clic nel requester) e li converte tutti, ognuno come un **brano del progetto** (sezione 21), con le impostazioni di partenza della finestra VGM to module. I brani vengono aggiunti al progetto aperto; se il progetto è nuovo e vuoto, il suo brano vuoto viene tolto. I file sono convertiti in ordine alfabetico, il nome del brano è il titolo del VGM (o il nome del file). Alla fine un riepilogo dice quanti file sono stati convertiti, quali no e perché, e quanti strumenti sono condivisi.
+
+**Strumenti condivisi**: due conversioni della stessa voce non sono mai identiche (cambiano la durata del sample, il volume base e la trasposizione scelti per ogni file), quindi IlaMED confronta il **suono**: la patch del chip e la nota a cui è renderizzata, oppure i dati del sample. Se coincidono, il nuovo brano usa lo strumento che il progetto ha già: le note vengono spostate della differenza di trasposizione, e dove una nota usava il volume base viene scritto il volume di prima. Se il nuovo brano tiene le note più a lungo, il sample dello strumento viene renderizzato più lungo. Non si condivide una voce renderizzata a un'altra nota (una voce FM a un'altra ottava suona diversa) né una voce le cui note uscirebbero dall'estensione del tracker. Nei brani di prova: Out Run, 6 brani, 31 strumenti invece di 81; 1942, 15 brani, 30 invece di 38. I brani con soli sample suonano identici alla conversione singola; con voci FM condivise la differenza è di pochi punti percentuali, dovuta alla durata diversa del sample.
+
+Limiti: 64 brani e 255 strumenti per progetto. Un file che non ci sta, o che non si converte, viene saltato e indicato nel riepilogo.
+
+**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima.
 
 ### Assisted conversion (conversione assistita)
 
@@ -623,7 +634,7 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 ### Cosa viene importato
 
 - **Tracce**: tutte, fino a 64. Volume e pan di ogni traccia.
-- **Blocchi** con i nomi. I blocchi più lunghi di 256 righe (OctaMED ne ammette fino a 3200) vengono divisi in più blocchi consecutivi, e la sequenza viene allungata di conseguenza.
+- **Blocchi** con i nomi e con le loro tracce: un blocco con meno tracce del brano resta così (tracce del blocco, sezione 4), e l'export OctaMED lo riscrive con le sue. I blocchi più lunghi di 256 righe (OctaMED ne ammette fino a 3200) vengono divisi in più blocchi consecutivi, e la sequenza viene allungata di conseguenza.
 - **Sequenza**: le sezioni e le playing sequence di MMD2/MMD3 vengono messe una dopo l'altra in un'unica sequenza.
 - **Strumenti** (fino a 63): sample a 8 e 16 bit, loop, volume, finetune, nome. I sample **stereo** vengono mixati in mono. I loop **ping-pong** vengono "srotolati": dopo il loop viene aggiunta una sua copia al contrario.
 - **Tempo**: tutti i modi di OctaMED (SPD, BPM con righe per battuta, il modo a 8 canali), con i decimali.
@@ -693,6 +704,8 @@ Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
 | RAW | Sample 8 bit con segno | sì | — |
 | `.ilpatch` | Patch chip IlaMED | sì | sì |
 | `.tfi` | Patch OPN a 4 operatori | sì | sì |
+
+Un progetto `.ilmd` salva di ogni blocco solo le sue tracce (sezione 4): un blocco più stretto del brano occupa meno spazio. Le versioni precedenti di IlaMED leggono questi file e allargano il blocco a tutte le tracce, vuote.
 
 ### Musica SNES (.spc)
 
@@ -889,9 +902,22 @@ IlaMED esiste anche per Linux e Windows. Usa lo stesso motore della versione Ami
 - **Windows**: `IlaMED.exe [brano]`. Tieni nella stessa cartella `SDL3.dll` e `libwinpthread-1.dll`.
 - Si può anche trascinare un file sulla finestra per aprirlo.
 
+### Menu
+
+In alto c'è la barra dei menu, come sullo schermo Amiga. Un clic su un titolo apre il menu e un clic su una voce la esegue. Si può anche tenere premuto il pulsante sul titolo, scendere fino alla voce e rilasciare. Un clic fuori dal menu, o di nuovo sul titolo, lo chiude senza fare nulla. Da tastiera: **F10** apre il primo menu, le frecce si spostano (**Destra** apre un sottomenu o passa al menu successivo), **Return** sceglie, **Esc** chiude. Mentre un menu è aperto, i tasti non arrivano all'editor.
+
+| Menu | Voci |
+|---|---|
+| **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export (MOD, OctaMED)...** (apre la finestra Export), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
+| **Windows** | Le finestre, con le loro scorciatoie (**Ctrl-1** … **Ctrl-0**), più **Export** e **Plugins**. Un segno di spunta indica quelle aperte. In fondo **Reset layout**. |
+| **Settings** | **Show 2nd effect + volume columns**, **Edit mode**, **Follow playback**; **Quality** (Nearest, Linear, Cubic, Sinc: l'interpolazione del mixer); **Font**, **Zoom** (1x-4x), **Full screen** (**F11**); **Save settings** |
+| **MIDI** | Come il menu MIDI dell'Amiga (sezione 17): **Input Active**, **Input Channel** (All, 1-16), **Read Volume**, **Read Key-Up's**, **Send Out Input**, **Note Killing: also $Bx 7B 00**; **Reset Pitch/Presets**, **Send MIDI Reset**, **Controllers & Messages...** (**Ctrl-0**) |
+
+Le voci fanno le stesse cose dei bottoni del pannello e delle scorciatoie. **Save settings** scrive subito `ilamed.ini`, che viene comunque salvato anche all'uscita.
+
 ### Finestre
 
-Le finestre sono interne alla finestra del programma, come sullo schermo Amiga:
+Le finestre sono interne alla finestra del programma, sotto la barra dei menu, come sullo schermo Amiga:
 
 - si spostano trascinando la barra del titolo;
 - il quadratino a sinistra le chiude;
@@ -902,7 +928,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 
 | Finestra | Contenuto |
 |---|---|
-| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. |
+| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **BTrk** (tracce del blocco, sezione 4), **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. **New**, **Load**, l'uscita (anche chiudendo la finestra) e un file trascinato sulla finestra chiedono conferma se il brano è stato modificato; un VGM trascinato no, perché si apre nel VGM Editor e il brano resta. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal, Cross e SNES, poi **Depth** (con SNES: **Level** e **Fb**), **ms** e **Sep**), come sull'Amiga; accanto a **M** e **S** il bottone **E** manda la traccia all'eco (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip, M Cxx = MIDI). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, **MIDICh**, **Preset**, **NoOff** ed **Ext** (sezione 17), i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
@@ -937,6 +963,7 @@ I tasti delle note e dell'editor sono gli stessi della versione Amiga (sezione 6
 | **Ctrl-1 … Ctrl-9** | pannello, Block Editor, Instruments, Chip Sample Lab, VGM Editor, Sequence & Blocks, Mixer, Sample Editor, Synth Editor (come Amiga-1 … Amiga-9) |
 | **Ctrl-0** | finestra MIDI (come Amiga-0) |
 | **F11** | schermo intero |
+| **F10** | apre i menu (vedi sopra) |
 
 ### File
 
@@ -957,6 +984,8 @@ Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. I plugin ci s
 
 La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) ha una finestra con nove viste:
 Block editor, Sequenza, Strumenti, Mixer, VGM, Sample Editor, Synth Editor, MIDI (via `camd.library`), Chip Sample Lab.
+
+**New**, **Open**, **Close** e **Quit** chiedono conferma se il brano è stato modificato, come sull'Amiga, su Linux e su Windows. **File → Import VGM files as songs...** converte più VGM insieme in brani del progetto (sezione 11, «Più file VGM in una volta»); le tracce di ogni blocco si cambiano in **Song → Block rows and tracks...** insieme alle righe.
 
 Oltre a progetti, MOD e MED, apre la musica SNES (`.spc`, convertita in brano) e i file VGM/VGZ, che si vedono, ascoltano e modificano
 nella vista VGM e si convertono (semplice o assistita; la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia

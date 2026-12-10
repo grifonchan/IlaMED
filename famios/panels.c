@@ -79,17 +79,21 @@ void block_settings_asked(void)
     Block *const b = cur_block();
     int ok;
     bytes_fill(&panel, 0, sizeof panel);
-    panel.title = "Block rows";
-    panel.intro = "How many rows the block in the editor has. Rows taken away lose their notes (Undo brings them back).";
+    panel.title = "Block rows and tracks";
+    panel.intro = "How many rows and tracks the block in the editor has (the tracks from the first; the song can have more)."
+                  " Rows and tracks taken away lose their notes (Undo brings them back).";
     panel.button = "Apply";
     field(&panel.fields[0], "Rows", NULL, "From 1 to 256", 1, MAX_ROWS, 64, b->rows);
-    panel.count = 1;
-    if (!ask(&panel) || panel.fields[0].value == b->rows) return;
+    field(&panel.fields[1], "Tracks", NULL, "From 1 to the song's tracks", 1, app.song->tracks, app.song->tracks, block_width(b));
+    panel.count = 2;
+    if (!ask(&panel) || (panel.fields[0].value == b->rows && panel.fields[1].value == block_width(b))) return;
     audio_lock();
     ok = block_resize(b, (int)panel.fields[0].value);
+    if (ok) block_set_width(b, (int)panel.fields[1].value);
     audio_unlock();
     if (!ok) { say("There is not enough memory for that many rows."); return; }
     if (app.cur_row >= b->rows) app.cur_row = b->rows - 1;
+    if (app.cur_track >= block_width(b)) app.cur_track = block_width(b) - 1;
     history_changed(CHANGED_CELLS, app.cur_block);
     draw_info();
     draw_view();

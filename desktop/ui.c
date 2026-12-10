@@ -276,6 +276,9 @@ int ui_text_key(const SDL_KeyboardEvent *e)
     return 1;      /* every key goes to the field while it has the focus */
 }
 
+/* a field in edit commits at its next draw (a menu opens: its action must see the text) */
+void ui_text_commit(void) { if (focus_id) edit_commit = 1; }
+
 extern void app_text_focus(int on);   /* main.c: SDL text input on/off */
 
 int ui_text_field(Rect r, const void *id, char *buf, int maxlen)

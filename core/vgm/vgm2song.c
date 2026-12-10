@@ -1319,6 +1319,16 @@ static int holds_on(const Instrument *in)
     return 0;
 }
 
+/* the block of a song row */
+static int block_of_row(const int *bstart, int nblocks, int row)
+{
+    int b = row / 64;
+    if (b >= nblocks) b = nblocks - 1;
+    while (b > 0 && bstart[b] > row) b--;
+    while (b + 1 < nblocks && bstart[b + 1] <= row) b++;
+    return b;
+}
+
 /* the cell of a song row, for blocks of any length */
 static Cell *cell_at(Song *s, const int *bstart, int nblocks, int row, int tr)
 {
@@ -1331,6 +1341,289 @@ static Cell *cell_at(Song *s, const int *bstart, int nblocks, int row, int tr)
 
 /* a file with only an OPL (YM3526) is converted as if it had an OPL2: a shallow
  * copy of the header with the clock moved over (the data is shared, not freed) */
+/* ---------------------------------------------------------------- fewer tracks
+ * One track per chip channel leaves most tracks empty most of the time (a channel used only in the intro, drums on
+ * three channels that never play together...). Each channel is cut into phrases: from a note after silence to the
+ * row where its sound is over (a stop, volume 0, the end of a sample that is not stopped). Each phrase also knows
+ * the last row it is heard: after it only a tail below the audible floor is left (a fade, a decaying sample).
+ * Phrases are placed, in time order, on the lowest track (of the same level as the chip's) that is
+ *   1. silent, or else
+ *   2. playing only such a tail, which the new note cuts (it starts at full level there: the rest is not noticed),
+ * and only when neither is found on a new track. Low tracks fill first, so each block ends with its last track in
+ * use: its width (Block.width) is set there and the empty tracks after it are not stored. */
+typedef struct { int src, start, end, hard, out, wrap, pin; } Phrase;   /* pin: 1 = goes on after the loop, 2 = sounds when the loop starts */   /* hard: last row heard; wrap: rows still sounding after the song's end (INT_MAX: for ever) */
+
+static int cell_used(const Cell *c) { return c->note || c->instr || c->vol || c->cmd || c->arg || c->cmd2 || c->arg2; }
+
+#define ENV_WIN 64
+#define FOREVER 0x7FFFFFFF
+static double g_floor_db = -54.0;        /* below this (dB of full scale, at the mixer's input) a tail is not heard */
+
+static uint16_t *envs[MAX_INSTR + 1];       /* the peak of every ENV_WIN frames, per instrument, while pack_tracks() runs */
+static uint32_t nenv[MAX_INSTR + 1];
+static uint16_t peak[MAX_INSTR + 1];
+static void free_envs(void) { int i; for (i = 0; i <= MAX_INSTR; i++) { free(envs[i]); envs[i] = NULL; nenv[i] = 0; peak[i] = 0; } }
+
+static void make_env(const Instrument *in, int i)
+{
+    uint32_t n = (in->smp.length + ENV_WIN - 1) / ENV_WIN, w, k;
+    uint16_t *e = (uint16_t *)malloc((n ? n : 1) * sizeof(uint16_t));
+    int top = 0;
+    if (!e) return;
+    for (w = 0; w < n; w++) {
+        int pk = 0;
+        for (k = w * ENV_WIN; k < (w + 1) * ENV_WIN && k < in->smp.length; k++) {
+            int v = in->smp.data[k] < 0 ? -in->smp.data[k] : in->smp.data[k];
+            if (v > pk) pk = v;
+        }
+        e[w] = (uint16_t)pk;
+        if (pk > top) top = pk;
+    }
+    envs[i] = e, nenv[i] = n, peak[i] = (uint16_t)top;
+}
+
+/* Rows a note started on this row sounds when nothing stops it (floor_db = 0: to its last frame), or is heard
+ * (floor_db < 0: until it stays below that level for good); FOREVER for a loop or a synth */
+static int sound_rows(const Song *song, int ins, int note, uint32_t u, double gain, double floor_db)
+{
+    const Instrument *in = ins ? &song->instr[ins] : NULL;
+    uint64_t rate;
+    double frames_per_row;
+    uint32_t heard;
+    if (!in || in->type == INST_EMPTY) return 0;
+    if (in->smp.loop_len || in->synth) return FOREVER;
+    if (!in->smp.length) return 0;
+    rate = instr_note_rate(in, note);
+    if (!rate) return FOREVER;
+    frames_per_row = (double)rate / 65536.0 * u / 44100.0;     /* sample frames played in one row */
+    if (frames_per_row <= 0) return FOREVER;
+    heard = in->smp.length;
+    if (floor_db < 0 && envs[ins] && gain > 0) {
+        const double floor_lvl = 32768.0 * ila_exp2(floor_db / 6.0206) / gain;
+        long w = (long)nenv[ins] - 1;
+        while (w >= 0 && envs[ins][w] < floor_lvl) w--;
+        heard = w < 0 ? 0 : (uint32_t)(w + 1) * ENV_WIN;
+        if (heard > in->smp.length) heard = in->smp.length;
+    }
+    return (int)(heard / frames_per_row) + 1;
+}
+
+/* a phrase goes only on a track that sounds as its channel's: the same volume, pan (left or right side), mute
+ * and echo. The track keeps that pan, whatever its new place */
+static int same_settings(const TrackSettings *a, const TrackSettings *b)
+{
+    return a->volume == b->volume && a->pan == b->pan && a->mute == b->mute && a->no_echo == b->no_echo;
+}
+
+static int pack_tracks(Song *song, const int *bstart, int nblocks, int rows, int tracks, uint32_t u, int loop_row, int *src_out)
+{
+    Cell *grid;
+    Phrase *ph;
+    int nph = 0, cap = 256, t, row, i, nout = 0, k, b;
+    int busy[MAX_TRACKS], hard[MAX_TRACKS], last_ph[MAX_TRACKS], key_src[MAX_TRACKS], last_out[MAX_TRACKS], loop_out[MAX_TRACKS], wrap_at[MAX_TRACKS], reserved[MAX_TRACKS];
+    int *blk_w, *width;
+    long kept = 0;
+    TrackSettings ts[MAX_TRACKS];
+    for (t = 0; t < tracks; t++) src_out[t] = t;
+    if (tracks < 2 || rows < 1 || nblocks < 1) return tracks;
+    grid = (Cell *)malloc((size_t)rows * tracks * sizeof(Cell));
+    ph = (Phrase *)malloc((size_t)cap * sizeof(Phrase));
+    blk_w = (int *)calloc((size_t)nblocks, sizeof(int));
+    width = (int *)calloc((size_t)nblocks, sizeof(int));
+    if (!grid || !ph || !blk_w || !width) goto keep;
+    for (row = 0; row < rows; row++)
+        for (t = 0; t < tracks; t++) grid[(size_t)row * tracks + t] = *cell_at(song, bstart, nblocks, row, t);
+    /* phrases */
+    for (t = 0; t < tracks; t++) {
+        const double tgain = song->track[t].volume / 64.0 * song->mix_gain / 100.0;
+        const double floor_lvl = 32768.0 * ila_exp2(g_floor_db / 6.0206);
+        int in_ph = 0, start = 0, last = 0, last_hard = 0, ins = 0, vol = 0;
+        int until = -1, heard = -1;      /* last row still sounding / heard (FOREVER: while nothing stops it) */
+        for (row = 0; row <= rows; row++) {
+            const Cell *c = row < rows ? &grid[(size_t)row * tracks + t] : NULL;
+            int used = c && cell_used(c);
+            if (c && c->note == NOTE_OFF) { until = heard = row; }
+            else if (c && c->note) {
+                int cont = (c->cmd == 0x0F && c->arg == 0xFD) || (c->cmd2 == 0x0F && c->arg2 == 0xFD);
+                if (c->instr) { ins = c->instr; vol = song->instr[ins].volume; }
+                if (c->vol) vol = c->vol - 1;
+                if (ins && !envs[ins] && song->instr[ins].smp.length) make_env(&song->instr[ins], ins);
+                if (!cont) {
+                    const double gain = vol / 64.0 * tgain;
+                    int d = sound_rows(song, ins, c->note, u, gain, 0), h = sound_rows(song, ins, c->note, u, gain, g_floor_db);
+                    until = d == FOREVER ? FOREVER : row + d;
+                    heard = h == FOREVER ? FOREVER : row + h;
+                } else if (until != FOREVER && heard < row) heard = row;
+            } else if (c && c->vol) {
+                vol = c->vol - 1;
+                if (!vol) until = heard = row;     /* volume 0: silent from here, exactly as a stop */
+                else if (until == FOREVER) heard = FOREVER;                 /* louder again: heard while it holds */
+                else if (until >= row && heard < row) heard = row;
+            }
+            /* a held sound turned below the floor by the volume is a tail too */
+            if (heard == FOREVER && ins && vol / 64.0 * tgain * (peak[ins] ? peak[ins] : 32767) < floor_lvl) heard = row - 1;
+            if (heard != FOREVER && heard > until) heard = until;
+            if (used || (in_ph && row <= until && row < rows)) {
+                if (!in_ph) {
+                    /* only a note with its instrument (not a 0FFD pitch change) can start a phrase on another
+                     * track: a volume, a stop, a pitch change or a note without instrument act on what the
+                     * channel played before, so they reopen its last phrase (the rows between stay its own) */
+                    int starts = c->note && c->note != NOTE_OFF && c->instr &&
+                                 !((c->cmd == 0x0F && c->arg == 0xFD) || (c->cmd2 == 0x0F && c->arg2 == 0xFD));
+                    if (!starts && nph > 0 && ph[nph - 1].src == t) { nph--; start = ph[nph].start; last_hard = ph[nph].hard; }
+                    else start = row, last_hard = row;
+                    in_ph = 1;
+                }
+                last = row;
+                /* heard here: a note, a loud volume, or a sound still above the floor (cells of a fade below the
+                 * floor are a tail, which a note placed over them may cut) */
+                if ((c && c->note && c->note != NOTE_OFF) || heard >= row) last_hard = row;
+                continue;
+            }
+            if (in_ph) {
+                if (nph == cap) {
+                    Phrase *n2 = (Phrase *)realloc(ph, (size_t)cap * 2 * sizeof(Phrase));
+                    if (!n2) goto keep;
+                    ph = n2; cap *= 2;
+                }
+                ph[nph].src = t; ph[nph].start = start; ph[nph].end = last; ph[nph].out = -1; ph[nph].pin = 0;
+                ph[nph].hard = last_hard < last ? last_hard : last;
+                ph[nph].wrap = last == rows - 1 && until > rows - 1 ? (until == FOREVER ? FOREVER : until - (rows - 1)) : 0;
+                nph++;
+                in_ph = 0;
+            }
+        }
+    }
+    /* A sound still going at the song's end goes on after the jump back to the loop row, on its track, until its
+     * channel plays again: that phrase starts at the loop row (or a phrase without cells holds the track there),
+     * and the phrase at the end must then go on its track. */
+    {
+        int n0 = nph;
+        for (i = 0; i < n0; i++) {
+            Phrase *e = &ph[i];
+            int q, next = -1;
+            if (!e->wrap) continue;
+            for (q = 0; q < n0; q++)
+                if (ph[q].src == e->src && ph[q].end >= loop_row && (next < 0 || ph[q].start < ph[next].start)) next = q;
+            if (next == i) continue;                       /* one phrase across the loop row: its own track */
+            if (next >= 0) {
+                if (ph[next].start > loop_row) ph[next].start = loop_row;
+                ph[next].pin = 2;
+            } else {
+                int win_end = e->wrap == FOREVER || loop_row + e->wrap - 1 >= rows ? rows - 1 : loop_row + e->wrap - 1;
+                if (nph == cap) {
+                    Phrase *n2 = (Phrase *)realloc(ph, (size_t)cap * 2 * sizeof(Phrase));
+                    if (!n2) goto keep;
+                    ph = n2; cap *= 2; e = &ph[i];
+                }
+                if (win_end >= e->start) win_end = e->start - 1;
+                if (win_end < loop_row) continue;
+                ph[nph].src = e->src; ph[nph].start = loop_row; ph[nph].end = win_end; ph[nph].hard = win_end;
+                ph[nph].out = -1; ph[nph].wrap = 0; ph[nph].pin = 2;
+                nph++;
+                e = &ph[i];
+            }
+            e->pin = 1;
+        }
+    }
+    /* by start row (then channel) */
+    for (i = 1; i < nph; i++) {
+        Phrase p = ph[i];
+        int j = i - 1;
+        while (j >= 0 && (ph[j].start > p.start || (ph[j].start == p.start && ph[j].src > p.src))) { ph[j + 1] = ph[j]; j--; }
+        ph[j + 1] = p;
+    }
+    for (t = 0; t < tracks; t++) last_out[t] = loop_out[t] = wrap_at[t] = -1;
+    for (k = 0; k < MAX_TRACKS; k++) reserved[k] = FOREVER;
+    for (i = 0; i < nph; i++) if (ph[i].pin == 1) wrap_at[ph[i].src] = ph[i].start;
+    for (i = 0; i < nph; i++) {
+        Phrase *p = &ph[i];
+        int o = -1, cut = -1, bw = 0, b0 = block_of_row(bstart, nblocks, p->start), b1 = block_of_row(bstart, nblocks, p->end);
+        for (b = b0; b <= b1; b++) if (blk_w[b] > bw) bw = blk_w[b];
+        for (k = 0; k < nout && o < 0; k++) {
+            if (!same_settings(&song->track[key_src[k]], &song->track[p->src])) continue;
+            if (p->end >= reserved[k] && p->pin != 1) continue;     /* kept for a sound that goes on after the loop */
+            if (busy[k] < p->start) o = k;
+            else if (cut < 0 && hard[k] < p->start && ph[last_ph[k]].start < p->start) cut = k;
+        }
+        /* a free track past the blocks' tracks would widen them: a tail cut on a track inside comes first */
+        if (o >= bw && cut >= 0 && cut < bw) o = -1;
+        /* the channel's own track when it is free and does not widen its blocks: the sound stays where it was */
+        if (o >= 0 && o != last_out[p->src] && last_out[p->src] >= 0 && last_out[p->src] < bw && busy[last_out[p->src]] < p->start &&
+            p->end < reserved[last_out[p->src]])
+            o = last_out[p->src];
+        if (p->pin == 1) {              /* on the track its channel has when the loop starts */
+            o = loop_out[p->src];
+            if (o < 0) goto keep;
+            if (busy[o] >= p->start) {
+                if (hard[o] >= p->start || ph[last_ph[o]].start >= p->start) goto keep;
+                ph[last_ph[o]].end = p->start - 1;
+                ph[last_ph[o]].wrap = 0;
+            }
+            cut = -1;
+        }
+        if (o < 0 && cut >= 0) {        /* a tail below the floor gives way */
+            o = cut;
+            ph[last_ph[o]].end = p->start - 1;
+            ph[last_ph[o]].wrap = 0;
+        }
+        if (o < 0) {
+            if (nout == MAX_TRACKS) goto keep;
+            o = nout++; key_src[o] = p->src;
+        }
+        p->out = o;
+        busy[o] = p->end, hard[o] = p->hard, last_ph[o] = i;
+        last_out[p->src] = o;
+        if (p->pin == 2) { loop_out[p->src] = o; if (wrap_at[p->src] >= 0) reserved[o] = wrap_at[p->src]; }
+        if (p->pin == 1) reserved[o] = FOREVER;
+        for (b = b0; b <= b1; b++) if (blk_w[b] < o + 1) blk_w[b] = o + 1;
+    }
+    /* At the end the song jumps back to its loop row (or to the start) and every track keeps sounding what it
+     * sounded. One track per channel: each channel goes on with its own sound. Here a sound still going at the
+     * end must find, after the jump, nobody else on its track until its channel plays again, and that channel's
+     * next phrase on the same track; else the song is left with one track per channel. */
+    for (i = 0; i < nph; i++) {
+        const Phrase *e = &ph[i];
+        int q, next = -1, win_end;
+        if (!e->wrap) continue;
+        for (q = 0; q < nph; q++)          /* the channel's phrase on or after the loop row */
+            if (ph[q].src == e->src && ph[q].end >= loop_row && (next < 0 || ph[q].start < ph[next].start)) next = q;
+        if (next >= 0 && ph[next].out != e->out) goto keep;
+        win_end = next >= 0 ? (ph[next].start > loop_row ? ph[next].start - 1 : loop_row - 1)
+                            : (e->wrap == FOREVER || loop_row + e->wrap - 1 >= rows ? rows - 1 : loop_row + e->wrap - 1);
+        for (q = 0; q < nph; q++)
+            if (ph[q].out == e->out && ph[q].src != e->src && ph[q].start <= win_end && ph[q].end >= loop_row) goto keep;
+    }
+    /* each block as wide as its last track with a cell */
+    for (i = 0; i < nph; i++)
+        for (row = ph[i].start; row <= ph[i].end && row < rows; row++)
+            if (cell_used(&grid[(size_t)row * tracks + ph[i].src])) {
+                b = block_of_row(bstart, nblocks, row);
+                if (width[b] < ph[i].out + 1) width[b] = ph[i].out + 1;
+            }
+    for (b = 0; b < nblocks; b++) kept += width[b] ? width[b] : 1;
+    if (!nout || kept >= (long)tracks * nblocks) goto keep;      /* nothing saved: one track per channel */
+
+    for (k = 0; k < nout; k++) ts[k] = song->track[key_src[k]];
+    for (t = 0; t < tracks; t++) src_out[t] = -1;
+    for (i = 0; i < nph; i++) if (src_out[ph[i].src] < 0) src_out[ph[i].src] = ph[i].out;
+    song_set_tracks(song, nout);
+    for (k = 0; k < nout; k++) song->track[k] = ts[k];
+    for (b = 0; b < nblocks; b++) block_set_width(song->blocks[b], 0);
+    for (row = 0; row < rows; row++)
+        for (k = 0; k < nout; k++) memset(cell_at(song, bstart, nblocks, row, k), 0, sizeof(Cell));
+    for (i = 0; i < nph; i++)
+        for (row = ph[i].start; row <= ph[i].end && row < rows; row++)
+            *cell_at(song, bstart, nblocks, row, ph[i].out) = grid[(size_t)row * tracks + ph[i].src];
+    for (b = 0; b < nblocks; b++) block_set_width(song->blocks[b], width[b] ? width[b] : 1);   /* after the cells */
+    free(grid); free(ph); free(blk_w); free(width);
+    return nout;
+keep:
+    free(grid); free(ph); free(blk_w); free(width);
+    for (t = 0; t < tracks; t++) src_out[t] = t;
+    return tracks;
+}
+
 static const VgmFile *as_opl2(const VgmFile *v, VgmFile *alias)
 {
     if (v->clock[VC_YM3812] || !v->clock[VC_YM3526]) return v;
@@ -1700,9 +1993,17 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             }
         }
     }
+    if (!o->keep_tracks && tracks > 1) {          /* fewer tracks: see pack_tracks() */
+        int src_out[MAX_TRACKS];
+        g_floor_db = o->tail_floor_db < 0 ? o->tail_floor_db : -54.0;
+        free_envs();
+        tracks = pack_tracks(song, bstart, nblocks, rows, tracks, u, loop_row, src_out);
+        free_envs();
+        for (ci = 0; ci < x->nchan; ci++) if (chan_track[ci] >= 0) x->info[ci].track = src_out[chan_track[ci]];
+    }
     if (loop_block > 0 && loop_block < 256 && tracks) {   /* back to the loop point (0B) */
-        int tr, done = 0;
-        for (tr = 0; tr < tracks && !done; tr++) {
+        int tr, done = 0, w = block_width(song->blocks[block_of_row(bstart, nblocks, rows - 1)]);
+        for (tr = 0; tr < tracks && tr < w && !done; tr++) {      /* inside the last block's tracks */
             Cell *c = CELL(rows - 1, tr);
             if (!c->cmd2 && !c->arg2) { c->cmd2 = 0x0B; c->arg2 = (uint8_t)loop_block; done = 1; }
             else if (!c->cmd && !c->arg) { c->cmd = 0x0B; c->arg = (uint8_t)loop_block; done = 1; }

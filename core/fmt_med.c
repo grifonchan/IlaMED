@@ -695,6 +695,7 @@ static int med_import_at(Song *s, const uint8_t *d, uint32_t size, uint32_t base
                     if (rows > MAX_ROWS) rows = MAX_ROWS;
                     if (rows < 1) rows = k->rows > 0 ? 1 : 64;
                     if (!block_resize(bl, rows)) ERR("Out of memory");
+                    if (k->tracks >= 1 && k->tracks < tracks) bl->width = (uint16_t)k->tracks;   /* OctaMED's tracks of this block */
                     if (k->name && k->namelen) rstr(r, k->name, k->namelen, bl->name, sizeof(bl->name));
                 }
             }
