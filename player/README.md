@@ -16,6 +16,9 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 | `ilb_cia.c` | AmigaOS: timer CIA-B che pilota Paula al tempo del brano |
 | `example_paula.c` | esempio Amiga: un brano su Paula con il timer CIA |
 | `test_asm.c` | prova del player asm contro quello C (`host/tests/ilb_asm_check.sh`) |
+| `ilb_play000.s` | **player per 68000 (Amiga 500)**: fino a 8 tracce sui 4 canali Paula, mixa solo dove serve |
+| `ilb000.h` | prototipi C del player 68000 (argomenti a registro, gcc di bebbo) |
+| `ilb000_ref.c/.h` | lo stesso player 68000 in C, come riferimento (`ilarender a500`); non è da usare nei giochi |
 
 ## Come si usa
 
@@ -60,8 +63,72 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 - Loop del brano: `loop = 1` ricomincia; `p.loops` conta le volte che è arrivato in fondo.
 - Il formato è alla versione 2 (record strumento da 28 byte, record brano da 48): i file della versione 1 vanno rifatti con `bake`.
 
+## Player 68000 (Amiga 500)
+
+`ilb_play000.s` suona i brani di **8 tracce o meno** su un 68000 a 7 MHz, sui 4 canali Paula:
+
+- la traccia t va sul canale t & 3. Un canale con **una sola traccia** la suona in hardware (nessun costo di CPU); un canale con
+  **due tracce** le mixa in un anello in chip RAM che Paula ripete al **periodo di mixing** del brano. Un brano di 4 tracce costa
+  quanto un player ProTracker;
+- il periodo di mixing si sceglie nel bake: `ilarender bake brano.med brano.ilb 11000` (Hz, predefinito 11015 = periodo 322;
+  arrotondato a un periodo pari tra 124 e 510). Il player lo legge dal brano, o da `ilb0_init` con il flag 8;
+- **eco** (se il brano lo ha e non lo si toglie con il flag 4): le tracce mandate all'eco si mixano in due flussi, sinistro (canale 0:
+  tracce 0, 3, 4, 7) e destro (canale 1); le altre vanno sui canali 3 e 2, in hardware se sono sole. Normal e Cross come l'editor;
+  **SNES senza il suo filtro a 8 tap** (un'eco semplice con il suo ritardo, feedback e livello). Senza eco il codice dell'eco non gira;
+  assemblato con `-DILB0_NOECHO=1` non c'è nemmeno;
+- non fa il pan (2E), la separazione stereo e il guadagno del brano: ogni canale Paula è a sinistra o a destra. Il livello dei
+  canali mixati è dimezzato rispetto all'hardware, e i canali hardware dello stesso brano si abbassano allo stesso modo, così
+  l'equilibrio fra le tracce resta quello dell'editor;
+- gli effetti e il sequencer sono quelli di `ilb.c` (lo stesso risultato tick per tick).
+
+```c
+#include "ilb000.h"
+static long ctx[ILB0_CTX_SIZE / 4];
+if (ilb0_init(ctx, file, size, 0 /*brano*/, ILB0_LOOP, 0)) {    // file in chip RAM se una traccia suona in hardware
+    unsigned long chip, other;
+    ilb0_mem(ctx, &chip, &other);                               // 0, 0 se nessun canale è mixato
+    ilb0_buffers(ctx, AllocMem(chip, MEMF_CHIP), AllocMem(other, 0));
+    ilb0_install(ctx, 0 /*VBR*/, 0);                            // il gioco ha preso la macchina
+    ...
+    ilb0_master(ctx, 32);                                       // dissolvenze, 0..64
+    ilb0_remove(ctx);
+}
+```
+
+`ilb0_install` usa il timer A della CIA-B (il tick del brano, livello 6), il timer B (gli avvii dei campioni, come ptplayer) e
+l'interrupt software di livello 1 (il mixing di un tick, a priorità bassa; il vecchio vettore resta in catena). Senza `ilb0_install`
+si chiamano da sé `ilb0_hw` e `ilb0_tick` al timer, `ilb0_dmaon` e `ilb0_setloop` dopo circa 576 tick dell'E-clock: vedi
+l'intestazione di `ilb_play000.s`. Le chiamate prendono gli argomenti nei registri (d0-d1/a0-a1 si perdono).
+
+Memoria: codice 6,4 KB (5,8 KB senza eco `-DILB0_NOECHO=1`, 5,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1390 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
+
+CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,
+**senza la contesa della chip RAM**: su un A500 vero, con lo schermo acceso, costa di più; manca ancora la misura su Amiberry A500):
+
+| Brano | Media (mediana dei brani) | Media, brano più pesante | Tick peggiore (mediana) |
+|---|---|---|---|
+| 4 tracce, senza eco | 3% | 4% | 9% |
+| 5-6 tracce | 13% | 25% | 21-30% |
+| 7 tracce | 24% | 32% | 37% |
+| 8 tracce | 34% | 57% | 49% |
+| 4-6 tracce con eco | 37-44% | 59% | 56-59% |
+| 7-8 tracce con eco | 47-48% | 70% | 72-74% |
+
+Un canale con due tracce che suonano sempre costa circa il 14% (88 cicli a campione) a 11 kHz, e scende con la frequenza: a 8 kHz
+(`bake ... 8000`) circa il 10%, a 7 kHz il 9%. Il tick peggiore conta perché il mixing di un tick deve finire prima del tick dopo: se non ci riesce (il brano più il lavoro
+del gioco agli interrupt superano il 100% in quel tick), Paula rilegge un pezzo vecchio dell'anello e i canali hardware ricevono lo
+stato un tick prima: si sente un difetto. Il player non lo ripara: un brano così va mixato a una frequenza più bassa o alleggerito.
+
+`ilarender a500 brano.ilb out.wav [brano] [secondi] [periodo] [canali]` fa sentire sul PC cosa suona un Amiga 500: il riferimento C
+più una simulazione di Paula (DMA, ricariche, avvii col timer B).
+
 ## Verifiche
 
 `sh host/tests/run.sh`: il file suonato dal player C contro il render dell'editor (correlazione dell'inviluppo),
 `ilb_test` (formato, dedup di campioni e blocchi, file troncati rifiutati) e, se ci sono vamos e il toolchain Amiga, il player
 assembler contro quello C su 20 secondi di un brano vero (uscite **identiche**, campione per campione).
+
+Player 68000: `host/tests/ilb000_check.sh brano.ilb [brano] [tick] [periodo] [flag]` lo esegue su un 68000 sotto vamos contro il
+riferimento C a ogni tick: voci, anelli, linee dell'eco e registri Paula scritti devono essere **identici**. `host/tests/cyc000.py`
+conta i cicli (Musashi). Il driver `ilb0_install` e la temporizzazione dei DMA non sono ancora stati provati su Amiberry o su un A500.

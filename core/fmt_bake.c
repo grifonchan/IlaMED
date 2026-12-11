@@ -31,6 +31,14 @@ static uint32_t song_gain(const SubSong *u)
 
 static void align2(Out *o) { if (o->n & 1) ob(o, 0); }
 
+/* the 68000 player's mixing period (song byte 25 = period / 2; 0 = the player's default, 322 = 11015 Hz) */
+static uint32_t a500_per;
+void bake_set_a500_rate(uint32_t hz)
+{
+    uint32_t p = hz ? (uint32_t)(PAL_CLOCK / hz + 0.5) & ~1u : 0;
+    a500_per = p ? (p < 124 ? 124 : p > 510 ? 510 : p) : 0;
+}
+
 /* the effects the player has */
 static int fx_ok(int cmd, int arg)
 {
@@ -188,7 +196,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         rec = b.o.n; song_rec[i] = rec;
         o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
         o16(&b.o, (uint32_t)(u->bpm < 32 ? 125 : u->bpm)); ob(&b.o, (uint32_t)u->master_vol); ob(&b.o, (uint32_t)(u->bpm >= 32 && u->bpm_frac < 100 ? u->bpm_frac : 0)); o16(&b.o, song_gain(u));
-        o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, (uint32_t)(uint8_t)(int8_t)u->med_sep << 24); o32(&b.o, 0);
+        o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, 0); o32(&b.o, ((uint32_t)(uint8_t)(int8_t)u->med_sep << 24) | ((uint32_t)a500_per / 2 << 16)); o32(&b.o, 0);
         ob(&b.o, u->echo_type); ob(&b.o, u->echo_depth); o16(&b.o, u->echo_ms); ob(&b.o, u->echo_level); ob(&b.o, (uint32_t)(uint8_t)u->echo_fb);
         for (k = 0; k < 8; k++) ob(&b.o, (uint32_t)(uint8_t)u->echo_fir[k]);
         o16(&b.o, 0);
@@ -307,7 +315,27 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (over_period) { nw = snprintf(w, (size_t)left, "- %d instruments are too slow for a 16-bit period (clamped)\n", over_period); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (empty_used) { nw = snprintf(w, (size_t)left, "- %d instruments used in the songs have no sample\n", empty_used); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (paula && b.high_notes) { nw = snprintf(w, (size_t)left, "- %u notes are above what Paula can play (period < 113): they are clamped on the hardware\n", b.high_notes); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
-        nw = snprintf(w, (size_t)left, "- %s\n", paula ? "4 tracks or fewer: Paula can play it (flag set)" : "more than 4 tracks: software mixer only"); (void)nw;
+        nw = snprintf(w, (size_t)left, "- %s\n", paula ? "4 tracks or fewer: Paula can play it (flag set)" : "more than 4 tracks: software mixer only");
+        if (nw > 0 && nw < left) { w += nw; left -= nw; }
+        {   /* the Amiga 500 player (player/ilb_play000.s): 8 tracks at most, a channel with two tracks is mixed */
+            int over8 = 0, mixmax = 0, echo68 = 0;
+            for (i = 0; i < nsongs; i++) {
+                int tr = sv[i]->tracks, mx = tr > 4 ? tr - 4 : 0, k, dry[2] = { 0, 0 };
+                if (tr > 8) { over8++; continue; }
+                if (sv[i]->echo_type) {           /* the echoed tracks mix into channels 0 and 1; two dry ones on a side mix too */
+                    echo68++;
+                    for (k = 0; k < tr; k++) if (sv[i]->track[k].no_echo) dry[(k & 3) == 0 || (k & 3) == 3 ? 0 : 1]++;
+                    mx = 2 + (dry[0] > 1) + (dry[1] > 1);
+                }
+                if (mx > mixmax) mixmax = mx;
+            }
+            if (over8 == nsongs) nw = snprintf(w, (size_t)left, "- Amiga 500 (68000 player): more than 8 tracks, it cannot play %s\n", nsongs > 1 ? "these songs" : "this song");
+            else nw = snprintf(w, (size_t)left, "- Amiga 500 (68000 player, mixing at %u Hz): %d of %d songs play (%d channels mixed at most: about %d%% of a 68000 each)%s%s\n",
+                          a500_per ? (unsigned)(PAL_CLOCK / a500_per + 0.5) : 11015u, nsongs - over8, nsongs, mixmax,
+                          (int)(14.0 * 322 / (a500_per ? a500_per : 322) + 0.5),
+                          over8 ? "; the others have more than 8 tracks" : "", echo68 ? "; the echo mixes the echoed tracks into two channels and costs more" : "");
+            (void)nw;
+        }
     }
 done:
     for (i = 0; i < nsongs; i++) { free((void *)sv[i]); sv[i] = NULL; }

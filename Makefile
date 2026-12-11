@@ -156,7 +156,7 @@ $(H)/midi_test: $(H)/host/tests/midi_test.o $(H)/libilacore.a
 $(H)/vgm_test: $(H)/host/tests/vgm_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
-$(H)/ilarender: $(H)/host/ilarender.o $(H)/libilacore.a
+$(H)/ilarender: $(H)/host/ilarender.o $(H)/host/a500.o $(H)/player/ilb000_ref.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(A)/%.o: %.c
@@ -186,7 +186,7 @@ clean:
 
 # 68k build of the CLI renderer: run it with vamos (amitools) to check that
 # the core gives the same output on the 68k as on the host
-$(A)/ilarender: $(A)/host/ilarender.o $(A)/libilacore.a
+$(A)/ilarender: $(A)/host/ilarender.o $(A)/host/a500.o $(A)/player/ilb000_ref.o $(A)/libilacore.a
 	$(AMIGA_CXX) $(AMIGA_LDFLAGS) $^ -o $@
 
 $(A)/chip_smoke: $(A)/host/tests/chip_smoke.o $(A)/libilacore.a

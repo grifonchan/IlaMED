@@ -5,7 +5,9 @@
  *   ilarender tomod  <song> <out.mod> [mk4|8chn]
  *   ilarender toilmd <song> <out.ilmd>
  *   ilarender join   <out.ilmd|out.mod> <song> [song ...]   one project from several files (shared instruments)
- *   ilarender bake   <song> <out.ilb>   the compact game music file (player/ilb.h)
+ *   ilarender bake   <song> <out.ilb> [a500 Hz]   the compact game music file (player/ilb.h); the Amiga 500 player's
+ *                                                mixing rate (default 11015)
+ *   ilarender a500   <in.ilb> <out.wav> [song] [seconds] [mixing period] [channels]   what an A500 plays (68000 player)
  *   ilarender ilbplay <in.ilb> <out.wav> [song] [seconds]   play it with the C player
  *   ilarender info   <song>             the songs of the project and its instruments
  *   (ILA_SONG=n renders / tomod-s the project's song n)
@@ -14,6 +16,7 @@
  * License: GPL-2.0-or-later
  */
 #include "../core/fmt_bake.h"
+#include "a500.h"
 #include "../player/ilb.h"
 #include "vgm/v2s_assist.h"
 #include "vgm/vgmplay.h"
@@ -366,12 +369,13 @@ static int cmd_info(const char *in)
     return 0;
 }
 
-static int cmd_bake(const char *in, const char *out)
+static int cmd_bake(const char *in, const char *out, uint32_t a500_hz)
 {
     Song *s = song_new();
-    char rep[1024];
+    char rep[2048];
     int ok;
     if (!load_any(s, in)) return 1;
+    bake_set_a500_rate(a500_hz);
     ok = bake_save(s, out, rep, sizeof rep);
     printf("%s", rep);
     song_free(s);
@@ -590,7 +594,15 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);
     if (argc >= 5 && !strcmp(argv[1], "join")) return cmd_join(argc, argv);
-    if (argc >= 4 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3]);
+    if (argc >= 4 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3], argc > 4 ? (uint32_t)atoi(argv[4]) : 0);
+    if (argc >= 4 && !strcmp(argv[1], "a500")) {
+        uint32_t frames = 0;
+        int16_t *pcm = a500_render(argv[2], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, argc > 6 ? atoi(argv[6]) : 0, argc > 7 ? (int)strtol(argv[7], 0, 0) : 0, &frames);
+        if (!pcm) return 1;
+        write_wav(argv[3], pcm, frames, 44100);
+        free(pcm);
+        return 0;
+    }
     if (argc >= 4 && !strcmp(argv[1], "ilbplay")) return cmd_ilbplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, 44100);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
@@ -600,6 +612,6 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
-    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo ...\n");
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|ilbplay|a500 ...\n");
     return 2;
 }

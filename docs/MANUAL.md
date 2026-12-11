@@ -1019,11 +1019,17 @@ Per usare un brano in un gioco: `ilarender bake brano.ilmd brano.ilb` (accetta o
 compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula
 (il periodo di base dello strumento ha una frazione), pattern compressi. Il report dice cosa il player non ha (viene tolto) e se il brano ha l'eco.
 
-Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`) ha due uscite:
+Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`) ha tre uscite:
 
 - **mixer software** (`ilb_mix`): qualunque numero di tracce (fino a 32), 68020 o più;
 - **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare,
-  pilotato da un timer CIA (`ilb_cia.c`, in C) che segue il tempo del brano.
+  pilotato da un timer CIA (`ilb_cia.c`, in C) che segue il tempo del brano;
+- **Amiga 500** (`ilb_play000.s`, 68000): brani di **8 tracce o meno**. Una traccia da sola su un canale Paula suona in hardware;
+  due tracce sullo stesso canale (la traccia t va sul canale t & 3) si mixano in software alla frequenza scelta nel bake:
+  `ilarender bake brano.med brano.ilb 11000` (Hz; predefinita 11015, più bassa = meno CPU e suono più cupo). Fa anche l'eco
+  (Normal e Cross come l'editor, SNES senza il filtro); se il brano non ce l'ha, quel codice non gira. Non fa pan, separazione
+  stereo e guadagno del brano. Il report del bake ha una riga "Amiga 500" con quanti brani può suonare e quanti canali mixa.
+  Per sentire sul PC cosa suonerà un A500: `ilarender a500 brano.ilb prova.wav [brano] [secondi] [periodo] [canali]`.
 
 **Cosa segue dell'editor**: tempo (anche frazionario e i cambi di tempo), livello del mix (volume adjust e master, il dimezzamento
 "halve" di OctaMED), pan, separazione stereo, **eco** (Normal, Cross e SNES con il suo filtro; vuole un buffer di RAM dato dal

@@ -77,6 +77,13 @@ if [ -d "$MED" ]; then
       step "ILBK assembler player (68k, vamos) identical to the C player"
       $B/ilarender bake "$f" $O/bk68.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/bk68.ilb >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh)"
     fi
+    # the 68000 player against its C reference, tick by tick: 8 mixed tracks, a hybrid song, echo, cross echo
+    for t in "No Retarger Activated" "Wasteland 2021" "Murderer Of The Techno" "Lotec"; do
+      f=$(find testdata/med -name "$t.med" | head -1)
+      [ -n "$f" ] || continue
+      step "ILBK 68000 player (vamos) identical to its reference: $t"
+      $B/ilarender bake "$f" $O/bk000.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/bk000.ilb 0 800 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb000_check.sh)"
+    done
   fi
   if command -v openmpt123 >/dev/null; then
     for t in "Ekg" "A Jig For Ben" "Hypno House" "Space Station" "Moods-Yeah" "Ready For Release"; do   # the last three: synth and hybrid instruments
