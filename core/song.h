@@ -63,6 +63,26 @@ typedef struct {
 
 typedef enum { INST_EMPTY = 0, INST_SAMPLE = 1, INST_CHIP = 2 } InstType;
 
+/* where a sample converted from a VGM came from, to make it again from the original (Resample):
+ * the project's VGM source vgm (1.., 0 = none), the chip and what it plays (as the converter's PcmSmp) */
+typedef struct {
+    uint8_t   vgm;        /* Song.vsrc index + 1; 0 = not from a VGM */
+    uint8_t   chip, inst; /* VgmChip and its instance */
+    uint32_t  start, end, loop, param;
+    uint32_t  rate_mhz;   /* the converter's rate (millihertz): ADPCM-B speed, OPL drum */
+    uint32_t  cur_rate;   /* the rate of the sample data now (Hz) */
+    uint8_t   regs[39];   /* OPL drum: registers of channels 7-9 */
+} InstrSrc;
+
+/* a VGM file the project's instruments were converted from: found by its path (or the project's folder),
+ * checked by size and CRC-32; or kept in the project (data) */
+#define MAX_VSRC 64
+typedef struct {
+    char      path[512];
+    uint32_t  size, crc;
+    uint8_t  *data;       /* the file kept in the project, or NULL */
+} VgmSource;
+
 typedef struct {
     int16_t  *data;       /* always stored as 16-bit internally */
     uint32_t  length;     /* frames */
@@ -91,6 +111,8 @@ typedef struct {
     uint16_t  chip_hold_ms;
     uint16_t  chip_rel_ms;
     uint8_t   chip_dirty;     /* patch changed, needs re-render */
+    uint32_t  chip_rate;      /* sample rate this instrument is rendered at; 0 = the one asked by the caller */
+    InstrSrc  src;            /* a sample converted from a VGM: how to make it again */
     /* OctaMED synth / hybrid: tables + extra waveforms (NULL for plain samples);
      * waveform 0 is smp. Owned by the instrument (freed by instr_clear) */
     MedSynth *synth;
@@ -173,6 +195,9 @@ typedef struct {
     /* embedded raw VGM project data (VGM editor mode), may be NULL */
     uint8_t      *vgm_data;
     uint32_t      vgm_size;
+    /* the VGM files the instruments were converted from (InstrSrc.vgm) */
+    int           nvsrc;
+    VgmSource     vsrc[MAX_VSRC];
     /* the songs of the project: nsongs >= 1, cur_song is the one held in the fields above (sub[cur_song] is NULL) */
     int           nsongs;
     int           cur_song;
@@ -182,6 +207,7 @@ typedef struct {
 Song   *song_new(void);
 void    song_free(Song *s);
 void    song_clear(Song *s);           /* reset to an empty song with 1 block */
+void    song_check_sources(Song *s);   /* links to a VGM source the project does not have are dropped */
 void    song_free_midi_msgs(Song *s);
 Block  *block_new(int rows, int tracks);
 void    block_free(Block *b);

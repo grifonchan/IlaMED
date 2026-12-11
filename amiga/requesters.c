@@ -109,6 +109,12 @@ void req_message(const char *title, const char *fmt, ...)
     easy(title, "OK", body);
 }
 
+/* the gadget chosen: 1.. from the left, 0 = the rightmost (cancel) */
+LONG req_choice(const char *title, const char *gadgets, const char *body)
+{
+    return easy(title, gadgets, body);
+}
+
 BOOL req_confirm(const char *title, const char *fmt, ...)
 {
     char body[512];

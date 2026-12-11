@@ -190,6 +190,10 @@ static void fm_freq(ChipLive *l, int voice, double hz, int keyon)
             if (fnum < 1024) break;
         }
         if (block > 7) { block = 7; fnum = 1023; }
+        if (l->patch->fblock && l->patch->fblock <= 8) {     /* the original's block, if the note fits it */
+            int b = l->patch->fblock - 1, f = (int)(hz * (double)(1 << (20 - b)) / rate + 0.5);
+            if (f >= 128 && f < 1024) { block = b; fnum = f; }
+        }
         l->b0[voice] = (uint8_t)((block << 2) | ((fnum >> 8) & 3));
         chip_write(c, 0, 0xA0 + ch, fnum & 255);
         chip_write(c, 0, 0xB0 + ch, l->b0[voice] | (keyon || l->on[voice] == 1 ? 0x20 : 0));
@@ -202,6 +206,10 @@ static void fm_freq(ChipLive *l, int voice, double hz, int keyon)
             if (fnum < 2048) break;
         }
         if (block > 7) { block = 7; fnum = 2047; }
+        if (l->patch->fblock && l->patch->fblock <= 8) {     /* the original's block, if the note fits it */
+            int b = l->patch->fblock - 1, f = (int)(hz * 2097152.0 / rate / (double)(1 << b) + 0.5);
+            if (f >= 256 && f < 2048) { block = b; fnum = f; }
+        }
         chip_write(c, port, 0xA4 + chn, (block << 3) | ((fnum >> 8) & 7));
         chip_write(c, port, 0xA0 + chn, fnum & 255);
         if (keyon) chip_write(c, 0, 0x28, 0xF0 | code);
@@ -606,7 +614,7 @@ void chippatch_serialize(const ChipPatch *p, uint8_t out[CHIPPATCH_SER_SIZE])
     out[1] = (uint8_t)p->chip;
     wr_be32(out + 2, p->clock);
     memcpy(out + 6, p->name, 24);
-    out[29] = 0;
+    out[29] = p->fblock;      /* the name's last byte, always 0 */
     out[30] = p->volume;
     out[31] = (uint8_t)p->detune;
     switch (chip_info(p->chip)->family) {
@@ -642,6 +650,7 @@ int chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len)
     p->clock = rd_be32(in + 2);
     memcpy(p->name, in + 6, 24); p->name[23] = 0;
     p->volume = in[30]; p->detune = (int8_t)in[31];
+    p->fblock = in[29] <= 8 ? in[29] : 0;
     switch (chip_info(p->chip)->family) {
     case CHIPFAM_FM:
         if (p->chip == CHIP_YM3812) {

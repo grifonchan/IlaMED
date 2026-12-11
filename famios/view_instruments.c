@@ -10,15 +10,22 @@
 #include "core/core.h"
 #include "core/core_list.h"
 #include "core/core_offscreen.h"
+#include "core/core_params.h"
+#include "core/core_asl.h"
+#include "core/core_system.h"
+#include <proto/asl.h>
 #include "chips/chip.h"
 #include "ilamed.h"
+#include "ila_libc.h"
 
-enum { I_SETTINGS, I_RENAME, I_LOAD, I_SAVE, I_CLEAR, I_BUTTONS };
-static const char *const labels[I_BUTTONS] = {"Settings...", "Rename", "Load...", "Save...", "Clear..."};
+enum { I_SETTINGS, I_RENAME, I_LOAD, I_SAVE, I_RESAMPLE, I_CLEAR, I_BUTTONS };
+static const char *const labels[I_BUTTONS] = {"Settings...", "Rename", "Load...", "Save...", "Resample...", "Clear..."};
 static const char *const tips[I_BUTTONS] = {
     "Volume, transpose, finetune, C-2 rate and loop of this instrument", "Rename the instrument (or F2 in the list)",
     "Load a sample into this instrument: WAV (8, 16, 24 bits), IFF 8SVX or raw 8-bit",
-    "Save this instrument's sample: IFF 8SVX, or WAV when the name ends in .wav", "Clear this instrument (it is asked first)"};
+    "Save this instrument's sample: IFF 8SVX, or WAV when the name ends in .wav",
+    "A new sample rate, made again from the original: a chip instrument from its patch, a sample converted from a VGM from that VGM",
+    "Clear this instrument (it is asked first)"};
 
 static struct CoreList list;
 static struct Offscreen wave_back;
@@ -224,6 +231,7 @@ static void draw_buttons(void)
     for (i = 0; i < I_BUTTONS; ++i) {
         int style = TOOL_PLAIN;
         if (i == I_SAVE && !(in->smp.data && in->smp.length)) style = TOOL_OFF;
+        if (i == I_RESAMPLE && in->type != INST_CHIP && !(in->smp.data && in->smp.length)) style = TOOL_OFF;
         if (i == I_CLEAR && in->type == INST_EMPTY && !in->name[0]) style = TOOL_OFF;
         if (button_right[i] <= app.right)
             tool_button(app.rp, labels[i], button_left[i], buttons_top, button_right[i] - button_left[i] + 1, buttons_tall, ui_gap(8), style);
@@ -257,6 +265,55 @@ void instrument_clear_asked(void)
     history_changed(CHANGED_SAMPLE, i);
     draw_view();
     say("The instrument is cleared.");
+}
+
+/* Resample: a chip instrument is rendered again from its patch; a sample converted from a VGM is made again from
+ * that VGM (kept in the project, at its path, beside the project, or where the user shows it); else from its sample */
+void instrument_resample_asked(void)
+{
+    static struct ParamPanel panel;
+    static char msg[200], chosen[PATH_BYTES];
+    static LONG rate;
+    const LONG i = app.cur_instr;
+    Instrument *const in = &app.song->instr[i];
+    UBYTE *v = NULL;
+    uint32_t n = 0;
+    int ok;
+    if (in->type != INST_CHIP && !in->smp.length) { say("This instrument has no sample."); return; }
+    rate = in->type == INST_CHIP ? (in->chip_rate ? (LONG)in->chip_rate : 22050) :
+           in->src.vgm && in->src.cur_rate ? (LONG)in->src.cur_rate : (LONG)in->smp.base_rate;
+    if (rate < 4000) rate = 4000;
+    if (rate > 96000) rate = 96000;
+    bytes_fill(&panel, 0, sizeof panel);
+    panel.title = "Resample";
+    panel.intro = in->type == INST_CHIP ? "The chip instrument is rendered again from its patch at this rate." :
+                  in->src.vgm ? "The sample is made again from the VGM it came from, at this rate." :
+                  "The sample gets this rate: a higher one adds nothing.";
+    panel.button = "Resample";
+    panel.fields[0].name = "Rate", panel.fields[0].unit = "Hz", panel.fields[0].help = "The instrument's new sample rate";
+    panel.fields[0].least = 4000, panel.fields[0].most = 96000, panel.fields[0].first = rate, panel.fields[0].value = rate;
+    panel.fields[0].log = 1;
+    panel.count = 1;
+    if (!params_ask(app.screen, app.info, &panel)) return;
+    rate = panel.fields[0].value;
+    if (in->type == INST_SAMPLE && in->src.vgm) {
+        v = v2s_source_load(app.song, in->src.vgm, app.path, &n);
+        if (!v && AslBase && ask_yes(app.window, PROGRAM_NAME, "The VGM this sample came from was not found.\nShow where it is?",
+                                     "Show|From its sample") == 1
+            && asl_ask_file(app.window, "Where is the VGM?", chosen, sizeof chosen, 0, NULL, NULL)) {
+            if (v2s_source_relink(app.song, in->src.vgm, chosen)) v = v2s_source_load(app.song, in->src.vgm, app.path, &n);
+            else say("That is not the same VGM file: its size or CRC differ.");
+        }
+    }
+    if (!history_own_sample(i)) { ila_free(v); say("There is not enough memory for this edit."); return; }
+    audio_lock();
+    instrument_silence(i);
+    ok = v2s_resample(app.song, (int)i, (uint32_t)rate, v, n, msg, sizeof msg);
+    audio_unlock();
+    ila_free(v);
+    if (ok) history_changed(CHANGED_SAMPLE, i);
+    draw_view();
+    say(msg);
 }
 
 void instrument_rename_asked(void)
@@ -293,6 +350,7 @@ int instruments_press(LONG x, LONG y, UWORD qualifier)
         case I_RENAME: instrument_rename_asked(); break;
         case I_LOAD: load_sample_asked(); break;
         case I_SAVE: save_sample_asked(); break;
+        case I_RESAMPLE: instrument_resample_asked(); break;
         case I_CLEAR: instrument_clear_asked(); break;
         }
     }

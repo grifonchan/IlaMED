@@ -129,6 +129,21 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             buf_u8(b, in->midi_ch); buf_be16(b, in->midi_preset); buf_u8(b, in->midi_flags);
         }
         chunk_end(b, c);
+        if (in->src.vgm) {                   /* where a converted sample came from (after its INST) */
+            const InstrSrc *q = &in->src;
+            c = chunk_begin(b, "ISRC");
+            buf_u8(b, (uint8_t)i); buf_u8(b, q->vgm); buf_u8(b, q->chip); buf_u8(b, q->inst);
+            buf_be32(b, q->start); buf_be32(b, q->end); buf_be32(b, q->loop); buf_be32(b, q->param);
+            buf_be32(b, q->rate_mhz); buf_be32(b, q->cur_rate);
+            buf_put(b, q->regs, sizeof q->regs);
+            chunk_end(b, c);
+        }
+        if (in->type == INST_CHIP && in->chip_rate) {   /* its own render rate (after its INST) */
+            c = chunk_begin(b, "ICRT");
+            buf_u8(b, (uint8_t)i);
+            buf_be32(b, in->chip_rate);
+            chunk_end(b, c);
+        }
         if (in->synth) {                     /* OctaMED synth tables and waveforms (after its INST) */
             c = chunk_begin(b, "MSYN");
             buf_u8(b, (uint8_t)i);
@@ -158,6 +173,19 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             }
             chunk_end(b, c);
         }
+    }
+
+    for (i = 0; i < s->nvsrc; i++) {             /* the VGM files the instruments came from */
+        const VgmSource *v = &s->vsrc[i];
+        uint16_t pl = (uint16_t)strlen(v->path);
+        /* the VGM of the VGM Editor (VGMD below) is not stored twice: the loader finds it there */
+        const int copy = v->data && !(s->vgm_data && s->vgm_size == v->size && !memcmp(s->vgm_data, v->data, v->size));
+        c = chunk_begin(b, "VSRC");
+        buf_u8(b, (uint8_t)i); buf_u8(b, copy ? 1 : 0);
+        buf_be32(b, v->size); buf_be32(b, v->crc);
+        buf_be16(b, pl); buf_put(b, v->path, pl);
+        if (copy) buf_put(b, v->data, v->size);
+        chunk_end(b, c);
     }
 
     if (s->vgm_data && s->vgm_size) {
@@ -339,6 +367,11 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (len >= off + 4 && p[off] >= 1 && p[off] <= 16) {
                 in->midi_ch = p[off]; in->midi_preset = rd_be16(p + off + 1); in->midi_flags = p[off + 3];
             }
+        } else if (!memcmp(id, "ICRT", 4)) {
+            if (len >= 5 && p[0] >= 1) {
+                uint32_t r = rd_be32(p + 1);
+                s->instr[p[0]].chip_rate = r >= 4000 && r <= 96000 ? r : 0;
+            }
         } else if (!memcmp(id, "MSYN", 4)) {
             Instrument *in;
             if (len < 1 || p[0] < 1) ERR("Bad MSYN chunk");
@@ -378,6 +411,30 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
                 q += ml;
                 s->midi_nmsg = k + 1;
             }
+        } else if (!memcmp(id, "ISRC", 4)) {
+            if (len >= 4 + 24 + 39 && p[0] >= 1) {
+                InstrSrc *q = &s->instr[p[0]].src;
+                q->vgm = p[1]; q->chip = p[2]; q->inst = p[3];
+                q->start = rd_be32(p + 4); q->end = rd_be32(p + 8); q->loop = rd_be32(p + 12); q->param = rd_be32(p + 16);
+                q->rate_mhz = rd_be32(p + 20); q->cur_rate = rd_be32(p + 24);
+                memcpy(q->regs, p + 28, sizeof q->regs);
+            }
+        } else if (!memcmp(id, "VSRC", 4)) {
+            if (len >= 12 && p[0] < MAX_VSRC) {
+                VgmSource *v = &s->vsrc[p[0]];
+                uint32_t pl = rd_be16(p + 10);
+                if (len >= 12 + pl) {
+                    free(v->data); memset(v, 0, sizeof *v);
+                    v->size = rd_be32(p + 2); v->crc = rd_be32(p + 6);
+                    memcpy(v->path, p + 12, pl < sizeof v->path ? pl : sizeof v->path - 1);
+                    if ((p[1] & 1) && len >= 12 + pl + v->size) {
+                        v->data = (uint8_t *)malloc(v->size ? v->size : 1);
+                        if (!v->data) ERR("Out of memory");
+                        memcpy(v->data, p + 12 + pl, v->size);
+                    }
+                    if (p[0] >= s->nvsrc) s->nvsrc = p[0] + 1;
+                }
+            }
         } else if (!memcmp(id, "VGMD", 4)) {
             free(s->vgm_data);
             s->vgm_data = (uint8_t *)malloc(len ? len : 1);
@@ -392,6 +449,7 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
     full_width(s);
     for (i = 0; i < s->seq_len; i++) if (s->seq[i] >= s->num_blocks) s->seq[i] = 0;
     if (!s->seq_len) { s->seq_len = 1; s->seq[0] = 0; }
+    song_check_sources(s);
     return 1;
 fail:
     if (!s->num_blocks) song_clear(s);

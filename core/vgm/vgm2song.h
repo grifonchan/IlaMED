@@ -42,6 +42,14 @@ typedef struct {
     uint32_t start, end;      /* time range in samples (0,0 = whole file, up to the loop end) */
     int      tail_floor_db;   /* condensing: a sample's tail below this level (dB, < 0; 0 = -54) may be cut by the next note */
     int      keep_tracks;     /* 1 = one track per chip channel; 0 (default) = condensed into as few tracks as possible */
+    int      old_grid;        /* 1: the detected row even when it moves the notes by more than 5 ms (comparisons) */
+    int      render_ranges;   /* 0 (default): a chip voice becomes one instrument per range of notes it plays (each rendered
+                               * at its own note, up to the instrument limit); -1: one instrument per voice */
+    int      keep_vgm;        /* v2s_add_file(): a copy of the file in the project (else linked by its path) */
+    int      src_vgm;         /* the project's VGM source (Song.vsrc index + 1) the samples are linked to; 0 = none */
+    int      quality;         /* chip instruments: 0 (default) faithful: all at render_rate, one per octave;
+                               * 1 balanced: each at the lowest of 8000/11025/16000/22050 Hz (at most render_rate) that holds
+                               * 99% of its energy, one per octave; 2 compact: the same up to 16000 Hz, one per two octaves */
     /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
     void   (*progress)(void *ud, int percent);
     void    *progress_ud;
@@ -83,6 +91,21 @@ int  vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *s, V2SReport *r);
 int  v2s_add_to_project(Song *dst, Song *src, uint32_t render_rate, int *shared);
 /* Load, convert and add one file. msg gets "file: report" or the error. Returns the song index or -1. */
 int  v2s_add_file(Song *dst, const char *path, const V2SOptions *o, V2SReport *r, int *shared, char *msg, int msglen);
+
+/* The VGM files a project's samples came from (Song.vsrc). v2s_source_add() links file (its bytes, from path) and
+ * returns its number (1..) for V2SOptions.src_vgm; the same file twice is one source; keep = a copy in the project.
+ * v2s_source_load() gives the file's bytes (free them): the copy, else the file at its path, else beside the project,
+ * checked by size and CRC-32; NULL = not found (ask the user, then v2s_source_relink()). */
+uint32_t ila_crc32(const uint8_t *d, uint32_t n);
+int      v2s_source_add(Song *s, const char *path, const uint8_t *file, uint32_t size, int keep);
+uint8_t *v2s_source_load(Song *s, int vgm, const char *project_path, uint32_t *size);
+int      v2s_source_relink(Song *s, int vgm, const char *path);
+int      v2s_source_keep(Song *s, int vgm, int keep, const char *project_path);
+/* vgm2song.c: a converted sample made again from the VGM (16-bit, base_rate = its rate) */
+int      v2s_extract(const VgmFile *v, const InstrSrc *q, Sample *out);
+/* Resample instrument ix to rate: a chip instrument is rendered again from its patch; a sample from a VGM is made
+ * again from vgm (the file's bytes, NULL = not available: from the sample it has). The pitch stays. */
+int      v2s_resample(Song *s, int ix, uint32_t rate, const uint8_t *vgm, uint32_t vgm_size, char *msg, int msglen);
 
 #ifdef __cplusplus
 }

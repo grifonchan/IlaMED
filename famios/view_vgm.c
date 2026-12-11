@@ -44,6 +44,12 @@ static int begun, keep_next;
 static V2SReport rep;
 static UBYTE pick[V2S_MAX_CHAN];
 static LONG row_ms10, conv_rate = 22050, auto_ms10;
+LONG vgm_conv_quality;                  /* V2SOptions.quality: 0 faithful, 1 balanced, 2 compact (also for the batch) */
+LONG vgm_conv_keep;                     /* 1: a copy of the VGM in the project (else linked by its path) */
+static char src_path[PATH_BYTES];       /* the file loaded: a conversion links its samples to it */
+static UBYTE *src_data;
+static ULONG src_size;
+static int src_edited;                  /* changed since it was loaded from or saved to its file */
 static ULONG auto_rows;
 static int ab_only;
 static char cinfo[200];
@@ -164,6 +170,8 @@ static void vgm_close_all(void)
     player_close();
     if (loaded) vgm_free(&vf);
     loaded = 0, dirty = 0;
+    if (src_data) ila_free(src_data);
+    src_data = NULL, src_size = 0, src_path[0] = 0, src_edited = 0;
     nvis = 0, mark_a = mark_b = -1, fsel = chsel = 0, page = 0, rep.nchan = 0, row_ms10 = 0;
     events.chosen = -1;
     steps_clear();
@@ -217,7 +225,7 @@ void vged_stop(void) { if (vged_playing()) vgm_stop(); }
 /* ---------------------------------------------------------------- editing */
 static void edited(void)
 {
-    dirty = 1;
+    dirty = 1, src_edited = 1;
     song_touched();
     if (player_on && vp.playing) vgmplay_seek(&vp, vgmplay_time(&vp));
     build_vis();
@@ -288,7 +296,7 @@ static void mute_event(void)
     audio_lock();
     vf.ev[vis[cur]].flags ^= VEF_MUTED;
     audio_unlock();
-    dirty = 1;
+    dirty = 1, src_edited = 1;
     song_touched();
     listview_draw(&events, app.window);
 }
@@ -302,7 +310,7 @@ static void loop_here(void)
     vf.loop_ev = (LONG)vis[cur];
     vgm_retime(&vf);
     audio_unlock();
-    dirty = 1;
+    dirty = 1, src_edited = 1;
     song_touched();
     say("The loop point is here.");
 }
@@ -349,7 +357,7 @@ int vged_undo(void)
     if (!vged_can_undo() || n_redo >= STEPS) return 0;
     swap_in(&undo_s[n_undo - 1], &redo_s[n_redo]);
     if (!undo_s[n_undo - 1].ev) { ++n_redo; --n_undo; }
-    dirty = 1;
+    dirty = 1, src_edited = 1;
     build_vis();
     draw_view();
     say("Undone (the VGM).");
@@ -361,7 +369,7 @@ int vged_redo(void)
     if (!vged_can_redo() || n_undo >= STEPS) return 0;
     swap_in(&redo_s[n_redo - 1], &undo_s[n_undo]);
     if (!redo_s[n_redo - 1].ev) { ++n_undo; --n_redo; }
-    dirty = 1;
+    dirty = 1, src_edited = 1;
     build_vis();
     draw_view();
     say("Redone (the VGM).");
@@ -435,6 +443,8 @@ int vged_load(const char *path, const UBYTE *d, ULONG size)
     vf = fresh;
     loaded = 1;
     copy_text(vname, path, sizeof vname);
+    copy_text(src_path, path, sizeof src_path);
+    if ((src_data = (UBYTE *)ila_alloc(size ? size : 1)) != NULL) { CopyMem((APTR)d, src_data, size); src_size = size; }
     copy_text(vdrawer, path, sizeof vdrawer);
     *(char *)PathPart((CONST_STRPTR)vdrawer) = 0;
     rep.nchan = 0;
@@ -476,6 +486,12 @@ static int write_vgm(const char *path, void *data)
     ok = vgm_write(&vf, &b);
     audio_unlock();
     ok = ok && !b.error && save_whole(path, b.data, b.size, NULL);
+    if (ok) {                               /* a conversion now links its samples to this file */
+        if (src_data) ila_free(src_data);
+        src_data = NULL, src_size = 0, src_edited = 0;
+        copy_text(src_path, path, sizeof src_path);
+        if ((src_data = (UBYTE *)ila_alloc(b.size ? b.size : 1)) != NULL) { CopyMem(b.data, src_data, b.size); src_size = b.size; }
+    }
     buf_free(&b);
     return ok;
 }
@@ -578,10 +594,18 @@ static void options_asked(void)
     panel.fields[1].name = "Sample rate", panel.fields[1].unit = "Hz", panel.fields[1].help = "For the chips' sounds rendered as samples";
     panel.fields[1].least = 4000, panel.fields[1].most = 48000, panel.fields[1].first = 22050, panel.fields[1].value = conv_rate;
     panel.fields[1].log = 1;
-    panel.count = 2;
+    panel.fields[2].name = "Quality", panel.fields[2].unit = "|Faithful|Balanced|Compact";
+    panel.fields[2].help = "Faithful: all at the sample rate, one sample per octave; Balanced: each at the lowest rate that holds its sound; Compact: up to 16000 Hz, one per two octaves";
+    panel.fields[2].least = 0, panel.fields[2].most = 2, panel.fields[2].first = 0, panel.fields[2].value = vgm_conv_quality;
+    panel.fields[3].name = "Keep VGM", panel.fields[3].unit = "|Linked|Copied";
+    panel.fields[3].help = "Linked: the samples remember the VGM's file (found beside the project too); Copied: the VGM goes into the project (larger), for Resample";
+    panel.fields[3].least = 0, panel.fields[3].most = 1, panel.fields[3].first = 0, panel.fields[3].value = vgm_conv_keep;
+    panel.count = 4;
     if (!params_ask(app.screen, app.info, &panel)) return;
     row_ms10 = panel.fields[0].value;
     conv_rate = panel.fields[1].value;
+    vgm_conv_quality = panel.fields[2].value;
+    vgm_conv_keep = panel.fields[3].value;
     analyse(1);
 }
 
@@ -598,11 +622,21 @@ static void convert_now(int assisted_way)
     if (ab_only) marks(&o.start, &o.end);
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
+    o.quality = (int)vgm_conv_quality;
+    o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; ++i) o.pick[i] = pick[i];
     copy_text(source, vname, sizeof source);
     n = convert_vgm(&vf, &o, assisted_way);
     if (!n) return;
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, (int)vgm_conv_keep);
+    else {                                  /* an edited VGM is not the file any more: its copy is kept */
+        IlaBuf b;
+        buf_init(&b);
+        if (vgm_write(&vf, &b) && !b.error) v2s_source_add(n, src_path, b.data, b.size, 1);
+        buf_free(&b);
+    }
+    song_check_sources(n);                  /* not registered (no memory): no links */
     adopt_converted(n, source, 1);
 }
 

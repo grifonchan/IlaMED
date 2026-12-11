@@ -322,6 +322,14 @@ static LONG read_main(void *data)
     return reading.data != NULL;
 }
 
+/* the file linked to the project (on the main process: the project is the sound's too) */
+static struct { const char *path; const uint8_t *d; uint32_t size; } linking;
+static LONG link_main(void *data)
+{
+    (void)data;
+    return v2s_source_add(app.song, linking.path, linking.d, linking.size, (int)vgm_conv_keep);
+}
+
 static LONG batch_job(void *data)
 {
     struct BatchJob *const j = data;
@@ -340,6 +348,8 @@ static LONG batch_job(void *data)
             j->failed++; batch_append(j, "FAILED (not a VGM): ", (const char *)FilePart((STRPTR)path)), batch_append(j, "\n", NULL);
             continue;
         }
+        linking.path = path, linking.d = d, linking.size = size;
+        options.src_vgm = (int)worker_call_main(link_main, NULL);
         ila_free(d);
         j->one = song_new();
         if (!j->one) { vgm_free(&v); j->failed++; batch_append(j, "FAILED (memory): ", (const char *)FilePart((STRPTR)path)), batch_append(j, "\n", NULL); continue; }
@@ -373,6 +383,8 @@ void convert_vgm_batch(char (*paths)[PATH_BYTES], int n)
     j.paths = paths, j.n = n, j.first = -1;
     g_batch = &j;
     v2s_defaults(&options);
+    options.quality = (int)vgm_conv_quality;
+    options.keep_vgm = (int)vgm_conv_keep;
     options.progress = batch_percent;
     audio_select_song(app.song->cur_song);      /* the player stops (and starts again on the same song) */
     progress_work_begin(app.screen, app.info, "Converting the VGM files");

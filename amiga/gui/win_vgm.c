@@ -17,6 +17,7 @@
  */
 #include "../ila_amiga.h"
 #include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -38,6 +39,11 @@ static struct Gadget *gad[V_COUNT];
 static VgmFile    vf;
 static VgmPlayer  vp;
 static BOOL       loaded, player_on, dirty, follow = TRUE, hide_waits;
+static char     src_path[512];        /* the file loaded: a conversion links its samples to it */
+static uint8_t *src_data;
+static uint32_t src_size;
+static int src_edited;                 /* changed since it was loaded from or saved to its file */
+
 static char       vname[108];
 
 /* filter */
@@ -167,6 +173,7 @@ static void vgm_close(void)
     player_close();
     if (loaded) vgm_free(&vf);
     loaded = FALSE; dirty = FALSE;
+    free(src_data); src_data = NULL; src_size = 0; src_path[0] = 0; src_edited = 0;
     nvis = 0; top = cur = 0; mark_a = mark_b = -1; fsel = chsel = 0;
 }
 
@@ -180,6 +187,25 @@ static BOOL player_make(void)
     app_unlock();
     if (!player_on) vgmplay_close(&vp);
     return player_on;
+}
+
+void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n)
+{
+    free(src_data); src_data = NULL; src_size = 0; src_edited = 0;
+    snprintf(src_path, sizeof src_path, "%s", path ? path : "");
+    if (d && n && (src_data = (uint8_t *)malloc(n)) != NULL) { memcpy(src_data, d, n); src_size = n; }
+}
+
+/* an edited VGM is not the file any more: its copy is kept in the project */
+void vgmed_link_source(Song *n, int keep)
+{
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, keep);
+    else {
+        uint32_t len = 0;
+        uint8_t *v = vgmed_serialise(&len);
+        if (v) { v2s_source_add(n, src_path, v, len, 1); free(v); }
+    }
+    song_check_sources(n);                /* not registered (no memory): no links */
 }
 
 /* called with an image of a VGM/VGZ (file or project chunk) */
@@ -495,7 +521,7 @@ void vgmed_follow(void)
 /* after edits: rebuild, keep playing from the same time */
 static void edited(IlaWin *w)
 {
-    dirty = TRUE;
+    dirty = TRUE; src_edited = TRUE;
     app_set_modified(TRUE);
     if (player_on && vp.playing) vgmplay_seek(&vp, vgmplay_time(&vp));
     build_vis();
@@ -555,7 +581,7 @@ static void load_file(void)
     if (!req_file("Load VGM / VGZ", path, sizeof(path), "#?.(vgm|vgz)", FALSE, app.prefs.song_dir)) return;
     d = ila_load_file(path, &n);
     if (!d) { req_message("IlaMED", "Cannot read\n%s", path); return; }
-    vgmed_load_mem(d, n, (const char *)FilePart((STRPTR)path));
+    if (vgmed_load_mem(d, n, (const char *)FilePart((STRPTR)path))) vgmed_set_source(path, d, n);
     free(d);
 }
 
@@ -574,7 +600,7 @@ static void save_file(void)
     vgm_write(&vf, &b);
     app_unlock();
     if (b.error || !ila_save_file(path, b.data, b.size)) req_message("IlaMED", "Cannot write\n%s", path);
-    else { dirty = FALSE; app_status("VGM saved: %s (%lu bytes)", FilePart((STRPTR)path), (unsigned long)b.size); }
+    else { dirty = FALSE; vgmed_set_source(path, b.data, b.size); app_status("VGM saved: %s (%lu bytes)", FilePart((STRPTR)path), (unsigned long)b.size); }
     buf_free(&b);
 }
 
@@ -603,14 +629,14 @@ static BOOL key(IlaWin *w, struct IntuiMessage *m)
     case 0x37:                                           /* M */
         if (cur < nvis) {
             app_lock(); vf.ev[vis[cur]].flags ^= VEF_MUTED; app_unlock();
-            dirty = TRUE;
+            dirty = TRUE; src_edited = TRUE;
         }
         break;
     case 0x20: if (cur < nvis) mark_a = (int32_t)vis[cur]; if (mark_b >= 0 && mark_b < mark_a) mark_b = -1; break;  /* A */
     case 0x21: if (cur < nvis) mark_b = (int32_t)vis[cur]; if (mark_a > mark_b) mark_a = -1; break;                  /* S */
     case 0x33: mark_a = mark_b = -1; break;              /* C */
     case 0x28:                                           /* L */
-        if (cur < nvis) { app_lock(); vf.loop_ev = (int32_t)vis[cur]; vgm_retime(&vf); app_unlock(); dirty = TRUE; app_set_modified(TRUE); }
+        if (cur < nvis) { app_lock(); vf.loop_ev = (int32_t)vis[cur]; vgm_retime(&vf); app_unlock(); dirty = TRUE; src_edited = TRUE; app_set_modified(TRUE); }
         break;
     case 0x40:                                           /* Space */
         if (player_on && vp.playing) play_stop();

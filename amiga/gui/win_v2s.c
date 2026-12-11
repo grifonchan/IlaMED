@@ -24,7 +24,7 @@ const VgmFile *vgmed_file(void);       /* gui/win_vgm.c */
 #include <string.h>
 #include <stdarg.h>
 
-enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_COUNT };
+enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COUNT };
 
 static struct Gadget *gad[C_COUNT];
 static void assist_drop(void);
@@ -42,6 +42,9 @@ static uint32_t row_of_field(void)
     return row_ms10 == auto_ms10 && auto_rows ? auto_rows : (uint32_t)(row_ms10 * 441 / 100);
 }
 static long rate = 22050;
+static long quality;
+static BOOL keep_vgm;                  /* a copy of the VGM in the project */                   /* V2SOptions.quality: 0 faithful, 1 balanced, 2 compact */
+static STRPTR quality_labels[] = { (STRPTR)"Faithful", (STRPTR)"Balanced", (STRPTR)"Compact", NULL };
 static BOOL ab_only;
 static char info[128];
 
@@ -139,10 +142,12 @@ static BOOL create(IlaWin *w)
     g = mk(g, CHECKBOX_KIND, x0 + fw * 31, y, 26, gh, "A-B only", C_AB, PLACETEXT_RIGHT, GTCB_Checked, ab_only, GTCB_Scaled, TRUE, TAG_END);
     g = mk(g, INTEGER_KIND, right - fw * 8, y, fw * 8, gh, "Sample Hz", C_RATE, PLACETEXT_LEFT, GTIN_MaxChars, 5, GTIN_Number, rate, TAG_END);
     y += gh + 4;
-    g = mk(g, TEXT_KIND, x0, y, right - x0, gh, NULL, C_INFO, 0, GTTX_Text, (ULONG)info, GTTX_Border, TRUE, TAG_END);
+    g = mk(g, TEXT_KIND, x0, y, right - x0 - fw * 13, gh, NULL, C_INFO, 0, GTTX_Text, (ULONG)info, GTTX_Border, TRUE, TAG_END);
+    g = mk(g, CHECKBOX_KIND, right - fw * 12, y, 26, gh, "Keep VGM", C_KEEP, PLACETEXT_RIGHT, GTCB_Checked, keep_vgm, GTCB_Scaled, TRUE, TAG_END);
     y += gh + 4;
     g = mk(g, BUTTON_KIND, x0, y, fw * 14, gh, "Convert", C_CONVERT, PLACETEXT_IN, TAG_END);
-    g = mk(g, BUTTON_KIND, x0 + fw * 16, y, fw * 22, gh, "Assisted conversion", C_ASSIST, PLACETEXT_IN, TAG_END);
+    g = mk(g, BUTTON_KIND, x0 + fw * 15, y, fw * 10, gh, "Assisted", C_ASSIST, PLACETEXT_IN, TAG_END);
+    g = mk(g, CYCLE_KIND, x0 + fw * 26, y, fw * 14, gh, NULL, C_QUALITY, 0, GTCY_Labels, (ULONG)quality_labels, GTCY_Active, quality, TAG_END);
     g = mk(g, BUTTON_KIND, right - fw * 10, y, fw * 10, gh, "Close", C_CLOSE, PLACETEXT_IN, TAG_END);
     ila_log("v2s: gadgets %s", g ? "ok" : "FAILED");
     return g != NULL;
@@ -195,6 +200,8 @@ static void convert(IlaWin *w)
     range(&o.start, &o.end);
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)rate;
+    o.quality = (int)quality;
+    o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
     n = song_new();
@@ -206,6 +213,7 @@ static void convert(IlaWin *w)
     i = vgm_to_song(v, &o, n, &r);
     SetWindowPointer(w->win, TAG_END);
     if (!i) { song_free(n); update(w); req_message("IlaMED", "Conversion failed:\n%s", r.msg); return; }
+    vgmed_link_source(n, keep_vgm);
     app_replace_song(n);
     snprintf(info, sizeof(info), "%s", r.msg);
     app_status("Converted: %s", r.msg);
@@ -316,6 +324,8 @@ static void assist_open(IlaWin *w)
     range(&as_opts.start, &as_opts.end);
     as_opts.row_samples = row_of_field();
     as_opts.render_rate = (uint32_t)rate;
+    as_opts.quality = (int)quality;
+    as_opts.src_vgm = 1;
     as_opts.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) as_opts.pick[i] = pick[i];
     as_opts.progress = progress;
@@ -363,6 +373,7 @@ static void assist_go(IlaWin *w)
     if (!ok) { set_msg(msg); a_update(w); return; }
     snprintf(path, sizeof(path), "mod.%s", as_song->name);
     snprintf(body, sizeof(body), "%s\n", msg);
+    vgmed_link_source(as_song, keep_vgm);
     app_replace_song(as_song);
     as_song = NULL;
     winmgr_close(&win_assist);
@@ -428,6 +439,8 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case C_DETECT: row_ms10 = 0; analyse(FALSE); update(w); break;
     case C_AB: ab_only = (g->Flags & GFLG_SELECTED) != 0; analyse(FALSE); update(w); break;
     case C_RATE: rate = ((struct StringInfo *)g->SpecialInfo)->LongInt; if (rate < 4000) rate = 4000; if (rate > 48000) rate = 48000; break;
+    case C_QUALITY: quality = m->Code; break;
+    case C_KEEP: keep_vgm = (g->Flags & GFLG_SELECTED) != 0; break;
     case C_CONVERT: convert(w); break;
     case C_ASSIST: assist_open(w); break;
     case C_CLOSE: winmgr_close(w); break;

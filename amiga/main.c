@@ -282,9 +282,15 @@ void app_import_vgm_files(char **paths, int n)
     size_t len = 0;
     if (n <= 0) return;
     qsort(paths, (size_t)n, sizeof *paths, cmp_path);
+    v2s_defaults(&o);
+    {
+        LONG c = req_choice("Import VGM files", "Faithful|Balanced|Compact|Cancel", "Conversion quality of the chip instruments:\n\nFaithful: all at the Sample Hz rate, one sample per octave.\nBalanced: each at the lowest rate that holds its sound\n(8000 to 22050 Hz), one sample per octave.\nCompact: the same up to 16000 Hz, one sample per two octaves.");
+        if (c == 0) return;
+        o.quality = (int)c - 1;
+        o.keep_vgm = req_confirm("Import VGM files", "Keep a copy of the VGM files in the project?\n\nYes: the project is larger, but Resample\nalways finds them.\nNo: linked by their path (and found\nbeside the project).");
+    }
     app_stop();
     vgmed_store_to_song();
-    v2s_defaults(&o);
     o.progress = batch_progress;
     o.progress_ud = &bp;
     report[0] = 0;
@@ -347,6 +353,7 @@ BOOL app_load_song(const char *path)
         BOOL r;
         song_free(n);
         r = vgmed_load_mem(d, size, (const char *)FilePart((STRPTR)path));
+        if (r) vgmed_set_source(path, d, size);
         free(d);
         return r;
     }

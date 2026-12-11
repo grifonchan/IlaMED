@@ -74,6 +74,7 @@ void ui_text_commit(void);                                         /* commit the
 int  ui_text_key(const SDL_KeyboardEvent *e);
 void ui_text_input(const char *s);
 int  ui_confirm(const char *msg);                                  /* main.c: Yes/No box */
+int  ui_choice(const char *msg, const char *const *labels, int n); /* main.c: n buttons, -1 = the last (cancel) */
 
 /* ---------------- internal windows (win.c) ---------------- */
 typedef struct DWin DWin;
@@ -204,6 +205,8 @@ void app_request_export_med(int version);   /* OctaMED MMD1/2/3 */
 void app_request_assist_save(void);
 void assist_save_mod(const char *path);           /* win_vgm.c */
 void app_request_sample(void);
+void app_resample_instr(int ix, uint32_t rate);
+void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n);   /* win_vgm.c: the file the VGM came from */   /* main.c: Resample (from the chip patch or the original VGM) */
 void app_request_sample_save(void);
 void app_request_patch(int save);            /* Chip Lab patch files */
 void chiplab_load_patch(const char *path);   /* win_chiplab.c */

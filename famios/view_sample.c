@@ -68,6 +68,7 @@ static int begin_edit(void)
     if (!history_own_sample(app.cur_instr)) { say("There is not enough memory for this edit."); return 0; }
     audio_lock();
     instrument_silence(app.cur_instr);
+    bytes_fill(&in->src, 0, sizeof in->src);      /* edited: no longer the sample its VGM gives (Resample works on it) */
     if (in->type == INST_CHIP) { in->type = INST_SAMPLE; say("The chip instrument is a sample now."); }
     if (in->type == INST_EMPTY) in->type = INST_SAMPLE;
     return 1;

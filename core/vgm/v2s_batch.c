@@ -20,6 +20,7 @@
 #include "vgm2song.h"
 #include "../chips/chippatch.h"
 #include "../ila_math.h"
+#include "../sampleops.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,7 +42,8 @@ static int same_sound(const Instrument *a, const Instrument *b)
         chippatch_serialize(&pa, x);
         chippatch_serialize(&pb, y);
         /* the render note too: an FM voice rendered at another octave sounds different (key scaling) */
-        return !memcmp(x, y, sizeof x) && a->chip_rel_ms == b->chip_rel_ms && a->chip_note == b->chip_note;
+        return !memcmp(x, y, sizeof x) && a->chip_rel_ms == b->chip_rel_ms && a->chip_note == b->chip_note &&
+               a->chip_rate == b->chip_rate;
     }
     if (a->type == INST_SAMPLE)
         return a->smp.length && a->smp.length == b->smp.length && a->smp.loop_start == b->smp.loop_start &&
@@ -164,13 +166,17 @@ int v2s_add_file(Song *dst, const char *path, const V2SOptions *o, V2SReport *r,
     if (shared) *shared = 0;
     if (!d) { snprintf(msg, (size_t)msglen, "%s: cannot read", base); return -1; }
     if (!vgm_parse(&v, d, n, err, sizeof err)) { free(d); snprintf(msg, (size_t)msglen, "%s: %s", base, err); return -1; }
-    free(d);
     s = song_new();
-    if (!s) { vgm_free(&v); snprintf(msg, (size_t)msglen, "%s: out of memory", base); return -1; }
-    if (!vgm_to_song(&v, o, s, r)) {
-        snprintf(msg, (size_t)msglen, "%s: %s", base, r->msg);
-        song_free(s); vgm_free(&v);
-        return -1;
+    if (!s) { free(d); vgm_free(&v); snprintf(msg, (size_t)msglen, "%s: out of memory", base); return -1; }
+    {   /* the samples stay linked to the file (or to its copy in the project) */
+        V2SOptions oo = *o;
+        oo.src_vgm = v2s_source_add(dst, path, d, n, o->keep_vgm);
+        free(d); d = NULL;
+        if (!vgm_to_song(&v, &oo, s, r)) {
+            snprintf(msg, (size_t)msglen, "%s: %s", base, r->msg);
+            song_free(s); vgm_free(&v);
+            return -1;
+        }
     }
     if (!v.title[0]) {      /* no GD3 title: the file name without its extension */
         char *dot;
@@ -184,4 +190,153 @@ int v2s_add_file(Song *dst, const char *path, const V2SOptions *o, V2SReport *r,
     if (at < 0) snprintf(msg, (size_t)msglen, "%s: the project is full (%d songs, %d instruments at most)", base, MAX_SONGS, MAX_INSTR);
     else snprintf(msg, (size_t)msglen, "%s: %s", base, r->msg);
     return at;
+}
+
+/* ------------------------------------------------------------------ */
+/* the VGM files a project's samples came from, and Resample            */
+/* ------------------------------------------------------------------ */
+uint32_t ila_crc32(const uint8_t *d, uint32_t n)
+{
+    static uint32_t tab[256];
+    uint32_t c = 0xFFFFFFFFu, i;
+    if (!tab[1]) {
+        for (i = 0; i < 256; i++) {
+            uint32_t k, v = i;
+            for (k = 0; k < 8; k++) v = (v & 1) ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            tab[i] = v;
+        }
+    }
+    for (i = 0; i < n; i++) c = tab[(c ^ d[i]) & 255] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+int v2s_source_add(Song *s, const char *path, const uint8_t *file, uint32_t size, int keep)
+{
+    uint32_t crc;
+    int i;
+    if (!file || !size) return 0;
+    crc = ila_crc32(file, size);
+    for (i = 0; i < s->nvsrc; i++) if (s->vsrc[i].size == size && s->vsrc[i].crc == crc) break;
+    if (i == s->nvsrc) {
+        if (s->nvsrc >= MAX_VSRC) return 0;
+        memset(&s->vsrc[i], 0, sizeof s->vsrc[i]);
+        s->vsrc[i].size = size; s->vsrc[i].crc = crc;
+        s->nvsrc++;
+    }
+    if (path && path[0]) snprintf(s->vsrc[i].path, sizeof s->vsrc[i].path, "%s", path);
+    if (keep && !s->vsrc[i].data) {
+        s->vsrc[i].data = (uint8_t *)malloc(size);
+        if (s->vsrc[i].data) memcpy(s->vsrc[i].data, file, size);
+    }
+    return i + 1;
+}
+
+static uint8_t *load_checked(const char *path, const VgmSource *v)
+{
+    uint32_t n;
+    uint8_t *d = path && path[0] ? ila_load_file(path, &n) : NULL;
+    if (d && (n != v->size || ila_crc32(d, n) != v->crc)) { free(d); d = NULL; }
+    return d;
+}
+
+static const char *file_part(const char *p)
+{
+    const char *a = strrchr(p, '/'), *b = strrchr(p, '\\'), *c = strrchr(p, ':');
+    if (b > a) a = b;
+    if (c > a) a = c;
+    return a ? a + 1 : p;
+}
+
+uint8_t *v2s_source_load(Song *s, int vgm, const char *project_path, uint32_t *size)
+{
+    const VgmSource *v;
+    uint8_t *d;
+    if (vgm < 1 || vgm > s->nvsrc) return NULL;
+    v = &s->vsrc[vgm - 1];
+    *size = v->size;
+    if (v->data || (s->vgm_data && s->vgm_size == v->size && ila_crc32(s->vgm_data, s->vgm_size) == v->crc)) {
+        d = (uint8_t *)malloc(v->size);         /* its copy, or the VGM the project holds for the VGM Editor */
+        if (d) memcpy(d, v->data ? v->data : s->vgm_data, v->size);
+        return d;
+    }
+    d = load_checked(v->path, v);
+    if (!d && project_path && project_path[0] && v->path[0]) {     /* beside the project */
+        char p[600];
+        const char *f = file_part(project_path);
+        snprintf(p, sizeof p, "%.*s%s", (int)(f - project_path), project_path, file_part(v->path));
+        d = load_checked(p, v);
+    }
+    return d;
+}
+
+int v2s_source_relink(Song *s, int vgm, const char *path)
+{
+    uint8_t *d;
+    if (vgm < 1 || vgm > s->nvsrc) return 0;
+    d = load_checked(path, &s->vsrc[vgm - 1]);
+    if (!d) return 0;
+    free(d);
+    snprintf(s->vsrc[vgm - 1].path, sizeof s->vsrc[vgm - 1].path, "%s", path);
+    return 1;
+}
+
+int v2s_source_keep(Song *s, int vgm, int keep, const char *project_path)
+{
+    VgmSource *v;
+    if (vgm < 1 || vgm > s->nvsrc) return 0;
+    v = &s->vsrc[vgm - 1];
+    if (!keep) { free(v->data); v->data = NULL; return 1; }
+    if (!v->data) {
+        uint32_t n;
+        v->data = v2s_source_load(s, vgm, project_path, &n);
+    }
+    return v->data != NULL;
+}
+
+int v2s_resample(Song *s, int ix, uint32_t rate, const uint8_t *vgm, uint32_t vgm_size, char *msg, int msglen)
+{
+    Instrument *in;
+    Sample t;
+    uint32_t cur;
+    int from_vgm = 0;
+    if (ix < 1 || ix > MAX_INSTR || rate < 1000 || rate > 96000) { snprintf(msg, (size_t)msglen, "Nothing to resample"); return 0; }
+    in = &s->instr[ix];
+    if (in->type == INST_CHIP) {                       /* rendered again from its patch */
+        in->chip_rate = rate;
+        if (!instr_render_chip(in, rate, 1)) { snprintf(msg, (size_t)msglen, "Render failed (out of memory?)"); return 0; }
+        snprintf(msg, (size_t)msglen, "Instrument %02X rendered again from its chip patch at %lu Hz", ix, (unsigned long)rate);
+        return 1;
+    }
+    if (in->type != INST_SAMPLE || !in->smp.length) { snprintf(msg, (size_t)msglen, "Instrument %02X has no sample", ix); return 0; }
+    cur = in->src.vgm && in->src.cur_rate ? in->src.cur_rate : in->smp.base_rate;
+    memset(&t, 0, sizeof t);
+    if (in->src.vgm && vgm) {                          /* made again from the original */
+        VgmFile v;
+        char err[96];
+        if (vgm_parse(&v, vgm, vgm_size, err, sizeof err)) {
+            from_vgm = v2s_extract(&v, &in->src, &t);
+            vgm_free(&v);
+        }
+    }
+    if (!from_vgm) {                                   /* from the sample it has now */
+        t = in->smp;
+        t.data = (int16_t *)malloc((size_t)in->smp.length * sizeof(int16_t));
+        if (!t.data) { snprintf(msg, (size_t)msglen, "Out of memory"); return 0; }
+        memcpy(t.data, in->smp.data, (size_t)in->smp.length * sizeof(int16_t));
+        t.base_rate = cur;
+    }
+    {
+        uint32_t base = in->smp.base_rate;
+        uint8_t bits = in->smp.bits;
+        if (t.base_rate != rate && !smp_resample(&t, rate)) { free(t.data); snprintf(msg, (size_t)msglen, "Resample failed"); return 0; }
+        free(in->smp.data);
+        in->smp = t;
+        in->smp.bits = bits;
+        /* the same pitch: what played at cur Hz now plays at rate */
+        in->smp.base_rate = (uint32_t)((double)base * rate / (cur ? cur : rate) + 0.5);
+        if (in->src.vgm) in->src.cur_rate = rate;
+        snprintf(msg, (size_t)msglen, "Instrument %02X: %lu Hz, %s%s", ix, (unsigned long)rate,
+                 from_vgm ? "made again from the original VGM" : "from its sample", !from_vgm && rate > cur ? " (a higher rate adds nothing)" : "");
+    }
+    return 1;
 }

@@ -168,6 +168,8 @@ void editor_midi_note(int note, int vol, BOOL on);   /* editor.c: a note from MI
 
 /* VGM editor (gui/win_vgm.c) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
+void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n);   /* the file the VGM came from */
+void vgmed_link_source(Song *n, int keep);    /* a conversion's samples linked to it (o.src_vgm was 1) */
 void vgmed_song_changed(void);
 void vgmed_store_to_song(void);
 void vgmed_follow(void);
@@ -221,6 +223,7 @@ int  req_files(const char *title, char **out, int max, const char *pattern, char
 void app_import_vgm_files(char **paths, int n);   /* each VGM a song of the project, instruments shared */
 void req_message(const char *title, const char *fmt, ...);
 BOOL req_confirm(const char *title, const char *fmt, ...);
+LONG req_choice(const char *title, const char *gadgets, const char *body);   /* 1.. from the left, 0 = rightmost */
 
 /* drawing helpers */
 void draw_bevel(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, BOOL recessed);

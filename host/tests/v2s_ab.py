@@ -73,7 +73,18 @@ def start_offset(a, b, rate):
     R = rate // 2 // h
     def score(l):
         return float(np.dot(x[l:], y[:m - l])) if l >= 0 else float(np.dot(x[:m + l], y[-l:]))
-    return max(range(-R, R + 1), key=score) * h
+    # the onsets give candidates; the loudness envelope (10 ms) decides among them: slow attacks
+    # and notes that start from a level already sounding fool the onsets alone
+    def env(v):                     # 20 ms windows every 2.5 ms: not the waveform of a low note
+        k = len(v) // h
+        e = (v[:k * h].reshape(k, h) ** 2).mean(1)
+        return np.sqrt(np.convolve(e, np.ones(8) / 8, 'same'))[:m]
+    ea, eb = env(a), env(b)
+    def corr(l):
+        u, v = (ea[l:], eb[:m - l]) if l >= 0 else (ea[:m + l], eb[-l:])
+        return float(np.corrcoef(u, v)[0, 1]) if u.std() > 0 and v.std() > 0 else -1.0
+    cand = sorted(range(-R, R + 1), key=score, reverse=True)[:12]
+    return max(cand + [0], key=corr) * h
 
 def align(c, off):
     return np.concatenate([np.zeros(off), c]) if off >= 0 else c[-off:]
@@ -95,12 +106,15 @@ def main():
     sec = 30
     if '--sec' in args:
         i = args.index('--sec'); sec = int(args[i + 1]); del args[i:i + 2]
+    rows_arg = []
+    if '--rows' in args:                                   # force the row grid (44.1 kHz samples per row)
+        i = args.index('--rows'); rows_arg = ['0', args[i + 1]]; del args[i:i + 2]
     tool, work, files = os.path.abspath(args[0]), args[1], args[2:]
     os.makedirs(work, exist_ok=True)
     rows = []
     for k, f in enumerate(files):
         ilmd = os.path.join(work, 's.ilmd')
-        r = subprocess.run([tool, 'vgm2ilmd', f, ilmd], env=dict(os.environ, ILA_CHANMAP='1'), capture_output=True, text=True, errors='replace')
+        r = subprocess.run([tool, 'vgm2ilmd', f, ilmd] + rows_arg, env=dict(os.environ, ILA_CHANMAP='1'), capture_output=True, text=True, errors='replace')
         chans = [l.split(None, 6) for l in r.stdout.splitlines() if l.startswith('MAP ')]
         if r.returncode or not chans:
             print('CONVERSION FAILED', f, r.stdout[-200:]); continue

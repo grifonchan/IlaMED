@@ -33,6 +33,7 @@ static int begin_edit(void)
     app_lock();
     smp_undo_save(&undo, &in->smp);
     undo_instr = app.cur_instr;
+    memset(&in->src, 0, sizeof(in->src));       /* edited: no longer the sample its VGM gives (Resample works on it) */
     if (in->type == INST_CHIP) { in->type = INST_SAMPLE; app_status("Chip instrument turned into a sample"); }
     if (in->type == INST_EMPTY) in->type = INST_SAMPLE;
     return 1;

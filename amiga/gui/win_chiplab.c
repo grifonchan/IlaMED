@@ -98,6 +98,7 @@ static void lab_start(void)
         p = in->patch;
         if (in->chip_note) r_note = in->chip_note - 35;
         if (in->chip_hold_ms) r_hold = in->chip_hold_ms;
+        if (in->chip_rate) r_rate = (long)in->chip_rate;
         r_rel = in->chip_rel_ms;
     } else {
         chippatch_default(&p, CHIP_YM2612);
@@ -131,6 +132,7 @@ static void get_from_instr(void)
     app_unlock();
     if (in->chip_note) r_note = in->chip_note - 35;
     if (in->chip_hold_ms) r_hold = in->chip_hold_ms;
+    if (in->chip_rate) r_rate = (long)in->chip_rate;
     r_rel = in->chip_rel_ms;
     sel = -1;
 }
@@ -456,6 +458,7 @@ static void render_to_instr(void)
     in->chip_hold_ms = (uint16_t)r_hold;
     in->chip_rel_ms = (uint16_t)r_rel;
     in->chip_dirty = 1;
+    in->chip_rate = (uint32_t)r_rate;
     ok = instr_render_chip(in, (uint32_t)r_rate, 1);
     app_unlock();
     app_set_modified(TRUE);

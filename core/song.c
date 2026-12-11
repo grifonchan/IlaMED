@@ -100,6 +100,7 @@ int instr_set_sample(Instrument *in, const int16_t *data, uint32_t len, uint32_t
     free(in->smp.data);
     in->smp.data = d;
     in->smp.length = len;
+    memset(&in->src, 0, sizeof(in->src));      /* another sample: no longer the one a VGM gave (a conversion sets it after) */
     in->smp.loop_start = in->smp.loop_len = 0;
     if (rate) in->smp.base_rate = rate;
     if (!in->smp.bits) in->smp.bits = 16;
@@ -114,6 +115,8 @@ int instr_render_chip(Instrument *in, uint32_t rate, int force)
     double hz;
     if (in->type != INST_CHIP) return 0;
     if (!force && !in->chip_dirty && in->smp.data) return 1;
+    memset(&in->src, 0, sizeof(in->src));
+    if (in->chip_rate >= 4000 && in->chip_rate <= 96000) rate = in->chip_rate;
     s = chippatch_render(&in->patch, in->chip_note, rate, in->chip_hold_ms, in->chip_rel_ms, &len);
     if (!s) return 0;
     free(in->smp.data);
@@ -192,6 +195,8 @@ void song_clear(Song *s)
     for (i = 0; i < s->num_blocks; i++) block_free(s->blocks[i]);
     for (i = 0; i <= MAX_INSTR; i++) instr_clear(&s->instr[i]);
     free(s->vgm_data);
+    for (i = 0; i < s->nvsrc; i++) free(s->vsrc[i].data);
+    memset(s->vsrc, 0, sizeof(s->vsrc)); s->nvsrc = 0;
     memset(s->blocks, 0, sizeof(s->blocks));
     s->vgm_data = NULL; s->vgm_size = 0;
     s->name[0] = s->author[0] = 0;
@@ -236,6 +241,7 @@ void song_free(Song *s)
     for (i = 0; i <= MAX_INSTR; i++) { free(s->instr[i].smp.data); medsynth_free(s->instr[i].synth); }
     song_free_midi_msgs(s);
     free(s->vgm_data);
+    for (i = 0; i < s->nvsrc; i++) free(s->vsrc[i].data);
     free(s);
 }
 
@@ -415,7 +421,7 @@ int instr_same(const Instrument *a, const Instrument *b)
         chippatch_serialize(&a->patch, x);
         chippatch_serialize(&b->patch, y);
         if (memcmp(x, y, sizeof x) || a->chip_note != b->chip_note || a->chip_hold_ms != b->chip_hold_ms ||
-            a->chip_rel_ms != b->chip_rel_ms)
+            a->chip_rel_ms != b->chip_rel_ms || a->chip_rate != b->chip_rate)
             return 0;
     }
     if (!a->synth != !b->synth) return 0;
@@ -445,9 +451,18 @@ static void remap_blocks(Block **blk, int n, const uint8_t *map)
 
 int song_merge(Song *dst, Song *src) { return song_merge_map(dst, src, NULL); }
 
+void song_check_sources(Song *s)
+{
+    int i;
+    for (i = 1; i <= MAX_INSTR; i++) {
+        InstrSrc *q = &s->instr[i].src;
+        if (q->vgm && (q->vgm > s->nvsrc || !s->vsrc[q->vgm - 1].size || s->instr[i].type != INST_SAMPLE)) memset(q, 0, sizeof *q);
+    }
+}
+
 int song_merge_map(Song *dst, Song *src, const uint8_t *premap)
 {
-    uint8_t map[MAX_INSTR + 1];
+    uint8_t map[MAX_INSTR + 1], vmap[MAX_VSRC + 1];
     int need_new[MAX_INSTR + 1];
     int i, j, nsrc = song_count(src), ndst = song_count(dst), nfree = 0, want = 0, first;
     memset(map, 0, sizeof map);
@@ -462,11 +477,29 @@ int song_merge_map(Song *dst, Song *src, const uint8_t *premap)
     }
     for (j = 1; j <= MAX_INSTR; j++) if (instr_empty(&dst->instr[j])) nfree++;
     if (want > nfree) return -1;
+    /* the VGM files src's samples came from go to dst (the same file once), and the links that move follow them.
+     * src without any: its links are already dst's numbers (a VGM batch converts into a song of its own) */
+    memset(vmap, 0, sizeof vmap);
+    for (i = 0; i < src->nvsrc; i++) {
+        VgmSource *v = &src->vsrc[i];
+        if (!v->size) continue;
+        for (j = 0; j < dst->nvsrc; j++) if (dst->vsrc[j].size == v->size && dst->vsrc[j].crc == v->crc) break;
+        if (j == dst->nvsrc) {
+            if (j >= MAX_VSRC) continue;
+            dst->vsrc[j] = *v; v->data = NULL; dst->nvsrc++;
+        } else if (!dst->vsrc[j].data && v->data) { dst->vsrc[j].data = v->data; v->data = NULL; }
+        vmap[i + 1] = (uint8_t)(j + 1);
+    }
     for (i = 1; i <= MAX_INSTR; i++) {
         if (!need_new[i]) continue;
         for (j = 1; j <= MAX_INSTR && !instr_empty(&dst->instr[j]); j++) {}
         dst->instr[j] = src->instr[i];                     /* the instrument, with its data, moves */
         memset(&src->instr[i], 0, sizeof src->instr[i]);
+        if (src->nvsrc && dst->instr[j].src.vgm) {
+            int k = dst->instr[j].src.vgm;
+            dst->instr[j].src.vgm = (uint8_t)(k <= MAX_VSRC ? vmap[k] : 0);
+            if (!dst->instr[j].src.vgm) memset(&dst->instr[j].src, 0, sizeof dst->instr[j].src);
+        }
         map[i] = (uint8_t)j;
     }
     first = ndst;

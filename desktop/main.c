@@ -216,6 +216,7 @@ int app_load_song(const char *path)
         int r;
         if (bs > base) base = bs;
         r = vgmed_load_mem(d, size, base ? base + 1 : path);
+        if (r) vgmed_set_source(path, d, size);       /* the converted samples stay linked to it */
         free(d);
         return r;
     }
@@ -264,7 +265,7 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -278,6 +279,63 @@ static void SDLCALL dialog_cb(void *ud, const char *const *list, int filter)
     req_kind = (int)(intptr_t)ud;
     snprintf(req_path, sizeof(req_path), "%s", list[0]);
     SDL_UnlockMutex(req_lock);
+}
+
+/* Resample: a chip instrument from its patch, a sample converted from a VGM from that VGM (found at its path,
+ * beside the project, or where the user shows it), else from the sample it has */
+static int rs_instr;
+static uint32_t rs_rate;
+static const SDL_DialogFileFilter vgm_locate_filters[] = { { "VGM music (VGM, VGZ)", "vgm;vgz" }, { "All files", "*" } };
+
+static void resample_with(const uint8_t *v, uint32_t n)
+{
+    char msg[200];
+    int ok;
+    app_stop();
+    app_lock();
+    player_stop_instr(&app.player, rs_instr);
+    {
+        int k;
+        for (k = 0; k < 4; k++) mixer_stop(&app.mix, MIX_JAM + k);
+    }
+    ok = v2s_resample(app.song, rs_instr, rs_rate, v, n, msg, sizeof msg);
+    app_unlock();
+    if (ok) app_set_modified(1);
+    app_status("%s", msg);
+}
+
+void app_resample_instr(int ix, uint32_t rate)
+{
+    Instrument *in = &app.song->instr[ix];
+    uint8_t *v = NULL;
+    uint32_t n = 0;
+    rs_instr = ix; rs_rate = rate;
+    if (in->type == INST_SAMPLE && in->src.vgm) {
+        v = v2s_source_load(app.song, in->src.vgm, app.filename, &n);
+        if (!v) {
+            char q[400];
+            snprintf(q, sizeof q, "The VGM this sample came from was not found:\n%s\n\nShow where it is? (No: resample the sample it has)",
+                     app.song->vsrc[in->src.vgm - 1].path);
+            if (ui_confirm(q)) {
+                SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_VGM_LOCATE, window, vgm_locate_filters, 2, NULL, false);
+                return;
+            }
+        }
+    }
+    resample_with(v, n);
+    free(v);
+}
+
+static void vgm_located(const char *p)
+{
+    int src = app.song->instr[rs_instr].src.vgm;
+    uint8_t *v;
+    uint32_t n = 0;
+    if (!v2s_source_relink(app.song, src, p)) { app_status("That is not the same VGM file (size or CRC differ)"); return; }
+    app_set_modified(1);
+    v = v2s_source_load(app.song, src, app.filename, &n);
+    resample_with(v, n);
+    free(v);
 }
 
 /* several VGM files at once: the whole list is kept */
@@ -327,9 +385,17 @@ void app_import_vgm_files(char **paths, int n)
     size_t len = 0;
     if (n <= 0) return;
     qsort(paths, (size_t)n, sizeof *paths, cmp_path);       /* the dialog's order is not the folder's */
+    v2s_defaults(&o);
+    {
+        static const char *const q[4] = { "Faithful", "Balanced", "Compact", "Cancel" };
+        int c = ui_choice("Conversion quality of the chip instruments:\n\nFaithful: all at the Sample Hz rate, one sample per octave.\nBalanced: each at the lowest rate that holds its sound\n(8000 to 22050 Hz), one sample per octave.\nCompact: the same up to 16000 Hz, one sample per two octaves.", q, 4);
+        if (c < 0) return;
+        o.quality = c;
+        o.keep_vgm = ui_confirm("Keep a copy of the VGM files in the project?\n\nYes: the project is larger, but Resample always finds them.\n"
+                                "No: they are linked by their path (and found beside the project).");
+    }
     app_stop();
     vgmed_store_to_song();
-    v2s_defaults(&o);
     o.progress = batch_progress;
     o.progress_ud = &bp;
     pending_report[0] = 0;
@@ -502,6 +568,7 @@ static void handle_requests(void)
     case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
     case REQ_VGM_SAVE: vgmed_save_file(p); break;
+    case REQ_VGM_LOCATE: vgm_located(p); break;
     case REQ_ASSIST: assist_save_mod(p); break;
     case REQ_EXPORT_MED: export_med(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
@@ -525,6 +592,24 @@ int ui_confirm(const char *msg)
     d.numbuttons = 2; d.buttons = bt;
     if (!SDL_ShowMessageBox(&d, &id)) return 0;
     return id == 1;
+}
+
+/* a box with up to 4 buttons: the index of the one chosen, -1 = closed or the last (cancel) */
+int ui_choice(const char *msg, const char *const *labels, int n)
+{
+    SDL_MessageBoxButtonData bt[4];
+    SDL_MessageBoxData d;
+    int id = -1, i;
+    if (n > 4) n = 4;
+    for (i = 0; i < n; i++) {
+        bt[i].flags = i == 0 ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : i == n - 1 ? SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT : 0;
+        bt[i].buttonID = i; bt[i].text = labels[i];
+    }
+    memset(&d, 0, sizeof(d));
+    d.flags = SDL_MESSAGEBOX_INFORMATION; d.window = window; d.title = "IlaMED"; d.message = msg;
+    d.numbuttons = n; d.buttons = bt;
+    if (!SDL_ShowMessageBox(&d, &id)) return -1;
+    return id == n - 1 ? -1 : id;
 }
 
 /* New, Load and Quit: a modified song is not lost without asking (as on the Amiga) */

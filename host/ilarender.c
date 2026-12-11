@@ -238,15 +238,29 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     int i, ok;
     if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
     if (!vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "%s\n", err); free(d); return 1; }
-    free(d);
     v2s_defaults(&o);
+    o.src_vgm = 1;                                       /* the samples linked to the file, as the windows do */
     if (maxtr) o.max_tracks = maxtr;
     o.row_samples = rowsmp;
     if (getenv("ILA_V2S_KEEP")) o.keep_tracks = 1;      /* one track per chip channel, as before */
+    if (getenv("ILA_V2S_ONERANGE")) o.render_ranges = -1;  /* one instrument per chip voice, as before */
+    if (getenv("ILA_V2S_QUALITY")) o.quality = atoi(getenv("ILA_V2S_QUALITY"));  /* 0 faithful, 1 balanced, 2 compact */
+    if (getenv("ILA_V2S_RATE")) o.render_rate = (uint32_t)atoi(getenv("ILA_V2S_RATE"));
+    if (getenv("ILA_V2S_OLDGRID")) o.old_grid = 1;
     if (getenv("ILA_TAIL_DB")) o.tail_floor_db = atoi(getenv("ILA_TAIL_DB"));
     s = song_new();
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;
     ok = vgm_to_song(&v, &o, s, &r);
+    if (ok) {
+        char full[4096];
+#if defined(__unix__) || defined(__APPLE__)
+        if (!realpath(in, full))
+#endif
+            snprintf(full, sizeof full, "%s", in);
+        v2s_source_add(s, full, d, n, getenv("ILA_V2S_KEEPVGM") != NULL);
+        song_check_sources(s);
+    }
+    free(d);
     printf("%s\n", r.msg);
     printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
     if (ok) {   /* tracks that are empty in a whole block */
@@ -274,6 +288,25 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
 }
 
 /* vgmbatch out.ilmd in1.vgm in2.vgz ...: every file a song of one project, instruments shared */
+/* resample in.ilmd instr rate out.ilmd: as the instrument window's Resample (from the linked VGM when found) */
+static int cmd_resample(int argc, char **argv)
+{
+    Song *s = song_new();
+    char err[256];
+    int ix = (int)strtol(argv[3], NULL, 16), ok;
+    uint32_t n = 0;
+    uint8_t *v;
+    if (!s || !ilmd_load(s, argv[2], err, sizeof err)) { fprintf(stderr, "%s\n", s ? err : "out of memory"); return 1; }
+    v = ix >= 1 && ix <= MAX_INSTR ? v2s_source_load(s, s->instr[ix].src.vgm, argv[2], &n) : NULL;
+    if (ix >= 1 && ix <= MAX_INSTR && s->instr[ix].src.vgm && !v) printf("VGM source %d not found: %s\n", s->instr[ix].src.vgm, s->vsrc[s->instr[ix].src.vgm - 1].path);
+    ok = v2s_resample(s, ix, (uint32_t)atoi(argv[4]), v, n, err, sizeof err);
+    free(v);
+    printf("%s\n", err);
+    if (ok) ok = ilmd_save(s, argv[5]);
+    song_free(s);
+    return ok ? 0 : 1;
+}
+
 static int cmd_vgmbatch(int argc, char **argv)
 {
     Song *p = song_new();
@@ -281,10 +314,18 @@ static int cmd_vgmbatch(int argc, char **argv)
     int i, ok = 0, shared_total = 0, ninstr = 0, sum_instr = 0;
     v2s_defaults(&o);
     if (getenv("ILA_V2S_KEEP")) o.keep_tracks = 1;
+    if (getenv("ILA_V2S_QUALITY")) o.quality = atoi(getenv("ILA_V2S_QUALITY"));
+    if (getenv("ILA_V2S_KEEPVGM")) o.keep_vgm = 1;        /* a copy of each VGM in the project */
     for (i = 3; i < argc; i++) {
         V2SReport r;
         char msg[512];
-        int sh = 0, at = v2s_add_file(p, argv[i], &o, &r, &sh, msg, sizeof msg);
+        char full[4096];
+        int sh = 0, at;
+#if defined(__unix__) || defined(__APPLE__)
+        if (!realpath(argv[i], full))          /* the samples are linked to the file by its full path */
+#endif
+            snprintf(full, sizeof full, "%s", argv[i]);
+        at = v2s_add_file(p, full, &o, &r, &sh, msg, sizeof msg);
         printf("%s%s\n", at < 0 ? "FAILED " : "", msg);
         if (at < 0) continue;
         ok++;
@@ -608,6 +649,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
     if (argc >= 4 && !strcmp(argv[1], "vgmbatch")) return cmd_vgmbatch(argc, argv);
+    if (argc >= 6 && !strcmp(argv[1], "resample")) return cmd_resample(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);

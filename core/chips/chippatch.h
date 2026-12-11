@@ -76,6 +76,8 @@ typedef struct ChipPatch {
     char      name[24];
     uint8_t   volume;         /* 0-15 for PSG/wave chips */
     int8_t    detune;         /* cents/2, -64..63 */
+    uint8_t   fblock;         /* OPN/OPL: block + 1 the original used for this note (the key code moves the
+                               * envelope rates); 0 = the lowest block that fits */
     union {
         FmPatch   fm;
         OplPatch  opl;

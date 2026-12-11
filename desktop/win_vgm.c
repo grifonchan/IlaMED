@@ -29,6 +29,30 @@ static VgmFile   vf;
 static VgmPlayer vp;
 static int       loaded, player_on, dirty, follow = 1, hide_waits;
 static char      vname[256];
+static char      src_path[1024];      /* the file loaded (a conversion links its samples to it) */
+static uint8_t  *src_data;
+static uint32_t  src_size;
+static int src_edited;                 /* changed since it was loaded from or saved to its file */
+static int       conv_keep_vgm;       /* a copy of the VGM in the project */
+
+void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n)
+{
+    free(src_data); src_data = NULL; src_size = 0; src_edited = 0;
+    snprintf(src_path, sizeof src_path, "%s", path ? path : "");
+    if (d && n && (src_data = (uint8_t *)malloc(n)) != NULL) { memcpy(src_data, d, n); src_size = n; }
+}
+
+/* the conversion n: its samples linked to the VGM (o.src_vgm was 1). An edited VGM is not the file: its copy is kept */
+static void link_source(Song *n)
+{
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, conv_keep_vgm);
+    else {
+        uint32_t len = 0;
+        uint8_t *v = vgmed_serialise(&len);
+        if (v) { v2s_source_add(n, src_path, v, len, 1); free(v); }
+    }
+    song_check_sources(n);                /* not registered (no memory): no links */
+}
 
 #define MAX_FILT 24
 static uint8_t filt_chip[MAX_FILT], filt_inst[MAX_FILT];
@@ -106,6 +130,7 @@ static void vgm_close(void)
     player_close();
     if (loaded) vgm_free(&vf);
     loaded = 0; dirty = 0;
+    free(src_data); src_data = NULL; src_size = 0; src_path[0] = 0; src_edited = 0;
     nvis = 0; top = cur = 0; mark_a = mark_b = -1; fsel = chsel = 0;
 }
 
@@ -199,7 +224,7 @@ void vgmed_save_file(const char *path)
     buf_init(&b);
     app_lock(); vgm_write(&vf, &b); app_unlock();
     if (b.error || !ila_save_file(p, b.data, b.size)) app_status("Cannot write %s", p);
-    else { dirty = 0; app_status("VGM saved: %s (%lu bytes)", p, (unsigned long)b.size); }
+    else { dirty = 0; vgmed_set_source(p, b.data, b.size); app_status("VGM saved: %s (%lu bytes)", p, (unsigned long)b.size); }
     buf_free(&b);
 }
 
@@ -229,7 +254,7 @@ static void play_stop(void)
 
 static void edited(void)
 {
-    dirty = 1;
+    dirty = 1; src_edited = 1;
     app_set_modified(1);
     if (player_on && vp.playing) vgmplay_seek(&vp, vgmplay_time(&vp));
     build_vis();
@@ -484,12 +509,12 @@ static int vgm_key(DWin *w, const SDL_KeyboardEvent *e)
     case SDL_SCANCODE_RIGHT: change_value(shift ? 16 : 1, 0, 0); return 1;
     case SDL_SCANCODE_DELETE: delete_events(); return 1;
     case SDL_SCANCODE_RETURN: duplicate_event(); return 1;
-    case SDL_SCANCODE_M: if (cur < nvis) { app_lock(); vf.ev[vis[cur]].flags ^= VEF_MUTED; app_unlock(); dirty = 1; } return 1;
+    case SDL_SCANCODE_M: if (cur < nvis) { app_lock(); vf.ev[vis[cur]].flags ^= VEF_MUTED; app_unlock(); dirty = 1; src_edited = 1; } return 1;
     case SDL_SCANCODE_A: if (cur < nvis) mark_a = (int32_t)vis[cur]; if (mark_b >= 0 && mark_b < mark_a) mark_b = -1; return 1;
     case SDL_SCANCODE_S: if (cur < nvis) mark_b = (int32_t)vis[cur]; if (mark_a > mark_b) mark_a = -1; return 1;
     case SDL_SCANCODE_C: mark_a = mark_b = -1; return 1;
     case SDL_SCANCODE_L:
-        if (cur < nvis) { app_lock(); vf.loop_ev = (int32_t)vis[cur]; vgm_retime(&vf); app_unlock(); dirty = 1; app_set_modified(1); }
+        if (cur < nvis) { app_lock(); vf.loop_ev = (int32_t)vis[cur]; vgm_retime(&vf); app_unlock(); dirty = 1; src_edited = 1; app_set_modified(1); }
         return 1;
     case SDL_SCANCODE_SPACE:
         if (player_on && vp.playing) play_stop();
@@ -507,6 +532,8 @@ DWin win_vgm = { "vgm", "VGM Editor", 0, 0, 0, 0, 8, 4, 100, 40, 70, 16, 0, 1, v
 static V2SReport rep;
 static uint8_t pick[V2S_MAX_CHAN];
 static long row_ms10, conv_rate = 22050;
+static int conv_quality;               /* V2SOptions.quality: 0 faithful, 1 balanced, 2 compact */
+static const char *const quality_name[3] = { "Quality: faithful", "Quality: balanced", "Quality: compact" };
 static long auto_ms10;          /* the detected row as shown, and its exact length */
 static uint32_t auto_rows;
 /* the field only has tenths of ms: an untouched detected row keeps its exact length */
@@ -565,12 +592,15 @@ static void convert(void)
     if (ab_only) vgmed_marks(&o.start, &o.end);
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
+    o.quality = conv_quality;
+    o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
     n = song_new();
     if (!n) return;
     o.progress = progress;
     if (!vgm_to_song(&vf, &o, n, &rr)) { song_free(n); app_status("Conversion failed: %s", rr.msg); return; }
+    link_source(n);
     {
         uint32_t len = 0;
         uint8_t *v = vgmed_serialise(&len);       /* the VGM stays in the project */
@@ -602,6 +632,8 @@ static void conv_options(V2SOptions *o)
     if (ab_only) vgmed_marks(&o->start, &o->end);
     o->row_samples = row_of_field();
     o->render_rate = (uint32_t)conv_rate;
+    o->quality = conv_quality;
+    o->src_vgm = 1;
     o->use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o->pick[i] = pick[i];
     o->progress = progress;
@@ -649,6 +681,7 @@ static void assist_go(void)
     if (!v2s_assist_apply(&vf, &as_opts, &as_plan, &want, as_song, &as_mod, &w, as_msg, sizeof(as_msg))) return;
     vd = vgmed_serialise(&len);                 /* the VGM stays in the project */
     if (vd) { free(as_song->vgm_data); as_song->vgm_data = vd; as_song->vgm_size = len; }
+    link_source(as_song);
     app_replace_song(as_song);
     as_song = NULL;
     export_set_result(as_msg, &w);
@@ -756,6 +789,10 @@ static void v2s_draw(DWin *w, Rect r)
         if (ui_button(b, "Convert")) convert();
         b.x += b.w + gap * 2; b.w = 24 * fw;
         if (ui_button(b, "Assisted conversion")) assist_open();
+        b.x += b.w + gap * 2; b.w = 20 * fw;
+        if (ui_button(b, quality_name[conv_quality])) conv_quality = (conv_quality + 1) % 3;
+        b.x += b.w + gap * 2; b.w = 11 * fw;
+        conv_keep_vgm = ui_toggle(b, "Keep VGM", conv_keep_vgm);
         b.x += b.w + gap * 2;
         ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: compare with the original.");
     }

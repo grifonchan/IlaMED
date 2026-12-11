@@ -134,6 +134,8 @@ void take_drop(const char *path);
 /* convert.c: a song made from SNES music or a VGM (NULL when none was made); convert_vgm_save writes the assisted
  * conversion's .mod once the song is in the window */
 Song *convert_spc(const UBYTE *d, ULONG size);
+void instrument_resample_asked(void);                       /* view_instruments.c: Resample... */
+extern LONG vgm_conv_quality, vgm_conv_keep;                               /* view_vgm.c: the conversion quality, 0-2 */
 void convert_vgm_batch(char (*paths)[PATH_BYTES], int n);   /* each VGM a song of the project, instruments shared */
 void import_vgm_files_asked(void);              /* File > Import VGM files as songs... */
 void song_imported(int idx);                    /* songs were added: go to idx, the project is modified */

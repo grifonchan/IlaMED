@@ -345,6 +345,7 @@ Finestra **Instruments** (Amiga-3 oppure **Instruments...**):
 | **Load...** | Carica un sample WAV (8/16/24 bit), IFF 8SVX o RAW. |
 | **Save...** | Salva il sample come IFF 8SVX. |
 | **Clear** | Svuota lo strumento. |
+| **Resample** e **Hz** | Rifà il sample dello strumento alla frequenza scritta in **Hz** (4000-96000; parte da quella attuale dello strumento). Uno strumento chip viene renderizzato di nuovo dalla sua patch; un sample convertito da un VGM viene ripreso **dal VGM originale** (sezione 11, *VGM collegato*), così si può anche risalire di frequenza senza perdere nulla; un altro sample viene solo ricampionato (abbassare va bene, rialzare non recupera quello che si è perso). La barra di stato dice da dove è stato rifatto. Su FamiOS è il bottone **Resample...**, che chiede la frequenza. |
 | **Edit...** | Apre il Sample Editor sullo strumento corrente. |
 | Forma d'onda | Anteprima del sample, con i marcatori del loop. |
 
@@ -455,7 +456,7 @@ Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le p
 | **Clock** | Frequenza del chip in Hz; quella tipica arcade viene proposta da sola. |
 | **Note** `<` `>` | Nota a cui viene renderizzato il sample. |
 | **Hold ms / Rel ms** | Durata del tasto premuto e del rilascio nel render. |
-| **Rate** | Frequenza di campionamento del render (4000-48000 Hz). |
+| **Rate** | Frequenza di campionamento del render (4000-48000 Hz). **Render > Instr** la salva nello strumento, che la tiene per ogni nuovo render; **Get instr** la riprende. |
 | **Get instr** | Carica la patch dello strumento corrente (se è uno strumento chip). |
 | **Default** | Torna alla patch predefinita del chip. |
 | **Render > Instr** | Congela la patch nello strumento corrente, come strumento chip con sample. Per PSG e wavetable il loop viene trovato da solo. |
@@ -524,7 +525,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 ### Come funziona
 
 1. IlaMED analizza il VGM: segue accensioni, spegnimenti, frequenza e volume di ogni canale.
-2. Trova la **griglia ritmica** e la divide in parti uguali, in modo che una riga duri circa 20 ms o meno: così restano gli inviluppi di volume e le figure veloci. Poi quantizza le note. Per avere un brano con meno righe, più comodo da modificare ma meno fedele, scrivi un valore più grande in **Row (0.1ms)**. Anche i pattern di un MOD esportato diminuiscono: nei brani di prova (YM2151), con righe di circa 37 ms invece di 18 i pattern sono meno della metà, ma inviluppi e vibrato vengono seguiti peggio.
+2. Trova la **griglia ritmica** e la divide in parti uguali, in modo che una riga duri circa 20 ms o meno: così restano gli inviluppi di volume e le figure veloci. Se il ritmo trovato sposterebbe più di una nota su dieci di oltre 5 ms (driver il cui tempo oscilla, come quelli che dipendono dalla CPU principale: Pocket Gal), sceglie invece una riga più corta, che tiene tutte le note entro 5 ms. Poi quantizza le note. Per avere un brano con meno righe, più comodo da modificare ma meno fedele, scrivi un valore più grande in **Row (0.1ms)**. Anche i pattern di un MOD esportato diminuiscono: nei brani di prova (YM2151), con righe di circa 37 ms invece di 18 i pattern sono meno della metà, ma inviluppi e vibrato vengono seguiti peggio.
 
 Le note più basse del C-1 (tamburi e bassi di molti arcade) suonano alla loro altezza: gli strumenti chip scendono sotto il C-1, i sample no. Nello YM2203, YM2610 e YM2612 viene seguito anche il **modo speciale del canale 3** (operatori con frequenze proprie), approssimato con i moltiplicatori degli operatori.
 
@@ -536,7 +537,9 @@ Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le t
 
 Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia su quella riga e alla fine del brano c'è il salto **0B**.
 3. Ricava gli **strumenti**:
-   - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample;
+   - **chip di sintesi** (FM, PSG, SCC): ogni timbro diverso diventa uno strumento chip, con la patch estratta dai registri, renderizzato in sample. Un timbro suonato su più di un'ottava diventa **uno strumento per ottava**, ognuno renderizzato vicino al centro della sua ottava: un sample FM trasposto più di mezza ottava cambia timbro e durata dell'inviluppo (fino a 255 strumenti);
+   - **inviluppo FM**: IlaMED segue il livello di ogni voce FM con l'inviluppo del suo strumento, misurato con un render di prova in cui suona solo il portante più forte. Una nota fermata prima che il suo attacco sia finito sfuma dal livello a cui era arrivata; una nota che arriva mentre la precedente sfuma ancora riparte, come nel chip, da quel livello (sample offset **19xx**). Il modello usa i tempi veri delle note, non le righe: così le note brevissime ripetute (Pocket Gal, Finale) restano al livello dell'originale. Un key-on riscritto su un canale già acceso non fa ripartire la nota;
+   - **block dell'originale**: la stessa nota si scrive nel chip con più coppie block/F-number, e la key code che ne risulta cambia la velocità dell'inviluppo (key scale). Lo strumento ricorda il block che il brano usava e viene renderizzato con quello;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY;
    - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce, con un sample per ogni impostazione;
    - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
@@ -551,8 +554,27 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 | **Row (0.1ms)** | Durata di una riga in decimi di millisecondo. Viene rilevata da sola; puoi correggerla se il ritmo risulta sbagliato. |
 | **Detect** | Rileva di nuovo la griglia. |
 | **A-B only** | Converte solo l'intervallo marcato nel VGM Editor. |
-| **Sample Hz** | Frequenza di render degli strumenti chip. |
+| **Sample Hz** | Frequenza di render degli strumenti chip (con **Balanced** e **Compact**, la più alta). |
+| **Quality** | Quanto pesano gli strumenti chip (vedi sotto): **Faithful**, **Balanced**, **Compact**. Su desktop è un bottone che passa da una all'altra; sull'Amiga un ciclo; su FamiOS il campo **Quality** delle opzioni. |
 | **Convert** | Sostituisce il brano corrente con la conversione. Il VGM resta allegato al progetto. |
+
+**Qualità degli strumenti chip** (**Quality**):
+
+| Livello | Frequenza dei sample | Strumenti per timbro |
+|---|---|---|
+| **Faithful** (predefinito) | tutti a **Sample Hz** | uno per ottava |
+| **Balanced** | per ogni strumento la più bassa fra 8000, 11025, 16000 e 22050 Hz che contiene il **99% dell'energia** del suono (misurata sul suo primo secondo), mai più di Sample Hz | uno per ottava |
+| **Compact** | come Balanced, ma al massimo 16000 Hz | uno ogni **due ottave** |
+
+Le percussioni e i bassi scendono di solito a 8000 Hz, i suoni brillanti restano alti. Su tutti i 306 strumenti dei 42 brani di Pocket Gal, Balanced ne porta 143 a 8000 Hz e la memoria dei sample al 64%. Uno strumento ricorda la sua frequenza (anche nel file `.ilmd`): un nuovo render, l'export MOD e il Chip Lab la usano. Nel Chip Lab, **Render > Instr** salva nello strumento il **Rate** scelto.
+
+**VGM collegato**: dopo la conversione (anche quella assistita e quella di più file) ogni sample preso da un VGM ricorda da quale file è venuto e dove sta il sample nel file; il progetto conserva il **percorso** del VGM con la sua dimensione e il suo CRC. Così il bottone **Resample** della finestra Instruments (sezione 8) rifà il sample dal VGM originale, alla frequenza che si vuole. Con l'opzione **Keep VGM** (desktop: bottone nella finestra VGM to module; Amiga: casella **Keep VGM**; FamiOS: campo **Keep VGM**, *Linked* o *Copied*, nelle opzioni; nell'import di più file viene chiesto) il progetto tiene invece una **copia** del VGM: il file `.ilmd` è più grande, ma Resample lo trova sempre. Un VGM modificato nel VGM Editor non è più il file originale, quindi la sua copia viene sempre tenuta.
+
+Dove Resample cerca il VGM: la copia nel progetto; poi il percorso salvato; poi un file con lo **stesso nome nella cartella del progetto**. Se non lo trova chiede di indicarlo (un file con dimensione o CRC diversi viene rifiutato), altrimenti ricampiona il sample che lo strumento ha già.
+
+> **Attenzione**: il percorso vale solo sul computer dove è stata fatta la conversione: un percorso Linux non esiste su Windows né su `Dati:` dell'Amiga. **Quando copi un progetto su un altro PC o sull'Amiga, copia i VGM nella stessa cartella del progetto**, oppure converti con **Keep VGM**.
+
+Gli strumenti chip non hanno bisogno del VGM: la patch è nello strumento.
 
 **Slide, vibrato e legato**: quando l'altezza di una nota tenuta cambia, le righe successive ripetono la nota con **0FFD** (cambia l'altezza senza ripartire) e **15xx** (finetune): un'intonazione assoluta, a passi di 1/8 di semitono, aggiornata a ogni riga. Le cadute molto rapide (decine di semitoni al secondo) risultano a gradini.
 
@@ -568,13 +590,13 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 
 ### Più file VGM in una volta
 
-**Project → Import VGM files as songs...** (Amiga e desktop; su FamiOS **File → Import VGM files as songs...**, fino a 64 file per volta) sceglie più file VGM/VGZ (sull'Amiga: **Shift**-clic nel requester) e li converte tutti, ognuno come un **brano del progetto** (sezione 21), con le impostazioni di partenza della finestra VGM to module. I brani vengono aggiunti al progetto aperto; se il progetto è nuovo e vuoto, il suo brano vuoto viene tolto. I file sono convertiti in ordine alfabetico, il nome del brano è il titolo del VGM (o il nome del file). Alla fine un riepilogo dice quanti file sono stati convertiti, quali no e perché, e quanti strumenti sono condivisi.
+**Project → Import VGM files as songs...** (Amiga e desktop; su FamiOS **File → Import VGM files as songs...**, fino a 64 file per volta) sceglie più file VGM/VGZ (sull'Amiga: **Shift**-clic nel requester), chiede la **qualità** degli strumenti chip (**Faithful**, **Balanced**, **Compact**, come sopra; su FamiOS vale quella scelta nelle opzioni della finestra VGM) e li converte tutti, ognuno come un **brano del progetto** (sezione 21), con le impostazioni di partenza della finestra VGM to module. I brani vengono aggiunti al progetto aperto; se il progetto è nuovo e vuoto, il suo brano vuoto viene tolto. I file sono convertiti in ordine alfabetico, il nome del brano è il titolo del VGM (o il nome del file). Alla fine un riepilogo dice quanti file sono stati convertiti, quali no e perché, e quanti strumenti sono condivisi.
 
 **Strumenti condivisi**: due conversioni della stessa voce non sono mai identiche (cambiano la durata del sample, il volume base e la trasposizione scelti per ogni file), quindi IlaMED confronta il **suono**: la patch del chip e la nota a cui è renderizzata, oppure i dati del sample. Se coincidono, il nuovo brano usa lo strumento che il progetto ha già: le note vengono spostate della differenza di trasposizione, e dove una nota usava il volume base viene scritto il volume di prima. Se il nuovo brano tiene le note più a lungo, il sample dello strumento viene renderizzato più lungo. Non si condivide una voce renderizzata a un'altra nota (una voce FM a un'altra ottava suona diversa) né una voce le cui note uscirebbero dall'estensione del tracker. Nei brani di prova: Out Run, 6 brani, 31 strumenti invece di 81; 1942, 15 brani, 30 invece di 38. I brani con soli sample suonano identici alla conversione singola; con voci FM condivise la differenza è di pochi punti percentuali, dovuta alla durata diversa del sample.
 
 Limiti: 64 brani e 255 strumenti per progetto. Un file che non ci sta, o che non si converte, viene saltato e indicato nel riepilogo.
 
-**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima.
+**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima; `ILA_V2S_QUALITY=0`, `1` o `2` sceglie la qualità (Faithful, Balanced, Compact); `ILA_V2S_KEEPVGM=1` tiene una copia dei VGM nel progetto. `ilarender resample in.ilmd strumento(hex) Hz out.ilmd` è il bottone Resample (il VGM viene cercato come sopra).
 
 ### Assisted conversion (conversione assistita)
 
@@ -692,7 +714,7 @@ Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
 
 | Estensione | Formato | Lettura | Scrittura |
 |---|---|---|---|
-| `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip e parametri MIDI, controller 31-3F e messaggi MIDI, VGM allegato) | sì | sì |
+| `.ilmd` | Progetto IlaMED (IFF `FORM ILMD`: brano, blocchi, strumenti con patch chip e parametri MIDI, controller 31-3F e messaggi MIDI, VGM allegato; frequenza degli strumenti chip, provenienza dei sample e VGM collegati o copiati) | sì | sì |
 | `.syx` (o qualunque file) | Messaggio MIDI grezzo, per la finestra MIDI | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | sì: MMD3, MMD2, MMD1 (sezione 13b) |

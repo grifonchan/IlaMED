@@ -56,7 +56,9 @@ static void instr_draw(DWin *w, Rect r)
     int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4;
     int lw = r.w * 2 / 5, sel = app.cur_instr - 1, x, y, v, lab = 9 * fw;
     char buf[96];
-    static char name_id, rate_id, ls_id, ll_id;
+    static char name_id, rate_id, ls_id, ll_id, rs_id;
+    static long rs_hz = 22050;            /* Resample: the rate asked, set to the instrument's own when it changes */
+    static int rs_for = -1;
     (void)w;
     if (lw < 20 * fw) lw = 20 * fw;
     if (lw > 36 * fw) lw = 36 * fw;
@@ -146,11 +148,28 @@ static void instr_draw(DWin *w, Rect r)
             b.x += b.w + gap; b.w = 8 * fw + 8;
             if (ui_button(b, "Synth...")) win_open(&win_synth);
             b.x += b.w + gap; b.w = 7 * fw + 8;
+            if (rs_for != app.cur_instr) {
+                rs_for = app.cur_instr;
+                rs_hz = in->type == INST_CHIP ? (in->chip_rate ? (long)in->chip_rate : 22050) :
+                        in->src.vgm && in->src.cur_rate ? (long)in->src.cur_rate : (long)in->smp.base_rate;
+                if (rs_hz < 4000) rs_hz = 4000;
+                if (rs_hz > 96000) rs_hz = 96000;
+            }
             if (ui_button(b, "Clear") && in->type != INST_EMPTY) {
                 char q[64];
                 snprintf(q, sizeof(q), "Clear instrument %02X?", app.cur_instr);
                 if (ui_confirm(q)) { app_stop(); app_lock(); player_stop_instr(&app.player, app.cur_instr); instr_clear(in); app_unlock(); app_set_modified(1); }
             }
+            /* Resample, on a row of its own: the button and the rate asked */
+            b.x = x; b.y += bh + gap; b.w = 9 * fw + 8;
+            {   /* the field first: a click on the button commits the number typed in the same frame */
+                Rect f = { b.x + b.w + gap + 4, b.y, 8 * fw, bh };
+                ui_int_field(f, &rs_id, &rs_hz, 4000, 96000);
+                ui_text(f.x + f.w + 6, f.y + 3, PEN_BLACK, -1, in->type == INST_CHIP ? "Hz, from the chip patch" :
+                        in->src.vgm ? "Hz, from the original VGM" : "Hz");
+            }
+            if (ui_button(b, "Resample") && (in->type == INST_CHIP || in->smp.length)) app_resample_instr(app.cur_instr, (uint32_t)rs_hz);
+            y = b.y;
         }
         y += bh + gap * 2;
         if (r.y + r.h - 6 - y > 16) draw_wave((Rect){ x + 1, y + 1, r.x + r.w - 6 - x - 2, r.y + r.h - 6 - y - 2 }, in);

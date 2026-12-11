@@ -6,6 +6,8 @@
  */
 #include "../ila_amiga.h"
 #include "fmt_sample.h"
+#include "vgm/vgm2song.h"
+#include <stdlib.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/gadtools.h>
@@ -18,7 +20,7 @@
 
 enum {
     I_LIST = 1, I_NAME, I_VOL, I_TRANS, I_FINE, I_RATE, I_LSTART, I_LLEN,
-    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_SYNTH, I_MIDICH, I_PRESET, I_NOOFF, I_EXTPR, I_COUNT
+    I_LOAD, I_SAVE, I_CLEAR, I_TYPE, I_EDIT, I_SYNTH, I_MIDICH, I_PRESET, I_NOOFF, I_EXTPR, I_RESAMPLE, I_RSHZ, I_COUNT
 };
 
 static struct Gadget *gad[I_COUNT];
@@ -26,6 +28,8 @@ static struct List ilist;
 static struct Node inodes[MAX_INSTR];
 static char ilabels[MAX_INSTR][48];
 static char type_txt[48];
+static long rs_hz = 22050;            /* Resample: the rate asked */
+static int rs_for = -1;               /* the instrument it was set for */
 static WORD wave_x, wave_y, wave_w, wave_h;
 
 static struct Gadget *mk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w, WORD h,
@@ -105,6 +109,9 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x + fw * 22 + 8, y, fw * 8, gh, "Clear", I_CLEAR, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 30 + 12, y, fw * 8, gh, "Edit...", I_EDIT, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x + fw * 38 + 16, y, fw * 9, gh, "Synth...", I_SYNTH, PLACETEXT_IN, TAG_END);
+    y += gh + 3;
+    g = mk(g, BUTTON_KIND, x, y, fw * 11, gh, "Resample", I_RESAMPLE, PLACETEXT_IN, TAG_END);
+    g = mk(g, INTEGER_KIND, x + fw * 11 + 4, y, fw * 8, gh, "Hz", I_RSHZ, PLACETEXT_RIGHT, GTIN_MaxChars, 5, GTIN_Number, rs_hz, TAG_END);
     y += gh + 6;
     wave_x = x; wave_y = y;
     wave_w = w->win->Width - w->win->BorderRight - 6 - x;
@@ -150,6 +157,36 @@ static void draw_wave(IlaWin *w)
     }
 }
 
+/* Resample: a chip instrument from its patch, a sample converted from a VGM from that VGM (at its path,
+ * beside the project, or where the user shows it), else from the sample it has */
+static void resample(void)
+{
+    Instrument *in = &app.song->instr[app.cur_instr];
+    uint8_t *v = NULL;
+    uint32_t n = 0;
+    char msg[200];
+    BOOL ok;
+    if (in->type != INST_CHIP && !in->smp.length) return;
+    if (in->type == INST_SAMPLE && in->src.vgm) {
+        v = v2s_source_load(app.song, in->src.vgm, app.filename, &n);
+        if (!v && req_confirm("IlaMED", "The VGM this sample came from was not found:\n%s\n\nShow where it is?\n(No: resample the sample it has)",
+                              app.song->vsrc[in->src.vgm - 1].path)) {
+            char path[512] = "";
+            if (req_file("Where is the VGM?", path, sizeof(path), "#?.(vgm|vgz)", FALSE, NULL)) {
+                if (v2s_source_relink(app.song, in->src.vgm, path)) { app_set_modified(TRUE); v = v2s_source_load(app.song, in->src.vgm, app.filename, &n); }
+                else req_message("IlaMED", "That is not the same VGM file\n(size or CRC differ).");
+            }
+        }
+    }
+    app_stop();
+    app_lock();
+    ok = v2s_resample(app.song, app.cur_instr, (uint32_t)rs_hz, v, n, msg, sizeof msg);
+    app_unlock();
+    free(v);
+    if (ok) app_set_modified(TRUE);
+    app_status("%s", msg);
+}
+
 static void update(IlaWin *w)
 {
     Instrument *in = &app.song->instr[app.cur_instr];
@@ -178,6 +215,14 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[I_PRESET], win, NULL, GTIN_Number, in->midi_preset, TAG_END);
     GT_SetGadgetAttrs(gad[I_NOOFF], win, NULL, GTCB_Checked, (in->midi_flags & MIDIF_NO_NOTEOFF) != 0, TAG_END);
     GT_SetGadgetAttrs(gad[I_EXTPR], win, NULL, GTCB_Checked, (in->midi_flags & MIDIF_EXT_PRESET) != 0, TAG_END);
+    if (rs_for != app.cur_instr) {                 /* the rate Resample offers: the instrument's own */
+        rs_for = app.cur_instr;
+        rs_hz = in->type == INST_CHIP ? (in->chip_rate ? (long)in->chip_rate : 22050) :
+                in->src.vgm && in->src.cur_rate ? (long)in->src.cur_rate : (long)in->smp.base_rate;
+        if (rs_hz < 4000) rs_hz = 4000;
+        if (rs_hz > 96000) rs_hz = 96000;
+    }
+    GT_SetGadgetAttrs(gad[I_RSHZ], win, NULL, GTIN_Number, rs_hz, TAG_END);
     draw_wave(w);
 }
 
@@ -255,6 +300,13 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
         break;
     }
     case I_EDIT: winmgr_open(&win_sample); return;
+    case I_RSHZ: { long v = get_int(I_RSHZ); rs_hz = v < 4000 ? 4000 : v > 96000 ? 96000 : v; break; }
+    case I_RESAMPLE: {                              /* the number typed, even without Return */
+        long v = get_int(I_RSHZ);
+        rs_hz = v < 4000 ? 4000 : v > 96000 ? 96000 : v;
+        resample();
+        break;
+    }
     case I_SYNTH: winmgr_open(&win_synth); return;
     case I_CLEAR:
         if (req_confirm("IlaMED", "Clear instrument %02X?", app.cur_instr)) {
