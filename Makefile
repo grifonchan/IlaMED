@@ -14,18 +14,19 @@ HOST_CC  ?= gcc
 HOST_CXX ?= g++
 HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MMD -MP
 
-INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc
+INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc -Ithird_party/resid
 
 CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c player/ilb.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
-         core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c \
+         core/sampleops.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/sid/psid.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
          third_party/ymfm/src/ymfm_opl.cpp third_party/ymfm/src/ymfm_adpcm.cpp \
          third_party/ymfm/src/ymfm_ssg.cpp third_party/ymfm/src/ymfm_misc.cpp third_party/ymfm/src/ymfm_pcm.cpp \
          core/spc/spc2song.cpp third_party/snes_spc/SNES_SPC.cpp third_party/snes_spc/SNES_SPC_misc.cpp \
-         third_party/snes_spc/SNES_SPC_state.cpp third_party/snes_spc/SPC_DSP.cpp
+         third_party/snes_spc/SNES_SPC_state.cpp third_party/snes_spc/SPC_DSP.cpp \
+         core/chips/chip_sid.cpp $(addprefix third_party/resid/,sid.cpp voice.cpp wave.cpp envelope.cpp filter.cpp dac.cpp extfilt.cpp pot.cpp version.cpp)
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c amiga/midi.c \
@@ -117,9 +118,16 @@ amiga: $(A)/IlaMED
 $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 	$(AMIGA_CXX) $(AMIGA_LDFLAGS) -Wl,-u,___stkswap $^ -o $@
 
+# reSID with -fno-strict-aliasing: built by the Amiga gcc 6.5 without it, Filter::build_model (as IlaMED changed it)
+# writes past the end of memory; reSID's own filter.cc does not, and no fault was found in the source. With the flag
+# the 68k output is the same as the PC's for both chip models (vamos). The same flag everywhere.
+$(H)/third_party/resid/%.o: HOST_FLAGS += -fno-strict-aliasing
+$(A)/third_party/resid/%.o: AMIGA_FLAGS += -fno-strict-aliasing
+$(W)/third_party/resid/%.o: WIN_FLAGS += -fno-strict-aliasing
+
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/sid_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -133,6 +141,9 @@ $(H)/chip_smoke: $(H)/host/tests/chip_smoke.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/multisong_test: $(H)/host/tests/multisong_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/sid_test: $(H)/host/tests/sid_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/ilb_test: $(H)/host/tests/ilb_test.o $(H)/libilacore.a

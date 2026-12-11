@@ -25,6 +25,7 @@ typedef enum {
     VC_SN76489 = 0, VC_YM2413, VC_YM2612, VC_YM2151, VC_SEGAPCM, VC_YM2203,
     VC_YM2608, VC_YM2610, VC_YM3812, VC_YM3526, VC_Y8950, VC_YMF262,
     VC_AY8910, VC_OKIM6295, VC_K051649, VC_QSOUND,
+    VC_SID,             /* the C64's SID: from a SID music file (no VGM slot; private command 0xD7) */
     VC_COUNT,
     VC_NONE = 0xff
 } VgmChip;
@@ -72,13 +73,31 @@ typedef struct {
     char      title[64], game[64], system[48], author[64];
     int       unsupported;  /* opaque commands of chips we cannot play */
     char      missing_chips[96];  /* names of the chips present that cannot be played */
+    /* made from a SID music file: the file, the song and the length played (vgm_write gives it back while
+     * the events are as made: sid_sum) */
+    uint8_t  *sid;
+    uint32_t  sid_len, sid_sum;
+    uint16_t  sid_song, sid_secs, sid_songs;
+    uint8_t   sid_ntsc;
 } VgmFile;
+
+/* SID music files: the song (0 = the file's start song) and the seconds a SID file opened next plays for */
+void vgm_sid_options(int song, int seconds);
+#define VGM_SID_DEFAULT_SECS 180
+/* the longest a SID song is played for: about 1000 writes a second at the most (PSID digi music), 20 bytes each */
+#define VGM_SID_MAX_SECS 600
+/* 1 for a PSID / RSID file, or IlaMED's wrapper of one (song and length with it) */
+int  vgm_is_sid(const uint8_t *d, uint32_t len);
+/* IlaMED's wrapper: "ILSD", version, song, seconds (big-endian), then the SID file. malloc()ed */
+uint8_t *vgm_sid_wrap(const uint8_t *sid, uint32_t len, int song, int seconds, uint32_t *out_len);
 
 /* Parse a VGM (or gzip-compressed VGZ) image. Returns 1 ok. */
 int  vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errlen);
 void vgm_free(VgmFile *v);
 /* Serialise (uncompressed). Header fields EOF/GD3/total/loop are updated. */
 int  vgm_write(const VgmFile *v, IlaBuf *out);
+/* the same, but always a VGM (for a .vgm file): SID music as IlaMED's own SID command, not its SID file */
+int  vgm_write_vgm(const VgmFile *v, IlaBuf *out);
 /* Recompute event times / totals after edits */
 void vgm_retime(VgmFile *v);
 

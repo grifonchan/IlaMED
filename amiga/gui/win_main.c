@@ -179,7 +179,7 @@ static void file_load(void)
     char path[512];
     strcpy(path, app.filename);
     if (app.modified && !req_confirm("IlaMED", "Song modified. Discard changes?")) return;
-    if (req_file("Load song (IlaMED, MOD, MED, VGM)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+    if (req_file("Load song (IlaMED, MOD, MED, VGM, SPC, SID)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
         app_load_song(path);
 }
 

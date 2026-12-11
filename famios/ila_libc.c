@@ -472,3 +472,5 @@ u64 __fixunsdfdi(double x)
  * chip_pcm.c's QSound pan table asks sin and cos once; the FamiOS core has them for code built for the FPU. */
 double sin(double x) { return math_sin(x); }
 double cos(double x) { return math_cos(x); }
+/* reSID (the SID) builds its filter tables with it; FSQRT is native on every 68k FPU */
+double sqrt(double x) { double r; __asm__("fsqrt.x %1,%0" : "=f"(r) : "f"(x)); return r; }

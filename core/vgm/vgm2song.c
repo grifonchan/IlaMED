@@ -1958,7 +1958,8 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     }
     for (ci = 0; ci < x->nchan; ci++) x->info[ci].track = chan_track[ci];
     if (!tracks) {
-        if (v->missing_chips[0]) snprintf(r->msg, sizeof(r->msg), "Nothing to convert: %s not supported", v->missing_chips);
+        if (v->clock[VC_SID]) snprintf(r->msg, sizeof(r->msg), "SID music cannot be converted to a module yet (it can be played)");
+        else if (v->missing_chips[0]) snprintf(r->msg, sizeof(r->msg), "Nothing to convert: %s not supported", v->missing_chips);
         else snprintf(r->msg, sizeof(r->msg), "No convertible notes found (only PCM?)");
         ctx_free(x); free(x); return 0;
     }

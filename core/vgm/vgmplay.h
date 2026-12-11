@@ -40,6 +40,8 @@ typedef struct {
     uint8_t       *pcm;          /* YM2612 PCM data bank (block type 0x00) */
     uint32_t       pcm_len, pcm_pos;
     int            missing;      /* chips present in the file but without a core */
+    uint32_t       sid_idx;      /* SID music: the next event to hand to the SID cores ahead of its time */
+    uint64_t       sid_frames;   /* frames made since the SID cores were last told the time */
 } VgmPlayer;
 
 int  vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate);

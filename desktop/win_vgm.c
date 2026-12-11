@@ -37,15 +37,42 @@ static int       conv_keep_vgm;       /* a copy of the VGM in the project */
 
 void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n)
 {
+    char p[sizeof src_path];
+    uint8_t *w = NULL;
+    snprintf(p, sizeof p, "%s", path ? path : "");
+    /* SID music: its song and length go with it (IlaMED's wrapper of the SID file) */
+    if (d && n && loaded && vf.sid && vgm_is_sid(d, n)) {
+        w = vgm_sid_wrap(d, n, vf.sid_song, vf.sid_secs, &n);
+        d = w;
+    }
     free(src_data); src_data = NULL; src_size = 0; src_edited = 0;
-    snprintf(src_path, sizeof src_path, "%s", path ? path : "");
+    snprintf(src_path, sizeof src_path, "%s", p);
     if (d && n && (src_data = (uint8_t *)malloc(n)) != NULL) { memcpy(src_data, d, n); src_size = n; }
+    free(w);
+}
+
+/* SID music: another song of the file, or another length (the file is played again) */
+static void sid_reload(int song, int secs)
+{
+    char path[sizeof src_path], name[sizeof vname];
+    uint32_t wl;
+    uint8_t *w;
+    if (!loaded || !vf.sid) return;
+    if (song < 1) song = vf.sid_songs;
+    if (song > vf.sid_songs) song = 1;
+    w = vgm_sid_wrap(vf.sid, vf.sid_len, song, secs, &wl);
+    if (!w) { app_status("Out of memory"); return; }
+    snprintf(path, sizeof path, "%s", src_path);
+    snprintf(name, sizeof name, "%s", vname);
+    if (vgmed_load_mem(w, wl, name)) vgmed_set_source(path, w, wl);
+    free(w);
 }
 
 /* the conversion n: its samples linked to the VGM (o.src_vgm was 1). An edited VGM is not the file: its copy is kept */
 static void link_source(Song *n)
 {
-    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, conv_keep_vgm);
+    /* SID music: always a copy in the project (a path to the .sid alone would not say which song, how long) */
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, conv_keep_vgm || vgm_is_sid(src_data, src_size));
     else {
         uint32_t len = 0;
         uint8_t *v = vgmed_serialise(&len);
@@ -222,7 +249,7 @@ void vgmed_save_file(const char *path)
     if (l > 4 && !SDL_strcasecmp(p + l - 4, ".vgz")) p[l - 1] = 'm';      /* we write plain VGM */
     else if (l < 4 || SDL_strcasecmp(p + l - 4, ".vgm")) snprintf(p, sizeof(p), "%s.vgm", path);
     buf_init(&b);
-    app_lock(); vgm_write(&vf, &b); app_unlock();
+    app_lock(); vgm_write_vgm(&vf, &b); app_unlock();
     if (b.error || !ila_save_file(p, b.data, b.size)) app_status("Cannot write %s", p);
     else { dirty = 0; vgmed_set_source(p, b.data, b.size); app_status("VGM saved: %s (%lu bytes)", p, (unsigned long)b.size); }
     buf_free(&b);
@@ -323,11 +350,13 @@ static void draw_row(Rect lr, uint32_t r)
     fmt_time(t, sizeof(t), e->time);
     vgm_event_desc(e, d, sizeof(d));
     if (e->kind == VE_WRITE) {
-        char cn[16];
+        char cn[16], pt[8];
         snprintf(cn, sizeof(cn), "%s%s", vgm_chip_name((VgmChip)e->chip), e->inst ? "#2" : "");
-        if (e->ch >= 0) snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX %2d %s", (unsigned long)ei, t, cn, e->port, e->reg, (unsigned long)e->val, e->ch + 1, d);
-        else snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX    %s", (unsigned long)ei, t, cn, e->port, e->reg, (unsigned long)e->val, d);
-        fg = !strncmp(d, "KEY ON", 6) ? PEN_GREEN : PEN_ED_NOTE;
+        /* SID music: the port is the write's cycle in its sample */
+        snprintf(pt, sizeof(pt), e->chip == VC_SID ? "c%02d" : "%d", e->port);
+        if (e->ch >= 0) snprintf(line, sizeof(line), "%7lu %s %-10.10s %s %03X %04lX %2d %s", (unsigned long)ei, t, cn, pt, e->reg, (unsigned long)e->val, e->ch + 1, d);
+        else snprintf(line, sizeof(line), "%7lu %s %-10.10s %s %03X %04lX    %s", (unsigned long)ei, t, cn, pt, e->reg, (unsigned long)e->val, d);
+        fg = !strncmp(d, "KEY ON", 6) || !strncmp(d, "GATE", 4) ? PEN_GREEN : PEN_ED_NOTE;
     } else {
         snprintf(line, sizeof(line), "%7lu %s %-10.10s %s", (unsigned long)ei, t, "", d);
         fg = e->kind == VE_WAIT ? PEN_ED_INSTR : PEN_ED_CMD;
@@ -408,7 +437,7 @@ static void vgm_draw(DWin *w, Rect r)
     }
     /* row 3: info */
     y += bh + gap;
-    if (!loaded) snprintf(buf, sizeof(buf), "Load a .vgm / .vgz file (Load..., or drag it onto the window)");
+    if (!loaded) snprintf(buf, sizeof(buf), "Load a .vgm / .vgz / .sid file (Load..., or drag it onto the window)");
     else {
         uint32_t ei = cur < nvis ? vis[cur] : 0;
         fmt_time(t1, sizeof(t1), cur < nvis ? vf.ev[ei].time : 0);
@@ -418,6 +447,26 @@ static void vgm_draw(DWin *w, Rect r)
     }
     ui_text(x, y + 2, PEN_BLACK, -1, buf);
     y += fh + 6;
+    /* SID music: which song of the file, and how long it is played */
+    if (loaded && vf.sid) {
+        static char len_id;
+        Rect b = { x, y, 3 * fw, bh };
+        long secs = vf.sid_secs;
+        ui_text(x, y + 3, PEN_BLACK, -1, "SID song");
+        b.x += 9 * fw;
+        if (ui_button(b, "<")) sid_reload(vf.sid_song - 1, vf.sid_secs);
+        snprintf(buf, sizeof(buf), "%d / %d", vf.sid_song, vf.sid_songs);
+        ui_fill(b.x + b.w + 2, y, 8 * fw, bh, PEN_ED_BG);
+        ui_text_center((Rect){ b.x + b.w + 2, y, 8 * fw, bh }, PEN_ED_TEXT, buf);
+        b.x += b.w + 8 * fw + 4;
+        if (ui_button(b, ">")) sid_reload(vf.sid_song + 1, vf.sid_secs);
+        b.x += b.w + gap * 4;
+        ui_text(b.x, y + 3, PEN_BLACK, -1, "Length (s)");
+        if (ui_int_field((Rect){ b.x + 11 * fw, y, 7 * fw, bh }, &len_id, &secs, 1, VGM_SID_MAX_SECS) && secs != vf.sid_secs) sid_reload(vf.sid_song, (int)secs);
+        snprintf(buf, sizeof(buf), "%s, %s", vf.system, vf.author);
+        ui_text(b.x + 20 * fw, y + 3, PEN_BLACK, -1, buf);
+        y += bh + gap;
+    }
 
     /* mute grid of the selected chip */
     {

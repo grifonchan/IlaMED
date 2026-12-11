@@ -142,7 +142,7 @@ static int isolate(const char *chip, const char *part, const char *in, const cha
     /* other chips stay declared but silent; clear their clocks so players skip them */
     for (c = 0; c < VC_COUNT && getenv("ILA_ISOLATE_DROP_CLOCKS"); c++) if (c != want) {
         static const uint8_t off[VC_COUNT] = { 0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x74, 0x98, 0x9C, 0xB4 };
-        if (off[c] + 4u <= v.header_len) memset(v.header + off[c], 0, 4);
+        if (off[c] && off[c] + 4u <= v.header_len) memset(v.header + off[c], 0, 4);
     }
     buf_init(&b);
     vgm_write(&v, &b);

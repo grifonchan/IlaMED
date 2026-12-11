@@ -83,6 +83,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* OKIM6295 */ { 220, 0x100, 0x200 },
     /* K051649  */ {  63, 0x100, 0x100 },     /* libvgm: 0xA0 * 8/5 */
     /* QSound   */ { 256, 0x100, 0x100 },
+    /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
 };
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
@@ -148,7 +149,8 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
         for (i = 0; i <= v->dual[c]; i++) {
             VgmPlayChip *pc = &p->chip[c][i];
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
-            pc->core = chip_create(t, v->clock[c] | (c == VC_OKIM6295 && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
+            /* OKIM6295: pin 7; SID: the 8580 */
+            pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
@@ -212,6 +214,31 @@ static int filter_write(const VgmPlayChip *pc, const VgmEvent *e, uint32_t *val)
     }
 }
 
+/* SID music is timed to the SID's cycle. Its writes reach the SID cores ahead of their time, each with its time
+ * (44.1 kHz sample << 5 | the cycle in it, the event's port): the core makes it at that cycle, whatever the output
+ * rate. Port -1 tells a core which time its present cycle is; port -2 is a write made now (seeking). */
+#define SID_NOW (-2)
+#define SID_TIME_IS (-1)
+
+static void sid_ahead(VgmPlayer *p, uint32_t until)
+{
+    const VgmFile *v = p->v;
+    while (p->sid_idx < p->end_idx && v->ev[p->sid_idx].time <= until) {
+        const VgmEvent *e = &v->ev[p->sid_idx++];
+        VgmPlayChip *pc;
+        if (e->kind != VE_WRITE || e->chip != VC_SID || (e->flags & VEF_MUTED)) continue;
+        pc = &p->chip[VC_SID][e->inst & 1];
+        if (pc->core) chip_write(pc->core, (int)((e->time << 5) | (e->port & 31u)), e->reg, e->val);
+    }
+}
+
+static void sid_time_is(VgmPlayer *p, uint32_t time)
+{
+    int i;
+    p->sid_frames = 0;
+    for (i = 0; i < 2; i++) if (p->chip[VC_SID][i].core) chip_write(p->chip[VC_SID][i].core, SID_TIME_IS, 0, time);
+}
+
 static void do_write(VgmPlayer *p, const VgmEvent *e)
 {
     VgmPlayChip *pc = &p->chip[e->chip][e->inst & 1];
@@ -242,6 +269,11 @@ static void do_raw(VgmPlayer *p, const VgmEvent *e, int replay)
 
 static void do_event(VgmPlayer *p, const VgmEvent *e, int replay)
 {
+    if (e->kind == VE_WRITE && e->chip == VC_SID) {     /* playing: sid_ahead() gave it already */
+        VgmPlayChip *pc = &p->chip[VC_SID][e->inst & 1];
+        if (replay && pc->core && !(e->flags & VEF_MUTED)) chip_write(pc->core, SID_NOW, e->reg, e->val);
+        return;
+    }
     if (e->kind == VE_WRITE) do_write(p, e);
     else if (e->kind == VE_RAW) do_raw(p, e, replay);
 }
@@ -257,13 +289,28 @@ void vgmplay_seek(VgmPlayer *p, uint32_t time)
     p->idx = 0;
     while (p->idx < v->nev && v->ev[p->idx].time < time) do_event(p, &v->ev[p->idx++], 1);
     p->pos = (uint64_t)time << 16;
+    p->sid_idx = p->idx;
+    sid_time_is(p, time);
 }
 
 void vgmplay_start(VgmPlayer *p, uint32_t time, int loops)
 {
-    vgmplay_seek(p, time);
+    /* SID music: a SID's state (its envelopes above all) comes from the time that passed, not only from the
+     * writes, so the last 2 seconds before the start are played (not heard) */
+    uint32_t warm = p->v->clock[VC_SID] ? (time < 2 * 44100 ? time : 2 * 44100) : 0;
+    vgmplay_seek(p, time - warm);
     p->loops = loops;
     p->playing = 1;
+    if (warm) {
+        int16_t scratch[CHUNK * 2];
+        uint32_t f = (uint32_t)((uint64_t)warm * p->out_rate / 44100);
+        while (f && p->playing) {
+            uint32_t n = f > CHUNK ? CHUNK : f;
+            vgmplay_render(p, scratch, n);
+            f -= n;
+        }
+        p->playing = 1;     /* pos is now at 'time', within a frame: the SID cores' cycle goes on from it */
+    }
 }
 
 void vgmplay_stop(VgmPlayer *p)
@@ -308,6 +355,14 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
     while (frames && p->playing) {
         uint32_t n = frames, now = (uint32_t)(p->pos >> 16);
         int c, i;
+        if (p->sid_idx < p->idx) p->sid_idx = p->idx;
+        /* the SID writes of the frames about to be made (at most CHUNK of them), before they are made */
+        if (v->clock[VC_SID]) {
+            /* pos gains step (rounded down) a frame, so it falls behind the SID cores' own cycles: by the
+             * remainder of the division each frame. Ahead by that, by the frames about to be made, and 16 more */
+            uint32_t behind = (uint32_t)(p->sid_frames * (((uint64_t)44100 << 16) % p->out_rate) / p->out_rate >> 16);
+            sid_ahead(p, now + (uint32_t)(((uint64_t)CHUNK * p->step) >> 16) + behind + 16);
+        }
         while (p->idx < p->end_idx && v->ev[p->idx].time <= now) do_event(p, &v->ev[p->idx++], 0);
         if (p->idx >= p->end_idx) {
             /* end of the stream or of the played range */
@@ -320,7 +375,10 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
             } else if (now >= (p->end_idx < v->nev ? v->ev[p->end_idx].time : v->total_samples)) {
                 if (p->loops > 0) p->loops--;
                 if (p->loop_range) vgmplay_seek(p, v->ev[back].time);
-                else { p->idx = back; p->pos = ((uint64_t)v->ev[back].time << 16) | (p->pos & 0xffff); }
+                else {
+                    p->idx = p->sid_idx = back; p->pos = ((uint64_t)v->ev[back].time << 16) | (p->pos & 0xffff);
+                    if (v->clock[VC_SID]) sid_time_is(p, v->ev[back].time);
+                }
                 continue;
             }
         }
@@ -334,6 +392,7 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
             } else n = 1;
         }
         if (n > CHUNK) n = CHUNK;
+        p->sid_frames += n;
         for (c = 0; c < VC_COUNT; c++)
             for (i = 0; i < 2; i++) {
                 VgmPlayChip *pc = &p->chip[c][i];

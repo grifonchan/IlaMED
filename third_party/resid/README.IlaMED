@@ -1,0 +1,22 @@
+reSID 1.0 (Dag Lem, GPL-2.0-or-later), from https://github.com/libsidplayfp/resid
+commit 3bf8eff22bc81743d2d5fa089eaf2414bf3ed6e4 (2025-08-11).
+
+Changes for IlaMED:
+- siddefs.h made from siddefs.h.in (inlining on, NEW_8580_FILTER 0, own log1p);
+  wave*.h made from the .dat tables with samp2src.pl.
+- filter.cc / filter.h: the tables of each chip model (about 8 MB) are allocated and
+  computed when a SID of that model is first wanted (Filter::build_model), not both
+  at the first SID.
+- sid.cc: the raw debug output (iostream / fstream) is not built.
+- The .cc sources are renamed .cpp, as IlaMED's build rules expect.
+  Because of this the Filter constructor no longer calls input(0) / adjust_filter_bias():
+  set_chip_model() does, with the tables of the model chosen.
+- sid.cpp amplify(): the output is amplified by scaleFactor/3 (1x for the 6581, 1.67x for the
+  8580) instead of scaleFactor/2, which clipped loud tunes inside reSID; IlaMED's mixer sets the level.
+- resid_math.h (IlaMED's) takes the place of <math.h> / <cmath>: exp, log, floor, ceil and fabs
+  from IlaMED's ila_math.h on every platform, so the tables are the same everywhere.
+- Built with -fno-strict-aliasing (Makefile, famios/Makefile). Observed: the Amiga gcc 6.5.0b
+  builds Filter::build_model as changed here so that it writes past the end of memory (under
+  vamos); reSID's own filter.cc built the same way does not, the same code with a printf added
+  does not, and no undefined behaviour was found in the source. With the flag the 68k output is
+  the same as the PC's for both models. FamiOS's gcc has the flag too, not yet run there.

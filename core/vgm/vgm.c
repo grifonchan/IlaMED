@@ -4,6 +4,7 @@
  */
 #include "vgm.h"
 #include "inflate.h"
+#include "../sid/psid.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,11 +12,11 @@
 /* header clock slot of each chip */
 static const uint8_t clk_off[VC_COUNT] = {
     0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C,
-    0x74, 0x98, 0x9C, 0xB4
+    0x74, 0x98, 0x9C, 0xB4, 0
 };
 static const char *const chip_names[VC_COUNT] = {
     "SN76489", "YM2413", "YM2612", "YM2151", "SegaPCM", "YM2203", "YM2608", "YM2610",
-    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound"
+    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound", "SID"
 };
 
 const char *vgm_chip_name(VgmChip c) { return c < VC_COUNT ? chip_names[c] : "?"; }
@@ -35,6 +36,7 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_OKIM6295: return CHIP_OKIM6295;
     case VC_K051649: return CHIP_K051649;
     case VC_QSOUND: return CHIP_QSOUND;
+    case VC_SID: return CHIP_CORE_SID;
     default: return CHIP_COUNT;
     }
 }
@@ -55,8 +57,141 @@ int vgm_chip_channels(VgmChip c)
     case VC_OKIM6295: return 4;
     case VC_K051649: return 5;
     case VC_QSOUND: return 16;
+    case VC_SID: return 3;
     default: return 0;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* SID music files: run in a small C64 (core/sid/psid.c), the writes to  */
+/* the SID become events of chip VC_SID                                 */
+/* ------------------------------------------------------------------ */
+static int g_sid_song, g_sid_secs = VGM_SID_DEFAULT_SECS;
+
+void vgm_sid_options(int song, int seconds)
+{
+    g_sid_song = song < 0 ? 0 : song;
+    g_sid_secs = seconds < 1 ? VGM_SID_DEFAULT_SECS : seconds > VGM_SID_MAX_SECS ? VGM_SID_MAX_SECS : seconds;
+}
+
+int vgm_is_sid(const uint8_t *d, uint32_t len)
+{
+    return psid_probe(d, len) || (len >= 8 + 0x76 && !memcmp(d, "ILSD", 4) && psid_probe(d + 8, len - 8));
+}
+
+uint8_t *vgm_sid_wrap(const uint8_t *sid, uint32_t len, int song, int seconds, uint32_t *out_len)
+{
+    uint8_t *o;
+    if (len >= 8 && !memcmp(sid, "ILSD", 4)) { sid += 8; len -= 8; }
+    o = (uint8_t *)malloc(len + 8);
+    if (!o) return NULL;
+    memcpy(o, "ILSD", 4);
+    o[4] = 1; o[5] = (uint8_t)song; o[6] = (uint8_t)(seconds >> 8); o[7] = (uint8_t)seconds;
+    memcpy(o + 8, sid, len);
+    *out_len = len + 8;
+    return o;
+}
+
+/* what vgm_write compares to know the events are still those made from the SID file */
+static uint32_t ev_sum(const VgmFile *v)
+{
+    uint32_t h = 2166136261u, i;
+    for (i = 0; i < v->nev; i++) {
+        const VgmEvent *e = &v->ev[i];
+        uint32_t x = ((uint32_t)e->kind << 24) ^ ((uint32_t)e->flags << 16) ^ ((uint32_t)e->inst << 8) ^ e->reg;
+        h = (h ^ x) * 16777619u;
+        h = (h ^ e->val) * 16777619u;
+    }
+    h = (h ^ (uint32_t)v->loop_ev) * 16777619u;
+    return h ^ v->nev;
+}
+
+typedef struct {
+    VgmFile *v;
+    uint32_t clock;
+    uint64_t last;          /* samples */
+    uint8_t  regs[2][25];
+    uint32_t third, nomem;
+} SidBuild;
+
+static int push(VgmFile *v, const VgmEvent *e);
+
+static void sid_wait(SidBuild *b, uint64_t t)
+{
+    VgmEvent e;
+    if (t <= b->last) return;
+    memset(&e, 0, sizeof e);
+    e.kind = VE_WAIT; e.op = 0x61; e.ch = -1; e.val = (uint32_t)(t - b->last);
+    if (!push(b->v, &e)) b->nomem++;
+    b->last = t;
+}
+
+static void sid_write_cb(void *ud, uint64_t cyc, int sid, int reg, int val)
+{
+    SidBuild *b = (SidBuild *)ud;
+    VgmEvent e;
+    if (sid > 1) { b->third++; return; }
+    uint64_t smp, at;
+    if (b->regs[sid][reg] == val) return;              /* the same value again: nothing changes in a SID */
+    b->regs[sid][reg] = (uint8_t)val;
+    smp = cyc * 44100 / b->clock;
+    at = cyc - (smp * b->clock + 44099) / 44100;       /* cycles after the sample's own (0-23) */
+    if ((int64_t)at < 0) at = 0;
+    sid_wait(b, smp);
+    memset(&e, 0, sizeof e);
+    e.kind = VE_WRITE; e.op = 0xD7; e.chip = VC_SID; e.inst = (uint8_t)sid; e.reg = (uint16_t)reg; e.val = (uint32_t)val; e.ch = -1;
+    e.port = (uint8_t)(at > 31 ? 31 : at);
+    if (!push(b->v, &e)) b->nomem++;
+}
+
+static void wr_le32(uint8_t *p, uint32_t v);
+
+static int sid_load(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errlen)
+{
+    PsidHeader h;
+    PsidStats st;
+    SidBuild b;
+    int song = g_sid_song, secs = g_sid_secs;
+    if (!memcmp(data, "ILSD", 4)) {
+        song = data[5]; secs = (data[6] << 8) | data[7];
+        if (secs < 1) secs = VGM_SID_DEFAULT_SECS;
+        data += 8; len -= 8;
+    }
+    if (!psid_header(data, len, &h, err, errlen)) return 0;
+    if (song < 1 || song > h.songs) song = h.start;
+    memset(&b, 0, sizeof b);
+    b.v = v;
+    b.clock = psid_clock(&h);
+    if (!psid_run(data, len, song, (uint32_t)secs, sid_write_cb, &b, &st, err, errlen)) { vgm_free(v); return 0; }
+    sid_wait(&b, (uint64_t)secs * 44100);
+    v->header_len = 0x100;
+    v->header = (uint8_t *)calloc(1, 0x100);
+    v->sid = (uint8_t *)malloc(len);
+    if (b.nomem || !v->header || !v->sid) { vgm_free(v); snprintf(err, (size_t)errlen, "out of memory"); return 0; }
+    memcpy(v->header, "Vgm ", 4);
+    wr_le32(v->header + 8, 0x171);
+    wr_le32(v->header + 0x34, 0x100 - 0x34);
+    memcpy(v->header + 0xF4, "ISID", 4);
+    wr_le32(v->header + 0xF8, b.clock | (h.nsid >= 2 ? 0x40000000u : 0) | (h.model[0] == 8580 ? 0x80000000u : 0));
+    v->version = 0x171;
+    v->clock[VC_SID] = b.clock;
+    v->dual[VC_SID] = h.nsid >= 2;
+    v->clkflag[VC_SID] = h.model[0] == 8580;
+    memcpy(v->sid, data, len);
+    v->sid_len = len;
+    v->sid_song = (uint16_t)song;
+    v->sid_secs = (uint16_t)secs;
+    v->sid_songs = (uint16_t)h.songs;
+    v->sid_ntsc = (uint8_t)h.ntsc;
+    snprintf(v->title, sizeof v->title, "%s", h.name);
+    snprintf(v->author, sizeof v->author, "%s", h.author);
+    snprintf(v->game, sizeof v->game, "%s", h.released);
+    snprintf(v->system, sizeof v->system, "Commodore 64 (%s, %d)", h.ntsc ? "NTSC" : "PAL", h.model[0]);
+    if (b.third) snprintf(v->missing_chips, sizeof v->missing_chips, "3rd SID");
+    vgm_retime(v);
+    v->sid_sum = ev_sum(v);
+    err[0] = 0;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,6 +247,8 @@ static int decode_write(const uint8_t *p, VgmEvent *e)
     if (op == 0xC0) { e->chip = VC_SEGAPCM; e->inst = p[2] >> 7; e->reg = (uint16_t)((p[1] | (p[2] << 8)) & 0x7fff); e->val = p[3]; return 1; }
     if (op == 0xC4) { e->chip = VC_QSOUND; e->reg = p[3]; e->val = ((uint32_t)p[1] << 8) | p[2]; return 1; }
     if (op == 0xD2) { e->chip = VC_K051649; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
+    /* IlaMED's own: bit 0 = which SID, bits 1-5 = the cycle in the sample (see chip_sid.cpp) */
+    if (op == 0xD7) { e->chip = VC_SID; e->inst = p[1] & 1; e->port = (p[1] >> 1) & 31; e->reg = p[2]; e->val = p[3]; return 1; }
     return 0;
 }
 
@@ -125,6 +262,7 @@ static uint32_t encode_write(const VgmEvent *e, uint8_t *o)
     case 0xC0: o[1] = (uint8_t)e->reg; o[2] = (uint8_t)(((e->reg >> 8) & 0x7f) | (e->inst << 7)); o[3] = (uint8_t)e->val; return 4;
     case 0xC4: o[1] = (uint8_t)(e->val >> 8); o[2] = (uint8_t)e->val; o[3] = (uint8_t)e->reg; return 4;
     case 0xD2: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
+    case 0xD7: o[1] = (uint8_t)((e->inst & 1) | ((e->port & 31) << 1)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
     default:   o[1] = (uint8_t)e->reg; o[2] = (uint8_t)e->val; return 3;   /* 0x5x / 0xAx */
     }
 }
@@ -216,6 +354,7 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
     memset(v, 0, sizeof(*v));
     v->loop_ev = -1;
     buf_init(&v->blob);
+    if (vgm_is_sid(data, len)) return sid_load(v, data, len, err, errlen);
     if (ila_is_gzip(data, len)) {
         unz = ila_gunzip(data, len, &len);
         if (!unz) { snprintf(err, errlen, "damaged .vgz (gzip)"); return 0; }
@@ -237,7 +376,7 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
 
     for (c = 0; c < VC_COUNT; c++) {
         uint32_t clk;
-        if ((uint32_t)clk_off[c] + 4 > data_start) continue;
+        if (!clk_off[c] || (uint32_t)clk_off[c] + 4 > data_start) continue;
         clk = rd_le32(data + clk_off[c]);
         v->dual[c] = (clk >> 30) & 1;
         v->clkflag[c] = (uint8_t)(clk >> 31);
@@ -247,6 +386,10 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
     if (v->version < 0x110) {                   /* old files: OPN2/OPM clocks live in the OPLL slot */
         v->clock[VC_YM2612] = v->clock[VC_YM2151] = v->clock[VC_YM2413];
         v->dual[VC_YM2612] = v->dual[VC_YM2151] = v->dual[VC_YM2413];
+    }
+    if (data_start >= 0x100 && !memcmp(data + 0xF4, "ISID", 4)) {   /* IlaMED's: the SID of an edited SID file */
+        uint32_t clk = rd_le32(data + 0xF8);
+        v->clock[VC_SID] = clk & 0x3fffffff; v->dual[VC_SID] = (clk >> 30) & 1; v->clkflag[VC_SID] = (uint8_t)(clk >> 31);
     }
     if (0x3C + 4 <= data_start) v->segapcm_intf = rd_le32(data + 0x3C);
     if (0x78 < data_start) v->ay_type = data[0x78];
@@ -329,6 +472,7 @@ out:
 
 void vgm_free(VgmFile *v)
 {
+    free(v->sid);
     free(v->header);
     free(v->ev);
     buf_free(&v->blob);
@@ -353,10 +497,20 @@ static void put_wait(IlaBuf *b, const VgmEvent *e)
     }
 }
 
-int vgm_write(const VgmFile *v, IlaBuf *b)
+static int write_any(const VgmFile *v, IlaBuf *b, int sid_file);
+int vgm_write(const VgmFile *v, IlaBuf *b) { return write_any(v, b, 1); }
+int vgm_write_vgm(const VgmFile *v, IlaBuf *b) { return write_any(v, b, 0); }
+
+static int write_any(const VgmFile *v, IlaBuf *b, int sid_file)
 {
     uint32_t i, loop_pos = 0, gd3_pos = 0, total = 0, loop_time = 0;
     uint8_t tmp[8];
+    if (sid_file && v->sid && v->sid_sum == ev_sum(v)) {             /* as made from its SID file: the file, its song and length */
+        uint8_t h[8] = { 'I', 'L', 'S', 'D', 1, (uint8_t)v->sid_song, (uint8_t)(v->sid_secs >> 8), (uint8_t)v->sid_secs };
+        buf_put(b, h, 8);
+        buf_put(b, v->sid, v->sid_len);
+        return !b->error;
+    }
     buf_put(b, v->header, v->header_len);
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
@@ -450,6 +604,7 @@ void vgm_retime(VgmFile *v)
             if (e->reg < 0x80) e->ch = (int8_t)(e->reg >> 3);
             else if (e->reg < 0x90) e->ch = (int8_t)(e->reg & 15);
             break;
+        case VC_SID: e->ch = (int8_t)(e->reg < 0x15 ? e->reg / 7 : -1); break;
         case VC_K051649:
             if (e->port == 0 || e->port == 4) e->ch = (int8_t)(e->port == 4 ? 4 : e->reg >> 5);
             else if (e->port == 1) e->ch = (int8_t)(e->reg >> 1);
@@ -590,6 +745,17 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
     case VC_K051649: {
         static const char *pn[] = { "waveform", "frequency", "volume", "key on", "wave ch5" };
         snprintf(out, n, "%s", e->port < 5 ? pn[e->port] : "?");
+        break;
+    }
+    case VC_SID: {
+        static const char *vn[7] = { "freq lo", "freq hi", "pulse lo", "pulse hi", "control", "attack/decay", "sustain/release" };
+        if (r < 0x15 && r % 7 == 4)
+            snprintf(out, n, "%s%s%s%s%s%s", (e->val & 1) ? "GATE" : "gate off", (e->val & 0x10) ? " tri" : "", (e->val & 0x20) ? " saw" : "",
+                     (e->val & 0x40) ? " pulse" : "", (e->val & 0x80) ? " noise" : "", (e->val & 8) ? " test" : (e->val & 6) ? " ring/sync" : "");
+        else if (r < 0x15) snprintf(out, n, "%s", vn[r % 7]);
+        else if (r < 0x17) snprintf(out, n, "filter cutoff");
+        else if (r == 0x17) snprintf(out, n, "resonance/route");
+        else if (r == 0x18) snprintf(out, n, "mode/volume %lu", (unsigned long)(e->val & 15));
         break;
     }
     default: break;

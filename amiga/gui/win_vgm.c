@@ -31,7 +31,7 @@
 
 enum {
     V_LOAD = 1, V_SAVE, V_PLAY, V_PLAYCUR, V_PLAYAB, V_STOP, V_FOLLOW,
-    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_MODULE, V_COUNT
+    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_MODULE, V_SONG, V_SECS, V_COUNT
 };
 
 static struct Gadget *gad[V_COUNT];
@@ -191,15 +191,44 @@ static BOOL player_make(void)
 
 void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n)
 {
+    char p[sizeof src_path];
+    uint8_t *w = NULL;
+    snprintf(p, sizeof p, "%s", path ? path : "");
+    /* SID music: its song and length go with it (IlaMED's wrapper of the SID file) */
+    if (d && n && loaded && vf.sid && vgm_is_sid(d, n)) {
+        w = vgm_sid_wrap(d, n, vf.sid_song, vf.sid_secs, &n);
+        d = w;
+    }
     free(src_data); src_data = NULL; src_size = 0; src_edited = 0;
-    snprintf(src_path, sizeof src_path, "%s", path ? path : "");
+    snprintf(src_path, sizeof src_path, "%s", p);
     if (d && n && (src_data = (uint8_t *)malloc(n)) != NULL) { memcpy(src_data, d, n); src_size = n; }
+    free(w);
 }
 
-/* an edited VGM is not the file any more: its copy is kept in the project */
+/* SID music: another song of the file, or another length (the file is played again) */
+static void sid_reload(int song, int secs)
+{
+    char path[sizeof src_path], name[sizeof vname];
+    uint32_t wl;
+    uint8_t *w;
+    if (!loaded || !vf.sid) return;
+    if (song < 1) song = vf.sid_songs;
+    if (song > vf.sid_songs) song = 1;
+    if (secs < 1) secs = 1;
+    if (secs > VGM_SID_MAX_SECS) secs = VGM_SID_MAX_SECS;
+    w = vgm_sid_wrap(vf.sid, vf.sid_len, song, secs, &wl);
+    if (!w) { app_status("Out of memory"); return; }
+    snprintf(path, sizeof path, "%s", src_path);
+    snprintf(name, sizeof name, "%s", vname);
+    if (vgmed_load_mem(w, wl, name)) vgmed_set_source(path, w, wl);
+    free(w);
+}
+
+/* an edited VGM is not the file any more: its copy is kept in the project. SID music: always a copy
+ * (a path to the .sid alone would not say which song, how long) */
 void vgmed_link_source(Song *n, int keep)
 {
-    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, keep);
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, keep || vgm_is_sid(src_data, src_size));
     else {
         uint32_t len = 0;
         uint8_t *v = vgmed_serialise(&len);
@@ -289,6 +318,26 @@ static BOOL create(IlaWin *w)
     g = mk(g, INTEGER_KIND, x + fw * 6, y, fw * 8, gh, "Value", V_VALUE, PLACETEXT_LEFT, GTIN_MaxChars, 6, TAG_END);
     g = mk(g, BUTTON_KIND, right - fw * 11, y, fw * 11, gh, "Module...", V_MODULE, PLACETEXT_IN, TAG_END);
     y += gh + 4;
+    /* SID music: which song of the file, and how long it is played (a row of its own, only then) */
+    if (loaded && vf.sid) {
+        static char sys_txt[96];
+        x = x0;
+        g = mk(g, INTEGER_KIND, x + fw * 9, y, fw * 5, gh, "SID song", V_SONG, PLACETEXT_LEFT, GTIN_MaxChars, 3,
+               GTIN_Number, vf.sid_song, TAG_END);
+        x += fw * 15;
+        snprintf(sys_txt, sizeof sys_txt, "of %d", vf.sid_songs);
+        g = mk(g, TEXT_KIND, x, y, fw * 6, gh, NULL, 0, 0, GTTX_Text, (ULONG)sys_txt, TAG_END);
+        x += fw * 7;
+        g = mk(g, INTEGER_KIND, x + fw * 11, y, fw * 6, gh, "Length (s)", V_SECS, PLACETEXT_LEFT, GTIN_MaxChars, 4,
+               GTIN_Number, vf.sid_secs, TAG_END);
+        x += fw * 18;
+        if (right - x > fw * 4) {
+            static char who[96];
+            snprintf(who, sizeof who, "%s, %s", vf.system, vf.author);
+            g = mk(g, TEXT_KIND, x, y, right - x, gh, NULL, 0, 0, GTTX_Text, (ULONG)who, TAG_END);
+        }
+        y += gh + 4;
+    }
     /* mute grid */
     mx0 = x0 + fw * 6; my0 = y; mbox = fh + 4;
     y += mbox + 4;
@@ -357,13 +406,15 @@ static void draw_row(struct RastPort *rp, uint32_t r)
         fmt_time(t, sizeof(t), e->time);
         vgm_event_desc(e, d, sizeof(d));
         if (e->kind == VE_WRITE) {
-            char cn[12];
+            char cn[12], pt[8];
             snprintf(cn, sizeof(cn), "%s%s", vgm_chip_name((VgmChip)e->chip), e->inst ? "#2" : "");
-            if (e->ch >= 0) snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX %2d %s", (unsigned long)ei, t, cn,
-                                     e->port, e->reg, (unsigned long)e->val, e->ch + 1, d);
-            else snprintf(line, sizeof(line), "%7lu %s %-10.10s %d %03X %04lX    %s", (unsigned long)ei, t, cn,
-                          e->port, e->reg, (unsigned long)e->val, d);
-            fg = !strncmp(d, "KEY ON", 6) ? PEN_GREEN : PEN_ED_NOTE;
+            /* SID music: the port is the write's cycle in its sample */
+            snprintf(pt, sizeof(pt), e->chip == VC_SID ? "c%02d" : "%d", e->port);
+            if (e->ch >= 0) snprintf(line, sizeof(line), "%7lu %s %-10.10s %s %03X %04lX %2d %s", (unsigned long)ei, t, cn,
+                                     pt, e->reg, (unsigned long)e->val, e->ch + 1, d);
+            else snprintf(line, sizeof(line), "%7lu %s %-10.10s %s %03X %04lX    %s", (unsigned long)ei, t, cn,
+                          pt, e->reg, (unsigned long)e->val, d);
+            fg = !strncmp(d, "KEY ON", 6) || !strncmp(d, "GATE", 4) ? PEN_GREEN : PEN_ED_NOTE;
         } else if (e->kind == VE_WAIT) {
             snprintf(line, sizeof(line), "%7lu %s %-10.10s %s", (unsigned long)ei, t, "", d);
             fg = PEN_ED_INSTR;
@@ -421,12 +472,14 @@ static void draw_mutes(IlaWin *w)
 static void set_info(IlaWin *w)
 {
     char t1[16], t2[16];
-    if (!loaded) strcpy(info_txt, "Load a .vgm / .vgz file");
+    if (!loaded) strcpy(info_txt, "Load a .vgm / .vgz / .sid file");
     else {
         uint32_t ei = cur < nvis ? vis[cur] : 0;
+        char sn[24] = "";
         fmt_time(t1, sizeof(t1), cur < nvis ? vf.ev[ei].time : 0);
         fmt_time(t2, sizeof(t2), vf.total_samples);
-        snprintf(info_txt, sizeof(info_txt), "%s  ev %lu/%lu  %s / %s%s%s", vf.title[0] ? vf.title : vname,
+        if (vf.sid) snprintf(sn, sizeof(sn), "  song %d/%d", vf.sid_song, vf.sid_songs);
+        snprintf(info_txt, sizeof(info_txt), "%s%s  ev %lu/%lu  %s / %s%s%s", vf.title[0] ? vf.title : vname, sn,
                  (unsigned long)ei, (unsigned long)vf.nev, t1, t2, vf.loop_ev >= 0 ? "  loop" : "", dirty ? "  *" : "");
     }
     GT_SetGadgetAttrs(gad[V_INFO], w->win, NULL, GTTX_Text, (ULONG)info_txt, TAG_END);
@@ -578,7 +631,7 @@ static void load_file(void)
     char path[512] = "";
     uint32_t n;
     uint8_t *d;
-    if (!req_file("Load VGM / VGZ", path, sizeof(path), "#?.(vgm|vgz)", FALSE, app.prefs.song_dir)) return;
+    if (!req_file("Load VGM / VGZ / SID", path, sizeof(path), "#?.(vgm|vgz|sid)", FALSE, app.prefs.song_dir)) return;
     d = ila_load_file(path, &n);
     if (!d) { req_message("IlaMED", "Cannot read\n%s", path); return; }
     if (vgmed_load_mem(d, n, (const char *)FilePart((STRPTR)path))) vgmed_set_source(path, d, n);
@@ -597,7 +650,7 @@ static void save_file(void)
     if (l > 4 && !strcmp(path + l - 4, ".vgz")) path[l - 1] = 'm';     /* we write plain VGM */
     buf_init(&b);
     app_lock();
-    vgm_write(&vf, &b);
+    vgm_write_vgm(&vf, &b);
     app_unlock();
     if (b.error || !ila_save_file(path, b.data, b.size)) req_message("IlaMED", "Cannot write\n%s", path);
     else { dirty = FALSE; vgmed_set_source(path, b.data, b.size); app_status("VGM saved: %s (%lu bytes)", FilePart((STRPTR)path), (unsigned long)b.size); }
@@ -721,6 +774,8 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case V_CHAN: chsel = m->Code; build_vis(); break;
     case V_WAITS: hide_waits = (g->Flags & GFLG_SELECTED) != 0; build_vis(); break;
     case V_VALUE: change_value(w, 0, TRUE, ((struct StringInfo *)g->SpecialInfo)->LongInt); return;
+    case V_SONG: sid_reload((int)((struct StringInfo *)g->SpecialInfo)->LongInt, vf.sid_secs); return;
+    case V_SECS: sid_reload(vf.sid_song, (int)((struct StringInfo *)g->SpecialInfo)->LongInt); return;
     case V_SCROLL: top = m->Code; if (cur < top || cur >= top + rows) cur = top; draw_list(w); set_info(w); return;
     }
     refresh(w);

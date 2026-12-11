@@ -210,8 +210,8 @@ int app_load_song(const char *path)
     char err[160] = "";
     int ok = 0;
     if (!d) { app_status("Cannot read %s", path); return 0; }
-    if (size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) {
-        /* VGM / VGZ: open it in the VGM editor */
+    if ((size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) || vgm_is_sid(d, size)) {
+        /* VGM / VGZ / SID music: open it in the VGM editor */
         const char *base = strrchr(path, '/'), *bs = strrchr(path, '\\');
         int r;
         if (bs > base) base = bs;
@@ -437,7 +437,7 @@ void app_import_vgm_files(char **paths, int n)
 }
 
 static const SDL_DialogFileFilter song_filters[] = {
-    { "Songs (IlaMED, MOD, MED, VGM, SPC)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz;spc" }, { "All files", "*" } };
+    { "Songs (IlaMED, MOD, MED, VGM, SPC, SID)", "ilmd;mod;med;mmd0;mmd1;mmd2;mmd3;vgm;vgz;spc;sid" }, { "All files", "*" } };
 static const SDL_DialogFileFilter ilmd_filter[] = { { "IlaMED song", "ilmd" } };
 static const SDL_DialogFileFilter mod_filter[] = { { "ProTracker MOD", "mod" } };
 static const SDL_DialogFileFilter smp_filters[] = { { "Samples (WAV, IFF, RAW)", "wav;iff;8svx;raw;smp" }, { "All files", "*" } };
@@ -1243,9 +1243,10 @@ int main(int argc, char **argv)
                 editor_key_up(&ev.key);
                 break;
             case SDL_EVENT_DROP_FILE:
-                if (ev.drop.data) {     /* a VGM opens in the VGM editor: the song stays */
+                if (ev.drop.data) {     /* a VGM or SID opens in the VGM editor: the song stays */
                     size_t n = strlen(ev.drop.data);
-                    int vgm = n > 4 && (!SDL_strcasecmp(ev.drop.data + n - 4, ".vgm") || !SDL_strcasecmp(ev.drop.data + n - 4, ".vgz"));
+                    int vgm = n > 4 && (!SDL_strcasecmp(ev.drop.data + n - 4, ".vgm") || !SDL_strcasecmp(ev.drop.data + n - 4, ".vgz") ||
+                                        !SDL_strcasecmp(ev.drop.data + n - 4, ".sid"));
                     if (vgm || app_ask_discard()) app_load_song(ev.drop.data);
                 }
                 break;

@@ -478,7 +478,7 @@ Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le p
 
 ## 10. VGM Editor
 
-Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e li suona con i core dei chip di IlaMED. Un VGM caricato con **Load** dal pannello principale si apre direttamente qui.
+Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e la musica del Commodore 64 (**.sid**, vedi [File SID](#file-sid-commodore-64)), e li suona con i core dei chip di IlaMED. Un VGM o un SID caricato con **Load** dal pannello principale si apre direttamente qui.
 
 **Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2610 (FM, SSG, ADPCM-A/B), YM3812, AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono.
 
@@ -515,6 +515,25 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | Space | Suona dal cursore / ferma. |
 
 **Nel progetto**: il VGM caricato viene salvato dentro il file `.ilmd` (chunk VGMD) e riaperto quando ricarichi il progetto.
+
+### File SID (Commodore 64)
+
+Il VGM Editor apre i file **.sid** nel formato **PSID** (quasi tutti quelli della raccolta HVSC). IlaMED fa girare il programma musicale del file su un piccolo Commodore 64 emulato (processore 6510, timer CIA, gestione della memoria) e registra quello che il programma scrive nel chip sonoro **SID**. La lista degli eventi mostra queste scritture, e il chip SID emulato da **reSID** (filtri compresi, 6581 e 8580) le suona.
+
+- **SID song**: molti file contengono più brani, che qui sono chiamati *song*. Si apre il brano di partenza indicato nel file; **<** e **>** (sul desktop), il campo **SID song** (Amiga) oppure **SID song...** (FamiOS) suonano un altro brano del file.
+- **Length (s)**: per quanti secondi il programma viene fatto girare; all'apertura sono 180, al massimo 600 (10 minuti). I file SID non dicono quanto dura un brano e quasi tutti ricominciano da capo: scegli la durata che ti serve.
+- Cambiando brano o durata, il file viene fatto girare di nuovo. Le modifiche fatte agli eventi si perdono.
+- La riga accanto riporta il sistema (PAL o NTSC), il modello del SID (6581 o 8580) e l'autore.
+- **Lista**: la colonna della porta mostra **c00**–**c23**, cioè il ciclo del chip in cui avviene la scrittura, dentro il suo campione a 44,1 kHz. IlaMED tiene la temporizzazione esatta al ciclo, perché alcuni suoni (per esempio il riavvio di una nota a gate spento e riacceso pochi cicli dopo) cambiano se le scritture cadono nello stesso istante. I GATE accesi sono in verde.
+- **Nel progetto**: finché non modifichi gli eventi, il progetto salva il file SID originale con il brano e la durata scelti, pochi KB invece delle centinaia di KB della registrazione. Quando li modifichi, salva la registrazione.
+- **Save...** scrive sempre un `.vgm`, con un comando proprio di IlaMED per il SID: lo rileggono solo IlaMED e i programmi che conoscono quel comando, non gli altri lettori VGM.
+- **Conversione in modulo**: non ancora disponibile per i SID (arriva con la prossima versione). La conversione (**To module...** sul desktop e su FamiOS, **Module...** sull'Amiga) lo dice.
+- **Non supportati per ora**:
+  - i file **RSID**, che richiedono un Commodore 64 completo: IlaMED lo dice e non li apre;
+  - il formato **MUS** (Sidplayer);
+  - il **terzo SID** dei file a tre chip. Il secondo SID dei file a due chip si sente.
+- **Memoria**: reSID costruisce per ogni modello di chip tabelle da circa **8,5 MB**, in un blocco unico, la prima volta che serve quel modello. Sull'Amiga servono quindi almeno 9 MB di Fast RAM liberi in un pezzo solo (con PiStorm non è un problema). Se mancano, il SID non si sente (*"the player could not start (memory?)"*).
+- **Velocità**: emulare il SID con i filtri è un lavoro pesante. Sul PC va molte volte più veloce del tempo reale; sull'Amiga la velocità non è ancora stata misurata su una macchina vera.
 
 ---
 
@@ -721,6 +740,7 @@ Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
 | `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | `ilarender bake` |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
+| `.sid` | Musica del Commodore 64 (PSID v1–v4), nel VGM Editor: vedi sezione 10, [File SID](#file-sid-commodore-64) | sì (RSID no) | come `.vgm` |
 | `.wav` | Sample 8/16/24 bit | sì | sì |
 | `.8svx` / IFF | Sample Amiga | sì | sì |
 | RAW | Sample 8 bit con segno | sì | — |

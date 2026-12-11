@@ -348,8 +348,8 @@ BOOL app_load_song(const char *path)
     BOOL ok = FALSE;
     if (!n) return FALSE;
     d = ila_load_file(path, &size);
-    if (d && size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) {
-        /* VGM / VGZ: open it in the VGM editor */
+    if (d && ((size >= 4 && (!memcmp(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) || vgm_is_sid(d, size))) {
+        /* VGM / VGZ / SID music: open it in the VGM editor */
         BOOL r;
         song_free(n);
         r = vgmed_load_mem(d, size, (const char *)FilePart((STRPTR)path));
@@ -545,7 +545,7 @@ void app_handle_menu(UWORD code)
         case M_LOAD: {
             char path[512];
             strcpy(path, app.filename);
-            if (confirm_discard() && req_file("Load song (IlaMED, MOD, MED, VGM, SPC)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
+            if (confirm_discard() && req_file("Load song (IlaMED, MOD, MED, VGM, SPC, SID)", path, sizeof(path), "#?", FALSE, app.prefs.song_dir))
                 app_load_song(path);
             break;
         }

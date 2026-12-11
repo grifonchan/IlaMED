@@ -18,6 +18,7 @@ step "several songs in one project (.ilmd, merge)"; $B/multisong_test >$O/multis
 step "baked game music (ILBK converter and C player)"; $B/ilb_test >$O/ilb.txt && ok || ko "(see $O/ilb.txt)"
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
+step "SID music (PSID, wrapper, 0xD7 VGM, reSID)"; $B/sid_test >$O/sid.txt && ok || ko "(see $O/sid.txt)"
 if ls testdata/vgm/x/*/*.vg[mz] >/dev/null 2>&1; then
   step "VGM real files round trip (testdata)"; $B/vgm_test testdata/vgm/x/*/*.vg[mz] >$O/vgm_real.txt && ok || ko "(see $O/vgm_real.txt)"
 fi

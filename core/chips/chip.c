@@ -32,15 +32,17 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
 {
     ChipCore *c;
     static const ChipInfo opna = { CHIP_CORE_YM2608, CHIPFAM_FM, "YM2608", "OPNA", 7987200, 9 };
-    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : chip_info(t);
+    static const ChipInfo sid = { CHIP_CORE_SID, CHIPFAM_PSG, "SID", "MOS 6581/8580", 985248, 3 };
+    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : t == CHIP_CORE_SID ? &sid : chip_info(t);
     if (!ci) return NULL;
     c = (ChipCore *)calloc(1, sizeof(*c));
     if (!c) return NULL;
-    if (!clock) clock = ci->def_clock;
+    if (!(clock & 0x3fffffff)) clock |= ci->def_clock;
     if (!out_rate) out_rate = 44100;
     c->type = t;
     c->clock = clock;
-    switch (ci->family) {
+    if (t == CHIP_CORE_SID) c->impl = sid_create(clock, out_rate, &c->rate, &c->vt);
+    else switch (ci->family) {
     case CHIPFAM_FM:   c->impl = ymfm_create(t, clock, &c->rate, &c->vt); break;
     case CHIPFAM_PSG:  c->impl = psg_create(t, clock, out_rate, &c->rate, &c->vt); break;
     case CHIPFAM_WAVE: c->impl = wave_create(t, clock, out_rate, &c->rate, &c->vt); break;

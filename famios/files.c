@@ -86,6 +86,7 @@ static int kind_of(const UBYTE *d, ULONG size)
     if (size >= 27 && !bytes_compare(d, "SNES-SPC700 Sound File Data", 27)) return FILE_SPC;
     if (med_probe(d, size)) return FILE_MED;
     if (size >= 4 && (!bytes_compare(d, "Vgm ", 4) || (d[0] == 0x1f && d[1] == 0x8b))) return FILE_VGM;
+    if (vgm_is_sid(d, size)) return FILE_VGM;       /* SID music: the VGM editor plays it */
     if (size >= 12 && ((!bytes_compare(d, "RIFF", 4) && !bytes_compare(d + 8, "WAVE", 4)) ||
                        (!bytes_compare(d, "FORM", 4) && !bytes_compare(d + 8, "8SVX", 4)))) return FILE_SAMPLE;
     return FILE_UNKNOWN;
@@ -171,7 +172,7 @@ static int open_bytes(const char *path, const UBYTE *d, ULONG size, int ask)
         return open_converted(path, d, size, kind);
     default:
         tell("IlaMED does not know the kind of ", file_part(path),
-             ". It opens IlaMED projects (.ilmd), OctaMED modules (MMD0 to MMD3), ProTracker modules (.mod), VGM, VGZ and SPC;"
+             ". It opens IlaMED projects (.ilmd), OctaMED modules (MMD0 to MMD3), ProTracker modules (.mod), VGM, VGZ, SPC and SID;"
              " a raw 8-bit sample goes in with Instrument > Load a sample....");
         return 0;
     }

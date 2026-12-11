@@ -80,7 +80,7 @@ RUNTIME_SRC := ila_libc.c
 # IlaMED's portable core, unchanged, compiled from core/ (what the FamiOS version uses; see NOTES.md).
 ILA_SRC := core/ila_buf.c core/midiq.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c \
            core/fmt_med.c core/fmt_medexp.c core/medsynth.c core/chiplab.c core/synthedit.c core/chips/patchfile.c \
-           core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/fmt_sample.c core/sampleops.c core/chips/chip.c \
+           core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/sid/psid.c core/fmt_sample.c core/sampleops.c core/chips/chip.c \
            core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c core/chips/chippatch.c \
            third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 # The whole FamiOS core, as build.ps1 compiles it; the link keeps only what is used.
@@ -93,12 +93,14 @@ ILA_ASM := $(foreach f,$(ILA_SRC),$(call asm_name,ila,$(f)))
 # C++ (the chip emulators and the SPC converter): build.ps1's C++ flags; the missing headers are in cxx/.
 CXX := $(WINE) $(TOOLCHAIN)/opt/bin/m68k-amiga-elf-g++$(EXE)
 CXXFLAGS := $(filter-out -std=gnu11 -Wno-incompatible-pointer-types,$(FLAGS)) -std=c++20 -fno-exceptions -fno-rtti \
-            -fno-threadsafe-statics -fno-use-cxa-atexit -include stdlib.h -include string.h
+            -fno-threadsafe-statics -fno-use-cxa-atexit -include stdlib.h -include string.h -DILA_FAMIOS
 CXX_INCLUDE := -I$(CURDIR)/cxx -I$(CURDIR)/libc -I$(ROOT)/core -I$(ROOT)/core/chips -I$(ROOT)/third_party/ymfm/src \
-               -I$(ROOT)/third_party/snes_spc
+               -I$(ROOT)/third_party/snes_spc -I$(ROOT)/third_party/resid
 CXX_SRC := core/chips/chip_ymfm.cpp $(addprefix third_party/ymfm/src/,ymfm_opm.cpp ymfm_opn.cpp ymfm_opl.cpp \
            ymfm_adpcm.cpp ymfm_ssg.cpp ymfm_pcm.cpp) core/spc/spc2song.cpp \
-           $(addprefix third_party/snes_spc/,SNES_SPC.cpp SNES_SPC_misc.cpp SNES_SPC_state.cpp SPC_DSP.cpp)
+           $(addprefix third_party/snes_spc/,SNES_SPC.cpp SNES_SPC_misc.cpp SNES_SPC_state.cpp SPC_DSP.cpp) \
+           core/chips/chip_sid.cpp $(addprefix third_party/resid/,sid.cpp voice.cpp wave.cpp envelope.cpp filter.cpp dac.cpp \
+           extfilt.cpp pot.cpp version.cpp)
 CXX_ASM := $(foreach f,$(CXX_SRC),$(call asm_name,cxx,$(f))) $(A)/cxx_run.s
 SDK_ASM := $(foreach f,$(SDK_CORE),$(A)/sdk_$(notdir $(basename $(f))).s)
 ALL_ASM := $(APP_ASM) $(RUNTIME_ASM) $(ILA_ASM) $(CXX_ASM) $(SDK_ASM)
@@ -131,7 +133,7 @@ $(foreach f,$(ILA_SRC),$(eval $(call ila_rule,$(f))))
 
 define cxx_rule
 $(call asm_name,cxx,$(1)): $(ROOT)/$(1) $(wildcard cxx/*) $(wildcard libc/*.h) $(CORE_HDR) | $(A) $(B)/wine-run
-	$$(CXX) $$(CXX_INCLUDE) $$(CXXFLAGS) -S $$< -o $$@.tmp
+	$$(CXX) $$(CXX_INCLUDE) $$(CXXFLAGS) $(if $(findstring third_party/resid/,$(1)),-fno-strict-aliasing) -S $$< -o $$@.tmp
 	$$(PYTHON) $$(SDK)/tools/emu68_mul_fix.py $$@.tmp > /dev/null
 	@mv $$@.tmp $$@
 endef

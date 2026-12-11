@@ -335,6 +335,31 @@ static void value_asked(void)
     if (params_ask(app.screen, app.info, &panel)) change_value(0, 1, panel.fields[0].value);
 }
 
+/* SID music: another song of the file, or another length (the file is played again) */
+static void sid_song_asked(void)
+{
+    static struct ParamPanel panel;
+    static char path[PATH_BYTES];
+    uint32_t wl;
+    uint8_t *w;
+    if (!loaded || !vf.sid) return;
+    bytes_fill(&panel, 0, sizeof panel);
+    panel.title = "SID song";
+    panel.intro = "Which song of the SID file, and how many seconds of it are played.";
+    panel.button = "Play it";
+    panel.fields[0].name = "Song", panel.fields[0].unit = NULL, panel.fields[0].help = "The song of the file";
+    panel.fields[0].least = 1, panel.fields[0].most = vf.sid_songs, panel.fields[0].first = panel.fields[0].value = vf.sid_song;
+    panel.fields[1].name = "Length", panel.fields[1].unit = "s", panel.fields[1].help = "How long it is played";
+    panel.fields[1].least = 1, panel.fields[1].most = VGM_SID_MAX_SECS, panel.fields[1].first = panel.fields[1].value = vf.sid_secs;
+    panel.count = 2;
+    if (!params_ask(app.screen, app.info, &panel)) return;
+    w = vgm_sid_wrap(vf.sid, vf.sid_len, (int)panel.fields[0].value, (int)panel.fields[1].value, &wl);
+    if (!w) { say("Not enough memory."); return; }
+    copy_text(path, src_path, sizeof path);
+    vged_load(path, w, wl);
+    ila_free(w);
+}
+
 /* ---------------------------------------------------------------- Undo and Redo */
 static void swap_in(struct Step *from, struct Step *keep_in)
 {
@@ -444,7 +469,13 @@ int vged_load(const char *path, const UBYTE *d, ULONG size)
     loaded = 1;
     copy_text(vname, path, sizeof vname);
     copy_text(src_path, path, sizeof src_path);
-    if ((src_data = (UBYTE *)ila_alloc(size ? size : 1)) != NULL) { CopyMem((APTR)d, src_data, size); src_size = size; }
+    {   /* SID music: its song and length go with it (IlaMED's wrapper of the SID file) */
+        uint32_t wl = 0;
+        uint8_t *w = vf.sid && vgm_is_sid(d, size) ? vgm_sid_wrap(d, size, vf.sid_song, vf.sid_secs, &wl) : NULL;
+        if (w) d = w, size = wl;
+        if ((src_data = (UBYTE *)ila_alloc(size ? size : 1)) != NULL) { CopyMem((APTR)d, src_data, size); src_size = size; }
+        if (w) ila_free(w);
+    }
     copy_text(vdrawer, path, sizeof vdrawer);
     *(char *)PathPart((CONST_STRPTR)vdrawer) = 0;
     rep.nchan = 0;
@@ -483,7 +514,7 @@ static int write_vgm(const char *path, void *data)
     (void)data;
     buf_init(&b);
     audio_lock();
-    ok = vgm_write(&vf, &b);
+    ok = vgm_write_vgm(&vf, &b);
     audio_unlock();
     ok = ok && !b.error && save_whole(path, b.data, b.size, NULL);
     if (ok) {                               /* a conversion now links its samples to this file */
@@ -629,7 +660,8 @@ static void convert_now(int assisted_way)
     copy_text(source, vname, sizeof source);
     n = convert_vgm(&vf, &o, assisted_way);
     if (!n) return;
-    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, (int)vgm_conv_keep);
+    /* SID music: always a copy in the project (a path to the .sid alone would not say which song, how long) */
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, (int)vgm_conv_keep || vgm_is_sid(src_data, src_size));
     else {                                  /* an edited VGM is not the file any more: its copy is kept */
         IlaBuf b;
         buf_init(&b);
@@ -643,7 +675,7 @@ static void convert_now(int assisted_way)
 /* ---------------------------------------------------------------- the buttons */
 enum {
     B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
-    B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE,
+    B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE, B_SIDSONG,
     B_EVENTS, B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST, BUTTON_KINDS
 };
 static const char *const tips[BUTTON_KINDS] = {
@@ -654,6 +686,7 @@ static const char *const tips[BUTTON_KINDS] = {
     "Hide the wait events (with all chips shown)", "A: the range starts at the chosen event", "B: the range ends at the chosen event",
     "No range", "The loop point of the VGM is the chosen event", "Mute or unmute the chosen event (the player skips it)",
     "Duplicate the chosen event (Return)", "Delete the chosen event, or the range A-B (Delete)", "Set the chosen event's value (Left and Right: -1 and +1)",
+    "SID music: the song of the file and how long it is played",
     "Back to the events", "Look at the VGM again: the channels and the row it would use", "The row length and the sample rate",
     "Only the range A-B is converted", "Convert with these choices", "Say what would be used, set limits, and save a .mod"};
 enum { BUTTONS_MOST = 20 };
@@ -717,6 +750,7 @@ static void layout(void)
         add_button(B_DUP, "Duplicate", &x, &y);
         add_button(B_DEL, "Delete", &x, &y);
         add_button(B_VALUE, "Value...", &x, &y);
+        if (loaded && vf.sid) add_button(B_SIDSONG, "SID song...", &x, &y);
     } else {
         add_button(B_EVENTS, "Events", &x, &y);
         add_button(B_DETECT, "Detect", &x, &y);
@@ -768,7 +802,8 @@ static void event_row_draw(void *data, struct RastPort *rp, LONG row, LONG left,
         if (e->inst) p = add_text(p, "#2");
         while (p - q < 10) *p++ = ' ';
         *p = 0;
-        p = add_number(add_text(p, " "), e->port);
+        if (e->chip == VC_SID) p = add_padded(add_text(p, " c"), e->port, 2);    /* the write's cycle in its sample */
+        else p = add_number(add_text(p, " "), e->port);
         p = add_hex(add_text(p, " "), e->reg, 3);
         p = add_hex(add_text(p, " "), e->val, 4);
         p = add_text(p, " ");
@@ -776,7 +811,7 @@ static void event_row_draw(void *data, struct RastPort *rp, LONG row, LONG left,
         else p = add_text(p, "  ");
         p = add_text(p, " ");
         p = add_text(p, desc);
-        if (!chosen) pen = !bytes_compare(desc, "KEY ON", 6) ? pen_accent : pen_text;
+        if (!chosen) pen = !bytes_compare(desc, "KEY ON", 6) || !bytes_compare(desc, "GATE", 4) ? pen_accent : pen_text;
     } else {
         p = add_text(add_text(p, "           "), desc);
         if (!chosen) pen = e->kind == VE_WAIT ? pen_light : pen_dim;
@@ -926,6 +961,7 @@ static void act_button(int kind)
     case B_DUP: duplicate_event(); break;
     case B_DEL: delete_events(); break;
     case B_VALUE: value_asked(); break;
+    case B_SIDSONG: sid_song_asked(); break;
     case B_EVENTS: page = 0; break;
     case B_DETECT: row_ms10 = 0; analyse(0); break;
     case B_OPTIONS: options_asked(); break;

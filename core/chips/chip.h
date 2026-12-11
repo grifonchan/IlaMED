@@ -36,6 +36,8 @@ typedef enum {
 /* a core used only to play VGM files (not a Chip Lab chip, never stored in a module):
  * the YM2608, whose voices are converted as YM2612 and AY patches */
 #define CHIP_CORE_YM2608 ((ChipType)(CHIP_COUNT + 1))
+/* the C64's SID, for SID music only (reSID): clock bit 31 = the 8580 */
+#define CHIP_CORE_SID ((ChipType)(CHIP_COUNT + 2))
 
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM
@@ -120,6 +122,7 @@ void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const ChipVTable *
 void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *wave_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+void *sid_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 
 /* Growable ROM helper shared by PCM backends */
 typedef struct { uint8_t *data; uint32_t size; } ChipRom;
