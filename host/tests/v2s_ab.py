@@ -64,6 +64,11 @@ def start_offset(a, b, rate):
     """Samples by which b (the module) is ahead of a (negative: behind), from the
     onsets of the two loudness envelopes, within half a second."""
     h = rate // 400
+    def ac(x):                      # without the constant level (a YM2612 puts one out even when silent)
+        w = rate // 20
+        c = np.cumsum(np.concatenate([np.full(w // 2 + 1, x[0]), x, np.full(w - w // 2, x[-1])]))
+        return x - (c[w:w + len(x)] - c[:len(x)]) / w
+    a, b = ac(a), ac(b)
     def onsets(x):
         m = len(x) // h
         e = np.sqrt((x[:m * h].reshape(m, h) ** 2).mean(1))
@@ -83,8 +88,21 @@ def start_offset(a, b, rate):
     def corr(l):
         u, v = (ea[l:], eb[:m - l]) if l >= 0 else (ea[:m + l], eb[-l:])
         return float(np.corrcoef(u, v)[0, 1]) if u.std() > 0 and v.std() > 0 else -1.0
-    cand = sorted(range(-R, R + 1), key=score, reverse=True)[:12]
-    return max(cand + [0], key=corr) * h
+    sc = {l: score(l) for l in range(-R, R + 1)}
+    peaks = sorted((l for l in sc if sc[l] >= max(sc.get(l - 1, 0), sc.get(l + 1, 0))), key=sc.get, reverse=True)[:12]
+    cand = sorted({min(R, max(-R, l + d)) for l in peaks + [0] for d in (-2, -1, 0, 1, 2)})
+    # evenly spaced notes match one note late as well as on time: only the spectrum tells them apart
+    k = min(len(a) // H - 3, 600)
+    def spec(l):
+        (ra, sa), (_, sb) = frames(a, k), frames(align(b, l * h), k)
+        on = ra > ra.max() * 0.03
+        return float(((sa * sb).sum(1) / (np.linalg.norm(sa, axis=1) * np.linalg.norm(sb, axis=1) + 1e-9))[on].mean())
+    best = sorted(cand, key=corr, reverse=True)
+    near = []                                              # the best few, at least 10 ms apart
+    for l in best:
+        if all(abs(l - q) > 4 for q in near): near.append(l)
+        if len(near) == 5: break
+    return max(near, key=lambda l: corr(l) + 2 * spec(l)) * h
 
 def align(c, off):
     return np.concatenate([np.zeros(off), c]) if off >= 0 else c[-off:]

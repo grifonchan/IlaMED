@@ -376,14 +376,22 @@ static int tl_to_vol(int tl, double db_per_step)
     return v < 0 ? 0 : v > 64 ? 64 : (int)(v + 0.5);
 }
 
-/* normalise the loudest carrier to TL 0, return the volume it had */
-static int fm_norm(FmPatch *f)
+/* normalise the loudest carrier to TL 0, return the volume it had. clip: a YM2612, whose channel output
+ * saturates at what one operator gives: carriers that sound together are normalised to the loudest level
+ * their sum keeps clean (a channel the music itself drives louder stays as it is, saturated as on the chip) */
+static int fm_norm(FmPatch *f, int clip)
 {
-    int k, mn = 127;
+    int k, mn = 127, h = 0;
     uint8_t cm = carriers[f->alg & 7];
     for (k = 0; k < 4; k++) if ((cm >> k) & 1 && f->op[k].tl < mn) mn = f->op[k].tl;
-    for (k = 0; k < 4; k++) if ((cm >> k) & 1) f->op[k].tl = (uint8_t)(f->op[k].tl - mn);
-    return tl_to_vol(mn, 0.75);
+    if (clip) {
+        double sum = 0;
+        for (k = 0; k < 4; k++) if ((cm >> k) & 1) sum += ila_exp2(-(f->op[k].tl - mn) * 0.75 / 6.0206);
+        while (sum > 1.001) { sum *= ila_exp2(-0.75 / 6.0206); h++; }
+        if (h > mn) h = mn;
+    }
+    for (k = 0; k < 4; k++) if ((cm >> k) & 1) f->op[k].tl = (uint8_t)(f->op[k].tl - mn + h);
+    return tl_to_vol(mn - h, 0.75);
 }
 
 typedef struct { int audible; double hz; int vol; int blk; ChipPatch p; uint32_t end_delay; int lvl0, dly; } Eval;   /* blk: OPN/OPL block + 1 */   /* end_delay: SID, the release starts this many samples after the gate-off */
@@ -721,7 +729,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
                 op->mul = (uint8_t)(m < 0.75 ? 0 : m > 15 ? 15 : (int)(m + 0.5));
             }
         }
-        ev->vol = fm_norm(f);
+        ev->vol = fm_norm(f, t == CHIP_YM2612);
         if (t == CHIP_YM2203) f->lfo = f->ams = f->pms = 0;
         break;
     }
@@ -748,7 +756,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
             op->sl = R[0xE0 + o] >> 4; op->rr = R[0xE0 + o] & 15;
             op->ssg = 0;
         }
-        ev->vol = fm_norm(f);
+        ev->vol = fm_norm(f, 0);
         break;
     }
     case VC_YM3812: {
@@ -887,7 +895,7 @@ static const ProbeEnv *probe_env(const Instrument *in, int ix, uint32_t rate)
         for (kk = 0; kk < 4; kk++) if ((car[f->alg & 7] >> kk) & 1) if (best < 0 || f->op[kk].tl < f->op[best].tl) best = kk;
         f->fb = 0; f->ams = 0; f->pms = 0;
         for (kk = 0; kk < 4; kk++) if (kk != best) f->op[kk].tl = 127;
-        f->op[best].mul = 15; f->op[best].am = 0;
+        f->op[best].mul = 15; f->op[best].am = 0; f->op[best].tl = 0;
     }
     d = chippatch_render(&p, in->chip_note, rate, in->chip_hold_ms, in->chip_rel_ms ? in->chip_rel_ms : 600, &len);
     if (!d) return NULL;
@@ -900,10 +908,11 @@ static const ProbeEnv *probe_env(const Instrument *in, int ix, uint32_t rate)
     if (!pe->e) { free(d); return NULL; }
     for (k = 0; k * hop < len; k++) {
         uint32_t c0 = k * hop + hop / 2, a0 = c0 > w / 2 ? c0 - w / 2 : 0, b0 = a0 + w;
-        double e = 0;
+        double e = 0, m = 0;
         if (b0 > len) b0 = len;
-        for (i = a0; i < b0; i++) e += (double)d[i] * d[i];
-        e = b0 > a0 ? e / (b0 - a0) : 0;
+        for (i = a0; i < b0; i++) { e += (double)d[i] * d[i]; m += d[i]; }
+        m = b0 > a0 && p.chip == CHIP_YM2612 ? m / (b0 - a0) : 0;    /* a YM2612 puts out a constant level even when silent */
+        e = b0 > a0 ? e / (b0 - a0) - m * m : 0;
         pe->e[k] = (float)(e > 1e-9 ? ila_exp2(0.5 * ila_log2(e)) : 0);
     }
     free(d);
@@ -2299,6 +2308,13 @@ int vgm_analyse(const VgmFile *v, const V2SOptions *o, V2SReport *r)
     return 1;
 }
 
+/* the row nearest to time t. The grid's phase may start up to a row after the first note: what comes
+ * before it goes on the first row (unsigned times: the difference must not wrap) */
+static int row_at(uint32_t t, uint32_t s, uint32_t u)
+{
+    return t + u / 2 <= s ? 0 : (int)((t + u / 2 - s) / u);
+}
+
 int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
 {
     VgmFile opl;
@@ -2619,7 +2635,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             row = (int)(ta / u);
             dtick = (int)ila_floor((ta - (double)row * u) / tk + 0.5);
             if (dtick >= song->tpl) { row++; dtick = 0; }
-        } else row = (int)((n->t0 - s + u / 2) / u);
+        } else row = row_at(n->t0, s, u);
         if (row >= rows) { r->notes_dropped++; continue; }
         if (!INS_OF(n)) { r->notes_dropped++; continue; }
         in = &song->instr[INS_OF(n)];
@@ -2644,7 +2660,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         c->vol = n->vol == pat_vol[CAND(n)] ? 0 : (uint8_t)(n->vol + 1);   /* only when not the default */
         if (ktime) { ktime[((size_t)row * tracks + tr) * 2] = n->t0 + n->dly + 1; ktime[((size_t)row * tracks + tr) * 2 + 1] = n->t1; }
         if (klvl) klvl[(size_t)row * tracks + tr] = n->lvl0;
-        offrow = (int)((n->t1 - s + u / 2) / u);
+        offrow = row_at(n->t1, s, u);
         if (n->ins >= 0 && x->pat[n->ins].chip == CHIP_SID && n->t1 >= s
             && (((x->pat[n->ins].u.sid.rctrl & 1) && (!(x->pat[n->ins].u.sid.rctrl & 0xF0) || (x->pat[n->ins].u.sid.rctrl & 0x08)))
                 || sid_rel_ms[x->pat[n->ins].u.sid.sr & 15] <= u / 44.1 / (song->tpl ? song->tpl : 1))) {
@@ -2681,8 +2697,8 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         int tr = chan_track[n->chan], row, q8, note, ft;
         Cell *c;
         if (tr < 0 || !INS_OF(n)) continue;
-        row = (int)((pe->t - s + u / 2) / u);
-        if (row >= rows || row <= (int)((n->t0 - s + u / 2) / u)) continue;
+        row = row_at(pe->t, s, u);
+        if (row >= rows || row <= row_at(n->t0, s, u)) continue;
         c = CELL(row, tr);
         if (c->note == NOTE_OFF || (c->note && c->instr)) continue;
         q8 = (int)ila_floor(pe->fp * 8.0 + 0.5);
@@ -2701,7 +2717,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         int tr = chan_track[ve->chan], row;
         Cell *c;
         if (tr < 0) continue;
-        row = (int)((ve->t - s + u / 2) / u);
+        row = row_at(ve->t, s, u);
         if (row >= rows) continue;
         c = CELL(row, tr);
         if (c->note && c->note != NOTE_OFF && c->instr) continue;
@@ -2753,8 +2769,13 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
      * modelled level over the sample's own as volume; the stop comes when it is over. The
      * state follows the true times of the notes, not their rows */
     {
-        int tr;
+        /* pass 0 only measures: a note that starts inside its sample (19xx) uses up more of it than its
+         * length says, so the samples too short for that are rendered again, longer */
+        static uint32_t need[MAX_INSTR + 1];
+        int tr, pass;
         uint32_t rr0 = o->render_rate ? o->render_rate : 22050, rr = rr0;
+        memset(need, 0, sizeof need);
+        for (pass = 0; pass < 2; pass++)
         for (tr = 0; tr < tracks; tr++) {
             int row, vol = 0, ins = 0;
             const ProbeEnv *pe = NULL;
@@ -2793,9 +2814,15 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                         q = (uint32_t)(qf + 0.5);
                         if (q > 255) q = 255;
                         if (q && (uint64_t)q * 256 < song->instr[ins].smp.length) {
-                            if (!c->cmd2) { c->cmd2 = 0x19; c->arg2 = (uint8_t)q; }
+                            if (!pass) ;
+                            else if (!c->cmd2) { c->cmd2 = 0x19; c->arg2 = (uint8_t)q; }
                             else { c->cmd = 0x19; c->arg = (uint8_t)q; }
                             q0 = q * 256.0 / rr;
+                            if (!pass && t1 > t0 && chip_info(song->instr[ins].patch.chip)->family == CHIPFAM_FM) {
+                                double ms = (q0 + (t1 - t0) * sp / 44100.0) * 1000.0 + 30;
+                                if (ms > 4000) ms = 4000;                     /* as for the notes' own lengths */
+                                if (ms > need[ins]) need[ins] = (uint32_t)ms;
+                            }
                         }
                     }
                 }
@@ -2806,6 +2833,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                     loff = pe_held(pe, p0 + (tk - t0) / 44100.0);
                     toff = tk;
                 }
+                if (!pass) { ins = 0; continue; }
                 c->note = 0; c->vol = 0;
                 for (j = 0; row + j < rows; j++) {
                     Cell *d = CELL(row + j, tr);
@@ -2821,6 +2849,17 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                 }
                 row += j - 1 > 0 ? j - 1 : 0;
                 ins = 0;
+            }
+            if (!pass && tr == tracks - 1) {
+                int k2, again = 0;
+                for (k2 = 1; k2 <= MAX_INSTR; k2++) {
+                    Instrument *in = &song->instr[k2];
+                    if (need[k2] <= in->chip_hold_ms) continue;
+                    in->chip_hold_ms = (uint16_t)need[k2];
+                    instr_render_chip(in, in->chip_rate ? in->chip_rate : rr0, 1);
+                    again = 1;
+                }
+                if (again) free_penv();
             }
         }
         free_penv();

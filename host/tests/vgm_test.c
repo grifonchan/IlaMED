@@ -3,6 +3,7 @@
 #include "vgm/vgm.h"
 #include "vgm/inflate.h"
 #include "vgm/vgmplay.h"
+#include "vgm/vgm2song.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,59 @@ static int synthetic(void)
     return fails;
 }
 
+/* a held note at the very start, then notes of another channel whose tick wanders and sits off the first
+ * note: the row grid follows those, and may start after the held note, which must stay on the first row */
+static int first_note(void)
+{
+    int fails = 0, k, i, lost = 0;
+    for (k = 0; k < 24; k++) {
+        IlaBuf b;
+        VgmFile v;
+        V2SOptions o;
+        V2SReport r;
+        Song *s = song_new();
+        char err[96];
+        uint32_t rnd = 12345u + (uint32_t)k * 777u, t = 0;
+        int tr, found = 0;
+        buf_init(&b);
+        buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+        wr_le32(b.data + 0x08, 0x171);
+        wr_le32(b.data + 0x0C, 3579545);
+        wr_le32(b.data + 0x34, 0x100 - 0x34);
+        buf_u8(&b, 0x50); buf_u8(&b, 0xA0 | 14); buf_u8(&b, 0x50); buf_u8(&b, 15);     /* channel 2: held */
+        buf_u8(&b, 0x50); buf_u8(&b, 0xB0);
+        buf_u8(&b, 0x50); buf_u8(&b, 0x80 | 10); buf_u8(&b, 0x50); buf_u8(&b, 7);      /* channel 1: the short notes */
+        for (i = 0; i < 40; i++) {
+            uint32_t at;
+            rnd = rnd * 1103515245u + 12345u;
+            at = 735u * 6 * (uint32_t)(i + 1) + (uint32_t)k * 30 + (rnd >> 16) % 500;
+            buf_u8(&b, 0x61); buf_le16(&b, (uint16_t)(at - t)); t = at;
+            buf_u8(&b, 0x50); buf_u8(&b, 0x90);
+            buf_u8(&b, 0x61); buf_le16(&b, 2000); t += 2000;
+            buf_u8(&b, 0x50); buf_u8(&b, 0x9F);
+        }
+        buf_u8(&b, 0x50); buf_u8(&b, 0xBF);
+        buf_u8(&b, 0x61); buf_le16(&b, 4410); t += 4410;
+        buf_u8(&b, 0x66);
+        wr_le32(b.data + 0x04, b.size - 4);
+        wr_le32(b.data + 0x18, t);
+        v2s_defaults(&o);
+        o.keep_tracks = 1;
+        if (!vgm_parse(&v, b.data, b.size, err, sizeof(err))) { printf("first note: parse FAIL: %s\n", err); buf_free(&b); song_free(s); return 1; }
+        if (!vgm_to_song(&v, &o, s, &r)) { printf("first note: conversion FAIL: %s\n", r.msg); fails++; }
+        else {
+            for (tr = 0; tr < s->blocks[s->seq[0]]->tracks; tr++) {
+                const Cell *c = block_cell(s->blocks[s->seq[0]], 0, tr);
+                if (c->note && c->note != NOTE_OFF && c->instr) found = 1;
+            }
+            if (!found) lost++;
+        }
+        vgm_free(&v); buf_free(&b); song_free(s);
+    }
+    if (lost) { printf("first note: lost in %d of 24 conversions FAIL\n", lost); fails++; }
+    return fails;
+}
+
 /* keep only one chip (or part of it): vgm_test --isolate CHIPNAME PART in out
  * PART: all, fm, ssg, adpcma, adpcmb, dac */
 static int part_of(const VgmEvent *e)
@@ -156,7 +210,7 @@ int main(int argc, char **argv)
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic();
+        fails = synthetic() + first_note();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

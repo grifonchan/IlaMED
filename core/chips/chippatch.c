@@ -613,6 +613,7 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
     int32_t *acc;
     int16_t *out;
     int released = 0;
+    int32_t idle = 0;
     uint32_t gate_at = 0;             /* SID: the envelope opens here; the sample starts here */
 
     *len = 0;
@@ -646,6 +647,15 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
             if (w <= t && w + n > t) sid_w(&live, 4, 0x08);
         }
     }
+    if (p->chip == CHIP_YM2612) {
+        /* its DAC puts out a constant level even when silent. On the chip it never stops, so it is not
+         * heard; in a sample it would be a thump at each start and stop, and a tail never silent */
+        int64_t sum = 0;
+        memset(acc, 0, 512 * 2 * sizeof(int32_t));
+        chip_stream_mix(stp, acc, 512);
+        for (i = 256; i < 512; i++) sum += (acc[i * 2] + acc[i * 2 + 1]) >> 1;
+        idle = (int32_t)(sum / 256);
+    }
     chiplive_note_on(&live, 0, note);
     if (gate_at) { live.on[0] = 3; sid_w(&live, 4, p->u.sid.ctrl[0] & 0xFE); }   /* the program runs, the gate waits */
     tick_frames = p->chip == CHIP_SID ? (uint32_t)(rate / chippatch_tick_hz(p) + 0.5) : rate / 60;
@@ -661,7 +671,7 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
         if (n) {
             memset(acc, 0, n * 2 * sizeof(int32_t));
             chip_stream_mix(stp, acc, n);
-            for (i = 0; i < n; i++) out[pos + i] = clip16((acc[i * 2] + acc[i * 2 + 1]) >> 1);
+            for (i = 0; i < n; i++) out[pos + i] = clip16(((acc[i * 2] + acc[i * 2 + 1]) >> 1) - idle);
             pos += n;
         }
         if (live.on[0] == 3 && pos >= gate_at) {
