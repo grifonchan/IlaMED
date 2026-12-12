@@ -2230,6 +2230,52 @@ static const VgmFile *as_opl2(const VgmFile *v, VgmFile *alias)
     return alias;
 }
 
+/* SID music happens at the play routine's calls: a row is k of them, a tick is one call (stops and
+ * ADSR delays land on ticks). k: asked for (sid_calls, or a row of whole calls), else the most that keeps
+ * nine onsets in ten on a row and two notes of a voice in different rows. -1: a row that is not whole calls */
+static int sid_calls_of(const Ctx *x, const V2SOptions *o)
+{
+    double k;
+    if (o->sid_calls > 0) return o->sid_calls < 31 ? o->sid_calls : 31;
+    if (!o->row_samples || x->sid_per <= 0) return 0;
+    k = ila_floor(o->row_samples / x->sid_per + 0.5);
+    if (k < 1 || k > 31 || ila_fabs(o->row_samples - k * x->sid_per) > 2.5) return -1;     /* the window's field: 0.1 ms steps */
+    return (int)k;
+}
+
+static uint32_t sid_grid_row(Ctx *x, const V2SOptions *o, uint32_t *ps, uint32_t e, int *pk)
+{
+    uint32_t s = *ps, f = first_onset(x), kk, nn, ok, q, u;
+    int best = 1, want = sid_calls_of(x, o);
+    if (f == 0xFFFFFFFFu) f = s;
+    if (want > 0) best = want;
+    else for (kk = 8; kk > 1 && best == 1; kk--) {
+        static long lastr[V2S_MAX_CHAN];
+        uint32_t coll = 0;
+        for (q = 0; q < V2S_MAX_CHAN; q++) lastr[q] = -1;
+        for (q = 0, nn = ok = 0; q < (uint32_t)x->nnotes; q++) {
+            const Note *m = &x->notes[q];
+            double fr = (m->t0 + (double)m->dly - (double)f) / x->sid_per;
+            long r0 = (long)ila_floor(fr + 0.5);
+            if (m->t0 < f) continue;
+            nn++;
+            if (r0 % (long)kk == 0) ok++;
+            if (m->chan < V2S_MAX_CHAN) {      /* two notes of a voice in one row: one is lost */
+                if (r0 / (long)kk == lastr[m->chan]) coll++;
+                lastr[m->chan] = r0 / (long)kk;
+            }
+        }
+        if (nn && ok * 10 >= nn * 9 && coll * 200 <= nn) best = (int)kk;
+    }
+    *pk = best;
+    while (best * x->sid_per < 2.5 * 44100 / 255 + 1) best++;
+    u = (uint32_t)(best * x->sid_per + 0.5);
+    while ((e - s) / u >= (uint32_t)MAX_BLOCKS * 64) u += (uint32_t)(x->sid_per + 0.5);
+    if (f > s) s += (f - s) % u;
+    *ps = s;
+    return u;
+}
+
 int vgm_analyse(const VgmFile *v, const V2SOptions *o, V2SReport *r)
 {
     VgmFile opl;
@@ -2238,12 +2284,13 @@ int vgm_analyse(const VgmFile *v, const V2SOptions *o, V2SReport *r)
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
     v = as_opl2(v, &opl);
-    x->v = v; x->info = r->chan;
+    x->v = v; x->info = r->chan; x->opt = o;
     range_of(v, o, &s, &e);
     collect(x, v, s, e);
     r->nchan = x->nchan;
     r->notes = x->nnotes;
-    r->row_samples = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
+    if (v->clock[VC_SID] && x->nnotes && sid_calls_of(x, o) >= 0) { int k; r->row_samples = sid_grid_row(x, o, &s, e, &k); }
+    else r->row_samples = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
     r->pcm_skipped = x->pcm;
     r->instruments = x->npat;
     r->samples = x->nsmp;
@@ -2291,38 +2338,8 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     r->pcm_skipped = x->pcm;
     u = o->row_samples ? o->row_samples : fine_row(detect_grid(x), e - s, NULL);
     if (o->bpm > 0 && o->tpl > 0) u = (uint32_t)(44100 * 5 / 2 * (uint32_t)o->tpl + (uint32_t)o->bpm / 2) / (uint32_t)o->bpm;
-    sid_grid = v->clock[VC_SID] && !o->row_samples && !(o->bpm > 0 && o->tpl > 0) && x->nnotes;
-    if (sid_grid) {
-        /* SID music happens at the play routine's calls: a row is k of them, the most that keeps nine
-         * onsets in ten on a row; a tick is one call (stops and ADSR delays land on ticks) */
-        uint32_t f = first_onset(x), kk, nn, ok, q;
-        int best = 1;
-        if (f == 0xFFFFFFFFu) f = s;
-        if (o->sid_calls > 0) best = o->sid_calls < 31 ? o->sid_calls : 31, kk = 1;
-        else for (kk = 8; kk > 1 && best == 1; kk--) {
-            static long lastr[V2S_MAX_CHAN];
-            uint32_t coll = 0;
-            for (q = 0; q < V2S_MAX_CHAN; q++) lastr[q] = -1;
-            for (q = 0, nn = ok = 0; q < (uint32_t)x->nnotes; q++) {
-                const Note *m = &x->notes[q];
-                double fr = (m->t0 + (double)m->dly - (double)f) / x->sid_per;
-                long r0 = (long)ila_floor(fr + 0.5);
-                if (m->t0 < f) continue;
-                nn++;
-                if (r0 % (long)kk == 0) ok++;
-                if (m->chan < V2S_MAX_CHAN) {      /* two notes of a voice in one row: one is lost */
-                    if (r0 / (long)kk == lastr[m->chan]) coll++;
-                    lastr[m->chan] = r0 / (long)kk;
-                }
-            }
-            if (nn && ok * 10 >= nn * 9 && coll * 200 <= nn) best = (int)kk;
-        }
-        sid_k = best;
-        while (best * x->sid_per < 2.5 * 44100 / 255 + 1) best++;
-        u = (uint32_t)(best * x->sid_per + 0.5);
-        while ((e - s) / u >= (uint32_t)MAX_BLOCKS * 64) u += (uint32_t)(x->sid_per + 0.5);
-        if (f > s) s += (f - s) % u;
-    }
+    sid_grid = v->clock[VC_SID] && !(o->bpm > 0 && o->tpl > 0) && x->nnotes && sid_calls_of(x, o) >= 0;
+    if (sid_grid) u = sid_grid_row(x, o, &s, e, &sid_k);
     if (u < 64) u = 64;
     /* a row shorter than a tick at the fastest tempo cannot be played: BPM would be clipped
      * and the whole song would run slow */
