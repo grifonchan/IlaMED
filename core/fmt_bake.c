@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include "../player/ilb.h"
+#include "resample.h"
 
 #define ILB_CELL_MAX 8
 
@@ -63,6 +64,7 @@ typedef struct {
     uint32_t dropped_cells;
     uint32_t high_notes;
     uint32_t sample_bytes, shared_samples, shared_blocks;
+    uint8_t half[MAX_INSTR + 1];      /* Paula songs: the sample is stored at half its rate */
 } Bk;
 
 static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
@@ -89,8 +91,8 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
         if (c->note) { cellb[l++] = c->note; m |= 1; }
         if (c->instr) { cellb[l++] = c->instr; m |= 2; }
         if (c->vol) { cellb[l++] = c->vol; m |= 4; }
-        if (pack_cell_fx(b, c, &cm, &ar, 0)) { cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 8; }
-        if (pack_cell_fx(b, c, &cm, &ar, 1)) { cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 16; }
+        if (pack_cell_fx(b, c, &cm, &ar, 0)) { if (cm == 0x19 && b->half[c->instr]) ar >>= 1; cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 8; }
+        if (pack_cell_fx(b, c, &cm, &ar, 1)) { if (cm == 0x19 && b->half[c->instr]) ar >>= 1; cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 16; }
         if (c->note && c->note < 0x80 && c->instr && pc2[c->instr] > 0) {
             double per = pc2[c->instr] * pow(2.0, -(c->note - 13) / 12.0);
             if (per < 113.0) b->high_notes++;
@@ -175,6 +177,20 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         highest = i; ninst++;
     }
     for (i = 0; i < nsongs; i++) if (sv[i]->tracks > 4) paula = 0;
+    if (paula) {   /* a chip instrument at 44100 Hz (a bright sound) is too fast for Paula: half the rate */
+        for (i = 0; i < nsongs; i++)
+            for (k = 0; k < sv[i]->num_blocks; k++) {
+                const Block *bl = sv[i]->blocks[k];
+                size_t c, n = (size_t)bl->rows * bl->tracks;
+                for (c = 0; c < n; c++) {
+                    const Cell *e = &bl->cells[c];
+                    if (!e->instr || !used[e->instr] || !e->note || e->note >= 0x80) continue;
+                    if (s->instr[e->instr].type == INST_CHIP && s->instr[e->instr].chip_rate > 30000 && !s->instr[e->instr].smp.loop_len &&
+                        pc2[e->instr] * pow(2.0, -(e->note - 13) / 12.0) < 113.0) b.half[e->instr] = 1;
+                }
+            }
+        for (i = 1; i <= MAX_INSTR; i++) if (b.half[i]) pc2[i] *= 2;
+    }
     /* header */
     ob(&b.o, 'I'); ob(&b.o, 'L'); ob(&b.o, 'B'); ob(&b.o, 'K');
     ob(&b.o, 2); ob(&b.o, paula ? ILB_F_PAULA : 0);       /* version 2: 28-byte instrument records, 48-byte song records */ ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
@@ -264,6 +280,13 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (len > 0x1000000u) len = 0x1000000u;
         buf = (int8_t *)malloc(len + 2);
         if (!buf) goto done;
+        if (b.half[i]) {
+            int16_t *h = (int16_t *)malloc((len / 2 + 1) * sizeof(int16_t));
+            if (!h || !ila_downsample(in->smp.data, len, 0, 0, 0x20000, h, len / 2)) { free(h); free(buf); goto done; }
+            len /= 2;
+            for (j = 0; j < len; j++) buf[j] = (int8_t)(h[j] >> 8);
+            free(h);
+        } else
         for (j = 0; j < len; j++) { int32_t v = in->smp.data[j]; buf[j] = (int8_t)(v >> 8); }
         if (len & 1) buf[len++] = 0;
         ls &= ~1u; ll &= ~1u; if (ll < 4) ll = 0;

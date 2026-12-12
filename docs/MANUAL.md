@@ -594,7 +594,13 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
 | **Balanced** | per ogni strumento la più bassa fra 8000, 11025, 16000 e 22050 Hz che contiene il **99% dell'energia** del suono (misurata sul suo primo secondo), mai più di Sample Hz | uno per ottava |
 | **Compact** | come Balanced, ma al massimo 16000 Hz | uno ogni **due ottave** |
 
-Le percussioni e i bassi scendono di solito a 8000 Hz, i suoni brillanti restano alti. Su tutti i 306 strumenti dei 42 brani di Pocket Gal, Balanced ne porta 143 a 8000 Hz e la memoria dei sample al 64%. Uno strumento ricorda la sua frequenza (anche nel file `.ilmd`): un nuovo render, l'export MOD e il Chip Lab la usano. Nel Chip Lab, **Render > Instr** salva nello strumento il **Rate** scelto.
+Le percussioni e i bassi scendono di solito a 8000 Hz, i suoni brillanti restano alti. Su tutti i 306 strumenti dei 42 brani di Pocket Gal, Balanced ne porta 143 a 8000 Hz e la memoria dei sample al 64%. 
+
+**Suoni brillanti**: charleston, piatti e rumori hanno spesso la parte più forte sopra gli 11 kHz, che un sample a 22050 Hz non può contenere. Con **Faithful** e **Balanced**, se **Sample Hz** è fra 22050 e 44099, un suono che a quella frequenza perderebbe più di un decimo della sua energia viene renderizzato a **44100 Hz**; gli altri restano come nella tabella. Nella musica del livello 1 di Pocket Gal succede a 9 strumenti su 38 e il progetto cresce del 5-7%. Non succede con **Compact** né nella conversione assistita in MOD. Nell'export **ILBK** per brani fino a 4 tracce questi sample sono salvati a metà frequenza, perché Paula non arriva a 44100 Hz.
+
+Quando un sample viene portato a una frequenza più bassa (render degli strumenti chip, bottone **Resample**, export MOD) un filtro toglie prima quello che non ci sta: senza, le frequenze alte tornerebbero ripiegate più in basso, come fischi stonati.
+
+Uno strumento ricorda la sua frequenza (anche nel file `.ilmd`): un nuovo render, l'export MOD e il Chip Lab la usano. Nel Chip Lab, **Render > Instr** salva nello strumento il **Rate** scelto.
 
 **VGM collegato**: dopo la conversione (anche quella assistita e quella di più file) ogni sample preso da un VGM ricorda da quale file è venuto e dove sta il sample nel file; il progetto conserva il **percorso** del VGM con la sua dimensione e il suo CRC. Così il bottone **Resample** della finestra Instruments (sezione 8) rifà il sample dal VGM originale, alla frequenza che si vuole. Con l'opzione **Keep VGM** (desktop: bottone nella finestra VGM to module; Amiga: casella **Keep VGM**; FamiOS: campo **Keep VGM**, *Linked* o *Copied*, nelle opzioni; nell'import di più file viene chiesto) il progetto tiene invece una **copia** del VGM: il file `.ilmd` è più grande, ma Resample lo trova sempre. Un VGM modificato nel VGM Editor non è più il file originale, quindi la sua copia viene sempre tenuta.
 

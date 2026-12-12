@@ -145,6 +145,9 @@ double chippatch_tick_hz(const ChipPatch *p);                       /* 60, or a 
  * hold_ms: key-on time, release_ms: tail after key off (trimmed on silence). */
 int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
                           uint32_t hold_ms, uint32_t release_ms, uint32_t *len);
+/* the same without the filter that a low rate needs: what lies above half of it folds back (vgm2song's level probe) */
+int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
+                              uint32_t hold_ms, uint32_t release_ms, uint32_t *len);
 
 /* Find a loop inside [from, to) whose length is a whole number of periods
  * of freq_hz, aligned on rising zero crossings. Returns 1 if found. */

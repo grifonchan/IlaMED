@@ -951,7 +951,8 @@ static const ProbeEnv *probe_env(const Instrument *in, int ix, uint32_t rate)
         for (kk = 0; kk < 4; kk++) if (kk != best) f->op[kk].tl = 127;
         f->op[best].mul = 15; f->op[best].am = 0; f->op[best].tl = 0;
     }
-    d = chippatch_render(&p, in->chip_note, rate, in->chip_hold_ms, in->chip_rel_ms ? in->chip_rel_ms : 600, &len);
+    /* raw: the sine may lie above half the rate, its level is all that counts */
+    d = chippatch_render_raw(&p, in->chip_note, rate, in->chip_hold_ms, in->chip_rel_ms ? in->chip_rel_ms : 600, &len);
     if (!d) return NULL;
     hz = (p.chip == CHIP_SID ? 1.0 : 15.0) * ila_note_hz(in->chip_note);
     hop = rate / PENV_STEP;
@@ -1061,15 +1062,17 @@ static void fft(double *re, double *im, int n)
 
 /* the lowest of 8000, 11025, 16000, 22050 Hz (up to max) whose half holds 99% of the
  * sample's energy, from the spectrum of its first second */
-static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
+enum { SPN = 1024 };
+static double sp_pw[SPN / 2];                 /* power spectrum of the sample's first second, its sum in *tot */
+static int smp_spectrum(const Sample *sm, uint32_t rate, double *tot)
 {
-    static const uint32_t rates[4] = { 8000, 11025, 16000, 22050 };
-    enum { N = 1024 };
-    static double re[N], im[N], pw[N / 2];
-    uint32_t pos, end = sm->length < rate ? sm->length : rate, i, r;
-    double tot = 0, acc;
-    if (!sm->data || !rate || sm->length < N) return max;
-    memset(pw, 0, sizeof pw);
+    enum { N = SPN };
+    static double re[N], im[N];
+    double *pw = sp_pw;
+    uint32_t pos, end = sm->length < rate ? sm->length : rate, i;
+    *tot = 0;
+    if (!sm->data || !rate || sm->length < N) return 0;
+    memset(sp_pw, 0, sizeof sp_pw);
     for (pos = 0; pos + N <= end; pos += N / 2) {
         for (i = 0; i < N; i++) {                 /* Hann window: 0.5 - 0.5 cos, by recursion */
             re[i] = sm->data[pos + i]; im[i] = 0;
@@ -1088,7 +1091,18 @@ static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
         fft(re, im, N);
         for (i = 1; i < N / 2; i++) pw[i] += re[i] * re[i] + im[i] * im[i];
     }
-    for (i = 1; i < N / 2; i++) tot += pw[i];
+    for (i = 1; i < N / 2; i++) *tot += pw[i];
+    return 1;
+}
+
+static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
+{
+    static const uint32_t rates[4] = { 8000, 11025, 16000, 22050 };
+    enum { N = SPN };
+    const double *pw = sp_pw;
+    uint32_t i, r;
+    double tot, acc;
+    if (!smp_spectrum(sm, rate, &tot)) return max;
     if (tot <= 0) return rates[0] < max ? rates[0] : max;
     for (r = 0; r < 4; r++) {
         uint32_t lim = (uint32_t)((double)rates[r] / 2 * N / rate);
@@ -1097,6 +1111,16 @@ static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
         if (acc >= 0.99 * tot) return rates[r];
     }
     return max;
+}
+
+/* does a sound (rendered at 44100 Hz) lose a tenth or more of its energy at this rate? Hi-hats, cymbals, noise */
+static int smp_needs_more(const Sample *sm, uint32_t rate)
+{
+    double tot, hi = 0;
+    uint32_t i;
+    if (!smp_spectrum(sm, 44100, &tot) || tot <= 0) return 0;
+    for (i = (uint32_t)(rate * 0.46 * SPN / 44100) + 1; i < SPN / 2; i++) hi += sp_pw[i];
+    return hi > 0.1 * tot;
 }
 
 /* how far apart two chip sounds are (< 0: not comparable): for a sound that has to take another's place */
@@ -2816,8 +2840,15 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
             in->transpose = (int8_t)-tr;
             if (k < MAX_INSTR) {
                 uint32_t rmax = o->render_rate ? o->render_rate : 22050;
-                instr_render_chip(in, rmax, 1);
-                if (o->quality >= 1) {         /* the lowest rate that holds its sound */
+                int bright = 0;
+                if (rmax >= 22050 && rmax < 44100 && o->quality < 2 && !o->max_instr) {   /* a bright sound keeps its highs */
+                    in->chip_rate = 44100;
+                    instr_render_chip(in, 44100, 1);
+                    bright = smp_needs_more(&in->smp, rmax);
+                    if (!bright) in->chip_rate = 0;
+                }
+                if (!bright) instr_render_chip(in, rmax, 1);
+                if (o->quality >= 1 && !bright) {         /* the lowest rate that holds its sound */
                     uint32_t rq = smp_rate_for(&in->smp, rmax, o->quality >= 2 ? 16000 : 22050);
                     if (rq < rmax) { in->chip_rate = rq; instr_render_chip(in, rq, 1); }
                 }

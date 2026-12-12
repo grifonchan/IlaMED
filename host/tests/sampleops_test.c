@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include "chips/chippatch.h"
 
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
@@ -14,6 +16,48 @@ static void mk(Sample *s, uint32_t n)
     s->data = (int16_t *)malloc(n * 2);
     for (i = 0; i < n; i++) s->data[i] = (int16_t)i;
     s->length = n; s->base_rate = 8000; s->bits = 16;
+}
+
+/* rms of a sine of hz after going from 44100 to rate, as a share of what it was */
+static double after(double hz, uint32_t rate)
+{
+    Sample s; uint32_t i; double e = 0;
+    mk(&s, 20000);
+    s.base_rate = 44100;
+    for (i = 0; i < s.length; i++) s.data[i] = (int16_t)(10000 * sin(6.283185307179586 * hz * i / 44100));
+    if (!smp_resample(&s, rate)) return -1;
+    for (i = s.length / 4; i < s.length * 3 / 4; i++) e += (double)s.data[i] * s.data[i];
+    e = sqrt(e / (s.length / 2)) / 7071;
+    free(s.data);
+    return e;
+}
+
+/* lowering the rate: what does not fit is removed, not folded back; loops stay whole */
+static void filter_test(void)
+{
+    Sample s; uint32_t i, len; double e = 0, worst = 0;
+    ChipPatch p; int16_t *d;
+    CHECK(fabs(after(1000, 22050) - 1) < 0.01 && fabs(after(1000, 11025) - 1) < 0.01 && fabs(after(1000, 16000) - 1) < 0.01, "low tones kept");
+    CHECK(after(14100, 22050) < 0.005 && after(9000, 11025) < 0.005 && after(10000, 16000) < 0.005, "high tones removed");
+    /* a looped sine of 100 frames a period: after the halving the loop goes on without a step */
+    mk(&s, 1000); s.base_rate = 44100; s.loop_start = 200; s.loop_len = 800;
+    for (i = 0; i < 1000; i++) s.data[i] = (int16_t)(10000 * sin(6.283185307179586 * i / 100));
+    CHECK(smp_resample(&s, 22050) && s.loop_start == 100 && s.loop_len == 400, "loop halved");
+    for (i = 100; i < s.length; i++) { double v = fabs(s.data[i] - 10000 * sin(6.283185307179586 * i / 50)); if (v > worst) worst = v; }
+    CHECK(worst < 30, "loop end filtered with what the loop plays next");
+    free(s.data);
+    /* a chip sound: an OPL sine of 14080 Hz (MUL 15 on 938.7 Hz) must not come back at 7970 Hz */
+    chippatch_default(&p, CHIP_YM3812);
+    p.u.opl.con = 1; p.u.opl.fb = 0; p.u.opl.op[0].tl = 63;
+    p.u.opl.op[1].mul = 15; p.u.opl.op[1].dr = 0; p.u.opl.op[1].sl = 0;
+    d = chippatch_render(&p, 82, 22050, 400, 0, &len);
+    for (i = 2000; d && i < len && i < 8000; i++) e += (double)d[i] * d[i];
+    CHECK(d && sqrt(e / 6000) < 500, "chip render filtered");   /* 346: a weak tone the 44100 Hz render has too; 2200 unfiltered */
+    free(d);
+    e = 0; d = chippatch_render(&p, 82, 44100, 400, 0, &len);
+    for (i = 2000; d && i < len && i < 8000; i++) e += (double)d[i] * d[i];
+    CHECK(d && sqrt(e / 6000) > 1500, "the same sound at 44100 Hz");
+    free(d);
 }
 
 int main(void)
@@ -42,6 +86,7 @@ int main(void)
     CHECK(smp_to_8bit(&s, 0) && s.bits == 8 && (s.data[50] & 0xff) == 0, "8-bit");
     CHECK(smp_silence(&s, 0, 10) && s.data[5] == 0, "silence");
     free(s.data); smp_clip_free(&c); smp_undo_free(&u);
+    filter_test();
     printf(fails ? "sampleops: %d FAILURES\n" : "sampleops: all ok\n", fails);
     return fails != 0;
 }

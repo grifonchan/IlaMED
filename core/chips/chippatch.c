@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ila_math.h"
+#include "resample.h"
 
 double ila_note_hz(int note) { return 440.0 * ila_exp2((note - 69) / 12.0); }
 
@@ -603,8 +604,8 @@ void chiplive_tick(ChipLive *l)
 /* ------------------------------------------------------------------ */
 /* Offline render                                                      */
 /* ------------------------------------------------------------------ */
-int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
-                          uint32_t hold_ms, uint32_t release_ms, uint32_t *len)
+int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
+                              uint32_t hold_ms, uint32_t release_ms, uint32_t *len)
 {
     ChipCore *core;
     ChipStream *stp;
@@ -702,6 +703,22 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
         *len = end;
     }
     return out;
+}
+
+int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
+                          uint32_t hold_ms, uint32_t release_ms, uint32_t *len)
+{
+    uint32_t k = rate && rate < 44100 ? (44100 + rate - 1) / rate : 1, n;
+    int16_t *d, *o;
+    if (k < 2) return chippatch_render_raw(p, note, rate, hold_ms, release_ms, len);
+    d = chippatch_render_raw(p, note, rate * k, hold_ms, release_ms, &n);
+    *len = 0;
+    if (!d) return NULL;
+    o = (int16_t *)malloc((n / k + 1) * sizeof(int16_t));
+    if (o && ila_downsample(d, n, 0, 0, (uint64_t)k << 16, o, n / k)) *len = n / k;
+    else { free(o); o = NULL; }
+    free(d);
+    return o;
 }
 
 int ila_find_loop(const int16_t *s, uint32_t from, uint32_t to, uint32_t rate,

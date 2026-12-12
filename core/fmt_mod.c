@@ -1,6 +1,7 @@
 /* IlaMED - MOD import/export. License: GPL-2.0-or-later */
 #include "fmt_mod.h"
 #include "ila_math.h"
+#include "resample.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -642,15 +643,13 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
         if (nlen > 131070) { nlen = 131070; warn(w, "Samples longer than 128 KB truncated"); }
         edata[i] = (int16_t *)malloc((nlen ? nlen : 1) * sizeof(int16_t));
         if (!edata[i]) nlen = 0;
-        for (j = 0; j < nlen && edata[i]; j++) {
+        if (step16 > 0x10000 && edata[i]) {        /* lower: through a filter */
+            if (!ila_downsample(in->smp.data, len, ls, ll, step16, edata[i], nlen)) nlen = 0;
+        } else for (j = 0; j < nlen && edata[i]; j++) {
             uint64_t sp = j * step16;
             uint32_t ip = (uint32_t)(sp >> 16), fr = (uint32_t)(sp & 0xffff);
             int32_t a = ip < len ? in->smp.data[ip] : 0, bb = ip + 1 < len ? in->smp.data[ip + 1] : a;
-            if (step16 >= 0x20000) {   /* decimation: box filter over the source frames */
-                int32_t acc = 0; uint32_t m, nn = (uint32_t)(step16 >> 16);
-                for (m = 0; m < nn; m++) acc += ip + m < len ? in->smp.data[ip + m] : 0;
-                edata[i][j] = (int16_t)(acc / (int32_t)nn);
-            } else edata[i][j] = (int16_t)(a + (((bb - a) * (int32_t)(fr >> 1)) >> 15));
+            edata[i][j] = (int16_t)(a + (((bb - a) * (int32_t)(fr >> 1)) >> 15));
         }
         ls = (uint32_t)(ls * ratio + 0.5);
         ll = (uint32_t)(ll * ratio + 0.5);
@@ -881,6 +880,11 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
                     int cmd = k ? ce->cmd2 : ce->cmd, arg = k ? ce->arg2 : ce->arg, f, p;
                     if (!cmd && !arg) continue;
                     if (cmd == 0x0B) continue;               /* placed below, as an order position */
+                    if (cmd == 0x19 && in > 0 && oct[in]) {  /* the offset follows the sample's new rate */
+                        arg = (int)(arg * ila_pow2_semis(oct[in]) + 0.5);
+                        if (arg > 255) arg = 255;
+                        if (!arg) continue;
+                    }
                     if (cmd == 0x15 && ce->note && ce->note != NOTE_OFF) continue;   /* part of the pitch */
                     if (slide && cmd == 0x0F && arg == 0xFD) continue;
                     if (cmd == 0x2E && med_to_pt(cmd, arg, &f, &p)) {     /* beside a volume: 8xx waits for a free slot */

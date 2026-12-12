@@ -3,6 +3,7 @@
  * License: GPL-2.0-or-later
  */
 #include "sampleops.h"
+#include "resample.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -166,19 +167,12 @@ int smp_resample(Sample *s, uint32_t new_rate)
     nd = (int16_t *)malloc(nlen * sizeof(int16_t));
     if (!nd) return 0;
     step = ((uint64_t)s->base_rate << 16) / new_rate;
-    for (i = 0; i < nlen; i++) {
+    if (new_rate < s->base_rate) {
+        if (!ila_downsample(s->data, s->length, s->loop_start, s->loop_len, step, nd, nlen)) { free(nd); return 0; }
+    } else for (i = 0; i < nlen; i++) {
         uint64_t p = (uint64_t)i * step;
         uint32_t ip = (uint32_t)(p >> 16), fr = (uint32_t)(p & 0xffff);
         int32_t x0 = ip < s->length ? s->data[ip] : 0, x1 = ip + 1 < s->length ? s->data[ip + 1] : x0;
-        if (new_rate < s->base_rate) {      /* downsampling: average the source span */
-            uint32_t span = (uint32_t)(step >> 16), k;
-            int32_t acc = 0;
-            if (span > 1) {
-                for (k = 0; k < span; k++) acc += ip + k < s->length ? s->data[ip + k] : 0;
-                nd[i] = (int16_t)(acc / (int32_t)span);
-                continue;
-            }
-        }
         nd[i] = (int16_t)(x0 + (((x1 - x0) * (int32_t)(fr >> 1)) >> 15));
     }
     s->loop_start = (uint32_t)((uint64_t)s->loop_start * new_rate / s->base_rate);
