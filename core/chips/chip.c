@@ -16,6 +16,7 @@ static const ChipInfo g_info[CHIP_COUNT] = {
     { CHIP_OKIM6295,  CHIPFAM_PCM,  "MSM6295",  "OKI 4-voice ADPCM",            1056000,  4 },
     { CHIP_SEGAPCM,   CHIPFAM_PCM,  "SegaPCM",  "Sega 16-voice 8-bit PCM",     15625000, 16 },
     { CHIP_QSOUND,    CHIPFAM_PCM,  "QSound",   "Capcom QSound 16-voice PCM",   4000000, 16 },
+    { CHIP_SID,       CHIPFAM_SID,  "SID",      "MOS 6581/8580 3 voices + filter", 985248, 3 },
 };
 
 const ChipInfo *chip_info(ChipType t) { return (unsigned)t < CHIP_COUNT ? &g_info[t] : NULL; }
@@ -32,8 +33,7 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
 {
     ChipCore *c;
     static const ChipInfo opna = { CHIP_CORE_YM2608, CHIPFAM_FM, "YM2608", "OPNA", 7987200, 9 };
-    static const ChipInfo sid = { CHIP_CORE_SID, CHIPFAM_PSG, "SID", "MOS 6581/8580", 985248, 3 };
-    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : t == CHIP_CORE_SID ? &sid : chip_info(t);
+    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : chip_info(t);
     if (!ci) return NULL;
     c = (ChipCore *)calloc(1, sizeof(*c));
     if (!c) return NULL;
@@ -41,8 +41,8 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
     if (!out_rate) out_rate = 44100;
     c->type = t;
     c->clock = clock;
-    if (t == CHIP_CORE_SID) c->impl = sid_create(clock, out_rate, &c->rate, &c->vt);
-    else switch (ci->family) {
+    switch (ci->family) {
+    case CHIPFAM_SID:  c->impl = sid_create(clock, out_rate, &c->rate, &c->vt); break;
     case CHIPFAM_FM:   c->impl = ymfm_create(t, clock, &c->rate, &c->vt); break;
     case CHIPFAM_PSG:  c->impl = psg_create(t, clock, out_rate, &c->rate, &c->vt); break;
     case CHIPFAM_WAVE: c->impl = wave_create(t, clock, out_rate, &c->rate, &c->vt); break;

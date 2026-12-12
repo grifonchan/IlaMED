@@ -130,7 +130,9 @@ int instr_render_chip(Instrument *in, uint32_t rate, int force)
     /* PSG/wave chips sustain forever: offer a loop in the held part */
     if (chip_info(in->patch.chip)->family != CHIPFAM_PCM) {
         uint32_t hold = (uint32_t)((uint64_t)in->chip_hold_ms * rate / 1000);
+        /* a SID voice whose sustain is 0 fades to silence while held: no loop */
         if (chip_info(in->patch.chip)->family != CHIPFAM_FM &&
+            !(in->patch.chip == CHIP_SID && !(in->patch.u.sid.sr >> 4)) &&
             ila_find_loop(s, hold / 2, hold, rate, ila_note_hz(in->chip_note), &ls, &ll)) {
             in->smp.loop_start = ls;
             in->smp.loop_len = ll;

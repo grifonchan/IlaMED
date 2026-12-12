@@ -36,7 +36,7 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_OKIM6295: return CHIP_OKIM6295;
     case VC_K051649: return CHIP_K051649;
     case VC_QSOUND: return CHIP_QSOUND;
-    case VC_SID: return CHIP_CORE_SID;
+    case VC_SID: return CHIP_SID;
     default: return CHIP_COUNT;
     }
 }
@@ -145,6 +145,61 @@ static void sid_write_cb(void *ud, uint64_t cyc, int sid, int reg, int val)
 }
 
 static void wr_le32(uint8_t *p, uint32_t v);
+void vgm_retime(VgmFile *v);
+
+/* A PSID plays forever and says nothing of where it repeats: the loop is where the notes start over.
+ * The state at the end of every play call (each voice's frequency, control, attack/decay,
+ * sustain/release, the filter routing and the volume; not the pulse width or the cutoff, which
+ * often run on across the repeat) is compared with the one a period earlier; the shortest period
+ * that holds from some point to the end of the capture, over at least one whole period, is the loop.
+ * The events past its first repeat are dropped. */
+static void sid_find_loop(VgmFile *v, double per)
+{
+    static const uint8_t used[] = { 0, 1, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 18, 19, 20, 0x17, 0x18 };
+    uint32_t n, k, i, j, P, L = 0, best = 0, cut, at;
+    uint32_t *h;
+    uint8_t r[2][32];
+    if (per < 100 || !v->nev) return;
+    n = (uint32_t)(v->total_samples / per);
+    if (n < 202) return;
+    n -= 2;                         /* the last calls may not have ended inside the capture */
+    h = (uint32_t *)malloc(n * sizeof(uint32_t));
+    if (!h) return;
+    memset(r, 0, sizeof r);
+    for (k = 0, i = 0; k < n; k++) {
+        double end = (k + 1) * per;
+        uint32_t x = 2166136261u;
+        for (; i < v->nev && v->ev[i].time < end; i++)
+            if (v->ev[i].kind == VE_WRITE && v->ev[i].chip == VC_SID && v->ev[i].reg < 32) r[v->ev[i].inst & 1][v->ev[i].reg] = (uint8_t)v->ev[i].val;
+        for (j = 0; j < sizeof used; j++) { x = (x ^ r[0][used[j]]) * 16777619u; x = (x ^ r[1][used[j]]) * 16777619u; }
+        h[k] = x;
+    }
+    for (P = (uint32_t)(10.0 * 44100 / per); P <= n / 2; P++) {    /* not a short riff at the very end */
+        int64_t q;
+        if (h[n - 1] != h[n - 1 - P]) continue;
+        for (q = (int64_t)n - 1 - P; q >= 0 && h[q] == h[q + P]; q--) ;
+        if (n - P - (uint32_t)(q + 1) >= P) { best = P; L = (uint32_t)(q + 1); break; }
+    }
+    free(h);
+    if (!best) return;
+    cut = (uint32_t)((L + best) * per + 0.5);
+    at = (uint32_t)(L * per + 0.5);
+    for (i = 0; i < v->nev && v->ev[i].time < cut; i++) ;
+    v->nev = i;
+    vgm_retime(v);
+    if (v->total_samples > cut && v->nev && v->ev[v->nev - 1].kind == VE_WAIT) {
+        VgmEvent *w = &v->ev[v->nev - 1];
+        w->val -= v->total_samples - cut;
+    } else if (v->total_samples < cut) {
+        VgmEvent e;
+        memset(&e, 0, sizeof e);
+        e.kind = VE_WAIT; e.op = 0x61; e.ch = -1; e.val = cut - v->total_samples;
+        push(v, &e);
+    }
+    for (i = 0; i < v->nev && v->ev[i].time < at; i++) ;
+    v->loop_ev = (int32_t)i;
+    vgm_retime(v);
+}
 
 static int sid_load(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errlen)
 {
@@ -189,6 +244,7 @@ static int sid_load(VgmFile *v, const uint8_t *data, uint32_t len, char *err, in
     snprintf(v->system, sizeof v->system, "Commodore 64 (%s, %d)", h.ntsc ? "NTSC" : "PAL", h.model[0]);
     if (b.third) snprintf(v->missing_chips, sizeof v->missing_chips, "3rd SID");
     vgm_retime(v);
+    if (st.calls) sid_find_loop(v, (double)secs * 44100 / st.calls);
     v->sid_sum = ev_sum(v);
     err[0] = 0;
     return 1;

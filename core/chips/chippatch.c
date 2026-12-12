@@ -26,6 +26,7 @@ int chippatch_voices(ChipType t)
     case CHIP_SN76489: return 3;
     case CHIP_NAMCO_WSG: return 8;
     case CHIP_K051649: return 5;
+    case CHIP_SID: return 3;
     default: return 0;
     }
 }
@@ -73,8 +74,106 @@ void chippatch_default(ChipPatch *p, ChipType chip)
         for (i = 0; i < 32; i++)  /* triangle */
             p->u.wave.wave[i] = (int8_t)(i < 16 ? -128 + i * 16 : 127 - (i - 16) * 16);
         break;
+    case CHIPFAM_SID:   /* a plucked pulse */
+        p->u.sid.ad = 0x09; p->u.sid.sr = 0xA9;
+        p->u.sid.n = 1; p->u.sid.loop = 0xff; p->u.sid.ctrl[0] = 0x40;
+        p->u.sid.pw = 0x800; p->u.sid.pw_lo = 0; p->u.sid.pw_hi = 4095;
+        p->u.sid.cutoff = 1024;
+        p->u.sid.frame_cyc = 19656;
+        break;
     default: break;
     }
+}
+
+double chippatch_tick_hz(const ChipPatch *p)
+{
+    if (p->chip == CHIP_SID && p->u.sid.frame_cyc)
+        return (double)((p->clock & 0x3fffffff) ? (p->clock & 0x3fffffff) : chip_info(CHIP_SID)->def_clock) / p->u.sid.frame_cyc;
+    return 60.0;
+}
+
+/* ------------------------------------------------------------------ */
+/* SID                                                                 */
+/* ------------------------------------------------------------------ */
+#define SID_NOW (-2)        /* chip_sid.cpp: a write made now */
+
+static void sid_w(ChipLive *l, int reg, int val) { chip_write(l->core, SID_NOW, (uint32_t)reg, (uint32_t)(val & 255)); }
+
+static int sid_frame(const SidPatch *s, int t)
+{
+    int n = s->n ? s->n : 1;
+    if (t < n) return t;
+    if (s->loop < n) return s->loop + (t - n) % (n - s->loop);
+    return n - 1;
+}
+
+static void sid_freq(ChipLive *l, int v, int reg_voice, double hz)
+{
+    uint32_t clk = l->patch->clock & 0x3fffffff;
+    double f = hz * 16777216.0 / (clk ? clk : 985248);
+    int fr = f < 0 ? 0 : f > 65535 ? 65535 : (int)(f + 0.5);
+    (void)v;
+    sid_w(l, reg_voice * 7, fr & 255);
+    sid_w(l, reg_voice * 7 + 1, fr >> 8);
+}
+
+/* the filter's routing for voice v (the other voices keep theirs) and its cutoff */
+static void sid_filter(ChipLive *l, int v)
+{
+    const SidPatch *s = &l->patch->u.sid;
+    int i, route = 0, cut = l->sidcut[v];
+    for (i = 0; i < 3; i++) if (l->on[i] && (l->patch->u.sid.filt & 1)) route |= 1 << i;
+    sid_w(l, 0x15, cut & 7);
+    sid_w(l, 0x16, cut >> 3);
+    sid_w(l, 0x17, (s->res << 4) | route);
+    sid_w(l, 0x18, (s->filt & 0x70) | 0x0F);
+}
+
+/* frame t of voice v's program (t = 0: the gate-on) */
+static void sid_step(ChipLive *l, int v, int t, int gate)
+{
+    const SidPatch *s = &l->patch->u.sid;
+    int i = sid_frame(s, t), pw;
+    if (t > 0) {
+        /* the pulse width sweep */
+        pw = l->sidpw[v] + s->pw_step * l->siddir[v];
+        switch (s->pw_mode) {
+        case 1:
+            if (pw > s->pw_hi) { pw = s->pw_hi; l->siddir[v] = (int8_t)-l->siddir[v]; }
+            if (pw < s->pw_lo) { pw = s->pw_lo; l->siddir[v] = (int8_t)-l->siddir[v]; }
+            break;
+        case 2: pw &= 4095; break;
+        case 3: if (pw > s->pw_hi) pw = s->pw_hi; if (pw < s->pw_lo) pw = s->pw_lo; break;
+        default: pw = l->sidpw[v]; break;
+        }
+        l->sidpw[v] = (int16_t)(pw < 0 ? 0 : pw > 4095 ? 4095 : pw);
+        if (s->cut_step) {
+            int c = l->sidcut[v] + s->cut_step;
+            l->sidcut[v] = (int16_t)(c < 0 ? 0 : c > 2047 ? 2047 : c);
+            if (s->filt & 1) sid_filter(l, v);
+        }
+    }
+    sid_w(l, v * 7 + 2, l->sidpw[v] & 255);
+    sid_w(l, v * 7 + 3, l->sidpw[v] >> 8);
+    if (t == 0 || s->arp[i] != s->arp[sid_frame(s, t - 1)]) {
+        sid_freq(l, v, v, patch_hz(l->patch, l->note[v] + s->arp[i]));
+        if (s->ctrl[i] & 6) sid_freq(l, v, (v + 2) % 3, patch_hz(l->patch, l->note[v] + s->arp[i] + s->mod_semi));
+    }
+    /* gate 2: before the envelope opens (a rendered ADSR delay): the program's own control, gate off */
+    sid_w(l, v * 7 + 4, !gate && (s->rctrl & 1) ? s->rctrl & 0xFE : (s->ctrl[i] & 0xFE) | (gate == 1 ? 1 : 0));
+}
+
+static void sid_note_on(ChipLive *l, int v)
+{
+    const SidPatch *s = &l->patch->u.sid;
+    l->sidpw[v] = (int16_t)(s->pw & 4095);
+    l->siddir[v] = 1;
+    l->sidcut[v] = (int16_t)(s->cutoff & 2047);
+    sid_w(l, v * 7 + 4, s->ctrl[0] & 0xFE);       /* the gate goes off, then on: a new attack */
+    sid_w(l, v * 7 + 5, s->ad);
+    sid_w(l, v * 7 + 6, s->sr);
+    sid_filter(l, v);
+    sid_step(l, v, 0, 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -386,6 +485,12 @@ void chiplive_init(ChipLive *l, ChipCore *c, const ChipPatch *p)
     case CHIP_K051649:
         chip_write(c, 3, 0, 0);
         break;
+    case CHIP_SID: {
+        int v;
+        for (v = 0; v < 3; v++) { sid_w(l, v * 7 + 4, 0); sid_w(l, v * 7 + 5, 0); sid_w(l, v * 7 + 6, 0); }
+        sid_w(l, 0x18, (p->u.sid.filt & 0x70) | 0x0F);
+        break;
+    }
     default: break;
     }
     chiplive_set_patch(l, p);
@@ -410,6 +515,7 @@ void chiplive_note_on(ChipLive *l, int voice, int note)
     if (voice < 0 || voice >= chippatch_voices(p->chip)) return;
     l->note[voice] = note;
     l->tick[voice] = 0;
+    if (ci->family == CHIPFAM_SID) { l->on[voice] = 1; sid_note_on(l, voice); return; }
     arp = macro_arp(p, 0);
     if (ci->family == CHIPFAM_FM) {
         if (l->on[voice]) fm_off(l, voice);
@@ -446,6 +552,7 @@ void chiplive_note_off(ChipLive *l, int voice)
     if (voice < 0 || voice >= chippatch_voices(p->chip) || !l->on[voice]) return;
     l->on[voice] = 2;
     if (ci->family == CHIPFAM_FM) { fm_off(l, voice); return; }
+    if (ci->family == CHIPFAM_SID) { sid_step(l, voice, l->tick[voice], 0); return; }   /* the release */
     /* PSG/wave chips have no release: cut (macro release could be added) */
     psgwave_vol(l, voice, 0);
     if (p->chip == CHIP_AY8910) ay_mixer(l);
@@ -461,6 +568,10 @@ void chiplive_tick(ChipLive *l)
     const ChipPatch *p = l->patch;
     const ChipInfo *ci = chip_info(p->chip);
     int v, n = chippatch_voices(p->chip);
+    if (ci->family == CHIPFAM_SID) {    /* the program goes on in the release too */
+        for (v = 0; v < n; v++) if (l->on[v]) { l->tick[v]++; sid_step(l, v, l->tick[v], l->on[v] == 1 ? 1 : l->on[v] == 3 ? 2 : 0); }
+        return;
+    }
     if (!p->macro.len) return;
     for (v = 0; v < n; v++) {
         int t, arp;
@@ -502,10 +613,13 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
     int32_t *acc;
     int16_t *out;
     int released = 0;
+    uint32_t gate_at = 0;             /* SID: the envelope opens here; the sample starts here */
 
     *len = 0;
     if (hold_ms + release_ms > 20000) release_ms = hold_ms < 20000 ? 20000 - hold_ms : 0;
-    on_frames = (uint32_t)((uint64_t)hold_ms * rate / 1000);
+    if (p->chip == CHIP_SID && p->u.sid.delay)
+        gate_at = (uint32_t)((uint64_t)p->u.sid.delay * 256 * rate / ((p->clock & 0x3fffffff) ? (p->clock & 0x3fffffff) : 985248));
+    on_frames = gate_at + (uint32_t)((uint64_t)hold_ms * rate / 1000);
     total = on_frames + (uint32_t)((uint64_t)release_ms * rate / 1000);
     if (!total) return NULL;
     core = chip_create(p->chip, p->clock, rate);
@@ -516,8 +630,26 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
     if (!out || !stp || !acc) { free(out); free(stp); free(acc); chip_destroy(core); return NULL; }
     chip_stream_init(stp, core, rate);
     chiplive_init(&live, core, p);
+    if (p->chip == CHIP_SID) {
+        /* a SID just made thumps at its first gate-on (its waveform output and output filter start from 0):
+         * the voice runs its waveform silently first, then has the test bit on for a frame, like a music
+         * player's hard restart */
+        uint32_t w = rate * 3 / 10, t = (uint32_t)(rate / chippatch_tick_hz(p));
+        int k, wave = 0x20;
+        for (k = 0; k < p->u.sid.n; k++) if (p->u.sid.ctrl[k] & 0xF0) { wave = p->u.sid.ctrl[k] & 0xF0; break; }
+        sid_w(&live, 4, wave);
+        while (w) {
+            uint32_t n = w > 512 ? 512 : w;
+            memset(acc, 0, n * 2 * sizeof(int32_t));
+            chip_stream_mix(stp, acc, n);
+            w -= n;
+            if (w <= t && w + n > t) sid_w(&live, 4, 0x08);
+        }
+    }
     chiplive_note_on(&live, 0, note);
-    tick_frames = rate / 60;
+    if (gate_at) { live.on[0] = 3; sid_w(&live, 4, p->u.sid.ctrl[0] & 0xFE); }   /* the program runs, the gate waits */
+    tick_frames = p->chip == CHIP_SID ? (uint32_t)(rate / chippatch_tick_hz(p) + 0.5) : rate / 60;
+    if (!tick_frames) tick_frames = 1;
     next_tick = tick_frames;
 
     while (pos < total) {
@@ -525,11 +657,18 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
         if (n > 512) n = 512;
         if (!released && pos + n > on_frames) n = on_frames - pos;
         if (pos + n > next_tick) n = next_tick - pos;
+        if (live.on[0] == 3 && pos + n > gate_at) n = gate_at - pos;
         if (n) {
             memset(acc, 0, n * 2 * sizeof(int32_t));
             chip_stream_mix(stp, acc, n);
             for (i = 0; i < n; i++) out[pos + i] = clip16((acc[i * 2] + acc[i * 2 + 1]) >> 1);
             pos += n;
+        }
+        if (live.on[0] == 3 && pos >= gate_at) {
+            const SidPatch *s = &p->u.sid;
+            int t = live.tick[0], k = t < s->n ? t : s->loop < s->n ? s->loop + (t - s->n) % (s->n - s->loop) : s->n - 1;
+            live.on[0] = 1;
+            sid_w(&live, 4, (s->ctrl[k] & 0xFE) | 1);
         }
         if (pos == next_tick) { chiplive_tick(&live); next_tick += tick_frames; }
         if (!released && pos >= on_frames) { chiplive_note_off(&live, 0); released = 1; }
@@ -538,6 +677,10 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
     free(stp);
     free(acc);
 
+    if (gate_at) {                    /* the sample starts where the envelope opens */
+        memmove(out, out + gate_at, (total - gate_at) * sizeof(int16_t));
+        total -= gate_at; on_frames -= gate_at;
+    }
     /* trim trailing silence after key off */
     {
         uint32_t end = total;
@@ -634,6 +777,18 @@ void chippatch_serialize(const ChipPatch *p, uint8_t out[CHIPPATCH_SER_SIZE])
     case CHIPFAM_WAVE:
         memcpy(u, p->u.wave.wave, 32);
         break;
+    case CHIPFAM_SID: {
+        const SidPatch *s = &p->u.sid;
+        u[0] = s->ad; u[1] = s->sr; u[2] = s->n; u[3] = s->loop;
+        memcpy(u + 4, s->ctrl, SIDP_FRAMES);
+        memcpy(u + 28, s->arp, SIDP_FRAMES);
+        wr_be16(u + 52, s->pw); wr_be16(u + 54, (uint16_t)s->pw_step);
+        wr_be16(u + 56, s->pw_lo); wr_be16(u + 58, s->pw_hi);
+        u[60] = s->pw_mode; u[61] = s->filt; u[62] = s->res; u[63] = (uint8_t)s->mod_semi;
+        wr_be16(u + 64, s->cutoff); wr_be16(u + 66, (uint16_t)s->cut_step); wr_be16(u + 68, s->frame_cyc);
+        u[70] = s->delay; u[71] = s->rctrl;
+        break;
+    }
     default: break;
     }
     out[112] = p->macro.len; out[113] = p->macro.loop;
@@ -668,6 +823,21 @@ int chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len)
     case CHIPFAM_WAVE:
         memcpy(p->u.wave.wave, u, 32);
         break;
+    case CHIPFAM_SID: {
+        SidPatch *s = &p->u.sid;
+        s->ad = u[0]; s->sr = u[1];
+        s->n = u[2] >= 1 && u[2] <= SIDP_FRAMES ? u[2] : 1;
+        s->loop = u[3] < s->n ? u[3] : 0xff;
+        memcpy(s->ctrl, u + 4, SIDP_FRAMES);
+        memcpy(s->arp, u + 28, SIDP_FRAMES);
+        s->pw = rd_be16(u + 52) & 4095; s->pw_step = (int16_t)rd_be16(u + 54);
+        s->pw_lo = rd_be16(u + 56) & 4095; s->pw_hi = rd_be16(u + 58) & 4095;
+        s->pw_mode = u[60] & 3; s->filt = u[61] & 0x71; s->res = u[62] & 15; s->mod_semi = (int8_t)u[63];
+        s->cutoff = rd_be16(u + 64) & 2047; s->cut_step = (int16_t)rd_be16(u + 66); s->frame_cyc = rd_be16(u + 68);
+        if (!s->frame_cyc) s->frame_cyc = 19656;
+        s->delay = u[70]; s->rctrl = u[71];
+        break;
+    }
     default: break;
     }
     p->macro.len = in[112] > MACRO_LEN ? MACRO_LEN : in[112];

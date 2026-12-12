@@ -18,12 +18,22 @@ static int export_size(Song *s, IlaBuf *b, ModWarnings *w, uint32_t max_bytes)
     return mod_export_mem(s, &eo, b, w);
 }
 
-int v2s_assist_propose(const VgmFile *v, const V2SOptions *o, Song *s, V2SPlan *p, char *msg, int msglen)
+/* a MOD holds 31 samples: the least used sounds take the place of the nearest kept, not dropped at the export */
+static V2SOptions mod_options(const V2SOptions *o)
+{
+    V2SOptions m = *o;
+    if (m.max_instr <= 0 || m.max_instr > 31) m.max_instr = 31;
+    return m;
+}
+
+int v2s_assist_propose(const VgmFile *v, const V2SOptions *o0, Song *s, V2SPlan *p, char *msg, int msglen)
 {
     V2SReport r;
     IlaBuf b;
     ModWarnings w;
     int i;
+    V2SOptions mo = mod_options(o0);
+    const V2SOptions *o = &mo;
     memset(p, 0, sizeof(*p));
     if (!vgm_to_song(v, o, s, &r)) { snprintf(msg, msglen, "%s", r.msg); return 0; }
     p->bpm = (s->bpm * 100 + s->bpm_frac + 50) / 100;
@@ -31,6 +41,7 @@ int v2s_assist_propose(const VgmFile *v, const V2SOptions *o, Song *s, V2SPlan *
     for (i = 0; i < s->seq_len; i++) p->seconds += s->blocks[s->seq[i]]->rows;
     p->seconds *= 2.5 * s->tpl / (s->bpm + s->bpm_frac / 100.0);
     p->patterns = s->num_blocks;
+    if (v->clock[VC_SID]) p->frame_bpm = (int)(r.bpm / r.tpl + 0.5);
     if (v->loop_ev >= 0 && v->loop_samples && v->loop_samples < v->total_samples && !o->end)
         p->loop_at = (v->total_samples - v->loop_samples) / 44100.0 - (v->total_samples / 44100.0 - p->seconds);
     if (p->loop_at < 0) p->loop_at = 0;
@@ -60,15 +71,20 @@ int v2s_assist_fit(const V2SPlan *p, V2SPlan *w)
     int max = w->patterns > V2S_MOD_MAX_PATTERNS ? V2S_MOD_MAX_PATTERNS : w->patterns, tpl, bpm;
     if (max < 1 || w->bpm < 32 || w->tpl < 1) return 0;
     if (v2s_assist_patterns(p, w->bpm, w->tpl) <= max) return 1;    /* nothing to change */
+    if (p->frame_bpm >= 32 && p->frame_bpm <= 255 && w->bpm == p->bpm)  /* SID: more calls per row, same tick */
+        for (tpl = w->tpl + 1; tpl <= 31; tpl++)
+            if (v2s_assist_patterns(p, p->frame_bpm, tpl) <= max) { w->bpm = p->frame_bpm; w->tpl = tpl; return 1; }
     for (tpl = w->tpl; tpl <= 31; tpl++)                              /* the shortest rows that fit */
         for (bpm = tpl == w->tpl ? w->bpm - 1 : 255; bpm >= 32; bpm--)
             if (v2s_assist_patterns(p, bpm, tpl) <= max) { w->bpm = bpm; w->tpl = tpl; return 1; }
     return 0;
 }
 
-int v2s_assist_apply(const VgmFile *v, const V2SOptions *o, const V2SPlan *proposal, const V2SPlan *want,
+int v2s_assist_apply(const VgmFile *v, const V2SOptions *o0, const V2SPlan *proposal, const V2SPlan *want,
                      Song *s, IlaBuf *mod, ModWarnings *w, char *msg, int msglen)
 {
+    V2SOptions mo = mod_options(o0);
+    const V2SOptions *o = &mo;
     V2SReport r;
     int need, maxpat = want->patterns, dropped = 0, ok;
     memset(mod, 0, sizeof(*mod));
@@ -82,8 +98,12 @@ int v2s_assist_apply(const VgmFile *v, const V2SOptions *o, const V2SPlan *propo
     if ((s->bpm * 100 + s->bpm_frac + 50) / 100 != want->bpm || s->tpl != want->tpl) {
         V2SOptions f = *o;
         if (want->bpm != proposal->bpm || want->tpl != proposal->tpl) {   /* else: exactly the proposal */
-            f.bpm = want->bpm;
-            f.tpl = want->tpl;
+            if (proposal->frame_bpm && want->bpm == proposal->frame_bpm)
+                f.sid_calls = want->tpl;      /* SID: rows of whole player calls, on the music's own clock */
+            else {
+                f.bpm = want->bpm;
+                f.tpl = want->tpl;
+            }
         }
         if (!vgm_to_song(v, &f, s, &r)) { snprintf(msg, msglen, "%s", r.msg); return 0; }
         dropped = r.notes_dropped;

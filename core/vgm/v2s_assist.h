@@ -24,6 +24,8 @@ typedef struct {
     int    max_kb;            /* proposal: size of the MOD; request: at most */
     double seconds;           /* proposal only: length of the song */
     double loop_at;           /* proposal only: where the loop starts (a block starts there), 0 = none */
+    int    frame_bpm;         /* proposal only: SID music, the BPM at which a tick is one call of its player
+                               * (rows of whole calls keep the notes on time), 0 = none */
 } V2SPlan;
 
 /* Convert as plain Convert does, into s, and measure the result */

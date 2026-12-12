@@ -1,7 +1,7 @@
 /*
  * IlaMED - the C64's SID (MOS 6581 / 8580) via reSID 1.0 (Dag Lem, GPL-2.0-or-later)
  *
- * A core used only to play SID music (CHIP_CORE_SID), like the YM2608's: clock bit 31 asks for
+ * CHIP_SID: SID music and SID instruments. Clock bit 31 asks for
  * the 8580, else the 6581. Writes are the SID's registers 0-0x18; the output is mono, given on
  * both sides, at the mixer's rate (reSID's own interpolation).
  *
@@ -139,3 +139,51 @@ extern "C" void *sid_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, c
     *vt = &sid_vt;
     return s;
 }
+
+/* ------------------------------------------------------------------ */
+/* The envelopes of a SID's three voices alone (reSID's own envelope generators), for the converter:
+ * how long a hard restart keeps a new note silent (the rate counter's wrap, the "ADSR delay"), and
+ * where an envelope is. Cheap: no oscillators, no filter. */
+struct Env : reSID::EnvelopeGenerator { int level() const { return envelope_counter; } };
+struct SidEnv { Env e[3]; };
+
+extern "C" void *sidenv_new(int is8580)
+{
+    SidEnv *s = (SidEnv *)malloc(sizeof(SidEnv));
+    if (!s) return NULL;
+    new (s) SidEnv();
+    for (int i = 0; i < 3; i++) { s->e[i].set_chip_model(is8580 ? reSID::MOS8580 : reSID::MOS6581); s->e[i].reset(); }
+    return s;
+}
+
+extern "C" void *sidenv_copy(const void *p)
+{
+    SidEnv *s = (SidEnv *)malloc(sizeof(SidEnv));
+    if (!s) return NULL;
+    new (s) SidEnv(*(const SidEnv *)p);
+    return s;
+}
+
+extern "C" void sidenv_free(void *p) { if (p) { ((SidEnv *)p)->~SidEnv(); free(p); } }
+
+/* a SID register write (only the voices' control, attack/decay and sustain/release matter) */
+extern "C" void sidenv_write(void *p, int reg, int val)
+{
+    SidEnv *s = (SidEnv *)p;
+    if (reg < 0 || reg >= 21) return;
+    switch (reg % 7) {
+    case 4: s->e[reg / 7].writeCONTROL_REG((reSID::reg8)val); break;
+    case 5: s->e[reg / 7].writeATTACK_DECAY((reSID::reg8)val); break;
+    case 6: s->e[reg / 7].writeSUSTAIN_RELEASE((reSID::reg8)val); break;
+    default: break;
+    }
+}
+
+extern "C" void sidenv_clock(void *p, uint32_t cycles)
+{
+    SidEnv *s = (SidEnv *)p;
+    for (int i = 0; i < 3; i++) s->e[i].clock((reSID::cycle_count)cycles);
+}
+
+/* the voice's envelope level, 0-255 */
+extern "C" int sidenv_level(void *p, int voice) { return ((SidEnv *)p)->e[voice].level(); }

@@ -60,6 +60,34 @@ typedef struct {
     int8_t   wave[32];        /* signed 8-bit (WSG uses top 4 bits) */
 } WavePatch;
 
+/* SID (6581/8580): one voice and what it does frame by frame from the gate-on (the program of a
+ * C64 music player's instrument). After the last frame the program goes back to 'loop' or keeps
+ * the last frame. The pulse width and the filter's cutoff sweep on their own, every frame. */
+#define SIDP_FRAMES 24
+typedef struct {
+    uint8_t  ad, sr;                /* attack/decay, sustain/release (the SID's registers 5 and 6) */
+    uint8_t  n;                     /* frames of the program, 1..SIDP_FRAMES */
+    uint8_t  loop;                  /* frame after the last one; 0xff = keep the last */
+    uint8_t  ctrl[SIDP_FRAMES];     /* control register without the gate: waveform, test, ring, sync */
+    int8_t   arp[SIDP_FRAMES];      /* semitones from the note */
+    uint16_t pw;                    /* pulse width at the gate-on, 0-4095 */
+    int16_t  pw_step;               /* added every frame */
+    uint16_t pw_lo, pw_hi;          /* where a sweep turns back (mode 1) or stops (mode 3) */
+    uint8_t  pw_mode;               /* 0 fixed, 1 back and forth, 2 round (0-4095), 3 stop at the limit */
+    uint8_t  filt;                  /* bit 0: the voice goes through the filter; bits 4-6: low, band, high pass */
+    uint8_t  res;                   /* filter resonance 0-15 */
+    int8_t   mod_semi;              /* ring / sync: the modulating voice's pitch, semitones from the note */
+    uint16_t cutoff;                /* filter cutoff at the gate-on, 0-2047 */
+    int16_t  cut_step;              /* added every frame (kept in 0-2047) */
+    uint16_t frame_cyc;             /* SID cycles from one frame to the next (19656: PAL, 50 Hz) */
+    uint8_t  delay;                 /* rendering a sample: the envelope opens this many 256 cycles after the
+                                     * gate-on (a hard restart's ADSR delay) while the program already runs;
+                                     * the sample starts there. Live play ignores it */
+    uint8_t  rctrl;                 /* bit 0 set: the control register (its other bits) from the gate-off on,
+                                     * as the player writes it then (a test bit or no waveform: silent);
+                                     * 0: the release goes on with the program */
+} SidPatch;
+
 #define MACRO_LEN 64
 /* Per-tick (60 Hz) macro, used by PSG and wavetable chips; for FM it
  * modulates the carrier level. */
@@ -83,6 +111,7 @@ typedef struct ChipPatch {
         OplPatch  opl;
         PsgPatch  psg;
         WavePatch wave;
+        SidPatch  sid;
     } u;
     ChipMacro macro;
 } ChipPatch;
@@ -100,6 +129,8 @@ typedef struct {
     int              note[CHIPLIVE_VOICES];
     int              tick[CHIPLIVE_VOICES];
     uint8_t          on[CHIPLIVE_VOICES];   /* 1 = key on, 2 = released */
+    int16_t          sidpw[CHIPLIVE_VOICES], sidcut[CHIPLIVE_VOICES];  /* SID: pulse width and cutoff now */
+    int8_t           siddir[CHIPLIVE_VOICES];                          /* SID: pulse width sweep direction */
 } ChipLive;
 
 int  chippatch_voices(ChipType t);                      /* voices usable for live play */
@@ -107,7 +138,8 @@ void chiplive_init(ChipLive *l, ChipCore *c, const ChipPatch *p);   /* also writ
 void chiplive_set_patch(ChipLive *l, const ChipPatch *p);           /* reload patch on all voices */
 void chiplive_note_on(ChipLive *l, int voice, int note);           /* note: MIDI 0-127 */
 void chiplive_note_off(ChipLive *l, int voice);
-void chiplive_tick(ChipLive *l);                                    /* call at 60 Hz */
+void chiplive_tick(ChipLive *l);                                    /* call at 60 Hz (SID: chippatch_tick_hz) */
+double chippatch_tick_hz(const ChipPatch *p);                       /* 60, or a SID program's frame rate */
 
 /* Offline render: returns malloc'ed mono 16-bit sample, frames in *len.
  * hold_ms: key-on time, release_ms: tail after key off (trimmed on silence). */

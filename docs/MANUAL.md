@@ -527,7 +527,8 @@ Il VGM Editor apre i file **.sid** nel formato **PSID** (quasi tutti quelli dell
 - **Lista**: la colonna della porta mostra **c00**–**c23**, cioè il ciclo del chip in cui avviene la scrittura, dentro il suo campione a 44,1 kHz. IlaMED tiene la temporizzazione esatta al ciclo, perché alcuni suoni (per esempio il riavvio di una nota a gate spento e riacceso pochi cicli dopo) cambiano se le scritture cadono nello stesso istante. I GATE accesi sono in verde.
 - **Nel progetto**: finché non modifichi gli eventi, il progetto salva il file SID originale con il brano e la durata scelti, pochi KB invece delle centinaia di KB della registrazione. Quando li modifichi, salva la registrazione.
 - **Save...** scrive sempre un `.vgm`, con un comando proprio di IlaMED per il SID: lo rileggono solo IlaMED e i programmi che conoscono quel comando, non gli altri lettori VGM.
-- **Conversione in modulo**: non ancora disponibile per i SID (arriva con la prossima versione). La conversione (**To module...** sul desktop e su FamiOS, **Module...** sull'Amiga) lo dice.
+- **Conversione in modulo**: **To module...** (desktop e FamiOS) o **Module...** (Amiga) converte il brano come un VGM (sezione 11, e [SID → modulo](#sid--modulo) per quello che cambia).
+- **Loop**: i file SID non dicono dove il brano ricomincia. Se la durata scelta contiene almeno una ripetizione intera, IlaMED trova il punto in cui le note ricominciano, tiene un solo giro e da lì il brano si ripete, sia nell'ascolto sia nel modulo convertito. Molti brani durano più di 3 minuti: per avere il loop scegli una durata più lunga del brano (fino a 600 s).
 - **Non supportati per ora**:
   - i file **RSID**, che richiedono un Commodore 64 completo: IlaMED lo dice e non li apre;
   - il formato **MUS** (Sidplayer);
@@ -607,6 +608,21 @@ Gli strumenti chip non hanno bisogno del VGM: la patch è nello strumento.
 
 **Tempo risultante**: BPM e TPL vengono scelti in modo che la durata di riga sia il più possibile esatta.
 
+### SID → modulo
+
+Un file SID (sezione 10, [File SID](#file-sid-commodore-64)) si converte come un VGM, con queste differenze:
+
+- **Strumenti**: una nota va dall'accensione allo spegnimento del gate della voce. Lo strumento è il suo **programma**: i primi frame (fino a 24) con forma d'onda, test bit, ring e sync, arpeggio, la **larghezza d'impulso** (fissa o che si muove, avanti e indietro o in giro) e il **filtro** (modo, risonanza, cutoff e il suo movimento), con l'inviluppo ADSR della voce. reSID lo suona e ne fa il sample. Un programma che alla fine si ripete continua a ripetersi nel sample; uno che si ferma tiene l'ultimo frame. Le note che salgono o scendono lentamente (slide, vibrato) restano cambi d'altezza nel pattern (**0FFD** + **15xx**), non entrano nello strumento.
+- **Righe e tick**: la musica SID cambia a ogni chiamata del suo programma (50 volte al secondo in PAL, 60 in NTSC). Una riga è un numero intero di chiamate (fino a 8): il più grande con cui nove note su dieci cominciano su una riga e quasi mai due note della stessa voce cadono nella stessa riga. Un tick è una chiamata.
+- **Hard restart**: molti player spengono la voce poco prima della nota successiva, e l'inviluppo del chip riparte solo dopo un'attesa (circa 33 ms, il *ritardo ADSR*). IlaMED fa girare gli inviluppi del SID insieme alla musica e misura quell'attesa: la nota parte dove si sente davvero, con un ritardo in tick (**1Fx0**) se cade dentro una riga, e il sample comincia nel punto del programma in cui l'inviluppo si apre.
+- **Fine delle note**: una nota che il player ammutolisce (test bit o nessuna forma d'onda) o il cui rilascio dura meno di una riga si ferma sul tick giusto (**18xx**); le altre hanno lo stop e il rilascio del chip come le voci FM. Una nota che riparte mentre la precedente sfuma riparte dal livello vero dell'inviluppo (**19xx**).
+- **Qualità**: **Faithful**, **Balanced** e **Compact** quantizzano in modo più o meno fine la larghezza d'impulso (in proporzione alla distanza dal bordo: vicino al 50% conta poco, vicino a 0 molto) e il filtro. Gli strumenti SID coprono due ottave ciascuno.
+- **Quanti strumenti**: su 112 brani HVSC di prova (3 minuti ciascuno) la mediana è 74 strumenti, uno su dieci ne ha più di 240. Oltre 255, una nota prende lo strumento più simile che c'è.
+- **Righe**: una riga dura quanto il numero di chiamate che tiene le note di una voce su righe diverse; nei brani di prova di solito è una chiamata sola (circa 9.000 righe per 3 minuti) e le note perse sono lo 0,05%.
+- **ProTracker**: un MOD ha 31 sample, una colonna di effetti e al massimo 100 pattern. Un SID convertito con una riga per chiamata di solito non ci sta: per un MOD usa la **conversione assistita**. Tiene 31 strumenti (vedi sotto) e, se i pattern sono troppi, allunga le righe di chiamate intere (BPM 125 in PAL, 150 in NTSC, con speed 2, 3...), così le note restano sul tempo del C64. Commando: 71 pattern a speed 2, 249 KB. Il formato IlaMED (e MED) non ha questi limiti.
+- **Sull'Amiga**: la conversione usa reSID come l'ascolto (servono gli stessi 9 MB di Fast RAM); il risultato è identico a quello del PC.
+- **Chip Lab**: il SID compare nella lista dei chip e i suoi strumenti si suonano, ma i parametri di un programma SID non hanno ancora un editor.
+
 ### Più file VGM in una volta
 
 **Project → Import VGM files as songs...** (Amiga e desktop; su FamiOS **File → Import VGM files as songs...**, fino a 64 file per volta) sceglie più file VGM/VGZ (sull'Amiga: **Shift**-clic nel requester), chiede la **qualità** degli strumenti chip (**Faithful**, **Balanced**, **Compact**, come sopra; su FamiOS vale quella scelta nelle opzioni della finestra VGM) e li converte tutti, ognuno come un **brano del progetto** (sezione 21), con le impostazioni di partenza della finestra VGM to module. I brani vengono aggiunti al progetto aperto; se il progetto è nuovo e vuoto, il suo brano vuoto viene tolto. I file sono convertiti in ordine alfabetico, il nome del brano è il titolo del VGM (o il nome del file). Alla fine un riepilogo dice quanti file sono stati convertiti, quali no e perché, e quanti strumenti sono condivisi.
@@ -615,7 +631,7 @@ Gli strumenti chip non hanno bisogno del VGM: la patch è nello strumento.
 
 Limiti: 64 brani e 255 strumenti per progetto. Un file che non ci sta, o che non si converte, viene saltato e indicato nel riepilogo.
 
-**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima; `ILA_V2S_QUALITY=0`, `1` o `2` sceglie la qualità (Faithful, Balanced, Compact); `ILA_V2S_KEEPVGM=1` tiene una copia dei VGM nel progetto. `ilarender resample in.ilmd strumento(hex) Hz out.ilmd` è il bottone Resample (il VGM viene cercato come sopra).
+**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima; `ILA_V2S_QUALITY=0`, `1` o `2` sceglie la qualità (Faithful, Balanced, Compact); `ILA_V2S_KEEPVGM=1` tiene una copia dei VGM nel progetto; `ILA_V2S_MAXINSTR=31` (per `vgm2ilmd`) unisce i suoni meno usati fino a 31 strumenti, come la conversione assistita. `ilarender resample in.ilmd strumento(hex) Hz out.ilmd` è il bottone Resample (il VGM viene cercato come sopra).
 
 ### Assisted conversion (conversione assistita)
 
@@ -627,13 +643,15 @@ Accanto a **Convert** c'è **Assisted conversion**. IlaMED fa prima una conversi
 | **Max patterns** (1-100) | Il massimo di pattern da 64 righe. Cambiandolo, BPM (e se serve speed) si adeguano da soli nei loro campi quando il brano non ci starebbe (BPM più basso, speed più alta). Alzando il limite non cambiano. |
 | **Max KB** (0 = nessun limite) | La dimensione massima del file MOD. Per starci l'export abbassa di ottave la frequenza dei sample più grandi e poi, se serve, accorcia i sample senza loop. |
 
+**31 strumenti**: la conversione assistita fa al massimo 31 strumenti, quanti sample ha un MOD. Se il brano ne chiede di più, i suoni usati meno volte prendono il posto del suono più simile dello stesso chip che resta (per il SID: stesso ADSR, forma d'onda, filtro, larghezza d'impulso vicina): le note restano tutte, cambia il loro timbro. I sample PCM contano nei 31 ma non vengono uniti. Nei brani SID di prova il MOD è venuto simile al modulo IlaMED completo (mopi 0,65 contro 0,63, Teen Spirit 0,57 contro 0,58, Commando 0,63; 1 = identico all'originale).
+
 La riga **With these values** mostra quanti pattern verrebbero e quanto dura ciascuno. **Convert + save MOD** converte, carica il brano nell'editor e chiede dove salvare il MOD. Se i limiti non si possono rispettare non viene fatto nulla e il messaggio dice perché. Righe più lunghe significano meno precisione: il messaggio finale dice quante note non hanno trovato posto. Il MOD salvato è quello che rispetta il limite di dimensione; il brano nell'editor ha i sample interi, quindi un successivo **Export MOD** non applica il limite.
 
 ### Non vengono convertiti
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;
 - l'eco del DSP QSound (nel VGM Editor si sente, nel modulo no);
-- oltre 255 strumenti, i meno usati vengono scartati.
+- oltre 255 strumenti, i meno usati vengono scartati (per il SID prendono lo strumento più simile).
 
 ---
 

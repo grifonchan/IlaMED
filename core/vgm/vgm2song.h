@@ -47,6 +47,9 @@ typedef struct {
                                * at its own note, up to the instrument limit); -1: one instrument per voice */
     int      keep_vgm;        /* v2s_add_file(): a copy of the file in the project (else linked by its path) */
     int      src_vgm;         /* the project's VGM source (Song.vsrc index + 1) the samples are linked to; 0 = none */
+    int      sid_calls;       /* SID music: calls of its player per row (one tick each), 0 = chosen from the notes */
+    int      max_instr;       /* 0 = 255; fewer (31 for a ProTracker MOD): the least used chip sounds take the nearest
+                               * one kept, before the instruments are split into ranges of notes */
     int      quality;         /* chip instruments: 0 (default) faithful: all at render_rate, one per octave;
                                * 1 balanced: each at the lowest of 8000/11025/16000/22050 Hz (at most render_rate) that holds
                                * 99% of its energy, one per octave; 2 compact: the same up to 16000 Hz, one per two octaves */

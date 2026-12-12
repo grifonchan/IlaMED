@@ -30,17 +30,16 @@ typedef enum {
     CHIP_OKIM6295,     /* OKI ADPCM                                  */
     CHIP_SEGAPCM,      /* Sega PCM (System 16/X/Y, OutRun)           */
     CHIP_QSOUND,       /* Capcom QSound (CPS2), HLE                  */
+    CHIP_SID,          /* MOS 6581/8580 - Commodore 64 (reSID); clock bit 31 = the 8580 */
     CHIP_COUNT
 } ChipType;
 
 /* a core used only to play VGM files (not a Chip Lab chip, never stored in a module):
  * the YM2608, whose voices are converted as YM2612 and AY patches */
 #define CHIP_CORE_YM2608 ((ChipType)(CHIP_COUNT + 1))
-/* the C64's SID, for SID music only (reSID): clock bit 31 = the 8580 */
-#define CHIP_CORE_SID ((ChipType)(CHIP_COUNT + 2))
 
 typedef enum {
-    CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM
+    CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM, CHIPFAM_SID
 } ChipFamily;
 
 /* ROM / data regions (VGM data block types map onto these) */
@@ -123,6 +122,13 @@ void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, 
 void *wave_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *sid_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+/* a SID's three envelope generators alone (chip_sid.cpp), for the SID converter */
+void *sidenv_new(int is8580);
+void *sidenv_copy(const void *e);
+void  sidenv_free(void *e);
+void  sidenv_write(void *e, int reg, int val);
+void  sidenv_clock(void *e, uint32_t cycles);
+int   sidenv_level(void *e, int voice);
 
 /* Growable ROM helper shared by PCM backends */
 typedef struct { uint8_t *data; uint32_t size; } ChipRom;
