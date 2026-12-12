@@ -4,6 +4,7 @@
 #include "vgm/inflate.h"
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
+#include "player.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,6 +232,88 @@ static int pan_test(void)
     return fails;
 }
 
+/* the bass drum of an OPL's rhythm mode and the SSG of the Yamaha chips, against the original: a held bass drum
+ * stops at its key-off and is as loud as on the chip; every volume of a quiet SSG voice comes out at its own level,
+ * also a change right after the note starts (on the same row); the hardware envelope falls as on the chip */
+static double rms_at(const int16_t *d, double t0, double t1)
+{
+    long i, a = (long)(t0 * 44100), b = (long)(t1 * 44100);
+    double m = 0, q = 0;
+    for (i = a; i < b; i++) m += (d[i * 2] + d[i * 2 + 1]) / 2.0;
+    m /= b - a;
+    for (i = a; i < b; i++) { double v = (d[i * 2] + d[i * 2 + 1]) / 2.0 - m; q += v * v; }
+    return sqrt(q / (b - a));
+}
+static void cmd3(IlaBuf *b, int op, int r, int v) { buf_u8(b, (uint8_t)op); buf_u8(b, (uint8_t)r); buf_u8(b, (uint8_t)v); }
+static void wait_n(IlaBuf *b, int n) { buf_u8(b, 0x61); buf_le16(b, (uint16_t)n); }
+static int levels_test(void)
+{
+    static const struct { const char *name; int off, op; uint32_t clock; int per; } T[7] = {
+        { "YM3812 bass drum", 0x50, 0x5A, 3579545, 0 }, { "YM2610 SSG", 0x4C, 0x58, 8000000, 284 },
+        { "YM2608 SSG", 0x48, 0x56, 8000000, 284 }, { "YM2203 SSG", 0x44, 0x55, 4000000, 284 }, { "AY", 0x74, 0xA0, 1789773, 254 },
+        { "YM2610 envelope", 0x4C, 0x58, 8000000, 284 }, { "AY envelope", 0x74, 0xA0, 1789773, 254 } };
+    static const uint8_t vols[8] = { 9, 11, 10, 8, 7, 6, 5, 4 };
+    int t, k, fails = 0;
+    const uint32_t len = 44100 * 4;
+    for (t = 0; t < 7; t++) {
+        IlaBuf b;
+        VgmFile v;
+        VgmPlayer p;
+        V2SOptions o;
+        V2SReport r;
+        Mixer m;
+        Player *pl = (Player *)calloc(1, sizeof(Player));
+        Song *s = song_new();
+        int16_t *a = (int16_t *)calloc(len, 4), *c = (int16_t *)calloc(len, 4);
+        char err[96];
+        buf_init(&b);
+        buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+        wr_le32(b.data + 0x08, 0x171); wr_le32(b.data + 0x34, 0x100 - 0x34);
+        wr_le32(b.data + T[t].off, T[t].clock);
+        if (!t) {
+            cmd3(&b, 0x5A, 0xBD, 0x20); cmd3(&b, 0x5A, 0x30, 0x00); cmd3(&b, 0x5A, 0x33, 0x60); cmd3(&b, 0x5A, 0x50, 0x10); cmd3(&b, 0x5A, 0x53, 0x0C);
+            cmd3(&b, 0x5A, 0x70, 0xF7); cmd3(&b, 0x5A, 0x73, 0xF0); cmd3(&b, 0x5A, 0x90, 0x77); cmd3(&b, 0x5A, 0x93, 0x48);
+            cmd3(&b, 0x5A, 0xA6, 0x20); cmd3(&b, 0x5A, 0xB6, 0x0E);
+/* a melodic voice for the last note */
+            cmd3(&b, 0x5A, 0x40, 0x10); cmd3(&b, 0x5A, 0x20, 0x01); cmd3(&b, 0x5A, 0x23, 0x21); cmd3(&b, 0x5A, 0x43, 0x0C);
+            cmd3(&b, 0x5A, 0x60, 0xF0); cmd3(&b, 0x5A, 0x63, 0xF0); cmd3(&b, 0x5A, 0x80, 0x0F); cmd3(&b, 0x5A, 0x83, 0x0F); cmd3(&b, 0x5A, 0xA0, 0x44);
+            for (k = 0; k < 4; k++) {           /* as it is, without modulation (con 1), at the top level */
+                cmd3(&b, 0x5A, 0xC6, k == 1); cmd3(&b, 0x5A, 0x53, k == 2 ? 0 : 0x0C);
+                if (k < 3) cmd3(&b, 0x5A, 0xBD, 0x30); else cmd3(&b, 0x5A, 0xB0, 0x32);
+                wait_n(&b, 22050);
+                if (k < 3) cmd3(&b, 0x5A, 0xBD, 0x20); else cmd3(&b, 0x5A, 0xB0, 0x12);
+                wait_n(&b, 22050);
+            }
+        } else {
+            cmd3(&b, T[t].op, 7, 0x3E); cmd3(&b, T[t].op, 0, T[t].per & 255); cmd3(&b, T[t].op, 1, T[t].per >> 8);
+            for (k = 0; k < 8 && t > 4; k++) {  /* a fall of half a second */
+                int ep = (int)(0.5 * (t == 5 ? T[t].clock / 4 : T[t].clock) / 256);
+                cmd3(&b, T[t].op, 11, ep & 255); cmd3(&b, T[t].op, 12, ep >> 8); cmd3(&b, T[t].op, 8, 0x10); cmd3(&b, T[t].op, 13, 0); wait_n(&b, 22050);
+            }
+            for (k = 0; k < 8 && t < 5; k++) {  /* a note at volume 2, the real one 4 ms later */
+                cmd3(&b, T[t].op, 8, 2); wait_n(&b, 176); cmd3(&b, T[t].op, 8, vols[k]); wait_n(&b, 17640 - 176);
+                cmd3(&b, T[t].op, 8, 0); wait_n(&b, 22050 - 17640);
+            }
+        }
+        buf_u8(&b, 0x66);
+        wr_le32(b.data + 0x04, b.size - 4); wr_le32(b.data + 0x18, len);
+        v2s_defaults(&o);
+        if (!pl || !a || !c || !vgm_parse(&v, b.data, b.size, err, sizeof(err)) || !vgm_to_song(&v, &o, s, &r)) { printf("levels: %s conversion FAIL\n", T[t].name); return fails + 1; }
+        vgmplay_open(&p, &v, 44100); vgmplay_start(&p, 0, 0); vgmplay_render(&p, a, len); vgmplay_close(&p);
+        for (k = 1; k <= MAX_INSTR; k++) if (s->instr[k].type == INST_CHIP) instr_render_chip(&s->instr[k], 44100, 0);
+        mixer_init(&m, 44100, 1024); player_init(pl, s, &m); player_start(pl, PLAY_SONG, 0, 0, 0);
+        { uint32_t at; for (at = 0; at < len; at += 1024) player_render(pl, c + at * 2, len - at > 1024 ? 1024 : len - at); }
+        mixer_free(&m);
+        for (k = 0; k < (t ? 8 : 4); k++) {
+            double at = t ? k * 0.5 : k, la = rms_at(a, at + 0.12, at + 0.36), lc = rms_at(c, at + 0.12, at + 0.36), db = 20 * log10((lc + 1) / (la + 1));
+            if (fabs(db) > 1.0 || la < 20) { printf("levels: %s note %d %+.1f dB FAIL\n", T[t].name, k + 1, db); fails++; }
+            if (!t && rms_at(c, at + 0.75, at + 0.95) > lc * 0.05) { printf("levels: the bass drum goes on after its key-off FAIL\n"); fails++; }
+        }
+        vgm_free(&v); buf_free(&b); song_free(s); free(a); free(c); free(pl);
+    }
+    return fails;
+}
+
 /* keep only one chip (or part of it): vgm_test --isolate CHIPNAME PART in out
  * PART: all, fm, ssg, adpcma, adpcmb, dac */
 static int part_of(const VgmEvent *e)
@@ -291,7 +374,7 @@ int main(int argc, char **argv)
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note() + pan_test();
+        fails = synthetic() + first_note() + pan_test() + levels_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

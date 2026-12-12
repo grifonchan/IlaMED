@@ -100,6 +100,8 @@ typedef struct {
     uint8_t  oki_att[2][4];
     uint8_t *dac; uint32_t dac_len, dac_pos;
     uint8_t  opl_bd[2];              /* last rhythm register */
+    uint8_t  psg_top[VC_COUNT];      /* AY, SSG: the highest volume the song uses */
+    double   bd_over;                /* OPL bass drum: its loudest level over a melodic voice's, if above 1 */
     uint8_t  opn_pre[2];             /* YM2203 prescaler: 0 = /6 (reset), 3, 2 */
     int      dac_run;                /* sample index of the running DAC note, -1 */
     uint32_t dac_t0, dac_start, dac_count, dac_last;
@@ -264,16 +266,19 @@ static void on_write(Ctx *x, const VgmEvent *e)
             int c = r - 0xB0;
             if (val & 0x20) mark(x, VC_YM3812, in, c, !(x->opl_key[in][c] & 0x20) ? 1 : 0);
             else { int i = x->key[VC_YM3812][in][c] - 1; if (i >= 0) x->st[i].dirty = 1; }
+            if (c == 6) { int i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }      /* the bass drum's pitch */
             x->opl_key[in][c] = (uint8_t)(val & 0x20);
         } else if (r >= 0xA0 && r <= 0xA8) {
             int i = x->key[VC_YM3812][in][r - 0xA0] - 1;
             if (i >= 0) x->st[i].dirty = 1;
+            if (r == 0xA6) { i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }
         }
         if (r == 0xBD) {                             /* rhythm mode: five drums, channels 10-14 */
             int k;
             for (k = 0; k < 5; k++)
                 if ((val & 0x20) && (val & (0x10 >> k)) && !((x->opl_bd[in] & 0x20) && (x->opl_bd[in] & (0x10 >> k))))
                     mark(x, VC_YM3812, in, 9 + k, 1);
+            if (!((val & 0x20) && (val & 0x10))) { int i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = 0; } }
             x->opl_bd[in] = (uint8_t)val;
         }
         break;
@@ -420,39 +425,60 @@ typedef struct { int audible; double hz; int vol; int blk; ChipPatch p; uint32_t
 /* a volume step worth a row: 3/64, or an eighth of the level (quiet steps are large in dB) */
 static int vol_moved(int a, int b) { int d = a > b ? a - b : b - a; return d >= 3 || (d && d * 8 >= b); }
 
-/* level 0..255 of the hardware envelope dt samples after its restart. A shape that repeats
+/* the levels of the AY core, which also plays the instrument (not 3 dB a step), and of the SSG inside the Yamaha chips */
+static const uint8_t ay_curve[16] = { 0, 3, 4, 6, 9, 13, 18, 29, 34, 55, 77, 98, 130, 166, 208, 255 };
+static const uint16_t ssg_curve[16] = { 0, 141, 222, 306, 441, 585, 836, 1112, 1595, 2146, 3081, 4135, 6006, 8155, 11976, 16382 };
+
+static double psg_level(VgmChip chip, int v) { return chip == VC_AY8910 ? ay_curve[v] / 255.0 : ssg_curve[v] / 16382.0; }
+
+/* level 0..1 of the hardware envelope dt samples after its restart. A shape that repeats
  * faster than a row is heard as a buzz: its mean level stands for it */
-static int env_amp(const uint8_t *R, uint32_t clock, uint32_t dt, const uint8_t *curve)
+static double env_amp(VgmChip chip, const uint8_t *R, uint32_t clock, uint32_t dt)
 {
     uint32_t ep = R[11] | (R[12] << 8), n;
     int shape = R[13] & 15, cont = shape & 8, att = (shape & 4) != 0, alt = (shape & 2) != 0, hold = shape & 1;
     int cycle, pos, up;
     if (!ep) ep = 1;
-    if (cont && !hold && 256.0 * ep / clock < 0.02) return 69;
+    if (cont && !hold && 256.0 * ep / clock < 0.02) return chip == VC_AY8910 ? 0.27 : 0.23;
     n = (uint32_t)((double)dt * clock / (16.0 * ep * 44100.0));
     cycle = (int)(n >> 4); pos = (int)(n & 15);
     if (cycle && !cont) return 0;
-    if (cycle && hold) return curve[(att ^ alt) ? 15 : 0];
+    if (cycle && hold) return psg_level(chip, (att ^ alt) ? 15 : 0);
     up = att ^ (alt && (cycle & 1));
-    return curve[up ? pos : 15 - pos];
+    return psg_level(chip, up ? pos : 15 - pos);
 }
 
-static void ay_eval(const uint8_t *R, int c, uint32_t clock, Eval *ev, int psg, uint32_t dt)
+/* The note volume of chip volume v, and the volume *pv the instrument is rendered at. The music often stays in the
+ * low volumes, which of 64 steps would leave a handful: the instrument takes the level of the highest one
+ * the song uses, and the notes have all the steps for the rest */
+static double psg_vol(const Ctx *x, VgmChip chip, int v, uint8_t *pv)
 {
-    /* the levels of the AY core that plays the original (not 3 dB a step) */
-    static const uint8_t ay_curve[16] = { 0, 3, 4, 6, 9, 13, 18, 29, 34, 55, 77, 98, 130, 166, 208, 255 };
+    /* the chip's voice against the instrument, both at volume 15 (measured: host/tests/vgm_test.c checks them) */
+    const double k = chip == VC_YM2610 ? 0.462 : chip == VC_YM2608 ? 0.933 : chip == VC_YM2203 ? 0.966 : 1.0;
+    const double top = k * psg_level(chip, x->psg_top[chip]);
+    int p = 1;
+    while (p < 15 && ay_curve[p] / 255.0 < top * 0.98) p++;
+    *pv = (uint8_t)p;
+    v = v < 0 ? 0 : v > 15 ? 15 : v;
+    return 64.0 * k * psg_level(chip, v) * 255.0 / ay_curve[p];
+}
+
+static void ay_eval(const Ctx *x, VgmChip chip, const uint8_t *R, int c, uint32_t clock, Eval *ev, uint32_t dt)
+{
     int per = ((R[c * 2 + 1] & 15) << 8) | R[c * 2], vreg = R[8 + c];
     int tone = !((R[7] >> c) & 1), noise = !((R[7] >> (3 + c)) & 1);
     int vol = (vreg & 0x10) ? 15 : (vreg & 15);
+    double l;
     chippatch_default(&ev->p, CHIP_AY8910);
     ev->audible = vol > 0 && (tone || noise) && (!tone || per > 0);
-    ev->vol = (psg ? ay_curve[vol] : (int)(255.0 * ila_exp2((vol - 15) / 2.0) + 0.5)) * 64 / 255;
-    if (vol && !ev->vol) ev->vol = 1;
-    if (vreg & 0x10) ev->vol = env_amp(R, clock, dt, ay_curve) * 64 / 255;
+    l = psg_vol(x, chip, vol, &ev->p.volume);
+    if (vreg & 0x10) l *= env_amp(chip, R, clock, dt);
+    ev->vol = (int)(l + 0.5);
+    if (ev->vol > 64) ev->vol = 64;
+    if (vol && !(vreg & 0x10) && !ev->vol) ev->vol = 1;
     ev->hz = tone && per ? clock / (16.0 * per) : 0;
     ev->p.u.psg.tone = (uint8_t)tone; ev->p.u.psg.noise = (uint8_t)noise;
     ev->p.u.psg.noise_period = noise ? (uint8_t)(R[6] & 31) : 0;
-    ev->p.volume = 15;
 }
 
 /* ------------------------------------------------------------------ */
@@ -702,7 +728,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         uint32_t ay = ch->chip == VC_YM2203 ? clock / 2 * ssg : clock / 4;
         {
             uint32_t t0 = x->env_t0[ch->chip == VC_YM2203 ? 1 : 2][in];
-            ay_eval(x->opn[in][0], c - 6, ay, ev, 0, x->now > t0 ? x->now - t0 : 0);
+            ay_eval(x, ch->chip, x->opn[in][0], c - 6, ay, ev, x->now > t0 ? x->now - t0 : 0);
         }
         ev->p.clock = ay;
         return 1;
@@ -783,9 +809,11 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
     case VC_YM3812: {
         static const int opoff[9] = { 0, 1, 2, 8, 9, 10, 16, 17, 18 };
         const uint8_t *R = x->opl[in];
-        int fnum = ((R[0xB0 + c] & 3) << 8) | R[0xA0 + c], block = (R[0xB0 + c] >> 2) & 7;
+        int bd = c == 9, fnum, block;                       /* the bass drum: channel 7, keyed by the rhythm register */
         OplPatch *o;
-        ev->audible = (R[0xB0 + c] & 0x20) != 0;
+        if (bd) c = 6;
+        fnum = ((R[0xB0 + c] & 3) << 8) | R[0xA0 + c]; block = (R[0xB0 + c] >> 2) & 7;
+        ev->audible = bd ? (R[0xBD] & 0x30) == 0x30 : (R[0xB0 + c] & 0x20) != 0;
         ev->hz = fnum * (clock / 72.0) / (double)(1 << (20 - block));
         ev->blk = block + 1;
         chippatch_default(&ev->p, CHIP_YM3812);
@@ -801,7 +829,12 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
             op->sl = R[0x80 + s] >> 4; op->rr = R[0x80 + s] & 15;
             op->ws = R[0xE0 + s] & 3;
         }
-        {   /* normalise carrier level */
+        if (bd && o->con) { o->con = 0; o->fb = 0; o->op[0].tl = 63; }     /* a drum's first operator never sounds by itself */
+        if (bd) {                                           /* and plays twice as loud as a melodic voice */
+            int vol = (int)(128.0 * ila_exp2(-(o->op[1].tl * 0.75) / 6.0206) / x->bd_over + 0.5);
+            ev->vol = vol > 64 ? 64 : vol;
+            o->op[1].tl = 0;
+        } else {   /* normalise carrier level */
             int mn = o->op[1].tl;
             if (o->con && o->op[0].tl < mn) mn = o->op[0].tl;
             o->op[1].tl = (uint8_t)(o->op[1].tl - mn);
@@ -830,7 +863,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         break;
     }
     case VC_AY8910:
-        ay_eval(x->ay[in], c, clock, ev, 1, x->now > x->env_t0[0][in] ? x->now - x->env_t0[0][in] : 0);
+        ay_eval(x, VC_AY8910, x->ay[in], c, clock, ev, x->now > x->env_t0[0][in] ? x->now - x->env_t0[0][in] : 0);
         break;
     case VC_SID: {
         const uint8_t *R = x->sid[in], *V = R + c * 7;
@@ -1069,7 +1102,7 @@ static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
 /* how far apart two chip sounds are (< 0: not comparable): for a sound that has to take another's place */
 static double patch_dist(const ChipPatch *pa, const ChipPatch *pb)
 {
-    if (pa->chip != pb->chip || pa->clock != pb->clock) return -1;
+    if (pa->chip != pb->chip || pa->clock != pb->clock || pa->volume != pb->volume) return -1;
     if (pa->chip == CHIP_SID) {
         const SidPatch *a = &pa->u.sid, *b = &pb->u.sid;
         return (a->ad != b->ad) * 8 + (a->sr != b->sr) * 8 + ((a->ctrl[0] ^ b->ctrl[0]) & 0xF6 ? 16 : 0)
@@ -1130,7 +1163,7 @@ static int find_patch(Ctx *x, const ChipPatch *p)
 {
     int i;
     for (i = 0; i < x->npat; i++)
-        if (x->pat[i].chip == p->chip && x->pat[i].clock == p->clock &&
+        if (x->pat[i].chip == p->chip && x->pat[i].clock == p->clock && x->pat[i].volume == p->volume &&
             (p->chip == CHIP_SID ? sid_same(&x->pat[i].u.sid, &p->u.sid) : !memcmp(&x->pat[i].u, &p->u, sizeof(p->u)))) return i;
     if (x->npat >= MAX_INSTR) {
         /* no room: a SID sound takes the nearest one there is (same envelope and waveform first),
@@ -1334,7 +1367,7 @@ static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND ||
            (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
-           (c->chip == VC_YM3812 && c->ch >= 9);
+           (c->chip == VC_YM3812 && c->ch > 9);        /* the bass drum is an FM voice */
 }
 
 static int find_smp(Ctx *x, VgmChip chip, int inst, uint32_t start, uint32_t end, uint32_t loop, uint32_t param, double rate)
@@ -1741,6 +1774,29 @@ static void settle(Ctx *x, uint32_t t, int pcm)
     }
 }
 
+/* the loudest settings of the voices whose instruments are rendered at the level the song needs */
+static void find_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
+{
+    uint32_t i;
+    uint8_t tl[2] = { 63, 63 };
+    int top = 63;
+    for (i = 0; i < v->nev; i++) {
+        const VgmEvent *e = &v->ev[i];
+        VgmChip c = (VgmChip)e->chip;
+        if (e->time >= end) break;
+        if (e->kind != VE_WRITE) continue;
+        if ((c == VC_AY8910 || ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && !e->port)) && e->reg >= 8 && e->reg <= 10) {
+            int l = e->val & 0x10 ? 15 : e->val & 15;
+            if (l > x->psg_top[c]) x->psg_top[c] = (uint8_t)l;
+        } else if (c == VC_YM3812 || c == VC_YM3526) {
+            if (e->reg == 0x53) tl[e->inst & 1] = e->val & 63;
+            if (e->reg == 0xBD && (e->val & 0x30) == 0x30 && e->time >= start && tl[e->inst & 1] < top) top = tl[e->inst & 1];
+        }
+    }
+    x->bd_over = 2.0 * ila_exp2(-(top * 0.75) / 6.0206);
+    if (x->bd_over < 1) x->bd_over = 1;
+}
+
 static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 {
     uint32_t i, last = 0;
@@ -1748,6 +1804,7 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     uint32_t tick_from = 0;
     int ci;
     load_blocks(x);
+    find_tops(x, v, start, end);
     x->dac_run = -1;
     if (v->clock[VC_SID]) x->sid_per = sid_call_period(v);
     memset(x->spcm_ram, 0xff, sizeof(x->spcm_ram));     /* SegaPCM RAM resets to 0xFF (all channels off) */
@@ -1784,6 +1841,10 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     }
     settle(x, last < start ? start : last, 1);
     settle(x, first < start ? start : first, 0);
+    if (x->env_used) {                       /* a hardware envelope still running after the last write */
+        uint32_t tk;
+        for (tk = last + 441; tk + 88 < end; tk += 441) { env_tick(x); settle(x, tk < start ? start : tk, 0); }
+    }
     dac_finish(x);
     for (ci = 0; ci < x->nchan; ci++) end_note(x, ci, end);
     /* notes that started before the range begin at its start */
@@ -1950,7 +2011,7 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_OKIM6295: db = 5.8; break;
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
     case VC_YM2608:   db = 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip */
-    case VC_YM3812:   if (c->ch >= 9) db = 5.9; break;                   /* drums */
+    case VC_YM3812:   if (c->ch > 9) db = 5.9; break;                    /* drums; the bass drum is an FM voice */
     case VC_YM2610:   if (c->ch == 15) db = 6.8; else if (c->ch >= 9) db = 1.2; break;   /* ADPCM */
     default: break;
     }
@@ -1965,6 +2026,7 @@ static void balance_tracks(const VgmFile *v, const Ctx *x, const int *chan_track
     for (ci = 0; ci < x->nchan; ci++) {
         if (chan_track[ci] < 0) continue;
         g[ci] = channel_gain(v, &x->info[ci]);
+        if (x->info[ci].chip == VC_YM3812 && x->info[ci].ch == 9) g[ci] *= x->bd_over;
         if (g[ci] > top) top = g[ci];
     }
     if (top <= 0) return;
@@ -2901,7 +2963,18 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
         row = row_at(ve->t, s, u);
         if (row >= rows) continue;
         c = CELL(row, tr);
-        if (c->note && c->note != NOTE_OFF && c->instr) continue;
+        if (c->note && c->note != NOTE_OFF && c->instr) {
+            /* on the row of its own note: a rise goes into the note (a driver's attack), a fall waits for
+             * the next row; left out, the old level would stay until the next change */
+            Cell *nx = row + 1 < rows ? CELL(row + 1, tr) : NULL;
+            uint32_t kt = ktime ? ktime[((size_t)row * tracks + tr) * 2] : 0;
+            int nv = c->vol ? c->vol - 1 : song->instr[c->instr].volume;
+            if (!kt || ve->t < kt) continue;                /* before the note (kt: its key-on + 1) */
+            if (nx && nx->note) nx = NULL;
+            if (ve->vol > nv) { c->vol = (uint8_t)(ve->vol + 1); if (nx && nx->vol) nx->vol = c->vol; }
+            else if (nx) nx->vol = (uint8_t)(ve->vol + 1);
+            continue;
+        }
         c->vol = (uint8_t)(ve->vol + 1);
     }
     /* a note held longer than its sample (drivers that key on once and then play by
