@@ -22,6 +22,7 @@ static int export_size(Song *s, IlaBuf *b, ModWarnings *w, uint32_t max_bytes)
 static V2SOptions mod_options(const V2SOptions *o)
 {
     V2SOptions m = *o;
+    m.no_pan = 1;
     if (m.max_instr <= 0 || m.max_instr > 31) m.max_instr = 31;
     return m;
 }

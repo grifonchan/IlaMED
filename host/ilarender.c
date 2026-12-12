@@ -248,6 +248,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (getenv("ILA_V2S_RATE")) o.render_rate = (uint32_t)atoi(getenv("ILA_V2S_RATE"));
     if (getenv("ILA_V2S_MAXINSTR")) o.max_instr = atoi(getenv("ILA_V2S_MAXINSTR"));   /* 31: for a ProTracker MOD */
     if (getenv("ILA_V2S_OLDGRID")) o.old_grid = 1;
+    if (getenv("ILA_V2S_NOPAN")) o.no_pan = 1;
     if (getenv("ILA_TAIL_DB")) o.tail_floor_db = atoi(getenv("ILA_TAIL_DB"));
     s = song_new();
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;

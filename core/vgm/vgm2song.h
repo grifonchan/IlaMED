@@ -53,6 +53,7 @@ typedef struct {
     int      quality;         /* chip instruments: 0 (default) faithful: all at render_rate, one per octave;
                                * 1 balanced: each at the lowest of 8000/11025/16000/22050 Hz (at most render_rate) that holds
                                * 99% of its energy, one per octave; 2 compact: the same up to 16000 Hz, one per two octaves */
+    int      no_pan;          /* 1: the chips' left and right are not followed (a ProTracker MOD has the Amiga's fixed sides) */
     /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
     void   (*progress)(void *ud, int percent);
     void    *progress_ud;

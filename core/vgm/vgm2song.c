@@ -19,7 +19,7 @@
 #include <string.h>
 
 /* ins >= 0: chip patch index; ins < 0: PCM sample -(ins + 1) */
-typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; uint8_t blk; float rate; float fp; uint8_t lvl0; uint16_t dly; } Note;   /* blk: OPN/OPL block + 1 */   /* fp: midi pitch with its fraction */   /* lvl0: SID, envelope level + 1 at the gate-on (0: not known); dly: SID, output samples from the gate-on to the envelope's start (a hard restart's ADSR delay) */
+typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; uint8_t blk; float rate; float fp; uint8_t lvl0; uint16_t dly; int8_t pan; uint8_t pg; } Note;   /* blk: OPN/OPL block + 1 */   /* fp: midi pitch with its fraction */   /* lvl0: SID, envelope level + 1 at the gate-on (0: not known); dly: SID, output samples from the gate-on to the envelope's start (a hard restart's ADSR delay) */
 typedef struct { uint32_t t; int note; float fp; } PitchEv;     /* the pitch of a held note moved */
 
 /* a PCM sample referenced by the music */
@@ -36,7 +36,11 @@ typedef struct {
     uint8_t  regs[39];          /* OPL drum: registers of channels 7-9 */
 } PcmSmp;
 #define MAX_PCM 255
-typedef struct { uint32_t t; uint8_t chan; int8_t vol; } VolEv;
+typedef struct { uint32_t t; uint8_t chan; int8_t vol; uint8_t pg; } VolEv;
+/* where a chip plays a voice: pan -16..16, and pg, the note volume's share (of 64) that gives the voice the chip's
+ * level: the mixer plays a voice on one side twice as loud there, a chip that switches the other side off does not */
+typedef struct { uint32_t t; uint8_t chan; int8_t pan; uint8_t on; } PanEv;
+#define PAN_NONE 127                        /* pan grids: nothing sounds here */
 
 typedef struct {
     int on, keyon, dirty;
@@ -44,6 +48,7 @@ typedef struct {
     int vol;
     double hz;
     double fp;                /* midi pitch (with fraction) of what sounds */
+    int pdirty, pan, pg;      /* its pan registers were written; the pan and its share of the volume (PanEv) */
 } ChState;
 
 typedef struct {
@@ -78,6 +83,8 @@ typedef struct {
     Note    *notes; int nnotes, capnotes;
     VolEv   *vols; int nvols, capvols;
     PitchEv *pits; int npits, cappits;
+    PanEv   *pans; int npans, cappans;
+    uint8_t  sn_gg[2];              /* Game Gear stereo register (0: never written) */
     const V2SOptions *opt; int percent;
     ChipPatch pat[MAX_INSTR];
     int      npat;
@@ -127,6 +134,7 @@ static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
             snprintf(i->name, sizeof(i->name), "%s SSG %d", chname(c), ch - 5);
         memset(&x->st[x->nchan], 0, sizeof(ChState));
         x->st[x->nchan].note = -1;
+        x->st[x->nchan].pdirty = 1; x->st[x->nchan].pg = 64;
         *k = ++x->nchan;
     }
     return *k - 1;
@@ -138,6 +146,12 @@ static void mark(Ctx *x, VgmChip c, int inst, int ch, int keyon)
     if (i < 0) return;
     x->st[i].dirty = 1;
     if (keyon) x->st[i].keyon = 1;
+}
+
+static void mark_pan(Ctx *x, VgmChip c, int inst, int ch)
+{
+    int i = x->key[c][inst][ch] - 1;
+    if (i >= 0) x->st[i].pdirty = 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -199,6 +213,10 @@ static void on_write(Ctx *x, const VgmEvent *e)
             int c = (r & 3) + e->port * 3;
             int i = x->key[e->chip][in][c] - 1;
             if (i >= 0) x->st[i].dirty = 1;
+            if (r >= 0xB4 && e->chip != VC_YM2203) {
+                mark_pan(x, (VgmChip)e->chip, in, c);
+                if (e->chip == VC_YM2612 && c == 5) mark_pan(x, VC_YM2612, in, 6);      /* the DAC plays there */
+            }
         } else if (r >= 0x40 && r < 0x50 && (r & 3) != 3) {
             int c = (r & 3) + e->port * 3;
             int i = x->key[e->chip][in][c] - 1;
@@ -214,11 +232,13 @@ static void on_write(Ctx *x, const VgmEvent *e)
         if (e->chip == VC_YM2610 && e->port == 1 && r >= 0x08 && r <= 0x0D) {   /* ADPCM-A level */
             int i = x->key[VC_YM2610][in][9 + r - 0x08] - 1;
             if (i >= 0) x->st[i].dirty = 1;
+            mark_pan(x, VC_YM2610, in, 9 + r - 0x08);
         }
         if (e->chip == VC_YM2610 && e->port == 0 && (r == 0x1B || r == 0x19 || r == 0x1A)) {   /* ADPCM-B level/rate */
             int i = x->key[VC_YM2610][in][15] - 1;
             if (i >= 0) x->st[i].dirty = 1;
         }
+        if (e->chip == VC_YM2610 && e->port == 0 && r == 0x11) mark_pan(x, VC_YM2610, in, 15);
         if (e->chip == VC_YM2610 && e->port == 0 && r == 0x10) {       /* ADPCM-B control */
             int i = chan_index(x, VC_YM2610, in, 15);
             if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = (val & 0x80) ? 1 : -1; }
@@ -227,6 +247,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
     }
     case VC_YM2151:
         x->opm[in][r] = (uint8_t)val;
+        if (r >= 0x20 && r < 0x28) mark_pan(x, VC_YM2151, in, r & 7);
         if (r == 0x08) {
             int c = (int)(val & 7);
             if (val & 0x78) mark(x, VC_YM2151, in, c, (val >> 3) & ~x->opm_key[in][c] & 15 ? 1 : 0);
@@ -257,7 +278,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
         }
         break;
     case VC_SN76489: {
-        if (e->port) break;
+        if (e->port) { int c; x->sn_gg[in] = (uint8_t)val; for (c = 0; c < 4; c++) mark_pan(x, VC_SN76489, in, c); break; }
         if (val & 0x80) {
             x->sn_latch[in] = (uint8_t)((val >> 5) & 3);
             x->sn_lvol[in] = (val & 0x10) != 0;
@@ -324,7 +345,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
             else if (!(old & 1) && (val & 1)) { int i = x->key[VC_SEGAPCM][in][c] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; } }
         } else if ((r & 0x87) == 0x02 || (r & 0x87) == 0x03 || (r & 0x87) == 0x07) {
             int i = x->key[VC_SEGAPCM][in][c] - 1;
-            if (i >= 0) x->st[i].dirty = 1;
+            if (i >= 0) x->st[i].dirty = x->st[i].pdirty = 1;
         }
         break;
     }
@@ -358,7 +379,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
                 int i = x->key[VC_QSOUND][0][c] - 1;
                 if (i >= 0) { x->st[i].dirty = 1; if (!e->val) x->st[i].keyon = -1; }
             }
-        } else if (r < 0x100) x->qs_reg[r] = (uint16_t)e->val;
+        } else if (r < 0x100) { x->qs_reg[r] = (uint16_t)e->val; if (r < 0x90) mark_pan(x, VC_QSOUND, 0, r & 15); }
         break;
     default: break;
     }
@@ -1181,7 +1202,7 @@ static void start_note(Ctx *x, int ci, uint32_t t, const Eval *ev)
     n->t0 = t; n->t1 = t; n->midi = (int16_t)hz_to_midi(ev->hz);
     n->vol = (int8_t)ev->vol; n->ins = (int16_t)pi; n->chan = (uint8_t)ci; n->rate = 0; n->blk = (uint8_t)ev->blk;
     n->fp = (float)hz_to_fmidi(ev->hz); s->fp = n->fp;
-    n->lvl0 = (uint8_t)ev->lvl0; n->dly = (uint16_t)ev->dly;
+    n->lvl0 = (uint8_t)ev->lvl0; n->dly = (uint16_t)ev->dly; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg;
     s->note = x->nnotes++;
     s->on = 1; s->vol = ev->vol; s->hz = ev->hz;
     x->info[ci].notes++;
@@ -1196,8 +1217,114 @@ static void add_vol(Ctx *x, int ci, uint32_t t, int vol)
         x->vols = nv; x->capvols = nc;
     }
     x->vols[x->nvols].t = t; x->vols[x->nvols].chan = (uint8_t)ci; x->vols[x->nvols].vol = (int8_t)vol;
+    x->vols[x->nvols].pg = (uint8_t)x->st[ci].pg;
     x->nvols++;
     x->st[ci].vol = vol;
+}
+
+/* ------------------------------------------------------------------ */
+/* pan                                                                  */
+/* ------------------------------------------------------------------ */
+/* the levels of a voice on the left and on the right (64 = a side's full level); both 0: no pan known */
+static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
+{
+    int in = ch->inst, c = ch->ch, bits = 0;
+    *l = *r = 0;
+    switch (ch->chip) {
+    case VC_YM2612: case VC_YM2608: case VC_YM2610:
+        if (ch->chip != VC_YM2612 && c >= 6 && c < 9) break;                     /* SSG: mono */
+        if (c == 6) c = 5;                                                       /* YM2612 DAC: channel 6's */
+        if (c < 6) bits = x->opn[in][c / 3][0xB4 + c % 3] >> 6;
+        else if (c < 15) bits = x->opn[in][1][0x08 + c - 9] >> 6;
+        else bits = x->opn[in][0][0x11] >> 6;
+        *l = bits & 2 ? 64 : 0; *r = bits & 1 ? 64 : 0;
+        break;
+    case VC_YM2151:                                                              /* the other way round */
+        bits = x->opm[in][0x20 + c] >> 6;
+        *l = bits & 1 ? 64 : 0; *r = bits & 2 ? 64 : 0;
+        break;
+    case VC_SN76489:
+        *l = (x->sn_gg[in] >> (4 + c)) & 1 ? 64 : 0; *r = (x->sn_gg[in] >> c) & 1 ? 64 : 0;
+        break;
+    case VC_SEGAPCM:
+        *l = (x->spcm_ram[in][c * 8 + 2] & 0x7f); *r = (x->spcm_ram[in][c * 8 + 3] & 0x7f);
+        break;
+    case VC_QSOUND: {                    /* a constant power pan of 33 places; the second table is the same without effect */
+        static const uint8_t lv[33] = { 91, 90, 90, 90, 89, 88, 87, 85, 84, 82, 80, 78, 75, 73, 70, 67, 64,
+                                        61, 57, 54, 50, 47, 43, 39, 35, 30, 26, 22, 18, 13, 9, 4, 0 };
+        int i = (int)x->qs_reg[0x80 + c] - 0x110;
+        if (i >= 0x30) i -= 0x30;
+        if (i < 0 || i > 32) break;
+        *l = lv[i]; *r = lv[32 - i];
+        break;
+    }
+    default: break;
+    }
+}
+
+static void pan_settle(Ctx *x, int ci, uint32_t t)
+{
+    ChState *s = &x->st[ci];
+    double l, r;
+    int pan, pg;
+    s->pdirty = 0;
+    pan_levels(x, &x->info[ci], &l, &r);
+    if (l + r < 1) return;               /* off on both sides (drivers do that between notes): the pan stays */
+    pan = (int)ila_floor(16.0 * (r - l) / (l + r) + 0.5);
+    pg = x->info[ci].chip == VC_SEGAPCM ? 64 : (int)((l + r) / 2 + 0.5);      /* its volume already is both sides' sum */
+    if (pan != s->pan) {
+        PanEv *pe = x->npans ? &x->pans[x->npans - 1] : NULL;
+        if (!pe || pe->chan != ci || t - pe->t > 64) {       /* left and right written one after the other: one change */
+            if (x->npans == x->cappans) {
+                int nc = x->cappans ? x->cappans * 2 : 1024;
+                PanEv *np = (PanEv *)realloc(x->pans, nc * sizeof(PanEv));
+                if (!np) return;
+                x->pans = np; x->cappans = nc;
+            }
+            pe = &x->pans[x->npans++];
+        }
+        pe->t = t; pe->chan = (uint8_t)ci; pe->pan = (int8_t)pan; pe->on = (uint8_t)s->on;
+        s->pan = pan;
+        if (s->on && s->note >= 0 && t - x->notes[s->note].t0 < 441) x->notes[s->note].pan = (int8_t)pan;   /* written just after the key-on */
+    }
+    if (pg != s->pg) {
+        s->pg = pg;
+        if (s->on && s->note >= 0) {
+            if (t - x->notes[s->note].t0 < 441) x->notes[s->note].pg = (uint8_t)pg;
+            else add_vol(x, ci, t, s->vol);
+        }
+    }
+}
+
+/* does the music pan anything that sounds? Then every track gets its chip's place: p0[], the pan each channel
+ * holds longest, and gain[] (of 64), the most of the volume its pans leave it: the track's volume; the notes and
+ * the volume changes keep only the rest. If not: 0, and the tracks keep the Amiga's left and right */
+static int pan_setup(Ctx *x, int8_t *p0, uint8_t *gain)
+{
+    static uint32_t held[V2S_MAX_CHAN][33];
+    int i, k, ci, used = 0;
+    for (i = 0; i < x->nnotes; i++) if (x->notes[i].pan) used = 1;
+    for (i = 0; i < x->npans; i++) if (x->pans[i].on && x->pans[i].pan) used = 1;
+    if (!used) return 0;
+    memset(held, 0, sizeof held);
+    memset(gain, 0, V2S_MAX_CHAN);
+    for (i = 0; i < x->nnotes; i++) {
+        const Note *n = &x->notes[i];
+        held[n->chan][n->pan + 16] += n->t1 - n->t0 + 1;
+        if (n->pg > gain[n->chan]) gain[n->chan] = n->pg;
+    }
+    for (i = 0; i < x->nvols; i++) if (x->vols[i].pg > gain[x->vols[i].chan]) gain[x->vols[i].chan] = x->vols[i].pg;
+    for (ci = 0; ci < x->nchan; ci++) {
+        int b = 16;
+        for (k = 0; k < 33; k++) if (held[ci][k] > held[ci][b]) b = k;
+        p0[ci] = (int8_t)(b - 16);
+        if (!gain[ci]) gain[ci] = 64;
+    }
+#define SHARE(v, pg, g) ((v) > 0 && (pg) != (g) ? (int8_t)(((v) * (pg) + (g) / 2) / (g) > 0 ? ((v) * (pg) + (g) / 2) / (g) : 1) : (v))
+    for (i = 0; i < x->nnotes; i++) { Note *n = &x->notes[i]; n->vol = SHARE(n->vol, n->pg, gain[n->chan]); }
+    for (i = 0; i < x->nvols; i++) { VolEv *e = &x->vols[i]; e->vol = SHARE(e->vol, e->pg, gain[e->chan]); }
+#undef SHARE
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1243,7 +1370,7 @@ static void start_pcm(Ctx *x, int ci, uint32_t t, int si, double rate, int vol)
     }
     n = &x->notes[x->nnotes];
     n->t0 = n->t1 = t; n->ins = (int16_t)(-si - 1); n->chan = (uint8_t)ci; n->rate = (float)rate;
-    n->lvl0 = 0; n->dly = 0;
+    n->lvl0 = 0; n->dly = 0; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg;
     n->midi = (int16_t)(48 + (int)ila_floor(12.0 * ila_log2(rate / x->smp[si].rate) + 0.5));
     n->vol = (int8_t)(vol < 0 ? 0 : vol > 64 ? 64 : vol);
     n->fp = (float)(48.0 + 12.0 * ila_log2(rate / x->smp[si].rate)); s->fp = n->fp;
@@ -1396,6 +1523,7 @@ static void dac_finish(Ctx *x)
     ci = chan_index(x, VC_YM2612, 0, 6);
     if (ci < 0) return;
     snprintf(x->info[ci].name, sizeof(x->info[ci].name), "YM2612 DAC");
+    if (x->st[ci].pdirty) pan_settle(x, ci, x->dac_t0);
     si = find_smp(x, VC_YM2612, 0, x->dac_start, x->dac_start + x->dac_count, ~0u, 0, rate);
     if (si < 0) return;
     start_pcm(x, ci, x->dac_t0, si, rate, 64);
@@ -1594,6 +1722,7 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         int fm;
         VgmChip chip = x->info[ci].chip;
         if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND) != pcm) continue;
+        if (s->pdirty) pan_settle(x, ci, t);
         if (!s->dirty) continue;
         s->dirty = 0;
         if (is_pcm_chan(&x->info[ci])) { pcm_settle(x, ci, t); continue; }
@@ -1869,7 +1998,7 @@ static void ctx_free(Ctx *x)
 {
     int i;
     sidenv_free(x->senv[0]); sidenv_free(x->senv[1]); x->senv[0] = x->senv[1] = NULL;
-    free(x->notes); free(x->vols); free(x->pits);
+    free(x->notes); free(x->vols); free(x->pits); free(x->pans);
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb);
@@ -2020,7 +2149,7 @@ static int same_settings(const TrackSettings *a, const TrackSettings *b)
     return a->volume == b->volume && a->pan == b->pan && a->mute == b->mute && a->no_echo == b->no_echo;
 }
 
-static int pack_tracks(Song *song, const int *bstart, int nblocks, int rows, int tracks, uint32_t u, int loop_row, int *src_out)
+static int pack_tracks(Song *song, const int *bstart, int nblocks, int rows, int tracks, uint32_t u, int loop_row, int *src_out, int8_t **pan)
 {
     Cell *grid;
     Phrase *ph;
@@ -2221,12 +2350,53 @@ static int pack_tracks(Song *song, const int *bstart, int nblocks, int rows, int
         for (row = ph[i].start; row <= ph[i].end && row < rows; row++)
             *cell_at(song, bstart, nblocks, row, ph[i].out) = grid[(size_t)row * tracks + ph[i].src];
     for (b = 0; b < nblocks; b++) block_set_width(song->blocks[b], width[b] ? width[b] : 1);   /* after the cells */
+    if (*pan) {                             /* the pans go with their phrases */
+        int8_t *np = (int8_t *)malloc((size_t)rows * nout);
+        if (np) {
+            memset(np, PAN_NONE, (size_t)rows * nout);
+            for (i = 0; i < nph; i++)
+                for (row = ph[i].start; row <= ph[i].end && row < rows; row++)
+                    np[(size_t)row * nout + ph[i].out] = (*pan)[(size_t)row * tracks + ph[i].src];
+        }
+        free(*pan);
+        *pan = np;
+    }
     free(grid); free(ph); free(blk_w); free(width);
     return nout;
 keep:
     free(grid); free(ph); free(blk_w); free(width);
     for (t = 0; t < tracks; t++) src_out[t] = t;
     return tracks;
+}
+
+/* pan commands (2E) where a track's sound is not at the track's own pan. The command holds until the next one,
+ * also over the jump back to the loop: a track that has any sets its pan again there. A row with both commands
+ * taken: the row before if nothing sounds there, else the next one with room */
+static void write_pans(Song *song, const int *bstart, int nblocks, int rows, int tracks, int loop_row, const int8_t *pan)
+{
+    int k, row;
+    for (k = 0; k < tracks; k++) {
+        int cur = song->track[k].pan, any = 0;
+        for (row = 0; row < rows && !any; row++) any = pan[(size_t)row * tracks + k] != PAN_NONE && pan[(size_t)row * tracks + k] != cur;
+        if (!any) continue;
+        for (row = 0; row < rows; row++) {
+            int want = pan[(size_t)row * tracks + k], at = row, b;
+            Cell *c;
+            if (row == loop_row) cur = PAN_NONE;
+            if (want == PAN_NONE || want == cur) continue;
+            c = cell_at(song, bstart, nblocks, row, k);
+            if ((c->cmd || c->arg) && (c->cmd2 || c->arg2)) {
+                if (!row || row == loop_row || pan[(size_t)(row - 1) * tracks + k] != PAN_NONE) continue;
+                c = cell_at(song, bstart, nblocks, --at, k);
+                if ((c->cmd || c->arg) && (c->cmd2 || c->arg2)) continue;
+            }
+            b = block_of_row(bstart, nblocks, at);
+            if (k >= block_width(song->blocks[b])) { block_set_width(song->blocks[b], k + 1); c = cell_at(song, bstart, nblocks, at, k); }
+            if (!c->cmd2 && !c->arg2) { c->cmd2 = 0x2E; c->arg2 = (uint8_t)(int8_t)want; }
+            else { c->cmd = 0x2E; c->arg = (uint8_t)(int8_t)want; }
+            cur = want;
+        }
+    }
 }
 
 static const VgmFile *as_opl2(const VgmFile *v, VgmFile *alias)
@@ -2324,6 +2494,10 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     int loop_row = 0, loop_block = -1, sid_grid = 0, sid_k = 0, lim;
     uint32_t *ktime = NULL;                   /* per row and track: key-on + 1, key-off (output samples) */
     uint8_t *klvl = NULL;                     /* per row and track: a SID note's envelope level + 1 at its gate-on */
+    int8_t *pan = NULL;                       /* per row and track: the pan of what sounds there */
+    int8_t pan0[V2S_MAX_CHAN];
+    uint8_t pgain[V2S_MAX_CHAN];
+    int panned = 0;
     static int bstart[MAX_BLOCKS + 1];
     /* instrument candidates: chip patches 0..MAX_INSTR-1, PCM samples MAX_INSTR.. */
 #define NCAND (MAX_INSTR + MAX_PCM)
@@ -2349,6 +2523,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     report(x, 0);
     range_of(v, o, &s, &e);
     collect(x, v, s, e);
+    if (!o->no_pan) panned = pan_setup(x, pan0, pgain);
     report(x, 28);
     r->nchan = x->nchan;
     r->pcm_skipped = x->pcm;
@@ -2430,6 +2605,12 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     snprintf(song->author, sizeof(song->author), "%s", v->author);
     song_set_tracks(song, tracks);
     balance_tracks(v, x, chan_track, song);
+    if (panned) for (ci = 0; ci < x->nchan; ci++) if (chan_track[ci] >= 0) {
+        TrackSettings *t = &song->track[chan_track[ci]];
+        int vol = (t->volume * pgain[ci] + 32) / 64;
+        t->pan = pan0[ci];
+        t->volume = (int8_t)(vol < 1 ? 1 : vol);
+    }
     song->lpb = o->lpb > 0 ? o->lpb : 4;
     /* tempo: tick = 2.5 / BPM s, row = TPL ticks; pick the TPL whose BPM is closest to an integer */
     row_sec = u / 44100.0;
@@ -2866,14 +3047,56 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     }
     free(ktime); ktime = NULL;
     free(klvl); klvl = NULL;
+    /* the player's level is volume * track volume / 64, rounded down: with a track turned down (more so for a voice on
+     * one side) a quiet note would lose much of its level or fall silent, so it takes the volume that gives the
+     * nearest level */
+    if (panned) {
+        int tr, row;
+        for (tr = 0; tr < tracks; tr++) {
+            const int tv = song->track[tr].volume;
+            if (tv >= 64) continue;
+            for (row = 0; row < rows; row++) {
+                Cell *c = CELL(row, tr);
+                int note = c->note && c->note != NOTE_OFF && c->instr, v, lv, dv = note ? song->instr[c->instr].volume : -1;
+                if (c->note == NOTE_OFF || (!note && !c->vol)) continue;
+                v = c->vol ? c->vol - 1 : dv;
+                lv = (v * tv + 32) / 64;
+                if (v && !lv && note) lv = 1;
+                if (lv == v * tv / 64) continue;
+                v = (lv * 64 + tv - 1) / tv;
+                c->vol = v == dv ? 0 : (uint8_t)(v + 1);
+            }
+        }
+    }
+    if (panned && (pan = (int8_t *)malloc((size_t)rows * tracks)) != NULL) {
+        int tr, row;
+        memset(pan, PAN_NONE, (size_t)rows * tracks);
+        for (i = 0; i < (uint32_t)x->npans; i++) {
+            const PanEv *pe = &x->pans[i];
+            row = row_at(pe->t, s, u);
+            if ((tr = chan_track[pe->chan]) >= 0 && row < rows) pan[(size_t)row * tracks + tr] = pe->pan;
+        }
+        for (tr = 0; tr < tracks; tr++) {          /* only where something sounds */
+            int on = 0, now = 0;                   /* a voice is in the middle until its chip is told otherwise */
+            for (row = 0; row < rows; row++) {
+                const Cell *c = CELL(row, tr);
+                int8_t *p = &pan[(size_t)row * tracks + tr];
+                if (*p != PAN_NONE) now = *p;
+                if (c->note == NOTE_OFF || c->vol == 1) on = 0;
+                else if (c->vol || (c->note && c->instr)) on = 1;
+                *p = on ? (int8_t)now : PAN_NONE;
+            }
+        }
+    }
     if (!o->keep_tracks && tracks > 1) {          /* fewer tracks: see pack_tracks() */
         int src_out[MAX_TRACKS];
         g_floor_db = o->tail_floor_db < 0 ? o->tail_floor_db : -54.0;
         free_envs();
-        tracks = pack_tracks(song, bstart, nblocks, rows, tracks, u, loop_row, src_out);
+        tracks = pack_tracks(song, bstart, nblocks, rows, tracks, u, loop_row, src_out, &pan);
         free_envs();
         for (ci = 0; ci < x->nchan; ci++) if (chan_track[ci] >= 0) x->info[ci].track = src_out[chan_track[ci]];
     }
+    if (pan) { write_pans(song, bstart, nblocks, rows, tracks, loop_row, pan); free(pan); }
     if (loop_block > 0 && loop_block < 256 && tracks) {   /* back to the loop point (0B) */
         int tr, done = 0, w = block_width(song->blocks[block_of_row(bstart, nblocks, rows - 1)]);
         for (tr = 0; tr < tracks && tr < w && !done; tr++) {      /* inside the last block's tracks */

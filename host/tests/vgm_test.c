@@ -150,6 +150,87 @@ static int first_note(void)
     return fails;
 }
 
+/* pan: a YM2612 voice starts on the left, crosses to the right while it is held and comes back for its second note;
+ * another stays in the middle. The first must sound there (track pan or 2E), also when the song starts again, at the
+ * level of one side only; without any pan write the tracks keep the Amiga's left and right */
+static void opn_w(IlaBuf *b, int port, int r, int v) { buf_u8(b, (uint8_t)(0x52 + port)); buf_u8(b, (uint8_t)r); buf_u8(b, (uint8_t)v); }
+static void opn_voice(IlaBuf *b, int c)
+{
+    int o;
+    for (o = 0; o < 16; o += 4) {
+        opn_w(b, 0, 0x30 + o + c, 1); opn_w(b, 0, 0x40 + o + c, o == 12 ? 0 : 127); opn_w(b, 0, 0x50 + o + c, 31);
+        opn_w(b, 0, 0x60 + o + c, 0); opn_w(b, 0, 0x70 + o + c, 0); opn_w(b, 0, 0x80 + o + c, 15);
+    }
+    opn_w(b, 0, 0xB0 + c, 4); opn_w(b, 0, 0xA4 + c, 0x22); opn_w(b, 0, 0xA0 + c, 0x69);
+}
+static int pan_test(void)
+{
+    int fails = 0, mode;                 /* 0: panned, 1: the same, condensed, 2: all in the middle, 3: no_pan */
+    for (mode = 0; mode < 4; mode++) {
+        IlaBuf b;
+        VgmFile v;
+        V2SOptions o;
+        V2SReport r;
+        Song *s = song_new();
+        char err[96];
+        int n, ci, p = mode == 2 ? 0xC0 : 0x80, q = mode == 2 ? 0xC0 : 0x40;
+        buf_init(&b);
+        buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+        wr_le32(b.data + 0x08, 0x171);
+        wr_le32(b.data + 0x2C, 7670453);
+        wr_le32(b.data + 0x34, 0x100 - 0x34);
+        opn_voice(&b, 0); opn_voice(&b, 1);
+        opn_w(&b, 0, 0xB5, 0xC0);
+        for (n = 0; n < 2; n++) {
+            opn_w(&b, 0, 0xB4, p);
+            opn_w(&b, 0, 0x28, 0xF0); opn_w(&b, 0, 0x28, 0xF1);
+            buf_u8(&b, 0x61); buf_le16(&b, 22050);
+            opn_w(&b, 0, 0xB4, q);
+            buf_u8(&b, 0x61); buf_le16(&b, 11025);
+            opn_w(&b, 0, 0x28, 0x00); opn_w(&b, 0, 0x28, 0x01);
+            buf_u8(&b, 0x61); buf_le16(&b, 11025);
+        }
+        buf_u8(&b, 0x66);
+        wr_le32(b.data + 0x04, b.size - 4);
+        wr_le32(b.data + 0x18, 88200);
+        v2s_defaults(&o);
+        o.keep_tracks = mode != 1;
+        o.no_pan = mode == 3;
+        if (!vgm_parse(&v, b.data, b.size, err, sizeof(err)) || !vgm_to_song(&v, &o, s, &r)) { printf("pan: conversion FAIL\n"); buf_free(&b); song_free(s); return fails + 1; }
+        for (ci = 0; ci < r.nchan; ci++) {
+            int tr = r.chan[ci].track, sq, row, cur, bad = 0, seen = 0, at = 0, pass;
+            if (tr < 0) { printf("pan: a channel without a track FAIL\n"); fails++; continue; }
+            cur = s->track[tr].pan;
+            if (mode >= 2) {
+                int want = (tr & 3) == 0 || (tr & 3) == 3 ? -8 : 8;
+                for (sq = 0; sq < s->seq_len; sq++) for (row = 0; row < s->blocks[s->seq[sq]]->rows; row++) {
+                    const Cell *c = block_cell(s->blocks[s->seq[sq]], row, tr);
+                    if (c->cmd == 0x2E || c->cmd2 == 0x2E) bad++;
+                }
+                if (bad || cur != want || s->track[tr].volume != 64) { printf("pan: mode %d changed track %d FAIL\n", mode, tr); fails++; }
+                continue;
+            }
+            for (pass = 0; pass < 2; pass++)          /* twice: the song starts again with the last pan */
+                for (at = sq = 0; sq < s->seq_len; sq++) for (row = 0; row < s->blocks[s->seq[sq]]->rows; row++, at++) {
+                    const Cell *c = block_cell(s->blocks[s->seq[sq]], row, tr);
+                    double ph = at * (double)r.row_samples;
+                    int want;
+                    while (ph >= 44100) ph -= 44100;
+                    if (c->cmd == 0x2E) cur = (int8_t)c->arg;
+                    if (c->cmd2 == 0x2E) cur = (int8_t)c->arg2;
+                    if (ph > 32000 || (ph > 22050 - 1.0 * r.row_samples && ph < 22050 + 1.0 * r.row_samples)) continue;
+                    want = r.chan[ci].ch ? 0 : ph < 22050 ? -16 : 16;
+                    seen++;
+                    if (cur != want) bad++;
+                }
+            if (bad || !seen) { printf("pan: mode %d channel %d on the wrong side in %d of %d rows FAIL\n", mode, r.chan[ci].ch + 1, bad, seen); fails++; }
+            if (s->track[tr].volume != (r.chan[ci].ch ? 64 : 32)) { printf("pan: channel %d level %d FAIL\n", r.chan[ci].ch + 1, s->track[tr].volume); fails++; }
+        }
+        vgm_free(&v); buf_free(&b); song_free(s);
+    }
+    return fails;
+}
+
 /* keep only one chip (or part of it): vgm_test --isolate CHIPNAME PART in out
  * PART: all, fm, ssg, adpcma, adpcmb, dac */
 static int part_of(const VgmEvent *e)
@@ -210,7 +291,7 @@ int main(int argc, char **argv)
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note();
+        fails = synthetic() + first_note() + pan_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

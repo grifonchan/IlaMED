@@ -553,7 +553,15 @@ Lo **YM3526** (OPL) viene convertito come lo YM3812. Se il file usa chip che Ila
 
 Una nota tenuta a lungo, su cui il programma suona la melodia cambiando solo la frequenza, riparte quando il sample dello strumento finisce.
 
-Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le tre SSG. La **batteria interna** (richiede una ROM del chip che IlaMED non ha) e il canale **ADPCM** non vengono né suonati né convertiti. La conversione non conserva la posizione stereo (sinistra/destra) delle voci FM, che nel modulo possono risultare più forti dell'originale.
+Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le tre SSG. La **batteria interna** (richiede una ROM del chip che IlaMED non ha) e il canale **ADPCM** non vengono né suonati né convertiti.
+
+**Pan**: se il brano sposta almeno una voce a sinistra o a destra, il modulo mette ogni voce dove la mette il chip.
+
+- Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
+- Ogni traccia prende come pan quello che la sua voce usa più a lungo; i cambi, anche a metà nota, diventano comandi **2E**.
+- Una voce su un lato solo ha il volume dimezzato: il mixer di IlaMED fa suonare una traccia tutta a sinistra o a destra al doppio su quel lato, il chip no.
+- Se il brano non sposta niente, le tracce restano alternate a sinistra e a destra come sull'Amiga.
+- La conversione assistita in MOD non segue il pan: ProTracker ha i lati fissi e un solo effetto per cella.
 
 Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia su quella riga e alla fine del brano c'è il salto **0B**.
 3. Ricava gli **strumenti**:
