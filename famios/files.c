@@ -399,7 +399,7 @@ void save_sample_asked(void)
 /* ---------------------------------------------------------------- the ProTracker export */
 static ModExportOpts export_options;
 static ModWarnings warnings;
-static int exported;
+static int exported, made;         /* made: the module was ready, only writing it can have failed */
 
 static int write_mod(const char *path, void *data)
 {
@@ -410,7 +410,7 @@ static int write_mod(const char *path, void *data)
     bytes_fill(&warnings, 0, sizeof warnings);
     freeze_chip_instruments();
     audio_lock();     /* the export lends instruments to free slots for a moment (core/fmt_mod.c) */
-    ok = mod_export_mem(app.song, &export_options, &b, &warnings);
+    ok = made = mod_export_mem(app.song, &export_options, &b, &warnings);
     audio_unlock();
     ok = ok && !b.error && save_whole(path, b.data, b.size, NULL);
     buf_free(&b);
@@ -429,15 +429,30 @@ void export_mod_asked(void)
     modexp_default_opts(&export_options, app.song);
     if (!mod_options_asked(&export_options)) return;
     if (playing()) play_stop();
+    if (app.song->tracks <= 4 && export_options.format != MODEXP_TICK) {
+        static char question[200];
+        int n;
+        freeze_chip_instruments();
+        audio_lock();
+        n = modexp_lost(app.song, &export_options, question, sizeof question);
+        audio_unlock();
+        if (n) {
+            LONG r;
+            r = ask_yes(app.window, "Export ProTracker MOD", question, "One row per tick|Leave them out|Cancel");
+            if (!r) return;
+            if (r == 1) export_options.format = MODEXP_TICK;
+        }
+    }
     safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 6);
     add_text(untitled + text_length(untitled), ".mod");
     kind.untitled = untitled;
     kind.drawer = song_drawer[0] ? song_drawer : NULL;
     copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
     say("Exporting...");
-    exported = 0;
+    exported = 0, made = 1;
     done = saveas_ask(app.window, &kind, path, sizeof path, write_mod, NULL);
     if (done == SAVEAS_FAILED) {
+        if (!made && export_options.format == MODEXP_TICK && warnings.count) { tell("The module was not exported. ", warnings.msg[0], NULL); return; }
         tell("The module could not be exported to ", path, exported ? ": the disk may be full or write-protected." : ": memory may be short.");
         return;
     }
@@ -446,7 +461,7 @@ void export_mod_asked(void)
     p = add_text_room(p, end, modexp_tag(app.song, &export_options));
     p = add_text_room(add_number(add_text_room(p, end, ", "), (ULONG)modexp_channels(app.song, &export_options)), end, " channels: ");
     p = add_text_room(p, end, file_part(path));
-    p = add_text_room(p, end, warnings.count ? "\n\nWhat ProTracker cannot keep:\n" : "\n\nNothing was lost in the conversion.");
+    p = add_text_room(p, end, warnings.count ? export_options.format == MODEXP_TICK ? "\n\nNotes:\n" : "\n\nWhat ProTracker cannot keep:\n" : "\n\nNothing was lost in the conversion.");
     for (i = 0; i < warnings.count && i < MODEXP_MAX_WARN; ++i) p = add_text_room(add_text_room(add_text_room(p, end, "- "), end, warnings.msg[i]), end, "\n");
     text_wrap(report, 70);
     say2("Exported: ", file_part(path));

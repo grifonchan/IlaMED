@@ -106,6 +106,9 @@ sezione 6 del manuale.
   - Le scelte restano tra un avvio e l'altro.
 - Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
 
+**Export MOD** ha il formato **One row per tick** (fino a 4 tracce), che tiene tutti i suoni e i volumi di un modulo compatto;
+se l'export normale ne perderebbe, il programma lo dice prima e lo propone. Vedi la sezione 12 di `docs/MANUAL.md`.
+
 ## Sample Editor
 
 La vista **Sample** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un

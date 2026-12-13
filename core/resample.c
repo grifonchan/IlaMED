@@ -28,8 +28,8 @@ static double window_(double r2) /* Kaiser, beta 7, at r^2 (0 middle .. 1 end): 
 
 int ila_downsample(const int16_t *in, uint32_t len, uint32_t ls, uint32_t ll, uint64_t step16, int16_t *out, uint32_t nout)
 {
-    double step = step16 / 65536.0;
-    int half = (int)(ZC * step) + 1, taps = 2 * half, phases, p, k;
+    double step = step16 / 65536.0, low = step < 1 ? 1 : step;      /* going up, the old rate sets the filter */
+    int half = (int)(ZC * low) + 1, taps = 2 * half, phases, p, k;
     uint32_t j, end = ll ? ls + ll : len;
     int16_t *tab;
     if (ll && (end > len || ls >= end)) { ll = 0; end = len; }
@@ -38,13 +38,13 @@ int ila_downsample(const int16_t *in, uint32_t len, uint32_t ls, uint32_t ll, ui
     if (!tab) return 0;
     for (p = 0; p < phases; p++) {               /* every phase sums to 1 (16384) */
         int16_t *h = tab + (size_t)p * taps;
-        double c = CUT / step, sum = 0;
+        double c = CUT / low, sum = 0;
         int isum = 0;
         int pass;
         for (pass = 0; pass < 2; pass++)
             for (k = 0; k < taps; k++) {
                 double x = k - (half - 1) - (double)p / phases, a = PI * c * x;
-                double v = (a > -1e-9 && a < 1e-9 ? 1 : sin_(a) / a) * window_(x * x / ((double)half * half));
+                double v = (!p && k == half - 1 ? 1 : sin_(a) / a) * window_(x * x / ((double)half * half));     /* the middle, x = 0: told by whole numbers (vamos compares a zero wrongly) */
                 if (!pass) sum += v;
                 else { h[k] = (int16_t)ila_floor(v / sum * 16384 + 0.5); isum += h[k]; }
             }

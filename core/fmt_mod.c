@@ -286,7 +286,7 @@ int mod_import(Song *s, const char *path, char *err, int errlen)
 int modexp_channels(const Song *s, const ModExportOpts *o)
 {
     int n;
-    if (o->format == MODEXP_MK4) return 4;
+    if (o->format != MODEXP_8CHN) return 4;
     n = (s->tracks + 1) & ~1;            /* trackers expect an even count */
     if (n < 4) n = 4;
     if (n > MODEXP_MAX_CH) n = MODEXP_MAX_CH;
@@ -297,7 +297,7 @@ const char *modexp_tag(const Song *s, const ModExportOpts *o)
 {
     static char tag[5];
     int n = modexp_channels(s, o);
-    if (o->format == MODEXP_MK4) return "M.K.";
+    if (o->format != MODEXP_8CHN) return "M.K.";
     if (n < 10) snprintf(tag, sizeof(tag), "%dCHN", n);
     else snprintf(tag, sizeof(tag), "%dCH", n);
     return tag;
@@ -749,6 +749,7 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
             for (m = 0; m < slot[i].n; m++) { smap[slot[i].mem[m]] = i; moff[slot[i].mem[m]] = slot[i].off[m]; }
         }
         warn(w, "%d instruments packed into %d ProTracker samples (9xx offsets + stops)", nused, nslot);
+        if (w) w->lost_instr = dropped;
         if (dropped) warn(w, "%d instruments did not fit in 31 samples and were dropped", dropped);
     }
 
@@ -1043,6 +1044,7 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
     mod_seq_pos[s->seq_len] = nord;
     if (nojump) warn(w, "A position jump replaced an effect");
     if (dropped_fx) warn(w, "%d effects not representable in ProTracker dropped", dropped_fx);
+    if (w) w->lost_vol = dropped_vol;
     if (dropped_vol) warn(w, "%d volume column entries dropped (effect slot busy)", dropped_vol);
     if (dropped_notes) warn(w, "%d notes moved by octaves into PT range C-1..B-3", dropped_notes);
     if (replayed) warn(w, "%d large pitch jumps replay the note", replayed);
@@ -1463,7 +1465,8 @@ static int export_multi(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings 
 
 int mod_export_mem(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *w)
 {
-    if (w) w->count = 0;
+    if (w) w->count = w->lost_instr = w->lost_vol = 0;
+    if (o->format == MODEXP_TICK) return modtick_export(s, b, w);
     if (song_count(s) > 1) return export_multi(s, o, b, w, mod_export_one);
     return mod_export_one(s, o, b, w);
 }
@@ -1481,6 +1484,25 @@ static int mod_export_one(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarning
         free(e);
     }
     return ok;
+}
+
+int modexp_lost(Song *s, const ModExportOpts *o, char *q, int qlen)
+{
+    IlaBuf b;
+    ModWarnings w, t;
+    ModExportOpts k = *o;
+    char what[64];
+    if (o->format == MODEXP_TICK || s->tracks > 4 || song_count(s) > 1) return 0;     /* it writes one song */
+    if (!mod_export_mem(s, o, &b, &w)) return 0;
+    buf_free(&b);
+    if (!w.lost_instr && w.lost_vol < 50) return 0;
+    k.format = MODEXP_TICK;
+    if (!mod_export_mem(s, &k, &b, &t)) return 0;
+    buf_free(&b);
+    if (w.lost_instr && w.lost_vol) snprintf(what, sizeof what, "%d sounds and %d volumes", w.lost_instr, w.lost_vol);
+    else snprintf(what, sizeof what, "%d %s", w.lost_instr ? w.lost_instr : w.lost_vol, w.lost_instr ? "sounds" : "volumes");
+    snprintf(q, (size_t)qlen, "%s of this song do not fit\nin a MOD of this format and would be left out.\n\"One row per tick\" keeps them all.", what);
+    return 1;
 }
 
 int mod_export(Song *s, const ModExportOpts *o, const char *path, ModWarnings *w)

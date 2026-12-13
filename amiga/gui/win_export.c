@@ -1,6 +1,6 @@
 /*
  * IlaMED - ProTracker export: format choice (M.K. 4ch with track mapping,
- * or multichannel 6CHN..32CH), then a report of every lossy conversion.
+ * multichannel 6CHN..32CH, or one row per tick), then a report of every lossy conversion.
  * Implemented with requesters to keep it modal and simple.
  * License: GPL-2.0-or-later
  */
@@ -34,15 +34,32 @@ void export_mod_dialog(void)
 
     modexp_default_opts(&o, s);
     r = choose("Export ProTracker MOD",
-               "M.K. 4 channels|Multichannel|Cancel",
+               s->tracks <= 4 ? "M.K. 4 channels|Multichannel|One row per tick|Cancel" : "M.K. 4 channels|Multichannel|Cancel",
                "Choose the MOD flavour.\n\n"
                "M.K.: loads in every ProTracker; with more than\n"
                "4 tracks you choose which 4 tracks to keep.\n"
                "Multichannel (6CHN, 8CHN ... 32CH): keeps up to\n"
                "32 tracks, loads in OctaMED, FastTracker, OpenMPT,\n"
-               "but not in ProTracker.");
+               "but not in ProTracker.\n"
+               "One row per tick (4 tracks or fewer): an M.K. that\n"
+               "keeps every sound and volume of a compact module.\n"
+               "For listening and games: the rows go by fast, the\n"
+               "file is bigger, about 2 minutes at most.");
     if (r == 0) return;
-    o.format = r == 1 ? MODEXP_MK4 : MODEXP_8CHN;
+    o.format = r == 1 ? MODEXP_MK4 : r == 2 ? MODEXP_8CHN : MODEXP_TICK;
+    if (s->tracks <= 4) {
+        char q[200];
+        int n;
+        app_stop();
+        app_lock();
+        n = modexp_lost(s, &o, q, sizeof(q));
+        app_unlock();
+        if (n) {
+            r = choose("Export ProTracker MOD", "One row per tick|Leave them out|Cancel", q);
+            if (r == 0) return;
+            if (r == 1) o.format = MODEXP_TICK;
+        }
+    }
 
     if (o.format == MODEXP_MK4 && s->tracks > 4) {
         /* pick tracks: first 4, last 4, or the current track group */

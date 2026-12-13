@@ -202,16 +202,16 @@ int mod_options_asked(ModExportOpts *o)
     LONG c;
     bytes_fill(&panel, 0, sizeof panel);
     panel.title = "Export ProTracker MOD";
-    panel.intro = "M.K. has 4 channels; Multichannel keeps up to 32 tracks (6CHN ... 32CH: OctaMED, FastTracker and OpenMPT play them).";
+    panel.intro = "M.K. has 4 channels; Multichannel keeps up to 32 tracks (6CHN ... 32CH: OctaMED, FastTracker and OpenMPT play them). One row per tick: an M.K. with every sound and volume of a compact module (4 tracks or fewer, about 2 minutes).";
     panel.button = "Export...";
-    field(&panel.fields[0], "Format", "|M.K. 4 channels|Multichannel", "What ProTracker cannot keep is listed after the export", 0, 1, 0, o->format);
+    field(&panel.fields[0], "Format", tracks <= 4 ? "|M.K. 4 channels|Multichannel|One row per tick" : "|M.K. 4 channels|Multichannel", "What ProTracker cannot keep is listed after the export", 0, tracks <= 4 ? 2 : 1, 0, o->format);
     field(&panel.fields[1], "Dither", "|Off|On", "16-bit samples are made 8-bit with a little noise that hides the steps", 0, 1, 1, o->dither);
     for (c = 0; c < 4; ++c)
         field(&panel.fields[2 + c], channel_names[c], NULL, "For M.K.: the song's track this channel plays (0: silent)", 0, tracks, c < tracks ? c + 1 : 0,
               o->track_map[c] + 1);
     panel.count = 6;
     if (!ask(&panel)) return 0;
-    o->format = panel.fields[0].value ? MODEXP_8CHN : MODEXP_MK4;
+    o->format = (ModExpFormat)panel.fields[0].value;
     o->dither = (int)panel.fields[1].value;
     for (c = 0; c < 4; ++c) o->track_map[c] = (int)panel.fields[2 + c].value - 1;
     return 1;

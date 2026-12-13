@@ -62,7 +62,9 @@ Ricette approvate, come esempio (Pocket Gal, YM3812):
 - Un cambio di volume sulla stessa riga della nota non va perso; il player tronca `vol*trackvol/64`.
 - SID: il ritardo dell'ADSR (circa 33 ms) decide quando parte la nota; gli stop corti sono tagli netti.
 - Tracce: prima si tagliano le code, solo dopo si allarga il blocco.
-- Nel MOD c'è un solo effetto per cella e 31 campioni: un modulo compatto si esporta con `tools/premix/ilb2mod.py`, che tiene tutto.
+- Nel MOD c'è un solo effetto per cella e 31 campioni: un modulo compatto si esporta con **One row per tick** (`ilarender tomod brano.ilmd out.mod tick`, `core/fmt_modtick.c`), che tiene tutto. L'export normale scarta i suoni che non ci stanno.
+- Controlli su un MOD scritto da noi, che OpenMPT e IlaMED non fanno notare: sigla `M!K!` oltre i 64 pattern, al massimo 100 pattern, prima parola a zero nei campioni senza loop (Paula la ripete a fine suono).
+- Codice per il 68k: un `double` non si converte direttamente a 8 bit (`(int8_t)v`), si passa da `int`. E vamos sbaglia il segno e i confronti con lo zero (`-0.0 - 3.5` dà `+3.5`): una differenza fra PC e 68k si guarda prima con una prova piccola.
 
 ## 5. Controlli prima di dare un file da ascoltare
 

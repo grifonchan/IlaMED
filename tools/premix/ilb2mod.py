@@ -165,18 +165,18 @@ def convert(src, out, bpm, tpl, title):
     for a, b in pats[:-1]:
         if b - a < 64: lost += put(b - 1, 13, 0)
     lost += put(len(R) - 1, 11, home)
-    if len(pats) > 128: sys.exit('too long for a MOD')
+    if len(pats) > 100: sys.exit('too long for a MOD')      # what ProTracker plays
     f = title.encode()[:20].ljust(20, b'\0')
     for i in range(31):
         if i < len(smp): y, v, ls, ll = smp[i]; f += (b'sample %d' % (i + 1)).ljust(22, b'\0') + struct.pack('>HBBHH', len(y) // 2, 0, v, ls // 2, ll // 2 if ll else 1)
         else: f += bytes(22) + struct.pack('>HBBHH', 0, 0, 0, 0, 1)
-    f += bytes([len(pats), 127]) + bytes(range(len(pats))).ljust(128, b'\0') + b'M.K.'
+    f += bytes([len(pats), 127]) + bytes(range(len(pats))).ljust(128, b'\0') + (b'M!K!' if len(pats) > 64 else b'M.K.')
     for a, b in pats:
         p = bytearray(1024)
         for r in range(a, b):
             for c, (per, g, fx, arg) in enumerate(R[r]): p[(r - a) * 16 + c * 4:(r - a) * 16 + c * 4 + 4] = bytes([g & 0xf0 | per >> 8, per & 255, (g & 15) << 4 | fx, arg])
         f += bytes(p)
-    f += b''.join(y for y, *_ in smp); open(out, 'wb').write(f)
+    f += b''.join(y if ll else bytes(2) + y[2:] for y, _, _, ll in smp); open(out, 'wb').write(f)
     print(f'{os.path.basename(out)}: {len(f)} bytes, {len(uses)} sounds ({count} with their volumes) in {len(smp)} samples ({sum(len(s[0]) for s in smp)} bytes), {len(pats)} patterns, back to {home}, BPM {B} ({bpm}); notes {sum(map(len, N))}, '
           f'volume one tick late {len(late)} (most {max(late, default=0)}), too loud {over}, effects moved {lost}, clipped {clip}, unknown {dict(odd)}')
 

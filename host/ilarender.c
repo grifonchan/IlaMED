@@ -2,7 +2,7 @@
  * ilarender - IlaMED host tool (tests and batch conversion)
  *
  *   ilarender render <song.ilmd|.mod> <out.wav> [max_seconds]
- *   ilarender tomod  <song> <out.mod> [mk4|8chn]
+ *   ilarender tomod  <song> <out.mod> [mk4|8chn|tick]
  *   ilarender toilmd <song> <out.ilmd>
  *   ilarender join   <out.ilmd|out.mod> <song> [song ...]   one project from several files (shared instruments)
  *   ilarender bake   <song> <out.ilb> [a500 Hz]   the compact game music file (player/ilb.h); the Amiga 500 player's
@@ -161,6 +161,7 @@ static int cmd_tomod(const char *in, const char *out, const char *fmt)
     modexp_default_opts(&o, s);
     if (fmt && !strcmp(fmt, "mk4")) o.format = MODEXP_MK4;
     if (fmt && !strcmp(fmt, "8chn")) o.format = MODEXP_8CHN;
+    if (fmt && !strcmp(fmt, "tick")) o.format = MODEXP_TICK;
     ok = mod_export(s, &o, out, &w);
     for (i = 0; i < w.count; i++) printf("warning: %s\n", w.msg[i]);
     song_free(s);

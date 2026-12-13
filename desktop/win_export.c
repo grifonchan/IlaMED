@@ -1,6 +1,6 @@
 /*
  * IlaMED desktop - Export ProTracker MOD window: format (M.K. 4 channels
- * with track mapping, or multichannel 6CHN..32CH), dither, and the notes
+ * with track mapping, multichannel 6CHN..32CH, or one row per tick), dither, and the notes
  * of the last export (every lossy conversion).
  * License: GPL-2.0-or-later
  */
@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static int fmt_mk = -1;              /* -1 = choose from the track count */
+static int fmt = -1;                 /* a ModExpFormat; -1 = choose from the track count */
 static int map[4] = { 1, 2, 3, 4 };  /* 1-based tracks, 0 = silent */
 static int dither = 1;
 static ModWarnings last_w;
@@ -21,10 +21,12 @@ void export_get_opts(ModExportOpts *o)
 {
     int i;
     modexp_default_opts(o, app.song);
-    o->format = (fmt_mk == 1 || (fmt_mk < 0 && app.song->tracks <= 4)) ? MODEXP_MK4 : MODEXP_8CHN;
+    if (fmt >= 0) o->format = (ModExpFormat)fmt;
     for (i = 0; i < 4; i++) o->track_map[i] = map[i] > 0 && map[i] <= app.song->tracks ? map[i] - 1 : -1;
     o->dither = dither;
 }
+
+void export_use_tick(void) { fmt = MODEXP_TICK; }
 
 void export_set_result(const char *msg, const ModWarnings *w)
 {
@@ -39,17 +41,20 @@ static void export_draw(DWin *w, Rect r)
 {
     Song *s = app.song;
     ModExportOpts o;
-    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y = r.y + 6, i, mk;
+    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y = r.y + 6, i;
     char buf[160];
     (void)w;
-    if (fmt_mk < 0) fmt_mk = s->tracks <= 4;
-    mk = fmt_mk;
+    if (fmt < 0) fmt = s->tracks <= 4 ? MODEXP_MK4 : MODEXP_8CHN;
+    if (fmt == MODEXP_TICK && s->tracks > 4) fmt = MODEXP_8CHN;
     ui_text(x, y + 3, PEN_BLACK, -1, "Format");
     {
         Rect b = { x + 8 * fw, y, 16 * fw, bh };
-        if (ui_toggle(b, "M.K. 4 channels", mk) && !mk) fmt_mk = 1;
+        int now = fmt;
+        if (ui_toggle(b, "M.K. 4 channels", now == MODEXP_MK4) && now != MODEXP_MK4) fmt = MODEXP_MK4;
         b.x += b.w + gap;
-        if (ui_toggle(b, "Multichannel", !mk) && mk) fmt_mk = 0;
+        if (ui_toggle(b, "Multichannel", now == MODEXP_8CHN) && now != MODEXP_8CHN) fmt = MODEXP_8CHN;
+        b.x += b.w + gap; b.w = 18 * fw;
+        if (s->tracks <= 4 && ui_toggle(b, "One row per tick", now == MODEXP_TICK) && now != MODEXP_TICK) fmt = MODEXP_TICK;
     }
     y += bh + gap;
     export_get_opts(&o);
@@ -73,6 +78,10 @@ static void export_draw(DWin *w, Rect r)
                 for (i = 0; i < 4; i++) map[i] = f + i + 1 <= s->tracks ? f + i + 1 : 0;
             }
         }
+    } else if (o.format == MODEXP_TICK) {
+        ui_text(x, y + 3, PEN_BLACK, -1, "M.K. that keeps every sound and volume of a compact module: for listening and games.");
+        y += bh;
+        ui_text(x, y + 3, PEN_BLACK, -1, "Rows go by fast (speed 1), bigger file, about 2 minutes at most, no slides of pitch.");
     } else {
         snprintf(buf, sizeof(buf), "%s: %d channels. Loads in OctaMED, FastTracker, OpenMPT, not in ProTracker.",
                  modexp_tag(s, &o), modexp_channels(s, &o));

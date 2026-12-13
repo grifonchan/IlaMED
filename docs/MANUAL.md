@@ -706,9 +706,10 @@ Per metterlo in un gioco: salva il progetto e usa `ilarender bake` (sezione 22).
 
 **Export MOD** (pannello, oppure **Project ▸ Export ProTracker MOD...**, Amiga-E):
 
-- **Formato**: **M.K.** a 4 canali oppure **Multichannel**.
+- **Formato**: **M.K.** a 4 canali, **Multichannel** oppure **One row per tick**.
   - **M.K.**: se il brano ha più di 4 tracce, scegli se esportare le tracce 1-4 o le quattro che partono da quella del cursore.
   - **Multichannel**: tiene tutte le tracce fino a 32 (il massimo dei MOD), con la sigla adatta: `6CHN`, `8CHN`, `10CH` … `32CH`. Un numero dispari di tracce viene arrotondato al pari. Le tracce oltre la 32ª vengono scartate e il report lo dice. Questi file si aprono in OctaMED, FastTracker e OpenMPT, ma non nel ProTracker originale.
+  - **One row per tick** (una riga per tick, solo con brani fino a 4 tracce): un M.K. che tiene tutti i suoni e i volumi, vedi sotto.
 - **Strumenti chip**: vengono renderizzati in sample a 8 bit.
 - **Pan**: i comandi di pan diventano **8xx** (nelle celle libere; se la cella serve al volume, il pan viene scritto nella prima libera dopo). IlaMED rilegge 8xx come pan nei MOD con più di 4 canali.
 - **Eco**: un MOD non ha l'eco, quindi le ripetizioni vengono scritte come note in canali aggiunti, in ritardo del numero intero di righe più vicino al tempo dell'eco (almeno una; il ritardo è calcolato sul tempo iniziale del brano) e a volume ridotto. Vale per le tracce con **E** attivo. In **Multichannel** si aggiunge un canale per traccia, o due (due ripetizioni) se ci stanno nei 32 canali e la seconda si sente; in **M.K.** si usano solo i canali lasciati muti. Il filtro dell'eco SNES non viene riprodotto. Il report dice quanti canali sono stati aggiunti e cosa non ci stava.
@@ -730,6 +731,16 @@ Per metterlo in un gioco: salva il progetto e usa `ilarender bake` (sezione 22).
   - se i dati superano la memoria disponibile (31 sample, con ogni inizio entro 64 KB), i sample più grandi vengono dimezzati di frequenza, un'ottava alla volta, finché l'estensione delle note lo permette.
 
   **Limite**: ProTracker ha una sola colonna effetto. Se una nota composta ha bisogno insieme del `9xx` e di un volume diverso da quello base, il volume viene perso. Il report indica quante volte succede.
+
+### One row per tick (un MOD che non perde suoni)
+
+È il formato per i **moduli compatti** (sezione 11), che hanno spesso più di 31 suoni e un volume su quasi ogni nota: l'export M.K. normale ne dovrebbe scartare una parte. Qui IlaMED suona il brano come lo suonerebbe il player per i giochi e scrive ogni tick su una riga, a velocità 1.
+
+- **Cosa tiene**: tutti i suoni, gli attacchi al loro posto, i volumi e le loro sfumature, il punto di ripetizione del brano. Quando i suoni sono più di 31 dividono i sample, raggiunti con **9xx**; in quel caso il volume di qualche nota può arrivare un tick dopo (circa due centesimi di secondo), e il report dice quante.
+- **Cosa costa**: le righe scorrono veloci e il brano non è comodo da modificare, quindi lavora sempre sul file `.ilmd`. Il file è più grande di quello per i giochi.
+- **Limiti**: al massimo 4 tracce; 100 pattern, cioè circa 2 minuti a 130 BPM; nessun cambio di altezza durante la nota (slide, vibrato, arpeggio). Se il brano non ci sta o non è adatto, IlaMED lo dice e non scrive nessun file. I BPM con decimali vengono arrotondati, senza alternanza. Con più brani nel progetto viene esportato solo quello aperto. L'eco non c'è.
+- **Avviso**: se con M.K. o Multichannel resterebbero fuori dei suoni, o almeno 50 volumi, e questo formato li può tenere, IlaMED lo dice prima di salvare e propone **One row per tick**, **Leave them out** (esporta lo stesso) o **Cancel**. Con più brani nel progetto non lo propone, perché scrive un brano solo.
+- **Da riga di comando**: `ilarender tomod brano.ilmd brano.mod tick`.
 
 ---
 
@@ -1046,7 +1057,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
 | **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |
 | **MIDI** | Si apre con il bottone **MIDI** o **Ctrl-0**. In alto la porta, poi le voci del menu MIDI dell'Amiga come interruttori (**Input Active**, **Read Volume**, **Read Key-Up's**, **Send Out Input**, **In chan**, **Kill: Bx 7B 00**, **Reset pitch**, **MIDI reset**), sotto i controller 31-3F e i messaggi, come la finestra MIDI dell'Amiga (sezione 17). |
-| **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**) oppure **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati). **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
+| **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**), **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati) oppure, fino a 4 tracce, **One row per tick**. **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
 I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore. Nei campi di testo (nomi, Loop, C-2 Hz, ms...) si clicca e si scrive: **Return** o **Tab** confermano, così come un clic fuori dal campo; **Esc** annulla. Mentre un campo è in modifica, la tastiera non suona note.

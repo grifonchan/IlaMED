@@ -16,6 +16,7 @@
 
 void export_get_opts(ModExportOpts *o);                       /* win_export.c */
 void export_set_result(const char *msg, const ModWarnings *w);
+void export_use_tick(void);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -451,7 +452,25 @@ void app_request_save(int ask)
     }
     SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAVE, window, ilmd_filter, 1, NULL);
 }
-void app_request_export(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL); }
+void app_request_export(void)
+{
+    ModExportOpts o;
+    char q[200];
+    int n;
+    app_stop();
+    app_lock();
+    export_get_opts(&o);
+    n = modexp_lost(app.song, &o, q, sizeof q);
+    app_unlock();
+    if (n) {
+        static const char *const lab[] = { "One row per tick", "Leave them out", "Cancel" };
+        int r;
+        r = ui_choice(q, lab, 3);
+        if (r < 0) return;
+        if (r == 0) export_use_tick();
+    }
+    SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT, window, mod_filter, 1, NULL);
+}
 static const SDL_DialogFileFilter med_filter[] = { { "OctaMED", "med;mmd1;mmd2;mmd3" } };
 void app_request_export_med(int version) { med_export_version = version; SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_MED, window, med_filter, 1, NULL); }
 void app_request_assist_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_ASSIST, window, mod_filter, 1, NULL); }
