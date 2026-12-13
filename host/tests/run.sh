@@ -15,7 +15,7 @@ step "sample editing operations";              $B/sampleops_test >$O/sampleops.t
 step "player commands (0FFx, 20xx, 2F)";      $B/playfx_test >$O/playfx.txt && ok || ko "(see $O/playfx.txt)"
 step "synth editor and synth preview";        $B/synthed_test >$O/synthed.txt && ok || ko "(see $O/synthed.txt)"
 step "several songs in one project (.ilmd, merge)"; $B/multisong_test >$O/multisong.txt && ok || ko "(see $O/multisong.txt)"
-step "baked game music (ILBK converter and C player)"; $B/ilb_test >$O/ilb.txt && ok || ko "(see $O/ilb.txt)"
+step "baked game music (ILBK converter and C player)"; $B/ilb_test $O/fx8.ilb >$O/ilb.txt && ok || ko "(see $O/ilb.txt)"
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
 step "SID music (PSID, wrapper, 0xD7 VGM, reSID)"; $B/sid_test >$O/sid.txt && ok || ko "(see $O/sid.txt)"
@@ -39,6 +39,10 @@ if command -v openmpt123 >/dev/null; then
 fi
 step "pitch and slides vs OctaMED 1.03c (measured)"; python3 host/tests/octamed_ref.py $B/ilarender || fail=1
 step "MIDI out vs OctaMED 1.03c (captured)"; python3 host/tests/midi_ref.py $B/ilarender || fail=1
+if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc" ] && command -v vasmm68k_mot >/dev/null; then
+  step "ILBK assembler players, tremolo and vibrato"
+  sh host/tests/ilb_asm_check.sh $O/fx8.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 0 17 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/fx8.ilb)"
+fi
 # OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
 MED="testdata/med/OctaMED Soundstudio"
 if [ -d "$MED" ]; then

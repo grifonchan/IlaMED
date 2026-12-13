@@ -38,7 +38,7 @@
  *   address (in chip RAM for the hardware player).
  *
  * Effects the player knows (the converter drops the others and says so): 00 arpeggio, 01/02 slide up/down,
- * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 09 ticks per line,
+ * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 07 tremolo, 09 ticks per line,
  * 0A/0D volume slide, 0B position jump, 0C volume, 0F tempo (01..F0 BPM) / pattern break (00) / stop (FE) / voice off (FF),
  * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2D OctaMED 8-channel tempo (1..10), 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row,
  * 15 fine tune of this note (-8..7, 1/8 semitone), 0FFD new pitch without striking the sample again.
@@ -57,7 +57,8 @@ typedef struct IlbVoice {
     const int8_t *smp;             /* sample being played (NULL = silent) */
     uint32_t len, lstart, llen;    /* its length, loop start, loop length in bytes */
     int32_t  period;               /* Paula period */
-    int32_t  vol;                  /* 0..64 */
+    int32_t  vol;                  /* 0..64: the note's volume */
+    int32_t  vout;                 /* 0..64: the volume to play = vol with the tremolo */
     uint8_t  trig;                 /* a new sample started on this tick (the hardware restarts DMA) */
     /* the mixer */
     uint32_t pos, frac, step;      /* position in bytes, its fraction (16 bits), and the step (16.16) */
@@ -68,7 +69,7 @@ typedef struct IlbVoice {
     uint8_t  hsus;                 /* the next row sustains the hold */
     uint32_t last_offset;          /* 19xx: the last sample offset */
     uint8_t  retrig;               /* 1F0y: the sample starts again every y ticks */
-    uint8_t  inst, porta, vspeed, vdepth, vpos, cmd[2], arg[2], cut, pad;
+    uint8_t  inst, porta, vspeed, vdepth, vpos, tspeed, tdepth, tpos, cmd[2], arg[2], cut, pad;
     int8_t   pan;                  /* -16..16 */
     uint8_t  tvol;                 /* the track's own volume 0..64 */
     uint8_t  dry;                  /* not sent to the song's echo */

@@ -13,7 +13,7 @@ typedef struct M0 {
     int tracks, etype;
     uint32_t e100, ccacc, elen, epos;
     uint16_t timer, mixper, ringlen, spt, wpos;
-    uint8_t chmode[4], chn[4], chvol[4], chx[4], chlist[16], vx[M0_TRACKS], shift, mixmask, dmaon;
+    uint8_t chmode[4], chn[4], chvol[4], chx[4], chlist[16], vx[M0_TRACKS], shift, mixmask, dmaon, lent;
     uint16_t lastper[M0_TRACKS], lplen[4];
     uint32_t step[M0_TRACKS], lploc[4];
     const int8_t *row[M0_TRACKS];
@@ -35,6 +35,7 @@ uint16_t m0_tick(M0 *m);                       /* -> the CIA timer latch */
 uint32_t m0_hw(M0 *m);
 void     m0_dmaon(M0 *m);
 void     m0_setloop(M0 *m);
+void     m0_lend(M0 *m, int mask);              /* the hardware channels the game takes for its effects */
 uint32_t m0_hwstart(M0 *m, const uint32_t *ring_addr);
 uint32_t m0_va(const M0 *m, const void *p);           /* the address Paula is given for p */
 const uint8_t *m0_ptr(const M0 *m, uint32_t va);      /* and back */

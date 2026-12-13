@@ -15,7 +15,7 @@
 #ifndef ILB000_H
 #define ILB000_H
 
-#define ILB0_CTX_SIZE  1390          /* bytes, even address */
+#define ILB0_CTX_SIZE  1422          /* bytes, even address */
 #define ILB0_LOOP      1             /* ilb0_init flags */
 #define ILB0_NTSC      2
 #define ILB0_NOECHO    4
@@ -36,6 +36,7 @@ void ilb0_setloop(void *ctx __asm("a0"));
 unsigned long ilb0_hwstart(void *ctx __asm("a0"));
 void ilb0_off(void *ctx __asm("a0"));
 void ilb0_stop(void *ctx __asm("a0"));
+void ilb0_lend(void *ctx __asm("a0"), long mask __asm("d0"));     /* hardware channels taken for the game's effects */
 void ilb0_master(void *ctx __asm("a0"), long vol __asm("d0"));
 void ilb0_install(void *ctx __asm("a0"), void *vbr __asm("a1"), long flags __asm("d0"));
 void ilb0_remove(void *ctx __asm("a0"));

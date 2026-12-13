@@ -272,7 +272,7 @@ uint16_t m0_tick(M0 *m)
             m->lastper[t] = d;
             m->step[t] = ((uint32_t)m->mixper << 16) / (d ? d : 1);
         }
-        vv = ((uint32_t)v->vol * v->tvol * m->p.master) >> 12;
+        vv = ((uint32_t)v->vout * v->tvol * m->p.master) >> 12;
         m->row[t] = m->voltab + ((vv >> m->vx[t]) << 8);
     }
     for (c = 0; c < 4; c++) {
@@ -300,7 +300,7 @@ static void hw_chan(M0 *m, int c, uint32_t *started)
     if (per < 113) per = 113;
     if (per > 65535) per = 65535;
     wr16(m, off + 6, (uint32_t)per);
-    if (v->smp) vol = (((uint32_t)v->vol * v->tvol * m->p.master) >> 12) >> m->shift;
+    if (v->smp) vol = (((uint32_t)v->vout * v->tvol * m->p.master) >> 12) >> m->shift;
     wr16(m, off + 8, vol);
     if (v->trig) {
         uint32_t start, words;
@@ -321,11 +321,20 @@ uint32_t m0_hw(M0 *m)
     uint32_t mask = 0, started = 0;
     int c, t;
     for (c = 0; c < 4; c++) if (m->chmode[c] == 1 && chv(m, c)->trig) mask |= 1u << c;
+    mask &= ~(m->lent & 15u);                               /* a lent channel starts nothing; one that came back does */
+    m->lent &= (uint8_t)~(mask << 4);
     if (mask) wr16(m, 0x96, mask);
-    for (c = 0; c < 4; c++) if (m->chmode[c] == 1) hw_chan(m, c, &started);
+    for (c = 0; c < 4; c++) if (m->chmode[c] == 1 && !((m->lent | m->lent >> 4) & (1 << c))) hw_chan(m, c, &started);
     m->dmaon = (uint8_t)started;
     for (t = 0; t < M0_TRACKS; t++) m->p.v[t].trig = 0;
     return started;
+}
+
+void m0_lend(M0 *m, int mask)
+{
+    mask &= 15 & ~m->mixmask;
+    m->lent = (uint8_t)((m->lent & 0xF0) | mask | mask << 4);
+    m->dmaon &= (uint8_t)~mask;
 }
 
 void m0_dmaon(M0 *m) { if (m->dmaon) wr16(m, 0x96, 0x8200u | m->dmaon); }
@@ -342,7 +351,7 @@ void m0_setloop(M0 *m)
 uint32_t m0_hwstart(M0 *m, const uint32_t *ring_addr)
 {
     int c;
-    wr16(m, 0x96, 0x000F);
+    wr16(m, 0x96, 15u & ~m->lent);
     for (c = 0; c < 4; c++)
         if (m->mixmask & (1 << c)) {
             int off = 0xA0 + c * 16;

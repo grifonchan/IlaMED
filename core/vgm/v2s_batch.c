@@ -18,6 +18,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgm2song.h"
+#include "../fmt_bake.h"
 #include "../chips/chippatch.h"
 #include "../ila_math.h"
 #include "../sampleops.h"
@@ -149,6 +150,26 @@ int v2s_add_to_project(Song *dst, Song *src, uint32_t render_rate, int *shared)
     if (blank && song_remove_song(dst, 0)) at--;
     if (shared) *shared = nshared;
     return at;
+}
+
+int v2s_small(const VgmFile *v, const V2SOptions *opt, int kb, Song *s, V2SReport *r, uint32_t *size)
+{
+    V2SOptions o = *opt;
+    char rep[2048];
+    long limit = (long)kb * 1000, room = limit - 12000;     /* the patterns' share, a guess for the first round */
+    int pass;
+    o.beat_rows = 1; o.quality = 2; o.loop_ms = 200; o.loop_rate = 28000;
+    for (pass = 0; ; pass++) {
+        uint8_t *d = NULL;
+        uint32_t n = 0;
+        o.max_bytes = limit <= 0 ? 0 : room < 4000 ? 4000 : (int)room;
+        if (!vgm_to_song(v, &o, s, r)) return 0;
+        if (!bake_project(s, &d, &n, rep, sizeof rep)) n = 0;
+        free(d);
+        if (size) *size = n;
+        if (limit <= 0 || !n || (long)n <= limit || pass == 2 || room < 4000) return 1;
+        room -= (long)n - limit + 500;
+    }
 }
 
 int v2s_add_file(Song *dst, const char *path, const V2SOptions *o, V2SReport *r, int *shared, char *msg, int msglen)

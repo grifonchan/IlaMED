@@ -33,7 +33,7 @@ static uint32_t energy(const int16_t *o, uint32_t n)
     return (uint32_t)(e > 0xFFFFFFFFu ? 0xFFFFFFFFu : e);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     Song *a = song_new(), *b = song_new();
     uint8_t *img = NULL;
@@ -132,6 +132,38 @@ int main(void)
           CHECK(memcmp(o1, o2, sizeof o1) != 0 && energy(o2, 22050 * 2) > energy(o1, 22050 * 2), "the echo adds to the sound"); }
         free(im2);
         song_free(c);
+    }
+    {   /* tremolo 07 and the fine vibrato 14; the file (8 tracks) is also what the assembler players are checked on */
+        Song *c = song_new();
+        uint8_t *im = NULL; uint32_t sz = 0, seen14 = 0;
+        static Ilb q;
+        int k, r, t;
+        song_set_tracks(c, 8);
+        sample(&c->instr[1], 3, 400); sample(&c->instr[2], 5, 260);
+        block_resize(c->blocks[0], 32);
+        put(c, 0, 0, 13, 1, 0x07, 0x48); c->blocks[0]->cells[0].cmd2 = 0x0C; c->blocks[0]->cells[0].arg2 = 40;
+        put(c, 1, 0, 0, 0, 0x07, 0);
+        put(c, 0, 1, 25, 1, 0x14, 0x82); put(c, 1, 1, 0, 0, 0x14, 0);
+        for (r = 0; r < 32; r++)
+            for (t = 2; t < 8; t++) {
+                int x = r * 7 + t * 13;
+                if (r % (t + 3) == 0) put(c, r, t, 13 + x % 30, 1 + (x & 1), 0x07, (x * 5) & 0xFF);
+                else put(c, r, t, 0, 0, t & 1 ? 0x07 : 0x14, r & 1 ? 0 : (x * 11) & 0xFF);
+                { Cell *e = block_cell(c->blocks[0], r, t); if (x % 5 == 1) { e->cmd2 = 0x0D; e->arg2 = (uint8_t)(x & 1 ? 0x30 : 0x02); } if (x % 5 == 2) { e->cmd2 = 0x04; e->arg2 = (uint8_t)x; } }
+            }
+        CHECK(bake_project(c, &im, &sz, rep, sizeof rep) && !strstr(rep, "07 x"), "07 is not dropped");
+        CHECK(ilb_open(&q, im, sz) && ilb_start(&q, 0, 1, 0), "start the tremolo song");
+        {
+            static const int want[12] = { 40, 40, 52, 62, 64, 64, 40, 64, 62, 52, 40, 28 };
+            for (k = 0; k < 12; k++) {
+                ilb_tick(&q);
+                CHECK(q.v[0].vout == want[k] && q.v[0].vol == 40, "0748: the volume goes 40 + sine * 8 / 64, held at 64, the note's own stays 40");
+                if (q.v[1].period != q.v[1].base) seen14 = 1;
+            }
+            CHECK(seen14, "1482: the period moves");
+        }
+        if (argc > 1) { FILE *f = fopen(argv[1], "wb"); CHECK(f && fwrite(im, 1, sz, f) == sz, "write the file for the assembler checks"); if (f) fclose(f); }
+        free(im); song_free(c);
     }
     song_free(a); song_free(b);
     if (!fails) printf("ilb: ok\n");

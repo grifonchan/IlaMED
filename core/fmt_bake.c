@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
+#include "ila_math.h"
 #include "../player/ilb.h"
 #include "resample.h"
 
@@ -49,7 +49,7 @@ static int fx_ok(int cmd, int arg)
     case 0x1F: return (arg & 15) && !(arg >> 4);
     case 0x2C: return arg >= 8;
     case 0x2D: return arg >= 1;
-    case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
+    case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
     case 0x11: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1B: case 0x1D: return 1;
     case 0x0F: return arg <= 0xF0 || arg == 0xFD || arg == 0xFE || arg == 0xFF;
     }
@@ -64,6 +64,7 @@ typedef struct {
     uint32_t dropped_cells;
     uint32_t high_notes;
     uint32_t sample_bytes, shared_samples, shared_blocks;
+    int mix;                          /* the song is an OctaMED Mix one: its tremolo is a quarter as deep */
     uint8_t half[MAX_INSTR + 1];      /* Paula songs: the sample is stored at half its rate */
 } Bk;
 
@@ -72,6 +73,11 @@ static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
     int cm = k ? c->cmd2 : c->cmd, ar = k ? c->arg2 : c->arg;
     if (!cm && !ar) return 0;
     if (!fx_ok(cm, ar)) { if (cm == 0 && ar == 0) return 0; b->dropped[cm & 63]++; return 0; }
+    if (cm == 0x07 && b->mix && (ar & 15)) {            /* to the player's depth; too shallow for it: no tremolo */
+        int d = ((ar & 15) + 2) / 4;
+        if (!d) return 0;
+        ar = (ar & 0xF0) | d;
+    }
     *cmd = cm; *arg = ar;
     return 1;
 }
@@ -94,7 +100,7 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
         if (pack_cell_fx(b, c, &cm, &ar, 0)) { if (cm == 0x19 && b->half[c->instr]) ar >>= 1; cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 8; }
         if (pack_cell_fx(b, c, &cm, &ar, 1)) { if (cm == 0x19 && b->half[c->instr]) ar >>= 1; cellb[l++] = (uint8_t)cm; cellb[l++] = (uint8_t)ar; m |= 16; }
         if (c->note && c->note < 0x80 && c->instr && pc2[c->instr] > 0) {
-            double per = pc2[c->instr] * pow(2.0, -(c->note - 13) / 12.0);
+            double per = pc2[c->instr] * ila_exp2(-(c->note - 13) / 12.0);
             if (per < 113.0) b->high_notes++;
         }
         cellb[0] = (uint8_t)m;
@@ -169,7 +175,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (in->type == INST_EMPTY || !in->smp.length || !in->smp.data) { used[i] = 0; empty_used++; continue; }
         if (in->synth) synth_dropped++;
         {
-            double rate = (double)in->smp.base_rate * pow(2.0, (in->transpose + in->finetune / 8.0) / 12.0);
+            double rate = (double)in->smp.base_rate * ila_exp2((in->transpose + in->finetune / 8.0) / 12.0);
             pc2[i] = rate > 0 ? PAL_CLOCK / rate : 0;
             if (pc2[i] > 30000.0) { pc2[i] = 30000.0; over_period++; }
             if (pc2[i] < 1.0) pc2[i] = 1.0;
@@ -186,7 +192,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
                     const Cell *e = &bl->cells[c];
                     if (!e->instr || !used[e->instr] || !e->note || e->note >= 0x80) continue;
                     if (s->instr[e->instr].type == INST_CHIP && s->instr[e->instr].chip_rate > 30000 && !s->instr[e->instr].smp.loop_len &&
-                        pc2[e->instr] * pow(2.0, -(e->note - 13) / 12.0) < 113.0) b.half[e->instr] = 1;
+                        pc2[e->instr] * ila_exp2(-(e->note - 13) / 12.0) < 113.0) b.half[e->instr] = 1;
                 }
             }
         for (i = 1; i <= MAX_INSTR; i++) if (b.half[i]) pc2[i] *= 2;
@@ -208,6 +214,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         uint32_t map_off[MAX_BLOCKS];
         int nb = 0, bi;
         memset(map, 0xFF, sizeof map);
+        b.mix = (u->flags & SONGF_MED_MIX) != 0;
         align2(&b.o);
         rec = b.o.n; song_rec[i] = rec;
         o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
@@ -244,8 +251,15 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             tmpb[0] = (uint8_t)(bl->rows >> 8); tmpb[1] = (uint8_t)bl->rows;
             for (r = 0; r < bl->rows; r++) {
                 len = pack_row(&b, bl, (int)r, u->tracks, s->instr, mute, tmpb + pos, pc2);
-                tmpb[2 + 2 * r] = (uint8_t)(pos >> 8); tmpb[3 + 2 * r] = (uint8_t)pos;
-                pos += len;
+                {       /* a row the block already has is stored once: its offset points there */
+                    uint32_t q, at = pos;
+                    for (q = 0; q < r; q++) {
+                        uint32_t a0 = ((uint32_t)tmpb[2 + 2 * q] << 8) | tmpb[3 + 2 * q];
+                        if (a0 + len <= pos && !memcmp(tmpb + a0, tmpb + pos, len)) { at = a0; break; }
+                    }
+                    tmpb[2 + 2 * r] = (uint8_t)(at >> 8); tmpb[3 + 2 * r] = (uint8_t)at;
+                    if (at == pos) pos += len;
+                }
                 if (pos > 65535) { snprintf(report, (size_t)rlen, "block %d of song %d is too big (64 KB)", bi, i); free(tmpb); goto done; }
             }
             /* the same block twice (in this file) is stored once */

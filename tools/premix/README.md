@@ -1,0 +1,17 @@
+# Premix: prototipo
+
+Brani VGM con voci OPL (Pocket Gal) in moduli a 4 canali per l'A500, con gli strumenti fusi nei sample.
+Non fa ancora parte di IlaMED. I dati di lavoro, ricavati dalla ROM, stanno in `build/premix/` (fuori da git).
+
+Preparazione: `g++ -O3 -march=native -pthread -o build/premix/pmx/alloc tools/premix/alloc.cpp`; il programma
+`mk` (da `mk.c`, testo -> .ilmd, collegato al core di IlaMED) va in `build/premix/pmx/`. Si lancia da `build/premix/pmx`:
+`PYTHONPATH=../../../tools/premix python3 ../../../tools/premix/t6.py 75000 prova 24`
+
+- `vgmn.py`: lettura del VGM. `pmx.py`: primo motore (**sostituisce i suoni rari: note sbagliate, non usare**).
+- `mkp2.py` -> `pmx2.py`: solo sottoinsiemi delle note vere; colonne fisse (`t6.py`, ricerca `gs3.py`). Ha fatto il 4_4.
+- `mkp3.py` + `alloc.cpp` -> `pmx3.py`: note in colonne libere, mix, sfumata prima dei tagli (`t9.py`).
+- `cache.py`: stima dei mix preparati durante il brano. `hole.py`: misura dei buchi. `mkmod.py`: esportazione MOD.
+- Codici: 21-24 livelli 1-4, 31 finale. I file `mkpN.py` riscrivono il `pmxN.py` che sta nella cartella corrente.
+
+Lezioni: mai sostituire un suono con uno simile; il numero di note perse inganna (contare i buchi per banda);
+niente percussioni mixate dentro note lunghe; le percussioni fuse tra loro stanno in una colonna.

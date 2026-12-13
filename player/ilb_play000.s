@@ -24,6 +24,9 @@
 ;   ilb0_hwstart(a0 ctx)         first start: mixed channels on, the first block's hardware state (after one ilb0_tick)
 ;   ilb0_off(a0 ctx)             all 4 channels off, volumes 0
 ;   ilb0_stop(a0 ctx)            the song stops (silence from the next tick)
+;   ilb0_lend(a0 ctx, d0 mask)  the hardware channels (bits 0..3) the game takes for its effects: from now on no call of
+;        the player writes their registers or their DMA bit, the song goes on counting. A channel no longer in the mask
+;        comes back at its next note. Call it with the player's interrupt off, or from that interrupt. Not for mixed ones
 ;   ilb0_master(a0 ctx, d0 vol)  0..64 on top of the song's own: fades
 ;   ilb0_install(a0 ctx, a1 VBR, d0 flags)    bare metal (the game owns the machine): CIA-B timer A runs the song,
 ;        timer B starts the restarted samples, a level 1 interrupt mixes. VBR = 0 on a 68000. flags: 0
@@ -112,7 +115,7 @@ c_etype         rs.b 1          ; 0 no echo, 1 normal, 2 cross, 3 SNES (without 
 c_shift         rs.b 1          ; level shift of the hardware channels (a mixed channel is quieter)
 c_mixmask       rs.b 1          ; mixed channels (bits)
 c_trigmask      rs.b 1          ; hardware channels whose sample starts again at the next ilb0_hw
-c_pad0          rs.b 1
+c_lent          rs.b 1          ; low 4 bits: hardware channels lent to the game; high 4: not back until their next note
 c_chvp          rs.l 16         ; the voices of each channel (as c_chlist)
 c_padd          rs.w 1          ; mix_pair: 0 sets the ring, 1 adds to it
         ifeq    ILB0_NOECHO
@@ -134,7 +137,8 @@ v_period        rs.l 1
 v_step          rs.l 1          ; mixer: (mixing period << 16) / period
 v_row           rs.l 1          ; mixer: volume row
 v_frac          rs.w 1
-v_vol           rs.w 1
+v_vol           rs.w 1          ; the note's volume
+v_vout          rs.w 1          ; the volume to play: with the tremolo
 v_hold          rs.w 1
 v_decay         rs.w 1
 v_lastoff       rs.w 1
@@ -157,14 +161,16 @@ v_tvol          rs.b 1
 v_minper        rs.b 1
 v_dry           rs.b 1
 v_chx           rs.b 1          ; the row shift of its channel
-v_pad           rs.b 1
+v_tspeed        rs.b 1
+v_tdepth        rs.b 1
+v_tpos          rs.b 1
 v_size          rs.b 0
 
 ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
 
         xdef    ILB0_CTX_SIZE
         xdef    ilb0_init,ilb0_mem,ilb0_buffers,ilb0_tick,ilb0_hw,ilb0_dmaon,ilb0_setloop,ilb0_hwstart
-        xdef    ilb0_off,ilb0_stop,ilb0_master
+        xdef    ilb0_off,ilb0_stop,ilb0_master,ilb0_lend,_ilb0_lend
         xdef    _ilb0_init,_ilb0_mem,_ilb0_buffers,_ilb0_tick,_ilb0_hw,_ilb0_dmaon,_ilb0_setloop,_ilb0_hwstart
         xdef    _ilb0_off,_ilb0_stop,_ilb0_master
         ifeq    ILB0_NODRIVER
@@ -1136,6 +1142,7 @@ do_row:
         clr.l   v_target(a4)            ; 0FFD: the pitch changes, the sample goes on
         bra     .vc
 .trg:   clr.b   v_vpos(a4)
+        clr.b   v_tpos(a4)
         move.l  a1,-(sp)
         moveq   #0,d2
         move.w  c_off(a5),d2
@@ -1173,7 +1180,8 @@ do_row:
         tst.w   v_hold(a4)
         bmi     .nx
         bsr     hold_tick
-.nx:    lea     v_size(a4),a4
+.nx:    move.w  v_vol(a4),v_vout(a4)
+        lea     v_size(a4),a4
         addq.w  #1,d7
         cmp.b   c_tracks(a5),d7
         bcs     .trk
@@ -1200,7 +1208,7 @@ rowfx:  cmp.w   #$2d,d0
         move.w  .tab(pc,d0.w),d0
         jmp     .tab(pc,d0.w)
 .r:     rts
-.tab:   dc.w    .r-.tab,.r-.tab,.r-.tab,fx03-.tab,fx04-.tab,.r-.tab,.r-.tab,.r-.tab       ; 00-07
+.tab:   dc.w    .r-.tab,.r-.tab,.r-.tab,fx03-.tab,fx04-.tab,.r-.tab,.r-.tab,fx07-.tab      ; 00-07
         dc.w    fx08-.tab,fx09-.tab,.r-.tab,fx0b-.tab,fx0c-.tab,.r-.tab,.r-.tab,fx0f-.tab  ; 08-0f
         dc.w    .r-.tab,fx11-.tab,fx12-.tab,.r-.tab,fx04-.tab,.r-.tab,.r-.tab,.r-.tab     ; 10-17
         dc.w    fx18-.tab,.r-.tab,fx1a-.tab,fx1b-.tab,.r-.tab,fx1d-.tab,.r-.tab,fx1f-.tab  ; 18-1f
@@ -1218,6 +1226,14 @@ fx04:   move.w  d1,d0
 .1:     and.w   #15,d1
         beq     .2
         move.b  d1,v_vdepth(a4)
+.2:     rts
+fx07:   move.w  d1,d0
+        lsr.w   #4,d0
+        beq     .1
+        move.b  d0,v_tspeed(a4)
+.1:     and.w   #15,d1
+        beq     .2
+        move.b  d1,v_tdepth(a4)
 .2:     rts
 fx08:   move.b  c_note(a5),d0
         beq     .r
@@ -1335,6 +1351,7 @@ fx2c:   cmp.w   #8,d1
 tick_fx:
         moveq   #0,d6                   ; vibrato
         moveq   #0,d5                   ; arpeggio
+        clr.w   v_vout(a4)              ; tremolo (added to the volume at the end)
         tst.l   v_cmd0(a4)
         beq     .nofx
         moveq   #0,d0
@@ -1369,7 +1386,17 @@ tick_fx:
         bne     .nc
         clr.w   v_vol(a4)
         clr.b   v_cut(a4)
-.nc:    move.l  v_base(a4),d0
+.nc:    move.w  v_vol(a4),d0
+        move.w  v_vout(a4),d1
+        beq     .nt                     ; no tremolo: the note's volume as it is
+        add.w   d1,d0
+        bpl     .v1
+        moveq   #0,d0
+.v1:    cmp.w   #64,d0
+        ble     .nt
+        moveq   #64,d0
+.nt:    move.w  d0,v_vout(a4)
+        move.l  v_base(a4),d0
         add.l   d6,d0
         add.l   d5,d0
         bsr     clampper
@@ -1382,7 +1409,7 @@ tfx:    cmp.w   #$14,d0
         move.w  .t(pc,d0.w),d0
         jmp     .t(pc,d0.w)
 .r:     rts
-.t:     dc.w    t00-.t,t01-.t,t02-.t,porta_step-.t,t04-.t,t05-.t,t06-.t,.r-.t        ; 00-07
+.t:     dc.w    t00-.t,t01-.t,t02-.t,porta_step-.t,t04-.t,t05-.t,t06-.t,t07-.t       ; 00-07
         dc.w    .r-.t,.r-.t,volslide-.t,.r-.t,.r-.t,volslide-.t,.r-.t,.r-.t           ; 08-0f
         dc.w    .r-.t,.r-.t,.r-.t,.r-.t,t14-.t                                        ; 10-14
 
@@ -1418,23 +1445,47 @@ t05:    move.w  d1,d3
         move.w  d3,d1
         bra     volslide
 t04:    moveq   #7,d2
+        moveq   #0,d4
         bra     vib
 t14:    moveq   #9,d2
+        move.w  #256,d4                 ; to the nearest period
         bra     vib
 t06:    move.w  d1,d3
         moveq   #7,d2
+        moveq   #0,d4
         bsr     vib
         move.w  d3,d1
         bra     volslide
+t07:    moveq   #31,d0
+        and.b   v_tpos(a4),d0
+        lea     sine(pc),a0
+        moveq   #0,d1
+        move.b  0(a0,d0.w),d1
+        moveq   #0,d0
+        move.b  v_tdepth(a4),d0
+        mulu    d0,d1
+        lsr.w   #6,d1
+        btst    #5,v_tpos(a4)
+        beq     .p
+        neg.w   d1
+.p:     move.w  d1,v_vout(a4)
+        move.b  v_tpos(a4),d0
+        add.b   v_tspeed(a4),d0
+        and.b   #63,d0
+        move.b  d0,v_tpos(a4)
+        rts
+; d2 = shift, d4.w = what is added before it
 vib:    moveq   #31,d0
         and.b   v_vpos(a4),d0
         lea     sine(pc),a0
-        moveq   #0,d4
-        move.b  0(a0,d0.w),d4
+        moveq   #0,d1
+        move.b  0(a0,d0.w),d1
         moveq   #0,d0
         move.b  v_vdepth(a4),d0
-        mulu    d0,d4
-        lsr.l   d2,d4
+        mulu    d0,d1
+        add.w   d1,d4
+        lsr.w   d2,d4
+        ext.l   d4
         btst    #5,v_vpos(a4)
         beq     .p
         neg.l   d4
@@ -1589,7 +1640,7 @@ mix_block:
         moveq   #1,d1
 .st:    bsr     divu32
         move.l  d0,v_step(a4)
-.vol:   move.w  v_vol(a4),d0
+.vol:   move.w  v_vout(a4),d0
         mulu    v_tm(a4),d0
         moveq   #12,d1
         lsr.l   d1,d0                   ; 0..64
@@ -2092,8 +2143,25 @@ ilb0_hw:
         move.l  c_hw(a5),a6
         moveq   #0,d2
         move.b  c_trigmask(a5),d2       ; the channels whose sample starts again: DMA off first
-        beq     .m2
         clr.b   c_trigmask(a5)
+        moveq   #0,d5                   ; d5 (high word): the channels not to touch
+        move.b  c_lent(a5),d5
+        beq     .m1
+        moveq   #15,d4
+        and.w   d5,d4
+        not.w   d4
+        and.w   d4,d2                   ; a lent channel starts nothing
+        move.w  d2,d4                   ; one that came back is the song's again at its note
+        lsl.w   #4,d4
+        not.w   d4
+        and.w   d4,d5
+        move.b  d5,c_lent(a5)
+        move.w  d5,d4
+        lsr.w   #4,d4
+        or.w    d4,d5
+.m1:    swap    d5
+        tst.w   d2
+        beq     .m2
         move.w  d2,$96(a6)
 .m2:    moveq   #0,d3                   ; started
         move.b  c_shift(a5),d5
@@ -2103,6 +2171,10 @@ ilb0_hw:
 .c:     move.l  (a2)+,d1
         beq     .cn
         move.l  d1,a4
+        swap    d5
+        btst    d0,d5
+        bne     .lent
+        swap    d5
         move.l  v_period(a4),d1
         cmp.l   #113,d1
         bge     .p1
@@ -2114,7 +2186,7 @@ ilb0_hw:
         moveq   #0,d1
         tst.l   v_smp(a4)
         beq     .v
-        move.w  v_vol(a4),d1
+        move.w  v_vout(a4),d1
         mulu    v_tm(a4),d1
         moveq   #12,d4
         lsr.l   d4,d1
@@ -2158,6 +2230,28 @@ ilb0_hw:
         move.l  d3,d0
         movem.l (sp)+,d2-d5/a2/a4-a6
         rts
+.lent:  swap    d5
+        bra     .cn
+
+_ilb0_lend:
+ilb0_lend:
+        move.l  d2,-(sp)
+        moveq   #15,d1
+        and.w   d1,d0
+        move.b  c_mixmask(a0),d2        ; a mixed channel cannot be lent
+        not.w   d2
+        and.w   d2,d0
+        move.b  c_lent(a0),d1
+        and.w   #$f0,d1
+        or.w    d0,d1                   ; lent now
+        move.w  d0,d2
+        lsl.w   #4,d2
+        or.w    d2,d1                   ; and then back at a note only
+        move.b  d1,c_lent(a0)
+        not.w   d0
+        and.b   d0,c_dmaon(a0)          ; a start under way is dropped
+        move.l  (sp)+,d2
+        rts
 
 _ilb0_dmaon:
 ilb0_dmaon:
@@ -2198,7 +2292,10 @@ _ilb0_hwstart:
 ilb0_hwstart:
         movem.l d2-d3/a2,-(sp)
         move.l  c_hw(a0),a1
-        move.w  #$000f,$96(a1)
+        moveq   #15,d0
+        and.b   c_lent(a0),d0
+        eor.w   #15,d0
+        move.w  d0,$96(a1)
         lea     $a0(a1),a2
         moveq   #0,d3
 .c:     btst    d3,c_mixmask(a0)
@@ -2230,11 +2327,17 @@ ilb0_hwstart:
 _ilb0_off:
 ilb0_off:
         move.l  c_hw(a0),a1
-        move.w  #$000f,$96(a1)
-        clr.w   $a8(a1)
-        clr.w   $b8(a1)
-        clr.w   $c8(a1)
-        clr.w   $d8(a1)
+        moveq   #15,d0
+        and.b   c_lent(a0),d0
+        eor.w   #15,d0
+        move.w  d0,$96(a1)
+        lea     $a8(a1),a1
+        moveq   #3,d1
+.v:     lsr.w   #1,d0
+        bcc     .n
+        clr.w   (a1)
+.n:     lea     16(a1),a1
+        dbra    d1,.v
         clr.b   c_dmaon(a0)
         rts
 

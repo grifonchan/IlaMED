@@ -1,6 +1,7 @@
 /* What an Amiga 500 plays with the 68000 player (player/ilb_play000.s): its C reference (ilb000_ref.c) driven as the
  * bare metal driver drives the assembler (CIA timer A = the tick, timer B one-shots = the restarts), and Paula
- * simulated on the colour clock: DMA, reloads, the restart and loop registers, volumes, left 0 + 3, right 1 + 2.
+ * simulated on the colour clock: DMA, reloads, the restart and loop registers, volumes, left 0 + 3, right 1 + 2,
+ * and the machine's fixed output filter (6 dB per octave from 4.4 kHz).
  *   ilarender a500 song.ilb out.wav [song] [seconds] [mixing period] [solo channel mask]
  * Returns 16-bit stereo frames at 44100 Hz (malloc'ed), or NULL. */
 #include "a500.h"
@@ -11,6 +12,8 @@
 
 #define CC_HZ 3546895.0
 #define OUT_HZ 44100
+#define SUB 8                  /* steps per output sample */
+#define RC 0.4674              /* 1 - exp(-2 pi 4421 / 44100): 360 ohm, 0.1 uF; the LED filter is off */
 
 typedef struct {
     uint32_t ptr, left;            /* DMA: the word being read, words left before the reload */
@@ -77,7 +80,7 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
     uint32_t chip, other, frames = (uint32_t)secs * OUT_HZ, i;
     int8_t *buf;
     int16_t *pcm;
-    double now = 0, next_tick, dmaon_at = -1, loop_at = -1, step = CC_HZ / OUT_HZ;
+    double fl = 0, fr = 0, now = 0, next_tick, dmaon_at = -1, loop_at = -1, step = CC_HZ / OUT_HZ;
     uint32_t tick_len;
     if (!f || !m) return NULL;
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -103,8 +106,8 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
     tick_len = m0_tick(m);                                      /* level 1: the next tick */
     for (i = 0; i < frames; i++) {
         int32_t l, r;
-        int8_t s[4];
-        int c;
+        int32_t s[4];
+        int c, k;
         now += step;
         if (dmaon_at >= 0 && now >= dmaon_at) { m0_dmaon(m); apply_dmacon(m, ch); dmaon_at = -1; }
         if (loop_at >= 0 && now >= loop_at) { m0_setloop(m); loop_at = -1; }
@@ -114,16 +117,19 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
             next_tick += 5.0 * tick_len;
             tick_len = m0_tick(m);
         }
-        for (c = 0; c < 4; c++) s[c] = chan_step(m, &ch[c], c, step);
+        memset(s, 0, sizeof s);                                 /* the mean over the output sample: Paula has no aliasing */
+        for (k = 0; k < SUB; k++) for (c = 0; c < 4; c++) s[c] += chan_step(m, &ch[c], c, step / SUB);
         l = r = 0;
         for (c = 0; c < 4; c++) {
-            int32_t v = (int32_t)s[c] * rd16(m->hw + 0xA0 + c * 16 + 8);
+            int32_t v = s[c] * rd16(m->hw + 0xA0 + c * 16 + 8);
             if (solo && !(solo & (1 << c))) continue;
             if (!ch[c].on) continue;
             if (c == 0 || c == 3) l += v; else r += v;
         }
-        pcm[i * 2] = (int16_t)(l * 2);
-        pcm[i * 2 + 1] = (int16_t)(r * 2);
+        fl += (l * 2.0 / SUB - fl) * RC;                        /* the fixed low-pass of the A500's output */
+        fr += (r * 2.0 / SUB - fr) * RC;
+        pcm[i * 2] = (int16_t)fl;
+        pcm[i * 2 + 1] = (int16_t)fr;
     }
     *nframes = frames;
     free(buf); free(d); free(m);

@@ -49,7 +49,7 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 ## Cosa fa e non fa
 
 - Note, strumenti, colonna volume, due colonne effetto (numeri OctaMED): 00 arpeggio, 01/02 slide, 03 portamento, 04/14 vibrato,
-  05/06 con slide di volume, 08 hold/decay, 09 velocità, 0A/0D volume, 0B salto, 0C volume, 0F tempo/pausa/stop/voce spenta,
+  05/06 con slide di volume, 07 tremolo, 08 hold/decay, 09 velocità, 0A/0D volume, 0B salto, 0C volume, 0F tempo/pausa/stop/voce spenta,
   0FFD cambio di altezza senza ripartire, 11/12 slide fini, 15 finetune della nota, 18 note cut, 19 sample offset,
   1A/1B volume fine, 1D salto a riga, 1F0y retrigger, 2C tempo fine, 2D tempo a 8 canali OctaMED, 2E pan. Gli altri vengono tolti dal convertitore, che li elenca.
 - Come l'editor: tempo frazionario, livello del mix (mix gain, master, "halve"), pan lineare (16 ± pan), separazione stereo OctaMED,
@@ -100,7 +100,11 @@ l'interrupt software di livello 1 (il mixing di un tick, a priorità bassa; il v
 si chiamano da sé `ilb0_hw` e `ilb0_tick` al timer, `ilb0_dmaon` e `ilb0_setloop` dopo circa 576 tick dell'E-clock: vedi
 l'intestazione di `ilb_play000.s`. Le chiamate prendono gli argomenti nei registri (d0-d1/a0-a1 si perdono).
 
-Memoria: codice 6,4 KB (5,8 KB senza eco `-DILB0_NOECHO=1`, 5,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1390 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i canali hardware indicati (bit 0-3), e il player
+non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
+dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
+
+Memoria: codice 6,4 KB (5,8 KB senza eco `-DILB0_NOECHO=1`, 5,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1422 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,

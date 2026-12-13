@@ -30,7 +30,7 @@ void ilb_paula_update(Ilb *p)
         if (per < 113) per = 113;
         if (per > 65535) per = 65535;
         W(reg + 6) = (uint16_t)per;                                     /* AUDxPER */
-        if (v->smp) vol = (uint32_t)(v->vol * v->tvol * p->master) >> 12;
+        if (v->smp) vol = (uint32_t)(v->vout * v->tvol * p->master) >> 12;
         W(reg + 8) = (uint16_t)vol;                                     /* AUDxVOL */
         if (v->trig) {
             uint32_t start = v->pos & ~1u, end = v->llen ? v->lstart + v->llen : v->len, words;

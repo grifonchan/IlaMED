@@ -250,7 +250,7 @@ static void do_row(Ilb *p)
                 if (tp && v->base) v->target = per;
                 else if (fd) { v->base = per; v->target = 0; }      /* 0FFD: the pitch changes, the sample goes on */
                 else {
-                    v->base = per; v->vpos = 0; trigger(p, v, off);
+                    v->base = per; v->vpos = v->tpos = 0; trigger(p, v, off);
                     if ((mask & 2) && !(v->cmd[0] == 0x0F && v->arg[0] == 0xFD) && !(v->cmd[1] == 0x0F && v->arg[1] == 0xFD)) { v->hold = in[20] ? in[20] : -1; v->decay = in[20] ? in[21] : -1; }
                 }
             }
@@ -266,6 +266,10 @@ static void do_row(Ilb *p)
             case 0x04: case 0x14:
                 if (arg >> 4) v->vspeed = (uint8_t)(arg >> 4);
                 if (arg & 15) v->vdepth = (uint8_t)(arg & 15);
+                break;
+            case 0x07:
+                if (arg >> 4) v->tspeed = (uint8_t)(arg >> 4);
+                if (arg & 15) v->tdepth = (uint8_t)(arg & 15);
                 break;
             case 0x09: if (arg) p->tpl = (uint8_t)(arg > 32 ? 32 : arg); break;
             case 0x0B: p->next_seq = (int16_t)arg; p->next_row = 0; break;
@@ -291,13 +295,14 @@ static void do_row(Ilb *p)
         v->period = v->base;
         hold_peek(p, t);
         if (v->hold >= 0) hold_tick(v);
+        v->vout = v->vol;
     }
 }
 
 static void tick_fx(Ilb *p, IlbVoice *v)
 {
     int k;
-    int32_t vib = 0, arp = 0;
+    int32_t vib = 0, arp = 0, trem = 0;
     for (k = 0; k < 2; k++) {
         int cmd = v->cmd[k], arg = v->arg[k];
         switch (cmd) {
@@ -312,10 +317,17 @@ static void tick_fx(Ilb *p, IlbVoice *v)
         case 0x03: porta_step(v); break;
         case 0x05: porta_step(v); volslide(v, arg); break;
         case 0x04: case 0x14: case 0x06: {
-            int d = (sine_tab[v->vpos & 31] * v->vdepth) >> (cmd == 0x14 ? 9 : 7);
+            int d = sine_tab[v->vpos & 31] * v->vdepth;
+            d = cmd == 0x14 ? (d + 256) >> 9 : d >> 7;      /* the fine one to the nearest period: cut, a depth of 2 would do nothing */
             vib = (v->vpos & 32) ? -d : d;
             v->vpos = (uint8_t)((v->vpos + v->vspeed) & 63);
             if (cmd == 0x06) volslide(v, arg);
+            break;
+        }
+        case 0x07: {
+            int d = (sine_tab[v->tpos & 31] * v->tdepth) >> 6;
+            trem = (v->tpos & 32) ? -d : d;
+            v->tpos = (uint8_t)((v->tpos + v->tspeed) & 63);
             break;
         }
         case 0x0A: case 0x0D: volslide(v, arg); break;
@@ -325,6 +337,7 @@ static void tick_fx(Ilb *p, IlbVoice *v)
     if (v->hold >= 0) hold_tick(v);
     if (v->cut && p->tick == v->cut) { v->vol = 0; v->cut = 0; }
     v->period = clamp_period(v, v->base + vib + arp);
+    v->vout = vclamp(v->vol + trem);
 }
 
 static void advance(Ilb *p)
@@ -433,7 +446,7 @@ static void mix_voice(Ilb *p, IlbVoice *v, uint32_t n)
     uint32_t pos, frac, end, sint, sfrac, i;
     int32_t *o = p->acc;
     if (!v->smp || !v->step) return;
-    vol = (v->vol * v->tvol * p->master) >> 12;      /* 0..64 */
+    vol = (v->vout * v->tvol * p->master) >> 12;      /* 0..64 */
     lv = ((vol * (16 - v->pan) >> 4) * (int32_t)p->gain) >> 8;      /* gains, the song's mix gain folded in */
     rv = ((vol * (16 + v->pan) >> 4) * (int32_t)p->gain) >> 8;
     pos = v->pos; frac = v->frac;

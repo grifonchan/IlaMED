@@ -645,7 +645,7 @@ Un file SID (sezione 10, [File SID](#file-sid-commodore-64)) si converte come un
 
 Limiti: 64 brani e 255 strumenti per progetto. Un file che non ci sta, o che non si converte, viene saltato e indicato nel riepilogo.
 
-**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima; `ILA_V2S_QUALITY=0`, `1` o `2` sceglie la qualità (Faithful, Balanced, Compact); `ILA_V2S_KEEPVGM=1` tiene una copia dei VGM nel progetto; `ILA_V2S_MAXINSTR=31` (per `vgm2ilmd`) unisce i suoni meno usati fino a 31 strumenti, come la conversione assistita. `ilarender resample in.ilmd strumento(hex) Hz out.ilmd` è il bottone Resample (il VGM viene cercato come sopra).
+**Da riga di comando**: `ilarender vgmbatch progetto.ilmd a.vgz b.vgz ...`; con `ILA_V2S_KEEP=1` (anche per `vgm2ilmd`) le tracce non vengono condensate, una per canale come prima; `ILA_V2S_QUALITY=0`, `1` o `2` sceglie la qualità (Faithful, Balanced, Compact); `ILA_V2S_KEEPVGM=1` tiene una copia dei VGM nel progetto; `ILA_V2S_SMALL=75` (per `vgm2ilmd`) fa un modulo piccolo per i giochi, che come ILBK sta in circa 75 KB (un altro numero = un altro limite, `0` = nessuno): le voci FM tengono l'attacco e un breve loop, vibrati, tremoli e dissolvenze li fanno i comandi 04/14, 07 e 0D, e se il brano è troppo grande si accorciano prima gli strumenti che pesano di più e si sentono di meno (i sample PCM non vengono ridotti); `ILA_V2S_MAXINSTR=31` (per `vgm2ilmd`) unisce i suoni meno usati fino a 31 strumenti, come la conversione assistita. `ilarender resample in.ilmd strumento(hex) Hz out.ilmd` è il bottone Resample (il VGM viene cercato come sopra).
 
 ### Assisted conversion (conversione assistita)
 
@@ -1109,7 +1109,7 @@ Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`)
 "halve" di OctaMED), pan, separazione stereo, **eco** (Normal, Cross e SNES con il suo filtro; vuole un buffer di RAM dato dal
 chiamante con `ilb_set_echo_buffer`, senza il brano suona asciutto), limiti di nota e di periodo degli strumenti.
 
-**Effetti**: arpeggio, slide, portamento, vibrato, hold/decay, salto/pausa, volume, velocità e tempo, slide fini, note cut, sample
+**Effetti**: arpeggio, slide, portamento, vibrato, tremolo (07), hold/decay, salto/pausa, volume, velocità e tempo, slide fini, note cut, sample
 offset, retrigger, pan, **15xx** (finetune) e **0FFD** (cambia altezza senza ripartire: li usano le conversioni da SNES e VGM).
 
 **Verifiche** (`sh host/tests/run.sh`): il file suonato dal player C contro il render dell'editor (correlazione dell'inviluppo e

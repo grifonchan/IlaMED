@@ -73,7 +73,8 @@ v_len           rs.l 1
 v_lstart        rs.l 1
 v_llen          rs.l 1
 v_period        rs.l 1
-v_vol           rs.l 1
+v_vol           rs.l 1          ; the note's volume
+v_vout          rs.l 1          ; the volume to play: with the tremolo
 v_pos           rs.l 1
 v_frac          rs.l 1
 v_step          rs.l 1
@@ -97,10 +98,11 @@ v_arg1          rs.b 1
 v_cut           rs.b 1
 v_pan           rs.b 1
 v_tvol          rs.b 1
-v_pad           rs.b 1
+v_tspeed        rs.b 1
 v_dry           rs.b 1
 v_minper        rs.b 1
-v_pad2          rs.b 2
+v_tdepth        rs.b 1
+v_tpos          rs.b 1
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
@@ -543,7 +545,17 @@ row_fx:
         beq   .ret
         move.b  d1,v_vdepth(a2)
         rts
-.f09:   cmp.b   #$09,d0
+.f07:   move.l  d1,d0                   ; tremolo
+        lsr.b   #4,d0
+        beq   .t7
+        move.b  d0,v_tspeed(a2)
+.t7:    and.b   #15,d1
+        beq   .ret
+        move.b  d1,v_tdepth(a2)
+        rts
+.f09:   cmp.b   #$07,d0
+        beq   .f07
+        cmp.b   #$09,d0
         bne   .f0b
         tst.b   d1
         beq   .ret
@@ -809,6 +821,7 @@ do_row:
         bra   .vc
 .strike: move.l d0,v_base(a2)
         clr.b   v_vpos(a2)
+        clr.b   v_tpos(a2)
         move.l  d2,d1
         bsr     trigger
         btst    #1,d5
@@ -851,7 +864,8 @@ do_row:
         tst.w   v_hold(a2)
         blt   .nx
         bsr     hold_tick
-.nx:    lea     v_size(a2),a2
+.nx:    move.l  v_vol(a2),v_vout(a2)
+        lea     v_size(a2),a2
         addq.l  #1,d7
         bra     .trk
 .done:  rts
@@ -867,6 +881,7 @@ tick_fx1:
         moveq   #0,d6                   ; vibrato
         moveq   #0,d7                   ; arpeggio
         moveq   #0,d5                   ; k
+        clr.l   v_vout(a2)              ; tremolo (added to the volume at the end)
 .k:     tst.b   d5
         bne   .k1
         move.b  v_cmd0(a2),d0
@@ -947,6 +962,7 @@ tick_fx1:
         moveq   #7,d0
         cmp.b   #$14,d4
         bne   .sh
+        add.l   #256,d1                 ; the fine one to the nearest period
         moveq   #9,d0
 .sh:    lsr.l   d0,d1
         btst    #5,v_vpos(a2)
@@ -962,7 +978,28 @@ tick_fx1:
         move.l  d3,d0
         bsr     volslide
         bra   .next
-.c0a:   cmp.b   #$0a,d0
+.c07:   moveq   #0,d0
+        move.b  v_tpos(a2),d0
+        and.w   #31,d0
+        lea     sine(pc),a0
+        moveq   #0,d1
+        move.b  (a0,d0.w),d1
+        moveq   #0,d0
+        move.b  v_tdepth(a2),d0
+        mulu.w  d0,d1
+        lsr.l   #6,d1
+        btst    #5,v_tpos(a2)
+        beq   .tg
+        neg.l   d1
+.tg:    move.l  d1,v_vout(a2)
+        move.b  v_tpos(a2),d0
+        add.b   v_tspeed(a2),d0
+        and.b   #63,d0
+        move.b  d0,v_tpos(a2)
+        bra   .next
+.c0a:   cmp.b   #$07,d0
+        beq   .c07
+        cmp.b   #$0a,d0
         beq   .vs
         cmp.b   #$0d,d0
         bne   .next
@@ -995,7 +1032,11 @@ tick_fx1:
         bne   .nc
         clr.l   v_vol(a2)
         clr.b   v_cut(a2)
-.nc:    move.l  v_base(a2),d0
+.nc:    move.l  v_vol(a2),d0
+        add.l   v_vout(a2),d0
+        bsr     vclamp
+        move.l  d0,v_vout(a2)
+        move.l  v_base(a2),d0
         add.l   d6,d0
         add.l   d7,d0
         bsr     clamp_period
@@ -1708,7 +1749,7 @@ mixvoice:
         move.l  d6,d0
         lsl.l   #3,d0
         lea     (a0,d0.l),a4            ; end of this chunk's sums
-        move.l  v_vol(a2),d0            ; vol = vol * track volume * master >> 12
+        move.l  v_vout(a2),d0           ; vol = vol * track volume * master >> 12
         moveq   #0,d1
         move.b  v_tvol(a2),d1
         mulu.w  d1,d0
@@ -1816,7 +1857,7 @@ ilb_paula_update:
         moveq   #0,d0                   ; the volume
         tst.l   v_smp(a2)
         beq   .vo
-        move.l  v_vol(a2),d0
+        move.l  v_vout(a2),d0
         moveq   #0,d1
         move.b  v_tvol(a2),d1
         mulu.w  d1,d0

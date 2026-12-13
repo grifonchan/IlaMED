@@ -11,7 +11,7 @@ if [ ! -x $O/test000 ] || [ -n "$(find player/ilb_play000.s player/ilb.c player/
     vasmm68k_mot -Fhunk -m68000 -L $O/ilb_play000.lst -o $O/ilb_play000.o player/ilb_play000.s >/dev/null
     # the context's layout from the listing
     D=$(awk '$2 ~ /^E:/ { v = $2; sub("E:", "", v); n[$1] = v } END {
-        split("ILB0_CTX_SIZE:CTX_SIZE c_hw:C_HW c_loops:C_LOOPS c_stopped:C_STOPPED c_voices:C_VOICES c_ring:C_RING c_eline:C_ELINE v_size:V_SIZE v_smp:V_SMP v_period:V_PERIOD v_vol:V_VOL v_pos:V_POS v_frac:V_FRAC", a, " ")
+        split("ILB0_CTX_SIZE:CTX_SIZE c_hw:C_HW c_loops:C_LOOPS c_stopped:C_STOPPED c_voices:C_VOICES c_ring:C_RING c_eline:C_ELINE v_size:V_SIZE v_smp:V_SMP v_period:V_PERIOD v_vol:V_VOL v_vout:V_VOUT v_pos:V_POS v_frac:V_FRAC", a, " ")
         for (i in a) { split(a[i], kv, ":"); printf "-D%s=0x%s ", kv[2], n[kv[1]] } }' $O/ilb_play000.lst)
     $P -noixemul -m68000 -O2 -Iplayer -c player/ilb.c -o $O/ilb_c.o
     $P -noixemul -m68000 -O2 -Iplayer -c player/ilb000_ref.c -o $O/model.o

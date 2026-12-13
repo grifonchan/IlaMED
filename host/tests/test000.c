@@ -41,7 +41,7 @@ static int cmp_voices(unsigned long tick)
         const uint8_t *v = c + C_VOICES + t * V_SIZE;
         const IlbVoice *r = &m.p.v[t];
         uint32_t smp = rd32(v + V_SMP), per = rd32(v + V_PERIOD), vol = rd16(v + V_VOL), pos = rd32(v + V_POS), frac = rd16(v + V_FRAC);
-        if (smp != (uint32_t)(uintptr_t)r->smp || per != (uint32_t)r->period || vol != (uint32_t)r->vol
+        if (smp != (uint32_t)(uintptr_t)r->smp || per != (uint32_t)r->period || vol != (uint32_t)r->vol || rd16(v + V_VOUT) != (uint32_t)r->vout
             || (r->smp && (pos != r->pos || frac != (r->frac & 0xFFFF)))) {
             fprintf(stderr, "DIFFERENT at tick %lu, track %d: assembler smp %08x period %u vol %u pos %u.%04x, C smp %08x period %d vol %d pos %u.%04x\n",
                     tick, t, (unsigned)smp, (unsigned)per, (unsigned)vol, (unsigned)pos, (unsigned)frac,
@@ -56,12 +56,14 @@ int main(int argc, char **argv)
 {
     FILE *f;
     long n = 0;
-    int song = argc > 2 ? atoi(argv[2]) : 0, per = argc > 4 ? atoi(argv[4]) : 0, flags = (argc > 5 ? atoi(argv[5]) : 1) | (per ? 8 : 0), c;
+    int song = argc > 2 ? atoi(argv[2]) : 0, per = argc > 4 ? atoi(argv[4]) : 0, flags = (argc > 5 ? atoi(argv[5]) : 1) | (per ? 8 : 0), lend = flags & 16, c;
+
     unsigned long ticks = argc > 3 ? strtoul(argv[3], 0, 10) : 3000, t;
     uint32_t chip, other, mchip, mother, ring[4] = { 0, 0, 0, 0 };
     unsigned long achip, aother;
     int8_t *abuf = 0, *mbuf = 0;
     const uint8_t *cx = (const uint8_t *)ctx;
+    flags &= 15;                            /* 16: this check's own, lend channels */
     if (CTX_SIZE != ILB0_CTX_SIZE || C_HW != ILB0_HW_OFF || C_LOOPS != ILB0_LOOPS_OFF || C_STOPPED != ILB0_STOPPED_OFF) {
         fprintf(stderr, "DIFFERENT: ilb000.h does not match the assembler (size %d, hw %x, loops %x, stopped %x)\n", CTX_SIZE, C_HW, C_LOOPS, C_STOPPED);
         return 1;
@@ -101,6 +103,10 @@ int main(int argc, char **argv)
             for (x = 0; x < 2 * m.elen; x++)
                 if (la[x] != m.eline[x]) { fprintf(stderr, "DIFFERENT at tick %lu: echo line byte %u: assembler %d, C %d\n", t, (unsigned)x, la[x], m.eline[x]); return 1; }
         }
+        if (lend) {                                             /* channels lent and given back, at every moment */
+            static const uint8_t when[6] = { 8, 0, 8, 5, 15, 0 };
+            if (t % 23 == 7) { ilb0_lend(ctx, when[t / 23 % 6]); m0_lend(&m, when[t / 23 % 6]); }
+        }
         memset(hwa, 0xEE, sizeof hwa); memset(m.hw, 0xEE, sizeof m.hw);
         if (t == 0) {
             uint32_t sa = ilb0_hwstart(ctx), sm = m0_hwstart(&m, ring);
@@ -111,6 +117,7 @@ int main(int argc, char **argv)
             if ((sa & 0xFF) != sm) { fprintf(stderr, "DIFFERENT at tick %lu: started %x / %x\n", t, (unsigned)sa, (unsigned)sm); return 1; }
             if (cmp_hw("ilb0_hw", t)) return 1;
         }
+        if (lend && t % 31 == 3) { ilb0_lend(ctx, t / 31 & 8); m0_lend(&m, t / 31 & 8); }
         ilb0_dmaon(ctx); m0_dmaon(&m);
         if (cmp_hw("ilb0_dmaon", t)) return 1;
         ilb0_setloop(ctx); m0_setloop(&m);

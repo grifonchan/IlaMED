@@ -249,9 +249,16 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (getenv("ILA_V2S_MAXINSTR")) o.max_instr = atoi(getenv("ILA_V2S_MAXINSTR"));   /* 31: for a ProTracker MOD */
     if (getenv("ILA_V2S_OLDGRID")) o.old_grid = 1;
     if (getenv("ILA_V2S_NOPAN")) o.no_pan = 1;
+    if (getenv("ILA_V2S_BEAT")) o.beat_rows = 1;
+    if (getenv("ILA_V2S_LOOPS")) sscanf(getenv("ILA_V2S_LOOPS"), "%d,%d,%d", &o.loop_ms, &o.loop_rate, &o.max_bytes);
     if (getenv("ILA_TAIL_DB")) o.tail_floor_db = atoi(getenv("ILA_TAIL_DB"));
     s = song_new();
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;
+    if (getenv("ILA_V2S_SMALL")) {          /* the small module for games: at most these KB as ILBK */
+        uint32_t size = 0;
+        ok = v2s_small(&v, &o, atoi(getenv("ILA_V2S_SMALL")), s, &r, &size);
+        printf("small module: ILBK %u bytes\n", (unsigned)size);
+    } else
     ok = vgm_to_song(&v, &o, s, &r);
     if (ok) {
         char full[4096];
@@ -264,6 +271,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     }
     free(d);
     printf("%s\n", r.msg);
+    if (r.notes_dropped) printf("notes dropped %d\n", r.notes_dropped);
     printf("grid %lu samples/row (%.1f ms)\n", (unsigned long)r.row_samples, r.row_samples * 1000.0 / 44100);
     if (ok) {   /* tracks that are empty in a whole block */
         int b, t, rr, empty = 0, stored = 0;
@@ -317,6 +325,8 @@ static int cmd_vgmbatch(int argc, char **argv)
     v2s_defaults(&o);
     if (getenv("ILA_V2S_KEEP")) o.keep_tracks = 1;
     if (getenv("ILA_V2S_QUALITY")) o.quality = atoi(getenv("ILA_V2S_QUALITY"));
+    if (getenv("ILA_V2S_LOOPS")) sscanf(getenv("ILA_V2S_LOOPS"), "%d,%d,%d", &o.loop_ms, &o.loop_rate, &o.max_bytes);
+    if (getenv("ILA_V2S_BEAT")) o.beat_rows = 1;
     if (getenv("ILA_V2S_KEEPVGM")) o.keep_vgm = 1;        /* a copy of each VGM in the project */
     for (i = 3; i < argc; i++) {
         V2SReport r;
@@ -358,6 +368,8 @@ static int cmd_assist(int argc, char **argv)
     if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
     free(d);
     v2s_defaults(&o);
+    if (getenv("ILA_V2S_LOOPS")) sscanf(getenv("ILA_V2S_LOOPS"), "%d,%d,%d", &o.loop_ms, &o.loop_rate, &o.max_bytes);
+    if (getenv("ILA_V2S_QUALITY")) o.quality = atoi(getenv("ILA_V2S_QUALITY"));
     s = song_new();
     if (!v2s_assist_propose(&v, &o, s, &pr, msg, sizeof(msg))) { fprintf(stderr, "%s\n", msg); return 1; }
     printf("proposed: bpm %d speed %d patterns %d size %d KB (%.1f s)\n", pr.bpm, pr.tpl, pr.patterns, pr.max_kb, pr.seconds);
