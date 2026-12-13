@@ -1,0 +1,102 @@
+# Convertire musica di chip in moduli: guida di lavoro
+
+Quello che abbiamo imparato convertendo VGM e SID in moduli IlaMED, ILBK e MOD. È per chi lavora al codice o prepara le
+musiche di un gioco; i comandi per l'utente sono in `MANUAL.md` (sezioni 10-12, 22). Ogni regola viene da un difetto vero, sentito
+o misurato. Le lezioni nuove si aggiungono qui.
+
+## 1. Prima di iniziare: quattro domande
+
+1. **Su che macchina gira?** A500 (68000): 4 canali Paula, accordi premixati, 50-130 KB a brano. AGA: 8 tracce, 150-200 KB. Mixare
+   8 tracce con un 68000 costa l'84-107% della CPU; un modulo compatto a 4 canali il 4-5%.
+2. **Quanta memoria c'è davvero?** Conta il *gruppo* di brani che il gioco tiene insieme (livello, inizio, fine, riepilogo), con
+   l'arrotondamento e il margine del suo caricatore, non il singolo file.
+3. **Il gioco usa un canale per gli effetti?** Su quello va la parte che torna più presto, spesso il basso.
+4. **Che formato?** Per i giochi ILBK (più piccolo, ha tutti i volumi). Il MOD serve ad ascoltare o per altri programmi.
+
+## 2. Modulo compatto: la ricetta
+
+1. **Ascoltare e guardare il brano intero**, non il primo minuto, e capire le parti: basso, accordi, melodia, percussioni.
+2. **Colonne per parte musicale, non per canale del chip.** Voci che si muovono insieme sulla stessa colonna; voci indipendenti su
+   colonne diverse; tutte le percussioni insieme. Le colonne decidono la qualità più di ogni altra cosa: la ricerca automatica "per
+   byte" faceva buchi. `auto` è un punto di partenza.
+3. `ilarender compact brano.vgm out.ilmd "colonne" KB`. Il limite toglie qualità, mai note: si parte senza e si stringe.
+4. Basso FM a -4 / -7 dB: su Paula al livello originale è troppo forte. Niente alti aggiunti: suonano metallici.
+5. `*` (*whole*) per i timbri che si aprono e si chiudono ("wan wan"): un loop li congela. Non esiste un riconoscimento automatico
+   affidabile: decide l'orecchio. Costa molti byte.
+6. Se la riga trovata è sbagliata si fissa con `ILA_V2C_ROW`.
+
+Ricette approvate, come esempio (Pocket Gal, YM3812):
+
+| Brano | Colonne | KB | Risultato |
+|---|---|---|---|
+| Livello 1 | `3;8,7,6,1,4;5;2-7` | 127 | 124 KB, 102 s |
+| Livello 2 | `2,3,7,8,6;1-4;4;5*` | 0 | 76 KB, 67 s |
+| Livello 3 | `1,2,6;3-4;7,8;4,5` | 105 | 102 KB, 103 s |
+| Livello 4 | `1,2,3;4,5;7-7;6,8` | 134 | 133 KB, 84 s |
+| Finale | `1,2;9-7;3,4;5,7,8` | 0 | 87 KB, 54 s |
+
+## 3. Cosa si sente e da cosa viene
+
+| Si sente | Causa | Cura |
+|---|---|---|
+| Un "bonk" isolato dopo un silenzio, poi il resto | attacchi divisi: due colonne partono a un tick (20 ms) di distanza, perché il driver scrive le note di uno stesso istante in circa 15 ms | quello che parte entro 16 ms va sullo stesso tick (`start_ticks`) |
+| Strumento che "distorce", accordo stonato | loop di 30-47 ms: ogni voce arrotondata a cicli interi, fino a 62 centesimi | loop che chiude tutte le voci, fino a 150 ms; il limite di KB non lo accorcia |
+| Piatto che diventa un "ponk" | campione a 8 kHz, o preso da un'altezza rara | fino a 16,8 kHz se è corto e ripetuto; altezza più suonata, se vicina e altrettanto lunga |
+| Buco, nota che sparisce | campione preso dalla nota col silenzio più lungo dopo; un solo campione per casi in cui una voce è corta e casi in cui è lunga; rilascio mancante | nota che suona più a lungo; due campioni; rilascio |
+| Ronzio dopo la fine di una nota | loop di solo rumore di arrotondamento a volume alto | chiudere a volume 0 |
+| Suono metallico, campanella | code di percussioni o note corte dentro il loop; alti aggiunti; campioni a 1-5 kHz | tenerle fuori dal loop |
+| Note sbagliate | accordi rari sostituiti con simili | mai: solo un sottoinsieme delle note vere, o silenzio |
+| Attacco mancante dal secondo giro | nota appena prima del punto di ripetizione | ripeterla nell'ultima riga |
+| Fischi stonati negli acuti | campione abbassato di frequenza senza filtro | `core/resample.c`, sempre |
+| Scatti di volume | tremolo scritto come 07xy con 3 tick per riga | colonna del volume e slide 0D |
+| Pausa tra le note riempita | stop della nota perso | rispettare lo stop al tick |
+
+## 4. Regole generali (tutti i chip)
+
+- **Vibrato, tremolo e simili si fanno con i comandi**, mai dentro i campioni.
+- **Non trasporre lontano un campione FM**: uno per ottava (due ottave solo nei moduli compatti o *Compact*).
+- Rendere la nota con il **blocco/key code usato dal gioco**: cambia la velocità degli inviluppi.
+- Seguire livelli e rilasci con il modello dell'inviluppo, non rileggendoli dal campione (i livelli salivano del doppio).
+- Una riscrittura di key-on su un canale già acceso non è una nota nuova (OPN/OPM).
+- La griglia sul tempo musicale vale più di ogni altra compressione. Se il driver oscilla, righe più corte.
+- Un cambio di volume sulla stessa riga della nota non va perso; il player tronca `vol*trackvol/64`.
+- SID: il ritardo dell'ADSR (circa 33 ms) decide quando parte la nota; gli stop corti sono tagli netti.
+- Tracce: prima si tagliano le code, solo dopo si allarga il blocco.
+- Nel MOD c'è un solo effetto per cella e 31 campioni: un modulo compatto si esporta con `tools/premix/ilb2mod.py`, che tiene tutto.
+
+## 5. Controlli prima di dare un file da ascoltare
+
+Nessuno basta da solo. Vanno rifatti su **tutti** i brani dopo ogni modifica alle regole.
+
+1. Suonare quello che suona la macchina: `ilarender a500` (68000) o `ilbplay`, non il render dell'editor, che nasconde i difetti.
+2. `tools/premix/check.py starts`: attacchi divisi, 0 o quanti ne ha l'originale.
+3. `tools/premix/check.py loop`: secondo giro uguale al primo (WAV lungo due giri).
+4. `holes.py` (buchi da 25 ms, ogni canale contro le sue voci; attenzione all'ordine dei canali) e `worst.py` (quarti di secondo).
+   Le medie ingannano: un buco di -17 dB a 3 secondi spariva nella media.
+5. Centesimi degli accordi: buchi e livelli non vedono una stonatura.
+6. Le pause: ascoltare che cosa resta scoperto.
+7. `host/tests/ilb000_check.sh`: player 68000 identico al riferimento. `make test` e le quattro build.
+8. Memoria del gruppo di brani.
+
+Confronti validi: stesso volume, stessa durata, allineamento verificato. Se un punteggio cala, prima si controlla l'allineamento.
+
+## 6. Quando chi ascolta segnala un difetto
+
+- **Il minuto che dice è quello giusto.** Prima di ogni teoria: `check.py look originale.wav modulo.wav 79.9 figura.png`.
+- Ogni parola è un dato: una teoria che non le spiega tutte è sbagliata. "Si azzera tutto e c'è solo quel ponk" descriveva
+  esattamente un attacco diviso dopo un silenzio; abbiamo perso tre tentativi a cercare altrove.
+- "I canali da soli sono a posto" vuol dire che il difetto è **fra** i canali: guardare quando partono.
+- Un altro difetto trovato per strada si corregge, ma non si spaccia per quello segnalato.
+- Dare un file e il secondo esatto da ascoltare; i file approvati non si toccano, le versioni nuove hanno nomi nuovi.
+- Trovata la causa, controllare se i brani già approvati hanno lo stesso difetto.
+
+## 7. Strade già provate e scartate
+
+Ricerca delle colonne solo per byte; riconoscimento automatico dei timbri mobili; pesare gli unisoni e cercare frequenze sui passi di
+Paula; soglia più bassa per "il suono finisce qui" (il basso ronza); mix preparati dall'Amiga durante il brano (non servono più);
+melodia raddoppiata presa dal chip. I battimenti fra melodia e accordo quasi all'unisono non sono un difetto che si sente.
+
+## 8. Da fare
+
+Versioni AGA a 8 tracce dei brani di Pocket Gal; OPL: un key-off che azzera anche il blocco abbassa l'altezza del rilascio sul chip e
+non nel modulo; RSID.

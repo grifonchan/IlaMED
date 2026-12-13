@@ -37,6 +37,8 @@ same windows, drawn in the same style (see the manual, section 19).
 
 **User manual (Italian): [docs/MANUAL.md](docs/MANUAL.md).**
 
+**Converting chip music to modules, what we learned (Italian): [docs/CONVERSIONI.md](docs/CONVERSIONI.md).**
+
 ## Optional: QSound DSP ROM (`dl-1425.bin`)
 
 QSound is the sound chip of Capcom's CPS2 boards (Super Street Fighter II and

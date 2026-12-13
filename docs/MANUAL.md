@@ -684,6 +684,8 @@ Su FamiOS: **Channel...** (o Invio) apre colonna, livello e suono del canale sce
 - Voci che si muovono **insieme** (gli accordi di un accompagnamento, una melodia raddoppiata) vanno sulla stessa colonna: fanno pochi accordi diversi.
 - Voci **indipendenti** (melodia e basso) vanno su colonne diverse: insieme farebbero un sample per ogni combinazione.
 - Due canali all'unisono su colonne diverse possono attenuarsi a vicenda: prova a metterli insieme.
+- Le percussioni stanno bene tutte insieme su una colonna: poche combinazioni, corte e ripetute.
+- Ascolta il risultato fino in fondo e almeno fino al secondo giro, con attenzione alle pause, dove un suono resta scoperto. La guida completa, con le cause dei difetti più comuni, è in `docs/CONVERSIONI.md`.
 - Un canale che raddoppia un altro si può escludere (**Out**): il file cala e spesso non si sente.
 
 **Limiti**: 255 suoni. Un brano troppo fitto (arrangiamenti con 8 voci indipendenti) dà il messaggio *Too many different chords*: escludi un canale o cambia le colonne. La riga del brano viene scelta da sola (terzine comprese); se ne scrivi una tua nel campo **Row** di VGM to module viene usata quella. Il punto di ripetizione del VGM viene mantenuto. Gli strumenti del modulo sono accordi, quindi **Resample** non può rifarli dal VGM: per cambiarli rifai il modulo. Sull'Amiga la conversione richiede molta Fast RAM (circa 5 MB al minuto per ogni canale scelto).
