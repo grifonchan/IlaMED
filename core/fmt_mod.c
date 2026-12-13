@@ -244,6 +244,10 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
         in->smp.length = len;
         in->smp.bits = 8;
         in->smp.base_rate = 8287;
+        if (ll > 2 && ls + ll > len) {      /* a loop that does not fit: its start in bytes (old Soundtracker modules), or a few bytes too long */
+            if (ls / 2 + ll <= len) ls /= 2;
+            else if (ls < len) ll = len - ls;
+        }
         if (ll > 2 && ls + ll <= len) {
             in->smp.loop_start = ls; in->smp.loop_len = ll;
             /* PT: with loop start 0 the whole sample plays once, then [0, len) loops.

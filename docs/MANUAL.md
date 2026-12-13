@@ -1186,7 +1186,10 @@ canali che suonano insieme battono in un altro modo. Dalla 0.64 la usano l'edito
 il brano suona uguale nei due. Nel file sono 72 byte per ogni finetune usato. Un player più vecchio li ignora e suona le altezze
 calcolate. Vale per i campioni alla frequenza normale (8287 Hz) dei brani nati da un MOD.
 Un **E9x su una riga senza nota** fa ripartire il suono anche sul primo tick, come in ProTracker: serve il player della **0.64**, e il
-report dice quante volte succede. Un **ECx** oltre la fine della riga non taglia niente; i player fino alla 0.63 tagliavano la nota dopo.
+report dice quante volte succede. Un **EEx con un salto** (Bxx, Dxx) sulla stessa riga salta subito e aspetta sulla riga d'arrivo, le cui note non suonano: il brano
+riprende da quella dopo, come in ProTracker. Un campione il cui **loop non entra** nel campione viene aggiustato all'apertura (inizio
+scritto in byte dai vecchi Soundtracker, o qualche byte di troppo).
+Un **ECx** oltre la fine della riga non taglia niente; i player fino alla 0.63 tagliavano la nota dopo.
 Il ritardo della nota (ED), i tempi da 240 BPM, il filtro (E0), il glissando (E3) e le forme d'onda (E4, E7) chiedono il player di
 IlaMED 0.62 o più recente: uno più vecchio li ignora, e il report lo ricorda. Il **filtro** resta come lo lascia il brano, anche
 dopo la fine (come in ProTracker): il gioco, se vuole, lo rimette a posto quando esce.

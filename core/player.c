@@ -780,6 +780,7 @@ static void advance_row(Player *p)
 {
     Song *s = p->song;
     Block *b = s->blocks[p->block];
+    int held = p->repeating && (s->flags & SONGF_PT_SWAP);
     if (p->repeat_line > 1) { p->repeat_line--; p->repeating = 1; return; }
     p->repeat_line = 0;
     p->repeating = 0;
@@ -789,7 +790,8 @@ static void advance_row(Player *p)
         return;
     }
     if (p->next_seq >= 0 || p->next_row >= 0) {
-        int row = p->next_row >= 0 ? p->next_row : 0;
+        int row = (p->next_row >= 0 ? p->next_row : 0) + (held ? 1 : 0);      /* ProTracker, EEx and a jump on one row: the jump comes at once and the delay
+                                                                               * goes on over there, on a row whose notes never play */
         int seq = p->next_seq >= 0 ? p->next_seq : p->seq_pos + 1;
         p->next_row = p->next_seq = -1;
         if (p->mode == PLAY_BLOCK) { p->row = 0; return; }

@@ -48,12 +48,16 @@ step "ProTracker E9x, ECx, 3xx on a first note: the game player"; python3 host/t
 if command -v openmpt123 >/dev/null; then
   step "the same vs OpenMPT"; openmpt123 -q --render --no-float --samplerate 44100 --force $O/e9.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/e9.wav $O/e9.mod.wav 0.98 || fail=1
 fi
+step "ProTracker EEx and a jump, loops that do not fit"; python3 host/tests/make_delay_mod.py $O/dl.mod && $B/ilarender render $O/dl.mod $O/dl.wav 3 >/dev/null && $B/ilarender bake $O/dl.mod $O/dl.ilb >/dev/null && $B/ilarender ilbplay $O/dl.ilb $O/dlp.wav 0 3 >/dev/null && python3 host/tests/compare_wav.py $O/dl.wav $O/dlp.wav 0.98 || fail=1
+if command -v openmpt123 >/dev/null; then
+  step "the same vs OpenMPT"; openmpt123 -q --render --no-float --samplerate 44100 --end-time 3 --force $O/dl.mod >/dev/null 2>&1 && python3 host/tests/compare_wav.py $O/dl.wav $O/dl.mod.wav 0.98 || fail=1
+fi
 if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc" ] && command -v vasmm68k_mot >/dev/null; then
   step "ILBK assembler players, ProTracker commands"
   $B/ptcmd_test 3 1 $O/ptcmd3.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/ptcmd.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/ptcmd.ilb 0 3000 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/ptcmd3.ilb 0 3000 >/dev/null 2>&1 && ok || ko "(the same checks on $O/ptcmd.ilb)"
   step "ILBK assembler players, tremolo and vibrato"
   sh host/tests/ilb_asm_check.sh $O/fx8.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 0 17 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/fx8.ilb)"
-  step "68k players: instruments without a note, E9x, 4 and 8 tracks"; python3 host/tests/make_swap_mod.py $O/sw4.mod 5 4 && $B/ilarender bake $O/sw4.mod $O/sw4.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/sw4.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/e9.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/e9.ilb 0 2000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/sw.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw4.ilb 0 2000 0 17 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw.ilb 0 2000 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/sw4.ilb and $O/sw.ilb)"
+  step "68k players: instruments without a note, E9x, 4 and 8 tracks"; python3 host/tests/make_swap_mod.py $O/sw4.mod 5 4 && $B/ilarender bake $O/sw4.mod $O/sw4.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/sw4.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/e9.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/e9.ilb 0 2000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/dl.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/dl.ilb 0 1000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/sw.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw4.ilb 0 2000 0 17 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw.ilb 0 2000 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/sw4.ilb and $O/sw.ilb)"
 fi
 # OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
 MED="testdata/med/OctaMED Soundstudio"

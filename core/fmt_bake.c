@@ -179,7 +179,19 @@ static int stray_loops(const Block *bl, int row, const uint8_t *far)
     return n;
 }
 
-static int unroll_block(const Block *bl, Unrolled *u)
+/* the row that a jump in slot k of a cell goes to, -1 = none said (0B alone and 0F00 go to row 0). In a ProTracker song, on a row with a
+ * delay (EEx), the jump is made at once and the delay goes on over there, on a row whose notes never play: one row further */
+static int jump_row(const Block *bl, int row, int t, int k, int pt)
+{
+    const Cell *r = &bl->cells[(size_t)row * bl->tracks], *c = &r[t];
+    int cmd = k ? c->cmd2 : c->cmd, arg = k ? c->arg2 : c->arg, i, held = 0;
+    for (i = 0; pt && i < bl->tracks; i++) if ((r[i].cmd == 0x1E && r[i].arg) || (r[i].cmd2 == 0x1E && r[i].arg2)) held = 1;
+    if (cmd == 0x1D) return arg + held;
+    if (held && cmd == 0x0F && !arg) return 1;
+    return held && k && !cmd && c->cmd == 0x0B ? 1 : -1;
+}
+
+static int unroll_block(const Block *bl, Unrolled *u, int pt)
 {
     int t, k, n = 0, cur = 0, r, more = 0, lrow[MAX_TRACKS], lcnt[MAX_TRACKS];
     uint8_t *again;
@@ -224,6 +236,11 @@ static int unroll_block(const Block *bl, Unrolled *u)
             *ce = bl->cells[(size_t)u->src[r] * bl->tracks + t];
             if (again[r] & 1) { ce->note = ce->note && (ce->cmd == 0x1F || ce->cmd2 == 0x1F) ? NOTE_HELD : 0; ce->instr = ce->vol = 0; }
             if (ce->cmd == 0x16 || ce->cmd == 0x1E || ((again[r] & 2) && is_break(ce->cmd, ce->arg))) ce->cmd = ce->arg = 0;
+            if (again[r] == 1 || again[r] == 0)      /* the jump that happens */
+                for (k = 0; k < 2; k++) {
+                    int to = jump_row(bl, u->src[r], t, k, pt);
+                    if (to >= 0 && k) { ce->cmd2 = 0x1D; ce->arg2 = (uint8_t)to; } else if (to >= 0) { ce->cmd = 0x1D; ce->arg = (uint8_t)to; }
+                }
             if (ce->cmd2 == 0x16 || ce->cmd2 == 0x1E || ((again[r] & 2) && is_break(ce->cmd2, ce->arg2))) ce->cmd2 = ce->arg2 = 0;
         }
     free(again);
@@ -237,7 +254,7 @@ static void unroll_song(Bk *b, SubSong *s, Unrolled *u)
     Block *old[MAX_BLOCKS];
     uint8_t far[MAX_TRACKS];
     memcpy(old, s->blocks, sizeof old);
-    for (i = 0; i < s->num_blocks; i++) if (old[i] && unroll_block(old[i], &u[i])) { any = 1; b->unrolled += (uint32_t)(u[i].b->rows - old[i]->rows); }
+    for (i = 0; i < s->num_blocks; i++) if (old[i] && unroll_block(old[i], &u[i], (s->flags & SONGF_PT_SWAP) != 0)) { any = 1; b->unrolled += (uint32_t)(u[i].b->rows - old[i]->rows); }
     if (!any) return;
     memset(far, 0, sizeof far);
     for (i = 0; i < s->num_blocks; i++)
@@ -257,10 +274,9 @@ static void unroll_song(Bk *b, SubSong *s, Unrolled *u)
             to = s->seq[to] < s->num_blocks ? s->seq[to] : 0;
             for (t = 0; t < o->tracks; t++)
                 for (k = 0; k < 2; k++) {
-                    const Cell *c = &o->cells[(size_t)from * o->tracks + t];
                     Cell *n;
-                    int arg = k ? c->arg2 : c->arg, want = arg, is;
-                    if ((k ? c->cmd2 : c->cmd) != 0x1D) continue;
+                    int arg = jump_row(o, from, t, k, (s->flags & SONGF_PT_SWAP) != 0), want = arg, is;
+                    if (arg < 0) continue;
                     if (u[to].b && old[to] && arg && arg < old[to]->rows && !u[sb].placed) b->unsure += (uint32_t)stray_loops(old[to], arg, far);
                     if (u[to].b && old[to]) want = arg < old[to]->rows ? u[to].map[arg] : 0;       /* past the end: the first row, as the editor */
                     if (want > 255) { b->bad_jumps++; continue; }
