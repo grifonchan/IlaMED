@@ -2140,6 +2140,11 @@ ilb_paula_update:
         bra     .ch
 .go:    tst.w   d6
         beq     .done
+        moveq   #13,d0                  ; Paula looks at the DMA bit when the word it plays is over: turned on again
+.wo:    move.b  VHPOSR(a6),d1           ; before that, the old loop would go on (seen on a real A1200)
+.wo2:   cmp.b   VHPOSR(a6),d1
+        beq   .wo2
+        dbra    d0,.wo
         move.w  d6,d0
         or.w    #$8200,d0
         move.w  d0,DMACON(a6)           ; the new samples start

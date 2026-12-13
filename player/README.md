@@ -58,6 +58,10 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 - **Strumento senza nota** nei brani ProTracker (bit 0x20 della cella): il suono in corso, arrivato alla fine o alla fine del loop,
   lascia il posto al loop del nuovo strumento. Chiede il player di IlaMED 0.63: uno più vecchio ignora il bit e cambia solo il volume.
   I driver Paula scrivono solo AUDxLC e AUDxLEN, il cambio lo fa l'hardware; un driver proprio usa `ilb_take_swap` (`ilb.h`).
+- **Driver Paula in C e 68020** (`ilb_paula_update`): quando una nota parte aspettano circa 0,8 ms tra lo spegnimento e la riaccensione del
+  canale. Fino alla 0.62, e nella prima 0.63, non aspettavano, e su un Amiga vero molte note non ripartivano (Paula guarda il bit del DMA solo
+  quando ha finito la parola che suona). Il driver 68000 ha sempre aspettato, con un timer. Controllo su una macchina vera:
+  `test_paula.c` + `host/tests/paula_log.py`.
 - **Filtro** (0FF8/0FF9): `ilb_paula_update` e `ilb0_hw` scrivono il bit del LED (CIA-A, $BFE001 bit 1) solo quando il brano lo
   chiede, e non lo rimettono mai com'era: lo fa il gioco, se serve. Con il solo mixer software (`ilb_mix`) la richiesta resta in
   `p.filter` (1 spento, 2 acceso): la esegue chi manda il suono all'hardware, e poi la azzera.

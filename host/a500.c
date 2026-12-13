@@ -26,6 +26,12 @@ typedef struct {
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
 static uint32_t rd32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
+/* A500_LOG=file: when each channel reloads its pointer and length, in E clocks (player/test_paula.c writes the same on a
+ * real Amiga); 8 / 9: the filter goes off / on */
+static FILE *evlog;
+static double evnow;
+static void event(int what) { if (evlog) fprintf(evlog, "%d %.0f\n", what, evnow / 5); }
+
 /* the DMACON writes the reference made since the last look switch the channels */
 static void apply_dmacon(M0 *m, Chan *ch)
 {
@@ -39,6 +45,7 @@ static void apply_dmacon(M0 *m, Chan *ch)
                 const uint8_t *r = m->hw + 0xA0 + c * 16;
                 ch[c].on = 1; ch[c].ptr = rd32(r); ch[c].left = rd16(r + 4) ? rd16(r + 4) : 65536;
                 ch[c].phase_byte = 2; ch[c].t = 0;
+                event(c);
             }
         } else ch[c].on = 0;
         }
@@ -58,7 +65,7 @@ static int8_t chan_step(M0 *m, Chan *c, int n, double cc)
             const uint8_t *q = m0_ptr(m, c->ptr);
             c->word = q ? (uint16_t)((q[0] << 8) | q[1]) : 0;
             c->ptr += 2;
-            if (--c->left == 0) { c->ptr = rd32(r); c->left = rd16(r + 4) ? rd16(r + 4) : 65536; }
+            if (--c->left == 0) { event(n); c->ptr = rd32(r); c->left = rd16(r + 4) ? rd16(r + 4) : 65536; }
             c->phase_byte = 0;
             c->out = (int8_t)(c->word >> 8);
             continue;
@@ -98,6 +105,7 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
     printf("a500: %d tracks, channels:", m->tracks);
     for (i = 0; i < 4; i++) printf(" %s", m->chmode[i] == 2 ? "mixed" : m->chmode[i] == 1 ? "hardware" : "off");
     printf(", mixing %.0f Hz, echo %d, %u bytes chip + %u other\n", CC_HZ / m->mixper, m->etype, (unsigned)chip, (unsigned)other);
+    if (getenv("A500_LOG") && (evlog = fopen(getenv("A500_LOG"), "w"))) fprintf(evlog, "hz 709379 ticks 0 events 0\n");
     memset(ch, 0, sizeof ch);
     memset(m->hw, 0, sizeof m->hw);
     /* the driver's start: tick 0, its hardware state, the rings on, the timers */
@@ -110,11 +118,11 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
         int32_t l, r;
         int32_t s[4];
         int c, k;
-        now += step;
+        now += step; evnow = now;
         if (dmaon_at >= 0 && now >= dmaon_at) { m0_dmaon(m); apply_dmacon(m, ch); dmaon_at = -1; }
         if (loop_at >= 0 && now >= loop_at) { m0_setloop(m); loop_at = -1; }
         if (now >= next_tick) {                                 /* timer A: the hardware channels, then level 1 */
-            if (m->p.filter) { led = m->p.filter == 2; m->p.filter = 0; }
+            if (m->p.filter) { if (led != (m->p.filter == 2)) { led = !led; event(led ? 9 : 8); } m->p.filter = 0; }
             if (m0_hw(m)) { dmaon_at = next_tick + DMADELAY_CC; loop_at = next_tick + 2 * DMADELAY_CC; }
             apply_dmacon(m, ch);
             next_tick += 5.0 * tick_len;

@@ -54,6 +54,8 @@ void ilb_paula_update(Ilb *p)
     }
     if (started) {
         const uint8_t *silent = p->file + p->size - 2;
+        wait_lines(14);                                                 /* Paula looks at the DMA bit when the word it plays is over: turned
+                                                                           on again before that, the old loop would go on (seen on a real A1200) */
         W(DMACON) = (uint16_t)(0x8200 | started);                       /* the new samples start */
         wait_lines(4);                                                  /* the hardware has read their first words */
         for (ch = 0; ch < 4; ch++) {
