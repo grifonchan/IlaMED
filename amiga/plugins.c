@@ -133,6 +133,7 @@ void plugins_attach(void)
 {
     app_lock();
     midi_attach();
+    app_filter_attach();
     if (npl) { app.player.tick_ud = NULL; app.player.tick_hook = tick_hook; }
     app_unlock();
 }

@@ -388,8 +388,8 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
         }
         t->period = instr_period(in, n, ft);
     }
-    t->vib_pos = 0;
-    t->trem_pos = 0;
+    if (!(t->wave & 0x04)) t->vib_pos = 0;
+    if (!(t->wave & 0x40)) t->trem_pos = 0;
     if (in->synth) medsynth_trigger(&t->syn); else t->syn.active = 0;
     /* offset past the end: a looping sample continues in its loop (PT) */
     if (offset >= in->smp.length) {
@@ -414,12 +414,44 @@ static void do_porta(PlayTrack *t)
     if (!t->porta_target) return;
     if (t->period < t->porta_target) { t->period += sp; if (t->period > t->porta_target) t->period = t->porta_target; }
     else if (t->period > t->porta_target) { t->period -= sp; if (t->period < t->porta_target) t->period = t->porta_target; }
+    if ((t->period + 8) >> 4 == (t->porta_target + 8) >> 4) t->period = t->porta_target;      /* on the same Paula period: there */
     if (t->period == t->porta_target) t->porta_target = 0;     /* arrived: a later 03 00 does nothing */
+}
+
+/* ProTracker's waveforms (234y, 237y): 0 sine, 1 ramp, 2 and 3 square; the second half is subtracted */
+static int wave_at(int type, int pos, int second)
+{
+    type &= 3;
+    if (!type) return sine_tab[pos & 31];
+    if (type == 1) return second ? 255 - ((pos & 31) << 3) : (pos & 31) << 3;
+    return 255;
+}
+
+/* glissando (2331): the slide goes on as it is, what is heard is the semitone at its pitch or just above, on Paula's whole periods */
+static void glissando(Player *p, PlayTrack *t)
+{
+    const Instrument *in = (t->instr > 0 && t->instr <= MAX_INSTR) ? &p->song->instr[t->instr] : NULL;
+    int lo = 1, hi = NOTE_MAX;
+    int32_t per = (t->period + 8) >> 4;
+    if (!in || !(t->wave & 8)) return;
+    while (lo < hi) {
+        int n = (lo + hi) / 2;
+        if ((instr_period(in, n, in->finetune) + 8) >> 4 <= per) hi = n; else lo = n + 1;
+    }
+    t->arp_out = instr_period(in, lo, in->finetune) - t->period;
+}
+
+static void med_mix_porta(Player *p, PlayTrack *t);
+static void tone_porta(Player *p, PlayTrack *t)
+{
+    if (!t->porta_target) return;
+    if (p->song->flags & SONGF_MED_MIX) med_mix_porta(p, t); else do_porta(t);
+    glissando(p, t);
 }
 
 static void do_vibrato(PlayTrack *t, int fine)
 {
-    int d = sine_tab[t->vib_pos & 31] * t->vib_depth;
+    int d = wave_at(t->wave, t->vib_pos, t->vib_pos & 32) * t->vib_depth;
     d = fine ? d >> 7 : d >> 5;           /* in 1/16 period units: PT >>7 then *16 -> >>3 */
     t->vib_out = (t->vib_pos & 32) ? -d * 4 : d * 4;
     t->vib_pos = (t->vib_pos + t->vib_speed) & 63;
@@ -459,7 +491,7 @@ static void med_mix_vibrato(Player *p, PlayTrack *t, int fine)
     if (!in || t->period <= 0 || !in->smp.base_rate) return;
     f = (t->freq_per == t->period) ? t->freq : (int32_t)(per_hz16(in, t->period) >> 16);
     if (f < 1) f = 1;
-    d = (sine_tab[t->vib_pos & 31] * t->vib_depth) >> (fine ? 7 : 6);
+    d = (wave_at(t->wave, t->vib_pos, t->vib_pos & 32) * t->vib_depth) >> (fine ? 7 : 6);
     if (t->vib_pos & 32) d = -d;
     per = 3579545 / f + d;
     if (per > 0) t->vib_out = hz_per(in, 3579545 / per) - t->period;
@@ -482,7 +514,7 @@ static void do_arpeggio(Player *p, PlayTrack *t, int arg)
  * only sine * depth >> 8, on every tick (tick 0 too), running on across the lines */
 static void do_tremolo(PlayTrack *t, int mix)
 {
-    int d = (sine_tab[t->trem_pos & 31] * t->trem_depth) >> (mix ? 8 : 6);
+    int d = (wave_at(t->wave >> 4, t->trem_pos, t->vib_pos & 32) * t->trem_depth) >> (mix ? 8 : 6);   /* (the ramp looks at the vibrato's half: ProTracker's slip) */
     t->trem_out = (t->trem_pos & 32) ? -d : d;
     t->trem_pos = (t->trem_pos + t->trem_speed) & 63;
 }
@@ -525,6 +557,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             else if (arg == 0xFF) { mixer_stop(p->mix, tr); t->syn.active = 0; }   /* OctaMED: the synth volume stays */
             else if (arg == 0xF1) t->retrig_at = 3;       /* one replay on tick 3 (OctaMED, measured at TPL 6/7/8) */
             else if (arg == 0xF3) t->retrig = 2;          /* = 1F02 */
+            else if (arg == 0xF8 || arg == 0xF9) { p->filter = arg - 0xF7; if (p->filter_out) p->filter_out(arg == 0xF9); }
             break;
         case 0x11: case 0x12:
             if (p->song->flags & SONGF_MED_MIX) { med_mix_slide(p, t, cmd, arg); break; }
@@ -545,6 +578,11 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
         case 0x1D: p->next_row = arg; if (p->next_seq < 0) p->next_seq = p->seq_pos + 1; break;
         case 0x1E: if (!p->repeat_line) p->repeat_line = arg + 1; break;
         case 0x1F: if (arg & 15) t->retrig = arg & 15; break;
+        case 0x23:
+            if (arg >> 4 == 3) t->wave = (uint8_t)((t->wave & ~8) | (arg & 15 ? 8 : 0));
+            else if (arg >> 4 == 4) t->wave = (uint8_t)((t->wave & ~7) | (arg & 7));
+            else if (arg >> 4 == 7) t->wave = (uint8_t)((t->wave & ~0x70) | (arg & 7) << 4);
+            break;
         case 0x2B: p->bpm = 240 + arg; p->bpm_frac = 0; calc_tick_len(p); break;
         case 0x2D:
             if (arg) {
@@ -593,8 +631,8 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
                 if (cmd == 0x01) { t->period -= arg * 16; if (t->period < PERIOD_MIN) t->period = PERIOD_MIN; }
                 else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
                 break;
-            case 0x03: if (p->song->flags & SONGF_MED_MIX) med_mix_porta(p, t); else do_porta(t); break;
-            case 0x05: if (p->song->flags & SONGF_MED_MIX) med_mix_porta(p, t); else do_porta(t); do_volslide(t, arg); break;
+            case 0x03: tone_porta(p, t); break;
+            case 0x05: tone_porta(p, t); do_volslide(t, arg); break;
             case 0x06: do_volslide(t, arg); break;
             case 0x0A: case 0x0D: do_volslide(t, arg); break;
             }
@@ -627,10 +665,10 @@ static void row_effects_tick(Player *p, int tr)
             else { t->period += arg * 16; if (t->period > PERIOD_MAX) t->period = PERIOD_MAX; }
             break;
         case 0x21: case 0x22: if (arg) med_mix_slide(p, t, cmd, arg); break;
-        case 0x03: if (mix) med_mix_porta(p, t); else do_porta(t); break;
+        case 0x03: tone_porta(p, t); break;
         case 0x04: if (mix) med_mix_vibrato(p, t, 0); else do_vibrato(t, 0); break;
         case 0x14: if (mix) med_mix_vibrato(p, t, 1); else do_vibrato(t, 1); break;
-        case 0x05: if (mix) med_mix_porta(p, t); else do_porta(t); do_volslide(t, arg); break;
+        case 0x05: tone_porta(p, t); do_volslide(t, arg); break;
         case 0x06: if (mix) med_mix_vibrato(p, t, 0); else do_vibrato(t, 0); do_volslide(t, arg); break;
         case 0x07: do_tremolo(t, mix); break;
         case 0x0A: case 0x0D: do_volslide(t, arg); break;
@@ -870,6 +908,7 @@ void player_start(Player *p, PlayMode mode, int seq_pos, int block, int row)
     p->next_row = p->next_seq = -1;
     p->ended = 0;
     p->loop_count = 0;
+    p->filter = 0;
     p->mode = mode;
 }
 
@@ -889,18 +928,21 @@ int player_continue(Player *p)
     PlayMode mode = p->stopped_mode;
     int tr, tpl = p->tpl, bpm = p->bpm, frac = p->bpm_frac;
     int seq = p->seq_pos, block = p->block, row = p->row;
-    struct { int instr, vol, porta; } keep[MAX_TRACKS];
+    int filter = p->filter;
+    struct { int instr, vol, porta; uint8_t wave; } keep[MAX_TRACKS];
     if (mode == PLAY_STOP || p->mode != PLAY_STOP) return 0;
     /* the song may have been edited meanwhile */
     if (seq < 0 || seq >= s->seq_len) seq = 0;
     if (block < 0 || block >= s->num_blocks) block = 0;
     if (row < 0 || row >= s->blocks[mode == PLAY_SONG ? seq_block(p, seq) : block]->rows) row = 0;
-    for (tr = 0; tr < MAX_TRACKS; tr++) { keep[tr].instr = p->t[tr].instr; keep[tr].vol = p->t[tr].vol; keep[tr].porta = p->t[tr].porta_speed; }
+    for (tr = 0; tr < MAX_TRACKS; tr++) { keep[tr].instr = p->t[tr].instr; keep[tr].vol = p->t[tr].vol; keep[tr].porta = p->t[tr].porta_speed; keep[tr].wave = p->t[tr].wave; }
     player_start(p, mode, seq, block, row);
     p->tpl = tpl; p->bpm = bpm; p->bpm_frac = frac;
     calc_tick_len(p);
     /* rows further on may rely on the track's instrument and volume */
-    for (tr = 0; tr < MAX_TRACKS; tr++) { p->t[tr].instr = keep[tr].instr; p->t[tr].vol = keep[tr].vol; p->t[tr].porta_speed = keep[tr].porta; }
+    for (tr = 0; tr < MAX_TRACKS; tr++) { p->t[tr].instr = keep[tr].instr; p->t[tr].vol = keep[tr].vol; p->t[tr].porta_speed = keep[tr].porta; p->t[tr].wave = keep[tr].wave; }
+    p->filter = filter;
+    if (filter && p->filter_out) p->filter_out(filter == 2);
     return 1;
 }
 
@@ -1010,6 +1052,36 @@ static void jam_tick(Player *p)
     }
 }
 
+/* 0FF9: the Amiga 500's "LED" filter, 12 dB per octave from 3091 Hz (10k + 10k, 6.8 nF, 3.9 nF: Q 0.66), in integers */
+static void amiga_filter(Player *p, int16_t *out, uint32_t n)
+{
+    int c;
+    if (p->flt_rate != (int32_t)p->mix->rate) {
+        double x = 3.14159265358979 * 3090.5 / p->mix->rate, x2, k, d;
+        if (x > 0.7) return;                                      /* a rate so low that nothing is left to cut */
+        x2 = x * x;
+        k = x * (1 + x2 * (1.0 / 3 + x2 * (2.0 / 15 + x2 * (17.0 / 315 + x2 * 62.0 / 2835))));      /* tan x */
+        d = 1 + k / 0.660 + k * k;
+        p->flt_b = (int32_t)(k * k / d * 268435456.0);            /* 28 fraction bits */
+        p->flt_a1 = (int32_t)(2 * (1 - k * k) / d * 268435456.0);
+        p->flt_a2 = (int32_t)((k / 0.660 - 1 - k * k) / d * 268435456.0);
+        p->flt_rate = (int32_t)p->mix->rate;
+        memset(p->flt_x, 0, sizeof p->flt_x); memset(p->flt_y, 0, sizeof p->flt_y);
+    }
+    for (c = 0; c < 2; c++) {                                     /* samples with 8 more bits in the filter */
+        int32_t x1 = p->flt_x[c][0], x2 = p->flt_x[c][1], y1 = p->flt_y[c][0], y2 = p->flt_y[c][1];
+        uint32_t i;
+        for (i = 0; i < n; i++) {
+            int32_t in = out[2 * i + c] * 256, y, o;
+            y = (int32_t)(((int64_t)p->flt_b * ((int64_t)in + 2 * (int64_t)x1 + x2) + (int64_t)p->flt_a1 * y1 + (int64_t)p->flt_a2 * y2 + 134217728) >> 28);
+            x2 = x1; x1 = in; y2 = y1; y1 = y;
+            o = (y + 128) >> 8;
+            out[2 * i + c] = (int16_t)(o > 32767 ? 32767 : o < -32768 ? -32768 : o);
+        }
+        p->flt_x[c][0] = x1; p->flt_x[c][1] = x2; p->flt_y[c][0] = y1; p->flt_y[c][1] = y2;
+    }
+}
+
 void player_render(Player *p, int16_t *out, uint32_t frames)
 {
     uint32_t done = 0;
@@ -1039,6 +1111,7 @@ void player_render(Player *p, int16_t *out, uint32_t frames)
         if (n > frames) n = frames;
         if (!n) continue;
         mixer_render(p->mix, out, n);
+        if (p->filter == 2 && !p->filter_out) amiga_filter(p, out, n);
         p->frames_left -= n << 8;
         out += n * 2;
         frames -= n;

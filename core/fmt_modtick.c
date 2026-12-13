@@ -101,7 +101,7 @@ static int put(uint8_t *rows, int nrows, int r, int fx, int arg)
 
 int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
 {
-    uint8_t *d = NULL, *vol = NULL, *bpm = NULL, *rows = NULL;
+    uint8_t *d = NULL, *vol = NULL, *bpm = NULL, *flt = NULL, *rows = NULL;
     uint32_t dsize = 0;
     int32_t *seen = NULL;
     Ilb *p = NULL;
@@ -115,10 +115,10 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
     if (song->tracks > 4) { note(w, "One row per tick is for songs of 4 tracks or fewer: use M.K. or Multichannel"); return 0; }
     if (!bake_project(song, &d, &dsize, rep, sizeof rep)) { note(w, rep); return 0; }
     p = (Ilb *)calloc(1, sizeof *p);
-    vol = (uint8_t *)malloc((size_t)(MAX_TICK + 1) * 4); bpm = (uint8_t *)malloc(MAX_TICK + 1);
+    vol = (uint8_t *)malloc((size_t)(MAX_TICK + 1) * 4); bpm = (uint8_t *)malloc(MAX_TICK + 1); flt = (uint8_t *)calloc(MAX_TICK + 1, 1);
     seen = (int32_t *)calloc(16384 * 2, sizeof *seen);
     s = (Snd *)calloc(MAX_SND, sizeof *s);
-    if (!p || !vol || !bpm || !seen || !s) { note(w, "Not enough memory"); goto done; }
+    if (!p || !vol || !bpm || !flt || !seen || !s) { note(w, "Not enough memory"); goto done; }
     if (!ilb_open(p, d, dsize) || !ilb_start(p, song->cur_song, 1, 0)) { note(w, "The song is empty"); goto done; }
 
     /* ---- play it: the notes, and the volume at every tick, until it comes back to a row it has played ---- */
@@ -139,6 +139,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
         if (p->bpm100 % 100) odd_bpm = (int)p->bpm100;
         if (k > 255 || k < 32) { k = k < 32 ? 32 : 255; odd_bpm = (int)p->bpm100; }
         bpm[total] = (uint8_t)k;
+        flt[total] = p->filter; p->filter = 0;                 /* (a driver clears it) */
         if (k < minbpm) minbpm = k;
         for (c = 0; c < 4; c++) {
             IlbVoice *v = &p->v[c];
@@ -337,6 +338,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
     rows[2] = 15; rows[3] = 1; rows[6] = 15; rows[7] = bpm[0];
     for (i = 1; i < total; i++) if (bpm[i] != bpm[i - 1]) lost += put(rows, nrows, i + 1, 15, bpm[i]);
     if (bpm[back] != bpm[total - 1] && (!back || bpm[back] == bpm[back - 1])) lost += put(rows, nrows, back + 1, 15, bpm[back]);
+    for (i = 0; i < total; i++) if (flt[i]) lost += put(rows, nrows, i + 1, 14, flt[i] == 1);      /* E01 off, E00 on */
     home = (back + 1 + 63) / 64; npat = home + (total - back + 63) / 64;
     if (npat > MAX_PAT) { note(w, "Too long: one row per tick needs more than ProTracker's 100 patterns. Use M.K."); goto done; }
     if ((back + 1) % 64) lost += put(rows, nrows, back, 13, 0);
@@ -395,6 +397,6 @@ many:
     note(w, "Too many different sounds for 31 samples");
 done:
     if (!ok) buf_free(b);
-    free(d); free(p); free(vol); free(bpm); free(seen); free(h); free(s); free(rows);
+    free(d); free(p); free(vol); free(bpm); free(flt); free(seen); free(h); free(s); free(rows);
     return ok;
 }

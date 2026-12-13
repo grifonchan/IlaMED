@@ -209,8 +209,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case G_STOP: app_stop(); break;
     case G_EDIT: app.edit_mode = (g->Flags & GFLG_SELECTED) != 0; break;
     case G_FILTER:
-        app_filter_set((g->Flags & GFLG_SELECTED) != 0);
-        app.prefs.audio_filter = app_filter_get();
+        app_filter_user((g->Flags & GFLG_SELECTED) != 0);
         app_status("Amiga audio filter %s", app_filter_get() ? "on" : "off");
         break;
     case G_OCT: app.octave = clampi(get_int(G_OCT), 1, 8); break;

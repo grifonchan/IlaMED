@@ -205,6 +205,8 @@ Block *app_block(void);
 void app_title_update(void);
 BOOL app_filter_get(void);                   /* the Amiga low-pass (LED) filter */
 void app_filter_set(BOOL on);
+void app_filter_user(BOOL on);               /* the Filter switch: also kept in the prefs */
+void app_filter_attach(void);                /* the song's 0FF8 / 0FF9 switch the real filter (after every player_init) */
 
 /* screen */
 BOOL screen_open(void);

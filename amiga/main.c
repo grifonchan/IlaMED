@@ -107,10 +107,12 @@ static void freeze_chip_instruments(void)
     }
 }
 
+static void song_filter_back(void);
 void app_play(PlayMode mode)
 {
     freeze_chip_instruments();
     app_lock();
+    song_filter_back();
     if (mode == PLAY_SONG) player_start(&app.player, PLAY_SONG, 0, 0, 0);   /* always from the start; Cont resumes */
     else player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, 0);
     app_unlock();
@@ -161,6 +163,7 @@ void app_stop(void)
 {
     app_lock();
     player_stop(&app.player);        /* MIDI messages not sent yet: dropped (their note offs sent) */
+    song_filter_back();
     app_unlock();
     midi_stop_notes();
     app_status("Stopped");
@@ -178,6 +181,7 @@ static void swap_song(Song *n)
     Song *old;
     app_lock();
     player_stop(&app.player);
+    song_filter_back();
     old = app.song;
     app.song = n;
     player_init(&app.player, app.song, &app.mix);
@@ -206,6 +210,7 @@ void app_select_song(int idx)
 {
     app_lock();
     player_stop(&app.player);
+    song_filter_back();
     if (!song_select(app.song, idx)) { app_unlock(); return; }
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
@@ -229,6 +234,7 @@ void app_remove_song(void)
 {
     app_lock();
     player_stop(&app.player);
+    song_filter_back();
     if (!song_remove_song(app.song, app.song->cur_song)) { app_unlock(); app_status("The only song cannot be removed"); return; }
     player_init(&app.player, app.song, &app.mix);
     plugins_attach();
@@ -301,6 +307,7 @@ void app_import_vgm_files(char **paths, int n)
         bp.k = k; bp.n = n; bp.name = (const char *)FilePart((STRPTR)paths[k]);
         app_lock();
         player_stop(&app.player);
+    song_filter_back();
         {   /* keyboard notes too: a shared instrument may be rendered again (its sample freed) */
             int v;
             for (v = 0; v < 4; v++) mixer_stop(&app.mix, MIX_JAM + v);
@@ -498,6 +505,32 @@ void app_filter_set(BOOL on)
     if (on) CIAA_PRA &= (UBYTE)~CIAF_LED;
     else CIAA_PRA |= CIAF_LED;
     Enable();
+}
+
+/* 0FF8 / 0FF9 in the song: the real filter, for as long as it plays. What it was before comes back at Stop (the user's own
+ * switch, prefs.audio_filter, is not touched) */
+static volatile BYTE filter_before = -1;
+
+static void song_filter(int on)
+{
+    if (filter_before < 0) filter_before = app_filter_get();
+    app_filter_set(on ? TRUE : FALSE);
+}
+
+void app_filter_attach(void) { app.player.filter_out = song_filter; }
+
+static void song_filter_back(void)
+{
+    if (filter_before >= 0) app_filter_set(filter_before);
+    filter_before = -1;
+}
+
+/* the user's switch: it holds also when the song ends */
+void app_filter_user(BOOL on)
+{
+    filter_before = -1;
+    app_filter_set(on);
+    app.prefs.audio_filter = app_filter_get();
 }
 
 /* Optional QSound DSP ROM (Capcom, not distributable): MAME's qsound.zip or

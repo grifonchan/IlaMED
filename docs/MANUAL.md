@@ -148,7 +148,7 @@ IlaMED segue la terminologia di OctaMED:
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
-| **Filter** | Solo Amiga: accende o spegne il filtro passa-basso dell'audio (quello legato al LED di alimentazione: LED pieno = filtro acceso). Agisce sull'uscita di Paula, con AHI come con il driver Paula; non ha effetto su un audio che non passa da Paula. La casella mostra lo stato vero del filtro. Alcuni driver AHI lo spengono all'apertura dell'audio: finché non tocchi il tasto, IlaMED lo lascia così; dopo, applica la tua scelta (ricordata anche al prossimo avvio). All'uscita rimette il filtro com'era all'avvio. |
+| **Filter** | Solo Amiga: accende o spegne il filtro passa-basso dell'audio (quello legato al LED di alimentazione: LED pieno = filtro acceso). Agisce sull'uscita di Paula, con AHI come con il driver Paula; non ha effetto su un audio che non passa da Paula. La casella mostra lo stato vero del filtro. Alcuni driver AHI lo spengono all'apertura dell'audio: finché non tocchi il tasto, IlaMED lo lascia così; dopo, applica la tua scelta (ricordata anche al prossimo avvio). All'uscita rimette il filtro com'era all'avvio. Un brano può comandarlo da sé (0FF8 / 0FF9, E01 / E00 dei MOD): vale mentre suona, e con **Stop** torna com'era. |
 | **Song / Trks / BPM / TPL / LPB** | Nome del brano, numero di tracce (1-64) e tempo (BPM 32-999). |
 | Riga **blocco** | `<` `>` scelgono il blocco; **New** e **Del** creano e cancellano; **Rows** è la lunghezza; **Trks** le tracce del blocco (da 1 a quelle del brano, sezione 4); **Name** il nome. |
 | Riga **sequenza** | `<` `>` spostano la posizione; **Blk** è il blocco a quella posizione; **Ins** e **Del** inseriscono e tolgono una posizione. |
@@ -294,7 +294,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 0A xy / 0D xy | Slide del volume (x = su, y = giù). |
 | 0B xx | Salta alla posizione xx della sequenza. |
 | 0C xx | Imposta il volume (00-40). |
-| 0F xx | 00 = fine blocco; 20-F0 = BPM; F1 = suona due volte: la nota riparte una volta al tick 3 (con TPL 6 è come 1F03; con TPL più alti OctaMED non la ripete ancora, e IlaMED fa lo stesso); F2 = ritarda di 3 tick, mezza riga con TPL 6 (come 1F30); F3 = suona tre volte (come 1F02); F4 / F5 = ritarda la nota al tick TPL/3 / 2×(TPL/3), con la divisione intera come OctaMED (un terzo e due terzi di riga quando il TPL è multiplo di 3, per le terzine); FD = cambia il pitch della nota che sta suonando nella nuova nota, senza farla ripartire (niente «clic» su sample lunghi o in loop); FE = fine brano; FF = ferma la nota. |
+| 0F xx | 00 = fine blocco; 20-F0 = BPM; F1 = suona due volte: la nota riparte una volta al tick 3 (con TPL 6 è come 1F03; con TPL più alti OctaMED non la ripete ancora, e IlaMED fa lo stesso); F2 = ritarda di 3 tick, mezza riga con TPL 6 (come 1F30); F3 = suona tre volte (come 1F02); F4 / F5 = ritarda la nota al tick TPL/3 / 2×(TPL/3), con la divisione intera come OctaMED (un terzo e due terzi di riga quando il TPL è multiplo di 3, per le terzine); F8 / F9 = spegne / accende il **filtro** dell'Amiga (E01 / E00 di ProTracker; vedi **Filter**, sezione 5); FD = cambia il pitch della nota che sta suonando nella nuova nota, senza farla ripartire (niente «clic» su sample lunghi o in loop); FE = fine brano; FF = ferma la nota. |
 | 11 xx / 12 xx | Portamento fine su / giù (solo al tick 0; nei brani Mix come 01/02). |
 | 14 xy | Vibrato "alla ProTracker". |
 | 15 xx | Finetune di questa nota, da F8 (-8) a 07. |
@@ -308,6 +308,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 20 00 | Suona la nota **al contrario**, dalla fine del sample (con il loop, gira all'indietro dentro il loop). Vale solo sulla riga con la nota. |
 | 20 xx | Sposta la posizione del sample che sta suonando di xx×256 byte, in avanti (01-7F) o indietro (80-FF = da -128 a -1). A differenza di 19, è relativo alla posizione corrente: si usa sulle righe dopo la nota. Se la nuova posizione cadrebbe prima dell'inizio o dopo la fine del sample, il comando viene ignorato (come in OctaMED). |
 | 21 xx / 22 xx | Slide di pitch su / giù "a velocità fissa": a ogni tick, anche il primo, la frequenza viene moltiplicata per (1 ± xx/2048), quindi la velocità in semitoni è la stessa a qualsiasi altezza. 00 non fa niente (nessuna memoria). |
+| 23 xy | I comandi E3, E4 ed E7 di ProTracker, con le stesse cifre; valgono per la traccia finché non cambiano. **2331** = glissando: il portamento (03, 05) si sente a semitoni interi, **2330** = di nuovo continuo. **234y** = forma d'onda del vibrato, **237y** = del tremolo: 0 sinusoide, 1 rampa, 2 (e 3) quadra; con 4 in più (4, 5, 6) una nota nuova non la fa ripartire da capo. |
 | 2B xx | Tempo sopra i 240 BPM: BPM = 240 + xx (fino a 495). |
 | 2C xx | Tempo "SPD" di OctaMED: BPM = xx / 0,264 (xx da 08 in su), con i decimali. Lo scrive l'import MED. |
 | 2D xx | Tempo della modalità a 8 canali di OctaMED, xx da 01 a 0A: BPM = 1953,125 / (10 + xx), con i decimali (01 = 177,6 … 0A = 97,7; un tick dura 1,28 ms × (10 + xx), misurato su OctaMED). Lo scrive l'import dei MED a 8 canali; l'export OctaMED lo riscrive come tempo 1-10 nella modalità a 8 canali, altrimenti come BPM. |
@@ -773,7 +774,7 @@ Per metterlo in un gioco: **Export ILBK** (sezione 22).
 | **Verifica con OctaMED originale** | Il comportamento è stato misurato su OctaMED SoundStudio 1.03c (freeware), registrando su disco in Mix mode un brano di prova costruito da OctaMED stesso. Misurati: la frequenza esatta delle note in Mix mode (il Do di riferimento è 8372 Hz, non gli 8363 dei player Paula), le slide 01/02 e 21/22 calcolate sulla frequenza, i ritardi e i retrigger 0FF1-0FF5 e 1Fxy (con TPL 6, 7 e 8), portamento 03 e vibrato 04/14 (calcolati sulla frequenza come le slide, e il vibrato senza ritornare al centro a ogni riga), le slide fini 11/12, 0FFD con hold/decay, 20xx (anche ai bordi del sample), il pan 2E, l'eco e 2F E1-E6, la separazione stereo 2F Dx. Registrati anche 05/06 e le slide di volume 0A/0D (uguali a ProTracker), il tremolo 07 (in OctaMED molto meno profondo: circa 1/4 di quello ProTracker, e continuo tra le righe) e l'arpeggio 00 (in OctaMED l'ordine è +x, +y, nota, invece di nota, +x, +y). IlaMED coincide con la registrazione entro lo 0,1% di intonazione su tutte le righe misurate; il test resta nella suite (`host/tests/octamed_ref.py`). |
 | Comando **2F D0-DF** (separazione stereo) | Non eseguito: in OctaMED è un incrocio dei canali in controfase con un'intensità non documentata. |
 | Comandi MIDI (**10**, **13**, **17**, **1C**, **31-3F**) su tracce **non** MIDI | Non hanno effetto (come in OctaMED) e vengono scartati; il report dice quanti sono. |
-| **0FF8/0FF9** (filtro Amiga) | Non vengono eseguiti: il filtro si comanda solo a mano, con **Filter** nel pannello principale (sezione 5). |
+| **0FF8/0FF9** (filtro Amiga) | L'import dei moduli OctaMED li toglie: lì il filtro si comanda a mano, con **Filter** nel pannello principale (sezione 5). Scritti in IlaMED, o letti da un MOD (E01/E00), funzionano (sezione 7). |
 | Più di 2 comandi nella stessa cella (oltre al volume) | I comandi in eccesso vanno persi. |
 | Più canzoni nello stesso file (multi-modulo) | Diventano i brani del progetto (sezione 21). |
 
@@ -1097,7 +1098,7 @@ Le impostazioni sono nel file `ilamed.ini`:
 
 ### Cosa manca ancora
 
-Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).
+Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. Se però è il brano ad accenderlo (0FF9, E00 dei MOD) IlaMED lo imita (12 dB per ottava da 3,1 kHz), anche nei WAV. I plugin ci sono anche qui, come librerie native: vedi la sezione 16. Il MIDI usa il plugin `hostmidi` (sezione 17).
 
 ## 20. Versione FamiOS
 
@@ -1170,10 +1171,13 @@ usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia 
 OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 20 e 2F, né 0FF1, 0FF4 e 0FF5 (il report li elenca); nei moduli OctaMED un hold prolungato da uno strumento senza nota, a cavallo di una
 ripetizione (16, 1E), può scartare di un passo di volume.
 
-**MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F ed E1, E2, E5, E6, E9, EA, EB, EC, ED, EE.
-IlaMED non legge, e quindi non passa al player: **E0** (filtro), **E3** (glissando), **E4** ed **E7** (forma d'onda di vibrato e tremolo:
-resta la sinusoide), **EF** (invert loop), e 8xx nei MOD a 4 canali. Questi, non essendo letti, non compaiono nel report.
-Il ritardo della nota chiede il player di questa versione: un gioco che ne ha uno più vecchio va rifatto con il nuovo.
+**MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F e da E0 a EE (tranne E8).
+IlaMED non legge, e quindi non passa al player: **E8**, **EF** (invert loop), e 8xx nei MOD a 4 canali. Questi, non essendo letti, non
+compaiono nel report. Non riproduce nemmeno il **cambio di strumento senza nota**: in ProTracker il suono in loop che sta
+suonando lascia il posto a quello del nuovo strumento, qui cambia solo il volume.
+Il ritardo della nota (ED), i tempi da 240 BPM, il filtro (E0), il glissando (E3) e le forme d'onda (E4, E7) chiedono il player di
+IlaMED 0.62 o più recente: uno più vecchio li ignora, e il report lo ricorda. Il **filtro** resta come lo lascia il brano, anche
+dopo la fine (come in ProTracker): il gioco, se vuole, lo rimette a posto quando esce.
 
 Il report del convertitore va letto prima di usare un brano. La qualità della conversione SPC→brano (editor contro l'SPC originale)
 è un'altra cosa: su alcuni file (sfondi rumorosi, effetti) è bassa già nell'editor.

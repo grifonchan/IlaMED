@@ -14,7 +14,7 @@ def cell(note=None, smp=0, fx=0, par=0):
     p = PER[note] if note is not None else 0
     return bytes([(smp & 0xF0) | (p >> 8), p & 255, ((smp & 15) << 4) | fx, par])
 
-def main(out, cmds=False):
+def main(out, cmds=''):
     # samples: 1 = looping saw (one cycle 32 bytes), 2 = long decaying square (offset tests)
     s1 = bytes((int(127 - i * 8) & 255) for i in range(32))
     s2 = bytearray()
@@ -55,7 +55,35 @@ def main(out, cmds=False):
     q[0][1] = cell(12, 1, 0x7, 0x48)          # tremolo
     q[8][1] = cell(12, 1, 0, 0)               # new note: tremolo phase resets
     q[16][0] = cell(None, 0, 0xB, 0x00)       # back to order 0? (ends the test: jump)
-    if cmds:                                  # E5x, E6x, EDx, EEx: what the game player (ILBK) must do like ProTracker
+    if cmds.startswith('wave'):               # E3x, E4x, E7x, one voice at a time (wave0-3: what it plays; all the pattern is one channel)
+        for rows in pats:
+            for row in rows: row[:] = [cell() for _ in range(4)]
+        r, q = pats
+        k = int(cmds[4:])
+        if k == 0:                            # glissando on, off, 5xx with it
+            r[0][0] = cell(12, 1); r[4][0] = cell(None, 0, 0xE, 0x31); r[5][0] = cell(24, 0, 0x3, 0x05)
+            for i in range(6, 20): r[i][0] = cell(None, 0, 0x3, 0)
+            for i in range(20, 26): r[i][0] = cell(5 if i == 20 else None, 0, 0x3, 0x06)
+            for i in range(26, 34): r[i][0] = cell(None, 0, 0x5, 0x01)
+            r[34][0] = cell(None, 0, 0xE, 0x30); r[35][0] = cell(30, 1, 0x3, 0x07)
+            for i in range(36, 60): r[i][0] = cell(None, 0, 0x3, 0)
+        elif k in (1, 2):                     # the waveforms of vibrato, of tremolo; +4 = a note does not restart them
+            fx = 4 if k == 1 else 7
+            for n, w in enumerate((0, 1, 2, 3, 5, 6, 4, 0)):
+                b = n * 8
+                r[b][0] = cell(None, 0, 0xE, (0x40 if k == 1 else 0x70) | w)
+                if k == 1: r[b + 1][0] = cell(12 + n, 1, 4, 0x3A)
+                else: r[b + 1][0] = cell(12 + n, 1, 0xC, 0x20)       # half way: up and down are both heard
+                for i in (2, 3, 5, 6): r[b + i][0] = cell(None, 0, fx, 0x36 if k == 2 and i == 2 else 0)
+                r[b + 4][0] = cell(14 + n, 0, fx, 0)
+        else:                                 # 6xx with a square, then the next pattern keeps the waveform
+            r[0][0] = cell(12, 1, 0xE, 0x42); r[1][0] = cell(None, 0, 0x4, 0x2C)
+            for i in range(2, 20): r[i][0] = cell(None, 0, 0x6, 0x01 if i < 12 else 0x10)
+            r[20][0] = cell(None, 0, 0xD, 0)
+            q[0][0] = cell(16, 1, 0x4, 0x18)
+            for i in range(1, 16): q[i][0] = cell(None, 0, 0x4, 0)
+            q[16][0] = cell(None, 0, 0xB, 0)
+    elif cmds:                                # E5x, E6x, EDx, EEx: what the game player (ILBK) must do like ProTracker
         for rows in pats:
             for row in rows: row[:] = [cell() for _ in range(4)]
         r, q = pats
@@ -74,4 +102,4 @@ def main(out, cmds=False):
     with open(out, 'wb') as f:
         f.write(hdr + body + s1 + bytes(s2))
 
-main(sys.argv[1], len(sys.argv) > 2)
+main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else '')

@@ -74,6 +74,7 @@ typedef struct IlbVoice {
     uint8_t  tvol;                 /* the track's own volume 0..64 */
     uint8_t  dry;                  /* not sent to the song's echo */
     uint8_t  minper;               /* lowest period of the instrument */
+    uint8_t  wave;                 /* 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform */
     uint8_t  delay, dnote, dinst, dvol;   /* 1Fx0: the cell's note, instrument and volume wait for tick x (0 = none) */
 } IlbVoice;
 
@@ -98,6 +99,7 @@ typedef struct Ilb {
     uint32_t       kstep;                       /* (PAL clock << 16) / rate */
     uint32_t       loops;                       /* how many times the song came to its end */
     uint8_t        stopped;
+    uint8_t        filter;                      /* 0FF8 / 0FF9 asked for the Amiga's filter: 1 off, 2 on; the Paula driver does it and clears it */
     IlbVoice       v[ILB_MAX_TRACKS];
     int32_t        acc[ILB_CHUNK * 2];          /* the mixer's sums (a chunk of frames) */
 } Ilb;

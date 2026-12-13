@@ -104,6 +104,7 @@ int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
     if (p->sep < -4 || p->sep > 4) p->sep = 0;
     p->gain = (uint16_t)be16(p->song + 10);
     if (!p->gain) p->gain = (uint16_t)(512 >> p->shift);
+    p->filter = 0;
     p->stopped = (uint8_t)(p->seqlen == 0 || p->nblocks == 0);
     calc_tick_len(p);
     tt = p->file + be32(p->song + 20);
@@ -240,7 +241,10 @@ static void note_on(Ilb *p, IlbVoice *v, uint8_t note, int hasinst, uint32_t off
     if (tp && v->base) v->target = per;
     else if (fd) { v->base = per; v->target = 0; }      /* 0FFD: the pitch changes, the sample goes on */
     else {
-        v->base = per; v->vpos = v->tpos = 0; trigger(p, v, off);
+        v->base = per;
+        if (!(v->wave & 0x04)) v->vpos = 0;
+        if (!(v->wave & 0x40)) v->tpos = 0;
+        trigger(p, v, off);
         if (hasinst) { v->hold = in[20] ? in[20] : -1; v->decay = in[20] ? in[21] : -1; }
     }
 }
@@ -296,8 +300,14 @@ static void do_row(Ilb *p)
                 else if (arg <= 0xF0) { p->bpm = (uint16_t)(arg < 32 ? 32 : arg); p->bpm100 = (uint32_t)p->bpm * 100; calc_tick_len(p); }
                 else if (arg == 0xFE) p->stopped = 1;
                 else if (arg == 0xFF) { v->smp = 0; v->trig = 0; }
+                else if (arg == 0xF8 || arg == 0xF9) p->filter = (uint8_t)(arg - 0xF7);
                 break;
             case 0x1F: if (arg & 15) v->retrig = (uint8_t)(arg & 15); break;
+            case 0x23:
+                if (arg >> 4 == 3) v->wave = (uint8_t)((v->wave & ~8) | (arg & 15 ? 8 : 0));
+                else if (arg >> 4 == 4) v->wave = (uint8_t)((v->wave & ~7) | (arg & 7));
+                else if (arg >> 4 == 7) v->wave = (uint8_t)((v->wave & ~0x70) | (arg & 7) << 4);
+                break;
             case 0x2B: p->bpm = (uint16_t)(240 + arg); p->bpm100 = (uint32_t)p->bpm * 100; calc_tick_len(p); break;
             case 0x2D: if (arg) { uint32_t t = 10u + (arg > 10 ? 10 : arg); p->bpm100 = (390625u + t) / (2u * t); p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2C: if (arg >= 8) { p->bpm100 = ((uint32_t)arg * 100000u + 132u) / 264u; p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
@@ -315,6 +325,31 @@ static void do_row(Ilb *p)
         if (v->hold >= 0) hold_tick(v);
         v->vout = v->vol;
     }
+}
+
+/* ProTracker's waveforms: 0 sine, 1 ramp, 2 and 3 square; the second half is subtracted */
+static int wave_at(int type, int pos, int second)
+{
+    type &= 3;
+    if (!type) return sine_tab[pos & 31];
+    if (type == 1) return second ? 255 - ((pos & 31) << 3) : (pos & 31) << 3;
+    return 255;
+}
+
+/* tone portamento; with glissando (2331) what is heard is the semitone at the pitch or just above: returned as an offset */
+static int32_t porta_tick(Ilb *p, IlbVoice *v, int32_t arp)
+{
+    const uint8_t *in = inst_rec(p, v->inst);
+    int lo = 1, hi = 96, tr;
+    if (!v->target) return arp;
+    porta_step(v);
+    if (!(v->wave & 8) || !in) return arp;
+    tr = (int8_t)in[24];
+    while (lo < hi) {
+        int n = (lo + hi) / 2;
+        if (note_period(in, n - tr) <= v->base) hi = n; else lo = n + 1;
+    }
+    return note_period(in, lo - tr) - v->base;
 }
 
 static void tick_fx(Ilb *p, IlbVoice *v)
@@ -338,10 +373,10 @@ static void tick_fx(Ilb *p, IlbVoice *v)
             break;
         case 0x01: v->base = clamp_period(v, v->base - arg); break;
         case 0x02: v->base = clamp_period(v, v->base + arg); break;
-        case 0x03: porta_step(v); break;
-        case 0x05: porta_step(v); volslide(v, arg); break;
+        case 0x03: arp = porta_tick(p, v, arp); break;
+        case 0x05: arp = porta_tick(p, v, arp); volslide(v, arg); break;
         case 0x04: case 0x14: case 0x06: {
-            int d = sine_tab[v->vpos & 31] * v->vdepth;
+            int d = wave_at(v->wave, v->vpos, v->vpos & 32) * v->vdepth;
             d = cmd == 0x14 ? (d + 256) >> 9 : d >> 7;      /* the fine one to the nearest period: cut, a depth of 2 would do nothing */
             vib = (v->vpos & 32) ? -d : d;
             v->vpos = (uint8_t)((v->vpos + v->vspeed) & 63);
@@ -349,7 +384,7 @@ static void tick_fx(Ilb *p, IlbVoice *v)
             break;
         }
         case 0x07: {
-            int d = (sine_tab[v->tpos & 31] * v->tdepth) >> 6;
+            int d = (wave_at(v->wave >> 4, v->tpos, v->vpos & 32) * v->tdepth) >> 6;      /* (the ramp looks at the vibrato's half: ProTracker's slip) */
             trem = (v->tpos & 32) ? -d : d;
             v->tpos = (uint8_t)((v->tpos + v->tspeed) & 63);
             break;

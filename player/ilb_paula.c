@@ -24,6 +24,11 @@ static void wait_lines(int n)
 void ilb_paula_update(Ilb *p)
 {
     uint32_t ch, started = 0;
+    if (p->filter) {                    /* the power LED bit of CIA-A: 0 = filter on */
+        volatile uint8_t *pra = (volatile uint8_t *)0xBFE001;
+        if (p->filter == 2) __asm volatile ("bclr #1,%0" : "+m"(*pra) : : "cc"); else __asm volatile ("bset #1,%0" : "+m"(*pra) : : "cc");   /* in one instruction */
+        p->filter = 0;
+    }
     for (ch = 0; ch < p->tracks && ch < 4; ch++) {
         IlbVoice *v = &p->v[ch];
         uint32_t reg = 0x0A0 + ch * 16, per = (uint32_t)v->period, vol = 0;

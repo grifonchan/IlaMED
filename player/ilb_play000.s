@@ -107,7 +107,7 @@ c_dmaon         rs.b 1
 c_mask          rs.b 1
 c_note          rs.b 1
 c_vcol          rs.b 1
-c_tp            rs.b 1          ; (free)
+c_filter        rs.b 1          ; 0FF8 / 0FF9 asked for the filter: 1 off, 2 on; ilb0_hw does it and clears it
 c_fd            rs.b 1
 c_ncell         rs.b 1
 c_tick3         rs.b 1          ; tick % 3 (arpeggio)
@@ -168,6 +168,8 @@ v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
 v_dnote         rs.b 1
 v_dinst         rs.b 1
 v_dvol          rs.b 1
+v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
+v_pad           rs.b 1
 v_size          rs.b 0
 
 ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
@@ -1100,8 +1102,13 @@ note_on:
         beq     .trg
         clr.l   v_target(a4)            ; 0FFD: the pitch changes, the sample goes on
         rts
-.trg:   clr.b   v_vpos(a4)
+.trg:   btst    #2,v_wave(a4)
+        bne     .tr1
+        clr.b   v_vpos(a4)
+.tr1:   btst    #6,v_wave(a4)
+        bne     .tr2
         clr.b   v_tpos(a4)
+.tr2:
         move.l  a1,-(sp)
         moveq   #0,d2
         move.w  c_off(a5),d2
@@ -1245,7 +1252,7 @@ rowfx:  cmp.w   #$2d,d0
         dc.w    fx08-.tab,fx09-.tab,.r-.tab,fx0b-.tab,fx0c-.tab,.r-.tab,.r-.tab,fx0f-.tab  ; 08-0f
         dc.w    .r-.tab,fx11-.tab,fx12-.tab,.r-.tab,fx04-.tab,.r-.tab,.r-.tab,.r-.tab     ; 10-17
         dc.w    fx18-.tab,.r-.tab,fx1a-.tab,fx1b-.tab,.r-.tab,fx1d-.tab,.r-.tab,fx1f-.tab  ; 18-1f
-        dc.w    .r-.tab,.r-.tab,.r-.tab,.r-.tab,.r-.tab,.r-.tab,.r-.tab,.r-.tab           ; 20-27
+        dc.w    .r-.tab,.r-.tab,.r-.tab,fx23-.tab,.r-.tab,.r-.tab,.r-.tab,.r-.tab         ; 20-27
         dc.w    .r-.tab,.r-.tab,.r-.tab,fx2b-.tab,fx2c-.tab,fx2d-.tab                       ; 28-2d
 
 fx03:   tst.w   d1
@@ -1314,12 +1321,18 @@ fx0f:   tst.w   d1
         st      c_stopped(a5)
         rts
 .3:     cmp.w   #$ff,d1
-        bne     .r
+        bne     .4
         clr.l   v_smp(a4)
         move.b  v_hwbit(a4),d0
         not.b   d0
         and.b   d0,c_trigmask(a5)
 .r:     rts
+.4:     sub.w   #$f7,d1                 ; the filter: f8 off, f9 on
+        ble     .r
+        cmp.w   #2,d1
+        bhi     .r
+        move.b  d1,c_filter(a5)
+        rts
 brk_seq:
         tst.w   c_nextseq(a5)
         bpl     .r
@@ -1366,6 +1379,29 @@ fx2d:   tst.w   d1
         divu    d1,d0
         and.l   #$ffff,d0
         bra     set_tempo
+.r:     rts
+fx23:   moveq   #15,d0                  ; ProTracker's E3y, E4y, E7y
+        and.w   d1,d0
+        lsr.w   #4,d1
+        move.b  v_wave(a4),d2
+        subq.w  #3,d1
+        beq     .gl
+        and.w   #7,d0
+        subq.w  #1,d1
+        beq     .vb
+        subq.w  #3,d1
+        bne     .r
+        lsl.w   #4,d0
+        and.b   #$8f,d2
+        bra     .s
+.gl:    bclr    #3,d2
+        tst.w   d0
+        beq     .s
+        moveq   #8,d0
+        bra     .s
+.vb:    and.b   #$f8,d2
+.s:     or.b    d0,d2
+        move.b  d2,v_wave(a4)
 .r:     rts
 fx2b:   add.w   #240,d1                 ; tempo 240 + xx
         mulu    #100,d1
@@ -1463,7 +1499,7 @@ tfx:    cmp.w   #$14,d0
         move.w  .t(pc,d0.w),d0
         jmp     .t(pc,d0.w)
 .r:     rts
-.t:     dc.w    t00-.t,t01-.t,t02-.t,porta_step-.t,t04-.t,t05-.t,t06-.t,t07-.t       ; 00-07
+.t:     dc.w    t00-.t,t01-.t,t02-.t,t03-.t,t04-.t,t05-.t,t06-.t,t07-.t       ; 00-07
         dc.w    .r-.t,.r-.t,volslide-.t,.r-.t,.r-.t,volslide-.t,.r-.t,.r-.t           ; 08-0f
         dc.w    .r-.t,.r-.t,.r-.t,.r-.t,t14-.t                                        ; 10-14
 
@@ -1494,8 +1530,46 @@ t01:    move.l  v_base(a4),d0
 t02:    move.l  v_base(a4),d0
         add.l   d1,d0
         bra     fx12s
-t05:    move.w  d1,d3
+; tone portamento; with glissando what is heard is the semitone at the pitch or just above, as an offset in d5
+t03:    tst.l   v_target(a4)
+        beq     .r
         bsr     porta_step
+        btst    #3,v_wave(a4)
+        bne     .gl
+.r:     rts
+.gl:    movem.l d2-d4/d6-d7/a1-a2,-(sp)
+        move.b  v_inst(a4),d0
+        bsr     inst_rec
+        beq     .x
+        moveq   #1,d7                   ; the first note whose period is not over the voice's, between d7 and a2
+        move.w  #96,a2
+.l:     cmp.w   a2,d7
+        beq     .e
+        move.w  a2,d0
+        add.w   d7,d0
+        lsr.w   #1,d0
+        move.w  d0,-(sp)
+        bsr     .per
+        move.w  (sp)+,d1
+        cmp.l   v_base(a4),d0
+        bgt     .up
+        move.w  d1,a2
+        bra     .l
+.up:    addq.w  #1,d1
+        move.w  d1,d7
+        bra     .l
+.e:     move.w  d7,d0
+        bsr     .per
+        sub.l   v_base(a4),d0
+        move.l  d0,d5
+.x:     movem.l (sp)+,d2-d4/d6-d7/a1-a2
+        rts
+.per:   move.b  24(a1),d1
+        ext.w   d1
+        sub.w   d1,d0                   ; the transposition is in the instrument's period
+        bra     note_period
+t05:    move.w  d1,d3
+        bsr     t03
         move.w  d3,d1
         bra     volslide
 t04:    moveq   #7,d2
@@ -1512,9 +1586,12 @@ t06:    move.w  d1,d3
         bra     volslide
 t07:    moveq   #31,d0
         and.b   v_tpos(a4),d0
-        lea     sine(pc),a0
-        moveq   #0,d1
-        move.b  0(a0,d0.w),d1
+        btst    #5,v_vpos(a4)           ; (the ramp looks at the vibrato's half: ProTracker's slip)
+        beq     .h
+        bset    #5,d0
+.h:     move.b  v_wave(a4),d1
+        lsr.b   #4,d1
+        bsr     wave
         moveq   #0,d0
         move.b  v_tdepth(a4),d0
         mulu    d0,d1
@@ -1528,12 +1605,29 @@ t07:    moveq   #31,d0
         and.b   #63,d0
         move.b  d0,v_tpos(a4)
         rts
-; d2 = shift, d4.w = what is added before it
-vib:    moveq   #31,d0
-        and.b   v_vpos(a4),d0
+; d0.w = position (bit 5: the second half), d1 = waveform (2 bits) -> d1.w = 0..255. uses d0, a0
+wave:   and.w   #3,d1
+        bne     .1
+        and.w   #31,d0
         lea     sine(pc),a0
-        moveq   #0,d1
         move.b  0(a0,d0.w),d1
+        rts
+.1:     subq.w  #1,d1
+        bne     .sq
+        moveq   #31,d1                  ; ramp
+        and.w   d0,d1
+        lsl.w   #3,d1
+        btst    #5,d0
+        beq     .r
+        not.b   d1
+.r:     rts
+.sq:    move.w  #255,d1
+        rts
+; d2 = shift, d4.w = what is added before it
+vib:    moveq   #0,d0
+        move.b  v_vpos(a4),d0
+        move.b  v_wave(a4),d1
+        bsr     wave
         moveq   #0,d0
         move.b  v_vdepth(a4),d0
         mulu    d0,d1
@@ -2195,7 +2289,17 @@ ilb0_hw:
         movem.l d2-d5/a2/a4-a6,-(sp)
         move.l  a0,a5
         move.l  c_hw(a5),a6
-        moveq   #0,d2
+        move.b  c_filter(a5),d0
+        beq     .nf
+        cmp.l   #$dff000,a6             ; (not in a test)
+        bne     .nf
+        clr.b   c_filter(a5)
+        subq.b  #1,d0
+        beq     .foff
+        bclr    #1,$bfe001              ; the power LED bit of CIA-A: 0 = filter on
+        bra     .nf
+.foff:  bset    #1,$bfe001
+.nf:    moveq   #0,d2
         move.b  c_trigmask(a5),d2       ; the channels whose sample starts again: DMA off first
         clr.b   c_trigmask(a5)
         moveq   #0,d5                   ; d5 (high word): the channels not to touch

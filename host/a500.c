@@ -13,7 +13,7 @@
 #define CC_HZ 3546895.0
 #define OUT_HZ 44100
 #define SUB 8                  /* steps per output sample */
-#define RC 0.4674              /* 1 - exp(-2 pi 4421 / 44100): 360 ohm, 0.1 uF; the LED filter is off */
+#define RC 0.4674              /* 1 - exp(-2 pi 4421 / 44100): 360 ohm, 0.1 uF; the LED filter: 0FF9 turns it on */
 
 typedef struct {
     uint32_t ptr, left;            /* DMA: the word being read, words left before the reload */
@@ -80,6 +80,8 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
     uint32_t chip, other, frames = (uint32_t)secs * OUT_HZ, i;
     int8_t *buf;
     int16_t *pcm;
+    int led = 0;
+    double lz[2][2] = { { 0, 0 }, { 0, 0 } }, lk = 0.22372, ld = 1 + lk / 0.660 + lk * lk;      /* 3091 Hz, Q 0.66: lk = tan(pi 3090.5 / 44100) */
     double fl = 0, fr = 0, now = 0, next_tick, dmaon_at = -1, loop_at = -1, step = CC_HZ / OUT_HZ;
     uint32_t tick_len;
     if (!f || !m) return NULL;
@@ -112,6 +114,7 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
         if (dmaon_at >= 0 && now >= dmaon_at) { m0_dmaon(m); apply_dmacon(m, ch); dmaon_at = -1; }
         if (loop_at >= 0 && now >= loop_at) { m0_setloop(m); loop_at = -1; }
         if (now >= next_tick) {                                 /* timer A: the hardware channels, then level 1 */
+            if (m->p.filter) { led = m->p.filter == 2; m->p.filter = 0; }
             if (m0_hw(m)) { dmaon_at = next_tick + DMADELAY_CC; loop_at = next_tick + 2 * DMADELAY_CC; }
             apply_dmacon(m, ch);
             next_tick += 5.0 * tick_len;
@@ -128,8 +131,12 @@ int16_t *a500_render(const char *in, int song, int secs, int mixper, int solo, u
         }
         fl += (l * 2.0 / SUB - fl) * RC;                        /* the fixed low-pass of the A500's output */
         fr += (r * 2.0 / SUB - fr) * RC;
-        pcm[i * 2] = (int16_t)fl;
-        pcm[i * 2 + 1] = (int16_t)fr;
+        for (c = 0; c < 2; c++) {                               /* the 12 dB per octave filter, always fed: switched without a click */
+            double x = c ? fr : fl, g = lk / ld, v0 = x - lz[c][1], v1 = g * v0 + lz[c][0] / ld, v2;
+            v2 = lz[c][1] + lk * v1;
+            lz[c][0] = 2 * v1 - lz[c][0]; lz[c][1] = 2 * v2 - lz[c][1];
+            pcm[i * 2 + c] = (int16_t)(led ? v2 : x);
+        }
     }
     *nframes = frames;
     free(buf); free(d); free(m);

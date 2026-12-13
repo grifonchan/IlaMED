@@ -47,12 +47,13 @@ static int fx_ok(int cmd, int arg)
     case 0x00: return arg != 0;
     case 0x08: case 0x15: case 0x19: case 0x2E: return 1;
     case 0x1F: return arg != 0;
+    case 0x23: return arg >> 4 == 3 || arg >> 4 == 4 || arg >> 4 == 7;
     case 0x2B: return 1;
     case 0x2C: return arg >= 8;
     case 0x2D: return arg >= 1;
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
     case 0x11: case 0x12: case 0x14: case 0x18: case 0x1A: case 0x1B: case 0x1D: return 1;
-    case 0x0F: return arg <= 0xF0 || arg == 0xFD || arg == 0xFE || arg == 0xFF;
+    case 0x0F: return arg <= 0xF0 || arg == 0xF8 || arg == 0xF9 || arg == 0xFD || arg == 0xFE || arg == 0xFF;
     }
     return 0;
 }
@@ -65,7 +66,7 @@ typedef struct {
     uint32_t dropped_cells;
     uint32_t high_notes;
     uint32_t sample_bytes, shared_samples, shared_blocks;
-    uint32_t later;                   /* effects that a player older than 2026-12-13 does not have */
+    uint32_t later;                   /* effects that a player older than IlaMED 0.62 does not have */
     uint32_t unsure;                  /* pattern loops whose start is in another pattern, or left by a jump */
     uint32_t unrolled, bad_jumps;     /* rows added by pattern loops and delays; jumps to a row that two patterns disagree on */
     int mix;                          /* the song is an OctaMED Mix one: its tremolo is a quarter as deep */
@@ -83,7 +84,7 @@ static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
         if (!d) return 0;
         ar = (ar & 0xF0) | d;
     }
-    if (cm == 0x2B || (cm == 0x1F && ar >> 4)) b->later++;
+    if (cm == 0x23 || cm == 0x2B || (cm == 0x1F && ar >> 4) || (cm == 0x0F && (ar == 0xF8 || ar == 0xF9))) b->later++;
     *cmd = cm; *arg = ar;
     return 1;
 }
@@ -505,7 +506,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         (void)tmp;
         if (b.unrolled) { nw = snprintf(w, (size_t)left, "- pattern loops and delays written out: %u more rows\n", b.unrolled); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.unsure) { nw = snprintf(w, (size_t)left, "- %u pattern loops start in another pattern or are left by a jump: listen to them, they may repeat other rows\n", b.unsure); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
-        if (b.later) { nw = snprintf(w, (size_t)left, "- note delays or tempos from 240 BPM (%u): the game needs the player of 2026-12-13 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.later) { nw = snprintf(w, (size_t)left, "- %u commands (note delay, tempo from 240 BPM, filter, glissando, waveforms) need the game player of IlaMED 0.62 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.bad_jumps) { nw = snprintf(w, (size_t)left, "- %u jumps to a row land on another one (pattern loops and delays there)\n", b.bad_jumps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }

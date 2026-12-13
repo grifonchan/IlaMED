@@ -15,7 +15,7 @@
 #ifndef ILB000_H
 #define ILB000_H
 
-#define ILB0_CTX_SIZE  1454          /* bytes, even address */
+#define ILB0_CTX_SIZE  1470          /* bytes, even address */
 #define ILB0_LOOP      1             /* ilb0_init flags */
 #define ILB0_NTSC      2
 #define ILB0_NOECHO    4

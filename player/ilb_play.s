@@ -52,7 +52,7 @@ c_nextseq       rs.w 1
 c_nextrow       rs.w 1
 c_gain          rs.w 1
 c_sep           rs.b 1
-c_pad           rs.b 1
+c_filter        rs.b 1          ; 0FF8 / 0FF9 asked for the filter: 1 off, 2 on; ilb_paula_update does it and clears it
 c_etype         rs.b 1
 c_edepth        rs.b 1
 c_elevel        rs.b 1
@@ -107,6 +107,8 @@ v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
 v_dnote         rs.b 1
 v_dinst         rs.b 1
 v_dvol          rs.b 1
+v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
+v_pad           rs.b 3
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
@@ -610,10 +612,38 @@ row_fx:
         move.b  #1,c_stopped(a5)
         rts
 .t4:    cmp.b   #$ff,d1
-        bne   .ret
+        bne   .t5
         clr.l   v_smp(a2)
         clr.b   v_trig(a2)
         rts
+.t5:    sub.b   #$f7,d1                 ; the filter: f8 off, f9 on
+        beq   .ret
+        cmp.b   #2,d1
+        bhi   .ret
+        move.b  d1,c_filter(a5)
+        rts
+.f23:   move.b  d1,d0                   ; ProTracker's E3y, E4y, E7y
+        lsr.b   #4,d0
+        and.b   #15,d1
+        cmp.b   #3,d0
+        beq   .w3
+        and.b   #7,d1
+        cmp.b   #4,d0
+        beq   .w4
+        cmp.b   #7,d0
+        bne   .ret3
+        and.b   #$8f,v_wave(a2)
+        lsl.b   #4,d1
+        or.b    d1,v_wave(a2)
+        rts
+.w4:    and.b   #$f8,v_wave(a2)
+        or.b    d1,v_wave(a2)
+        rts
+.w3:    bclr    #3,v_wave(a2)
+        tst.b   d1
+        beq   .ret3
+        bset    #3,v_wave(a2)
+.ret3:  rts
 .f1f:   cmp.b   #$1f,d0
         bne   .f2c
         move.b  d1,d0
@@ -624,7 +654,9 @@ row_fx:
 .f2b:   and.l   #$ff,d1                 ; tempo 240 + xx
         add.w   #240,d1
         bra   .t3
-.f2c:   cmp.b   #$2b,d0
+.f2c:   cmp.b   #$23,d0
+        beq   .f23
+        cmp.b   #$2b,d0
         beq   .f2b
         cmp.b   #$2c,d0
         bne   .f2d
@@ -776,8 +808,13 @@ note_on:
         clr.l   v_target(a2)
         rts
 .strike: move.l d0,v_base(a2)
+        btst    #2,v_wave(a2)
+        bne   .ns1
         clr.b   v_vpos(a2)
+.ns1:   btst    #6,v_wave(a2)
+        bne   .ns2
         clr.b   v_tpos(a2)
+.ns2:
         move.l  d2,d1
         bsr     trigger
         btst    #1,d5
@@ -899,6 +936,67 @@ do_row:
         bra     .trk
 .done:  rts
 
+; d0.w = position (bit 5: the second half), d1 = waveform (2 bits) -> d1.l = 0..255. uses d0, a0
+wave:   and.l   #3,d1
+        bne   .1
+        and.w   #31,d0
+        lea     sine(pc),a0
+        move.b  (a0,d0.w),d1
+        rts
+.1:     subq.l  #1,d1
+        bne   .sq
+        moveq   #31,d1                  ; ramp
+        and.w   d0,d1
+        lsl.w   #3,d1
+        btst    #5,d0
+        beq   .r
+        not.b   d1
+.r:     rts
+.sq:    move.l  #255,d1
+        rts
+
+; tone portamento; with glissando what is heard is the semitone at the pitch or just above, as an offset in d7
+porta_tick:
+        tst.l   v_target(a2)
+        beq   .r
+        bsr     porta_step
+        btst    #3,v_wave(a2)
+        bne   .gl
+.r:     rts
+.gl:    movem.l d2/d4-d6/a4,-(sp)
+        moveq   #0,d0
+        move.b  v_inst(a2),d0
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .x
+        move.b  24(a0),d6
+        ext.w   d6
+        ext.l   d6                      ; the transposition is in the instrument's period
+        moveq   #1,d4                   ; the first note whose period is not over the voice's, between d4 and d5
+        moveq   #96,d5
+.l:     cmp.l   d5,d4
+        beq   .e
+        move.l  d4,d2
+        add.l   d5,d2
+        lsr.l   #1,d2
+        move.l  d2,d0
+        sub.l   d6,d0
+        bsr     note_period
+        cmp.l   v_base(a2),d0
+        bgt   .up
+        move.l  d2,d5
+        bra   .l
+.up:    move.l  d2,d4
+        addq.l  #1,d4
+        bra   .l
+.e:     move.l  d4,d0
+        sub.l   d6,d0
+        bsr     note_period
+        sub.l   v_base(a2),d0
+        move.l  d0,d7
+.x:     movem.l (sp)+,d2/d4-d6/a4
+        rts
+
 ; ---- a tick that is not the first of the line -----------------------------------------------------
 ; a2 = voice
 tick_fx:
@@ -983,12 +1081,12 @@ tick_fx1:
         bra     .next
 .c03:   cmp.b   #$03,d0
         bne   .c05
-        bsr     porta_step
+        bsr     porta_tick
         bra     .next
 .c05:   cmp.b   #$05,d0
         bne   .c04
         move.l  d1,-(sp)
-        bsr     porta_step
+        bsr     porta_tick
         move.l  (sp)+,d0
         bsr     volslide
         bra     .next
@@ -1002,10 +1100,8 @@ tick_fx1:
         move.l  d1,d3                   ; its argument
         moveq   #0,d0
         move.b  v_vpos(a2),d0
-        and.w   #31,d0
-        lea     sine(pc),a0
-        moveq   #0,d1
-        move.b  (a0,d0.w),d1
+        move.b  v_wave(a2),d1
+        bsr     wave
         moveq   #0,d0
         move.b  v_vdepth(a2),d0
         mulu.w  d0,d1
@@ -1031,9 +1127,12 @@ tick_fx1:
 .c07:   moveq   #0,d0
         move.b  v_tpos(a2),d0
         and.w   #31,d0
-        lea     sine(pc),a0
-        moveq   #0,d1
-        move.b  (a0,d0.w),d1
+        btst    #5,v_vpos(a2)           ; (the ramp looks at the vibrato's half: ProTracker's slip)
+        beq   .th
+        bset    #5,d0
+.th:    move.b  v_wave(a2),d1
+        lsr.b   #4,d1
+        bsr     wave
         moveq   #0,d0
         move.b  v_tdepth(a2),d0
         mulu.w  d0,d1
@@ -1284,6 +1383,7 @@ ilb_start:
         move.w  #-1,c_nextrow(a5)
         clr.l   c_loops(a5)
         clr.l   c_tickleft(a5)
+        clr.b   c_filter(a5)
         moveq   #0,d0
         move.b  c_tracks(a5),d0
         moveq   #0,d1                   ; shift
@@ -1886,7 +1986,15 @@ ilb_paula_update:
         movem.l REGS,-(sp)
         move.l  11*4+4(sp),a5
         lea     CUSTOM,a6
-        lea     c_voices(a5),a2
+        move.b  c_filter(a5),d0
+        beq   .nf
+        clr.b   c_filter(a5)
+        subq.b  #1,d0
+        beq   .foff
+        bclr    #1,$bfe001              ; the power LED bit of CIA-A: 0 = filter on
+        bra   .nf
+.foff:  bset    #1,$bfe001
+.nf:    lea     c_voices(a5),a2
         moveq   #0,d7                   ; channel
         moveq   #0,d6                   ; channels that start
 .ch:    cmp.b   c_tracks(a5),d7

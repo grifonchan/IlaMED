@@ -17,6 +17,9 @@
  *  2000 play backwards    20xx move position xx*256 (signed)
  *  21xx / 22xx slide up / down by a fixed ratio: frequency * (1 +- xx/2048) per tick
  *  2FE1-E6 echo depth (E1 = 1/64 .. E6 = 1/2, as OctaMED)   2FD0-D4/DC-DF OctaMED stereo separation
+ *  0FF8 / 0FF9 the Amiga's filter off / on
+ *  23xy ProTracker's Exy: 33y glissando (0 off), 34y / 37y waveform of vibrato / tremolo (0 sine, 1 ramp, 2 square, +4: a note
+ *       does not restart it), that is 233y, 234y, 237y
  *  2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  *  2Dxx OctaMED 8-channel tempo xx = 1..10 (BPM 1953.125/(10+xx): a tick of 1.28 ms x (10+xx))
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
@@ -55,6 +58,7 @@ typedef struct {
     int      vol;            /* 0..64 */
     int      vib_pos, vib_speed, vib_depth;
     int      trem_pos, trem_speed, trem_depth;
+    uint8_t  wave;           /* 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform */
     int      arp;            /* arpeggio arg for current line */
     int      cmd[2], arg[2]; /* commands of current line */
     int      cut_tick;
@@ -101,6 +105,10 @@ typedef struct {
     PlayMode   stopped_mode;     /* what player_stop() interrupted, for player_continue() */
     int        ended;            /* song reached end (for offline render) */
     int        loop_count;       /* times the song wrapped around */
+    /* 0FF8 / 0FF9, the Amiga's low-pass filter: filter_out (if set) switches the real one, else player_render filters */
+    int        filter;           /* 0 the song said nothing, 1 off, 2 on */
+    void     (*filter_out)(int on);
+    int32_t    flt_rate, flt_b, flt_a1, flt_a2, flt_x[2][2], flt_y[2][2];
     /* called on every tick while playing (plugins); runs inside player_render */
     void     (*tick_hook)(void *ud, int tick, int row);
     void      *tick_ud;
