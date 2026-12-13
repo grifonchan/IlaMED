@@ -27,7 +27,7 @@
 
 static VgmFile vf;
 static VgmPlayer vp;
-static int loaded, player_on, dirty, follow = 1, hide_waits, page;      /* page 0 the events, 1 the module */
+static int loaded, player_on, dirty, follow = 1, hide_waits, page;      /* page 0 the events, 1 the module, 2 the compact module */
 static char vname[PATH_BYTES], vdrawer[PATH_BYTES];
 
 enum { MAX_FILT = 24 };
@@ -53,6 +53,12 @@ static int src_edited;                  /* changed since it was loaded from or s
 static ULONG auto_rows;
 static int ab_only;
 static char cinfo[200];
+
+/* the compact module's page: the channels on Paula's four (core/vgm/v2s_compact.c) */
+static V2SReport co_rep;
+static V2COptions co;
+static LONG co_kb;
+static char co_info[200];
 
 /* ---------------------------------------------------------------- Undo of the events */
 enum { STEPS = 12, STEP_BUDGET = 8 * 1024 * 1024 };
@@ -172,7 +178,7 @@ static void vgm_close_all(void)
     loaded = 0, dirty = 0;
     if (src_data) ila_free(src_data);
     src_data = NULL, src_size = 0, src_path[0] = 0, src_edited = 0;
-    nvis = 0, mark_a = mark_b = -1, fsel = chsel = 0, page = 0, rep.nchan = 0, row_ms10 = 0;
+    nvis = 0, mark_a = mark_b = -1, fsel = chsel = 0, page = 0, rep.nchan = co_rep.nchan = 0, row_ms10 = 0;
     events.chosen = -1;
     steps_clear();
 }
@@ -603,6 +609,11 @@ static const char *chan_text(void *data, LONG row)
     static char text[80];
     char *p;
     (void)data;
+    if (page == 2) {
+        if (row < 0 || row >= co_rep.nchan) return "";
+        v2s_compact_label(&co_rep, &co, (int)row, text, sizeof text);
+        return text;
+    }
     if (row < 0 || row >= rep.nchan) return "";
     p = add_text(text, pick[row] ? "[x] " : "[ ] ");
     p = add_text(p, rep.chan[row].name);
@@ -672,11 +683,86 @@ static void convert_now(int assisted_way)
     adopt_converted(n, source, 1);
 }
 
+/* ---------------------------------------------------------------- the compact module's page */
+static struct AnalyseJob cj;
+static LONG compact_propose_job(void *data) { (void)data; return v2s_compact_propose(&vf, &cj.o, &co_rep, &co); }
+
+static void compact_options(V2SOptions *o)
+{
+    v2s_defaults(o);
+    if (ab_only) marks(&o->start, &o->end);
+    if (row_ms10 != auto_ms10) o->row_samples = row_of_field();      /* else a row of its own choice */
+}
+
+static void compact_propose(void)
+{
+    if (!loaded) return;
+    compact_options(&cj.o);
+    bytes_fill(&co, 0, sizeof co);
+    say("Looking for the fewest chords...");
+    if (worker_run(compact_propose_job, NULL, 4 * WORKER_STACK, 0) == 1) copy_text(co_info, "A proposal: the fewest chords. Change it by ear. Paula 4 is lent to the effects.", sizeof co_info);
+    else copy_text(co_info, co_rep.msg[0] ? co_rep.msg : "The proposal could not be made: memory may be short.", sizeof co_info);
+    chans.chosen = co_rep.nchan ? 0 : -1;
+    say("Ready.");
+}
+
+static void compact_channel_asked(void)
+{
+    static struct ParamPanel panel;
+    const LONG c = chans.chosen;
+    if (c < 0 || c >= co_rep.nchan) return;
+    bytes_fill(&panel, 0, sizeof panel);
+    panel.title = "Compact module: channel";
+    panel.intro = co_rep.chan[c].name;
+    panel.button = "Set";
+    panel.fields[0].name = "Column", panel.fields[0].unit = "|Paula 1|Paula 2|Paula 3|Paula 4|Out", panel.fields[0].help = "Channels on the same column become chords, mixed in their samples. Paula 4 is lent to the effects";
+    panel.fields[0].least = 0, panel.fields[0].most = 4, panel.fields[0].value = panel.fields[0].first = co.col[c] < 4 ? co.col[c] : 4;
+    panel.fields[1].name = "Level", panel.fields[1].unit = "dB", panel.fields[1].help = "Softer or louder than in the VGM";
+    panel.fields[1].least = -24, panel.fields[1].most = 12, panel.fields[1].first = 0, panel.fields[1].value = co.db[c];
+    panel.fields[2].name = "Sound", panel.fields[2].unit = "|Looped|Whole", panel.fields[2].help = "Whole: for a timbre that goes on changing; it takes many more bytes";
+    panel.fields[2].least = 0, panel.fields[2].most = 1, panel.fields[2].first = 0, panel.fields[2].value = co.whole[c];
+    panel.count = 3;
+    if (!params_ask(app.screen, app.info, &panel)) return;
+    co.col[c] = (uint8_t)(panel.fields[0].value < 4 ? panel.fields[0].value : V2C_OUT);
+    co.db[c] = (int8_t)panel.fields[1].value;
+    co.whole[c] = (uint8_t)panel.fields[2].value;
+}
+
+static void compact_limits_asked(void)
+{
+    static struct ParamPanel panel;
+    bytes_fill(&panel, 0, sizeof panel);
+    panel.title = "Compact module";
+    panel.intro = "The size of the game's file, and where the columns go.";
+    panel.button = "Set";
+    panel.fields[0].name = "Max size", panel.fields[0].unit = "KB", panel.fields[0].help = "Of the ILBK file; 0 for any size. Shorter and darker samples until it fits";
+    panel.fields[0].least = 0, panel.fields[0].most = 2000, panel.fields[0].first = 0, panel.fields[0].value = co_kb;
+    panel.fields[1].name = "Columns", panel.fields[1].unit = "|Balanced|As given", panel.fields[1].help = "Balanced: Paula 1 to 3 are arranged so that left and right are about as loud";
+    panel.fields[1].least = 0, panel.fields[1].most = 1, panel.fields[1].first = 0, panel.fields[1].value = co.keep_order;
+    panel.count = 2;
+    if (!params_ask(app.screen, app.info, &panel)) return;
+    co_kb = panel.fields[0].value, co.keep_order = (int)panel.fields[1].value;
+}
+
+static void compact_now(void)
+{
+    static char source[PATH_BYTES];
+    V2SOptions o;
+    Song *n;
+    if (!loaded || !may_lose_work()) return;
+    compact_options(&o);
+    co.max_bytes = (int)co_kb * 1000;
+    copy_text(source, vname, sizeof source);
+    n = convert_vgm_compact(&vf, &o, &co, co_info, sizeof co_info);
+    if (n) adopt_converted(n, source, 1);
+}
+
 /* ---------------------------------------------------------------- the buttons */
 enum {
     B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
     B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE, B_SIDSONG,
-    B_EVENTS, B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST, BUTTON_KINDS
+    B_EVENTS, B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST,
+    B_COMPACT, B_CHANNELS, B_PROPOSE, B_COLUMN, B_LIMITS, B_MAKE, BUTTON_KINDS
 };
 static const char *const tips[BUTTON_KINDS] = {
     "Play the VGM from the start", "Play from the chosen event", "Play the range A-B in a loop", "Stop the VGM",
@@ -688,7 +774,10 @@ static const char *const tips[BUTTON_KINDS] = {
     "Duplicate the chosen event (Return)", "Delete the chosen event, or the range A-B (Delete)", "Set the chosen event's value (Left and Right: -1 and +1)",
     "SID music: the song of the file and how long it is played",
     "Back to the events", "Look at the VGM again: the channels and the row it would use", "The row length and the sample rate",
-    "Only the range A-B is converted", "Convert with these choices", "Say what would be used, set limits, and save a .mod"};
+    "Only the range A-B is converted", "Convert with these choices", "Say what would be used, set limits, and save a .mod",
+    "A small module for games: the channels on Paula's four, whole chords as samples",
+    "Back to the channels", "The columns with the fewest different chords", "The chosen channel: its column, its level, its sound whole", "The largest size, and the order of the columns",
+    "Make the module with these columns"};
 enum { BUTTONS_MOST = 20 };
 static struct { UBYTE kind; const char *label; LONG left, right, top; int style; } btn[BUTTONS_MOST];
 static int nbtn;
@@ -751,6 +840,12 @@ static void layout(void)
         add_button(B_DEL, "Delete", &x, &y);
         add_button(B_VALUE, "Value...", &x, &y);
         if (loaded && vf.sid) add_button(B_SIDSONG, "SID song...", &x, &y);
+    } else if (page == 2) {
+        add_button(B_CHANNELS, "Back", &x, &y);
+        add_button(B_PROPOSE, "Propose", &x, &y);
+        add_button(B_COLUMN, "Channel...", &x, &y);
+        add_button(B_LIMITS, "Size...", &x, &y);
+        add_button(B_MAKE, "Make compact module", &x, &y);
     } else {
         add_button(B_EVENTS, "Events", &x, &y);
         add_button(B_DETECT, "Detect", &x, &y);
@@ -758,6 +853,7 @@ static void layout(void)
         add_button(B_ABONLY, "A-B only", &x, &y);
         add_button(B_CONVERT, "Convert", &x, &y);
         add_button(B_ASSIST, "Assisted conversion", &x, &y);
+        add_button(B_COMPACT, "Compact...", &x, &y);
         if (!picked() && loaded) {
             LONG i;
             for (i = 0; i < nbtn; ++i)
@@ -836,7 +932,7 @@ static void channel_row_draw(void *data, struct RastPort *rp, LONG row, LONG lef
     LONG n = (LONG)text_length(text), room = (right - left - 4) / app.cell_wide;
     if (n > room) n = room;
     draw_fill(rp, left, top, right, bottom, chosen ? pen_accent : pen_back);
-    if (n > 0) mono_text(rp, left + 4, y, text, n, chosen ? pen_on_accent : (row < rep.nchan && pick[row] ? pen_text : pen_dim), chosen ? pen_accent : pen_back);
+    if (n > 0) mono_text(rp, left + 4, y, text, n, chosen ? pen_on_accent : ((page == 2 ? row < co_rep.nchan && co.col[row] < 4 : row < rep.nchan && pick[row]) ? pen_text : pen_dim), chosen ? pen_accent : pen_back);
 }
 
 static void begin(void)
@@ -867,6 +963,7 @@ static void draw_info_line(void)
     char *p;
     if (!loaded) p = add_text(text, "No VGM: open a .vgm or .vgz file (File > Open, or drop it on the window).");
     else if (page == 1) p = add_text(text, cinfo);
+    else if (page == 2) p = add_text(text, co_info);
     else {
         const LONG cur = cursor();
         const ULONG ei = cur >= 0 ? vis[cur] : 0;
@@ -933,7 +1030,7 @@ void vged_draw(void)
     } else {
         draw_fill(app.rp, app.left, check_top, app.right, app.bottom, pen_back);
         if (loaded && !rep.nchan) analyse(0);
-        listview_set_count(&chans, rep.nchan);
+        listview_set_count(&chans, page == 2 ? co_rep.nchan : rep.nchan);
         listview_choose(&chans, app.window, chans.chosen);
     }
 }
@@ -968,6 +1065,12 @@ static void act_button(int kind)
     case B_ABONLY: ab_only = !ab_only; analyse(0); break;
     case B_CONVERT: convert_now(0); return;
     case B_ASSIST: convert_now(1); return;
+    case B_COMPACT: page = 2; if (!co_rep.nchan) compact_propose(); break;
+    case B_CHANNELS: page = 1; break;
+    case B_PROPOSE: compact_propose(); break;
+    case B_COLUMN: compact_channel_asked(); break;
+    case B_LIMITS: compact_limits_asked(); break;
+    case B_MAKE: compact_now(); return;
     }
     draw_view();
 }
@@ -998,6 +1101,8 @@ int vged_press(LONG x, LONG y, UWORD qualifier)
     if (page == 0) {
         listview_click(&events, app.window, x, y);
         draw_info_line();
+    } else if (page == 2) {
+        if (listview_click(&chans, app.window, x, y) != LIST_NOTHING) vged_draw();
     } else if (listview_click(&chans, app.window, x, y) != LIST_NOTHING && chans.chosen >= 0 && chans.chosen < rep.nchan) {
         const LONG c = chans.chosen;
         if (pick[c]) pick[c] = 0;
@@ -1027,7 +1132,8 @@ int vged_key(UWORD code, UWORD qualifier)
     const int shift = (qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
     const LONG cur = cursor();
     begin();
-    if (page == 1) {
+    if (page == 2 && code == RAW_RETURN) { act_button(B_COLUMN); return 1; }
+    if (page != 0) {
         const int r = listview_key(&chans, app.window, code);
         return r != LIST_NOTHING || code == RAW_WHEEL_UP || code == RAW_WHEEL_DOWN;
     }
@@ -1079,6 +1185,7 @@ const char *vged_tip(LONG x, LONG y)
         if (y >= btn[i].top && y < btn[i].top + buttons_tall && x >= btn[i].left && x <= btn[i].right) return tips[btn[i].kind];
     if (page == 0 && y >= check_top) return "Mute a channel of this chip while the VGM plays (for listening)";
     if (y >= list_top) return page == 0 ? "The VGM's events: Up and Down, Left and Right change the value, M mutes, A and S mark the range"
+                        : page == 2 ? "The channels and their columns: Return changes the chosen one"
                                         : "The channels: click to take one into the module or out of it";
     return NULL;
 }

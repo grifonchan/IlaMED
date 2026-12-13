@@ -11,6 +11,7 @@
  * License: GPL-2.0-or-later
  */
 #include "vgm2song.h"
+#include "v2s_compact.h"
 #include "vgmplay.h"
 #include "../chips/chippatch.h"
 #include "../ila_math.h"
@@ -3869,4 +3870,63 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
     ctx_free(x);
     free(x);
     return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* the notes alone, for v2s_compact.c                                   */
+/* ------------------------------------------------------------------ */
+int v2s_notes(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2SNotes *out)
+{
+    VgmFile opl;
+    Ctx *x = (Ctx *)calloc(1, sizeof(Ctx));
+    uint32_t s, e, ph = 0;
+    int i;
+    memset(out, 0, sizeof *out);
+    if (!x) return 0;
+    memset(r, 0, sizeof(*r));
+    v = as_opl2(v, &opl);
+    x->v = v; x->info = r->chan; x->opt = o; x->percent = -1;
+    range_of(v, o, &s, &e);
+    collect(x, v, s, e);
+    r->nchan = x->nchan; r->notes = x->nnotes;
+    out->start = s; out->end = e;
+    out->row = o->row_samples ? o->row_samples : beat_row(x, s, &ph);
+    if (!out->row) out->row = fine_row(detect_grid(x), e - s, NULL);
+    r->row_samples = out->row;
+    out->n = (V2SNote *)calloc((size_t)x->nnotes + 1, sizeof *out->n);
+    out->p = (V2SPitch *)calloc((size_t)x->npits + 1, sizeof *out->p);
+    if (out->n && out->p) {
+        for (i = 0; i < x->nnotes; i++) {
+            const Note *q = &x->notes[i];
+            V2SNote *n = &out->n[i];
+            n->t0 = q->t0; n->t1 = q->t1; n->pitch = q->fp; n->chan = q->chan; n->ins = q->ins; n->vol = q->vol;
+            if (q->ins >= 0) {
+                const ChipPatch *p = &x->pat[q->ins];
+                if (p->chip == CHIP_YM3812) n->half = p->u.opl.op[0].mul == 0;
+                else if (p->chip == CHIP_YM2612 || p->chip == CHIP_YM2151 || p->chip == CHIP_YM2203 || p->chip == CHIP_YM2610) {
+                    int k;
+                    for (k = 0; k < 4; k++) if (p->u.fm.op[k].tl < 100 && p->u.fm.op[k].mul == 0) n->half = 1;
+                }
+            }
+        }
+        /* a frequency of 0 has no pitch: the note takes the first one it is given later, and without any it is silence */
+        for (i = 0; i < x->npits; i++) if (x->pits[i].fp > -60) {
+            V2SNote *n = &out->n[x->pits[i].note];
+            V2SPitch *p = &out->p[out->np++];
+            p->t = x->pits[i].t; p->note = x->pits[i].note; p->pitch = x->pits[i].fp;
+            if (!(n->pitch > -60)) n->pitch = p->pitch;
+        }
+        for (i = 0; i < x->nnotes; i++) if (!(out->n[i].pitch > -60)) { out->n[i].pitch = 0; out->n[i].t1 = out->n[i].t0; }
+        out->nn = x->nnotes;
+    }
+    ctx_free(x);
+    free(x);
+    if (!out->nn) { v2s_notes_free(out); snprintf(r->msg, sizeof r->msg, "No convertible notes found"); return 0; }
+    return 1;
+}
+
+void v2s_notes_free(V2SNotes *n)
+{
+    free(n->n); free(n->p);
+    memset(n, 0, sizeof *n);
 }

@@ -1,8 +1,8 @@
-import wave,numpy as np
+import os,wave,numpy as np
 from math import log2
 M='/mnt/Giochi/AmigaShare/prova_premix_a500/mod/'
 def rd(p):
-    w=wave.open(p); x=np.frombuffer(w.readframes(w.getnframes()),'<i2').reshape(-1,w.getnchannels()).mean(1).astype(float); return x[:60*w.getframerate()],w.getframerate()
+    w=wave.open(p); x=np.frombuffer(w.readframes(w.getnframes()),'<i2').reshape(-1,w.getnchannels()).mean(1).astype(float); return x[:int(os.environ.get('SECS',60))*w.getframerate()],w.getframerate()
 N=4096;H=1024;win=np.hanning(N)
 def S(x): n=(len(x)-N)//H; return np.array([np.abs(np.fft.rfft(x[i*H:i*H+N]*win)) for i in range(n)])
 f=np.fft.rfftfreq(N,1/44100)

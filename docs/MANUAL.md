@@ -661,6 +661,37 @@ Accanto a **Convert** c'è **Assisted conversion**. IlaMED fa prima una conversi
 
 La riga **With these values** mostra quanti pattern verrebbero e quanto dura ciascuno. **Convert + save MOD** converte, carica il brano nell'editor e chiede dove salvare il MOD. Se i limiti non si possono rispettare non viene fatto nulla e il messaggio dice perché. Righe più lunghe significano meno precisione: il messaggio finale dice quante note non hanno trovato posto. Il MOD salvato è quello che rispetta il limite di dimensione; il brano nell'editor ha i sample interi, quindi un successivo **Export MOD** non applica il limite.
 
+### Compact module (modulo compatto per i giochi)
+
+Il bottone **Compact...** (su FamiOS nella pagina del modulo) trasforma il VGM in un modulo da **4 canali** piccolo e leggero, pensato per i giochi: le voci del chip che stanno sulla stessa **colonna** diventano **accordi già mescolati dentro i sample**, quindi Paula suona tutto da sola, senza mixare mentre il gioco gira (su un A500 il player usa in media il 4-5% della CPU).
+
+Il modulo contiene solo note che la musica suona davvero: un accordo che torna, anche trasposto (fino a un'ottava), usa lo stesso sample; un accordo diverso ne ha uno suo. Ogni sample è l'attacco e un breve loop; vibrato e tremolo dell'OPL2 vengono tolti, e le variazioni di volume le fa la colonna del volume.
+
+| Elemento | Funzione |
+|---|---|
+| Lista dei canali | Ogni canale del chip con la sua colonna `[1]`-`[4]` (`[ ]` = escluso), il numero di note, i dB e la scritta `whole`. Un clic sceglie il canale. |
+| **Paula 1-4**, **Out** | La colonna del canale scelto, o fuori dal modulo. **Paula 4 è il canale che un gioco presta agli effetti sonori**: mettici la parte che si può interrompere e che torna presto (spesso il basso). |
+| **dB** | Alza o abbassa il canale (da -24 a +12). I bassi FM su Paula risultano spesso forti: -4 / -7 dB sono valori tipici. |
+| **Whole** | Tiene il suono come lo fa il chip, senza loop. Serve per i timbri che continuano a cambiare mentre la nota è tenuta (il loop li congelerebbe). Occupa molto di più: sul livello 4 di Pocket Gal il file raddoppia. |
+| **Max size KB** | Il limite del file ILBK (0 = nessuno). Per starci i campioni diventano per gradi più scuri e più corti; **le note non vengono mai tolte**. Se non basta, il messaggio dice *over the limit* e il modulo è il più piccolo possibile. |
+| **Keep order** | Lascia le colonne sui canali Paula come le hai scritte. Altrimenti le prime tre vengono disposte in modo che sinistra (1 e 4) e destra (2 e 3) abbiano un volume simile. |
+| **Propose** | Propone le colonne: quelle con meno accordi diversi, e su Paula 4 quella le cui note tornano più spesso. |
+| **Make compact module** | Crea il modulo e lo carica nell'editor al posto del brano corrente. |
+
+Su FamiOS: **Channel...** (o Invio) apre colonna, livello e suono del canale scelto; **Size...** il limite e l'ordine.
+
+**Come scegliere le colonne**: la proposta è un punto di partenza, non l'ultima parola; decide l'orecchio.
+- Voci che si muovono **insieme** (gli accordi di un accompagnamento, una melodia raddoppiata) vanno sulla stessa colonna: fanno pochi accordi diversi.
+- Voci **indipendenti** (melodia e basso) vanno su colonne diverse: insieme farebbero un sample per ogni combinazione.
+- Due canali all'unisono su colonne diverse possono attenuarsi a vicenda: prova a metterli insieme.
+- Un canale che raddoppia un altro si può escludere (**Out**): il file cala e spesso non si sente.
+
+**Limiti**: 255 suoni. Un brano troppo fitto (arrangiamenti con 8 voci indipendenti) dà il messaggio *Too many different chords*: escludi un canale o cambia le colonne. La riga del brano viene scelta da sola (terzine comprese); se ne scrivi una tua nel campo **Row** di VGM to module viene usata quella. Il punto di ripetizione del VGM viene mantenuto. Gli strumenti del modulo sono accordi, quindi **Resample** non può rifarli dal VGM: per cambiarli rifai il modulo. Sull'Amiga la conversione richiede molta Fast RAM (circa 5 MB al minuto per ogni canale scelto).
+
+Per metterlo in un gioco: salva il progetto e usa `ilarender bake` (sezione 22).
+
+**Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note). L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
+
 ### Non vengono convertiti
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;

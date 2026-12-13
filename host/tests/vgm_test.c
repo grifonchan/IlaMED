@@ -4,6 +4,7 @@
 #include "vgm/inflate.h"
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
+#include "vgm/v2s_compact.h"
 #include "player.h"
 #include <math.h>
 #include <stdio.h>
@@ -369,12 +370,128 @@ static int isolate(const char *chip, const char *part, const char *in, const cha
     return 0;
 }
 
+/* Compact module: two SN76489 voices as one column of chords, the bass on another, an intro of four notes and a loop point.
+ * The chords move together by a fifth and back: one sample serves them all. */
+static void sn_tone(IlaBuf *b, int c, double hz)
+{
+    int n = (int)(3579545 / (32 * hz) + .5);
+    buf_u8(b, 0x50); buf_u8(b, (uint8_t)(0x80 | c << 5 | (n & 15))); buf_u8(b, 0x50); buf_u8(b, (uint8_t)(n >> 4));
+}
+static void sn_vol(IlaBuf *b, int c, int v) { buf_u8(b, 0x50); buf_u8(b, (uint8_t)(0x90 | c << 5 | v)); }
+
+static int compact_test(void)
+{
+    static const int root[4] = { 0, 7, 0, 5 };
+    static V2SReport r;
+    IlaBuf b;
+    VgmFile v;
+    V2SOptions o;
+    V2COptions c;
+    V2CReport cr, cs;
+    Song *s = song_new();
+    Mixer mx;
+    Player p;
+    char err[96];
+    int16_t *out;
+    uint32_t lp = 0;
+    int i, k, fails = 0, loop = 0, jump = 0, left = 0;
+    buf_init(&b);
+    buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+    wr_le32(b.data + 0x08, 0x171); wr_le32(b.data + 0x0C, 3579545); wr_le32(b.data + 0x34, 0x100 - 0x34);
+    for (k = 0; k < 3; k++) sn_vol(&b, k, 15);
+    for (i = 0; i < 20; i++) {                          /* 20 chords of 1/4 s, a rest of 25 ms in each; back to the fifth one */
+        double f = pow(2, root[i & 3] / 12.0);
+        if (i == 4) lp = b.size;
+        sn_tone(&b, 0, 440 * f); sn_tone(&b, 1, 554.37 * f); sn_tone(&b, 2, i & 1 ? 146.83 : 110);
+        sn_vol(&b, 0, 2); sn_vol(&b, 1, 2); sn_vol(&b, 2, 0);
+        wait_n(&b, 9922);
+        for (k = 0; k < 3; k++) sn_vol(&b, k, 15);
+        wait_n(&b, 1103);
+    }
+    buf_u8(&b, 0x66);
+    wr_le32(b.data + 0x04, b.size - 4); wr_le32(b.data + 0x18, 20 * 11025);
+    wr_le32(b.data + 0x1C, lp - 0x1C); wr_le32(b.data + 0x20, 16 * 11025);
+    if (!vgm_parse(&v, b.data, b.size, err, sizeof err)) { printf("compact parse FAIL: %s\n", err); return 1; }
+    v2s_defaults(&o);
+    memset(&c, 0, sizeof c);
+    if (!v2s_compact_propose(&v, &o, &r, &c)) { printf("compact propose FAIL: %s\n", r.msg); return 1; }
+    for (i = k = 0; i < r.nchan; i++) k += r.chan[i].notes && c.col[i] < 4;
+    if (k != 3) { printf("compact propose FAIL: %d channels of 3\n", k); fails++; }
+    memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col); c.keep_order = 1;
+    for (i = 0; i < r.nchan; i++) if (r.chan[i].ch < 3) c.col[i] = r.chan[i].ch < 2 ? 0 : 1;
+    if (!v2s_compact(&v, &o, &c, s, &r, &cr)) { printf("compact FAIL: %s\n", r.msg); return 1; }
+    printf("compact: %s\n", r.msg);
+    if (s->tracks != 4 || cr.notes != 60 || cr.lost || cr.mixes != 1 || cr.sounds != 2 || !cr.fits) { printf("compact FAIL: %d tracks, %d notes, %d lost, %d chords, %d sounds\n", s->tracks, cr.notes, cr.lost, cr.mixes, cr.sounds); fails++; }
+    for (i = 1; i <= cr.sounds; i++) loop += s->instr[i].smp.loop_len > 0;
+    if (loop != 2) { printf("compact FAIL: %d sounds of 2 with a loop\n", loop); fails++; }
+    for (i = 0; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) { const Cell *q = block_cell(s->blocks[i], k / 4, k & 3); if (q->cmd2 == 0x0B) jump = q->arg2; }
+    if (jump != 1) { printf("compact FAIL: goes back to block %d, not 1\n", jump); fails++; }
+    out = (int16_t *)malloc(44100 * 9 * 4);
+    mixer_init(&mx, 44100, 1024); player_init(&p, s, &mx); player_start(&p, PLAY_SONG, 0, 0, 0); player_render(&p, out, 44100 * 9);
+    for (i = 0; i < 2; i++) {                           /* a chord sounds, and is silent in its rest: before and after the loop */
+        static const double at[2] = { 2, 6 };
+        double e = 0, ee = 0;
+        int from = (int)(at[i] * 44100), n;
+        for (n = from + 1000; n < from + 8000; n++) e += (double)out[n * 2] * out[n * 2] + (double)out[n * 2 + 1] * out[n * 2 + 1];
+        for (n = from + 10500; n < from + 10900; n++) ee += (double)out[n * 2] * out[n * 2] + (double)out[n * 2 + 1] * out[n * 2 + 1];
+        if (e < 1e9 || ee / 400 > e / 7000 * .01) { printf("compact FAIL: at %.2f s the notes %.0f, the rest after them %.0f\n", at[i], sqrt(e / 7000), sqrt(ee / 400)); fails++; }
+    }
+    player_stop(&p); mixer_free(&mx); free(out);
+    c.max_bytes = (int)cr.size * 3 / 4;                 /* a limit: smaller, or said so */
+    if (!v2s_compact(&v, &o, &c, s, &r, &cs) || cs.size >= cr.size || cs.fits != (cs.size <= (uint32_t)c.max_bytes)) { printf("compact FAIL: limit %d, %u bytes, fits %d\n", c.max_bytes, (unsigned)cs.size, cs.fits); fails++; }
+    for (i = 0; i < r.nchan; i++) left += c.col[i] < 4;
+    c.max_bytes = 0; memset(c.col, V2C_OUT, sizeof c.col);
+    if (v2s_compact(&v, &o, &c, s, &r, &cs)) { printf("compact FAIL: no channel, and it converts (%d before)\n", left); fails++; }
+    song_free(s); vgm_free(&v); buf_free(&b);
+    return fails;
+}
+
+/* the song goes back to just after a chord that is early on its row: the chord is played again at the end, before the jump */
+static int compact_loop_test(void)
+{
+    static V2SReport r;
+    IlaBuf b;
+    VgmFile v;
+    V2SOptions o;
+    V2COptions c;
+    V2CReport cr;
+    Song *s = song_new();
+    char err[96];
+    uint32_t lp = 0;
+    int i, k, fails = 0, jump = 0, notes = 0;
+    buf_init(&b);
+    buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+    wr_le32(b.data + 0x08, 0x171); wr_le32(b.data + 0x0C, 3579545); wr_le32(b.data + 0x34, 0x100 - 0x34);
+    for (k = 0; k < 3; k++) sn_vol(&b, k, 15);
+    for (i = 0; i <= 40; i++) {                         /* a note every 1/4 s, two rows; the 9th and the 41st (its repeat) 1200 samples early */
+        sn_tone(&b, 0, i & 1 ? 440 : 660); sn_vol(&b, 0, 0);
+        if (i == 40) { wait_n(&b, 600); break; }
+        if (i == 8) { wait_n(&b, 600); lp = b.size; wait_n(&b, 3700 + 600); } else wait_n(&b, 3700);
+        sn_vol(&b, 0, 15);
+        wait_n(&b, 11026 - 3700 - (i == 7 || i == 39 ? 1200 : 0));
+    }
+    buf_u8(&b, 0x66);
+    wr_le32(b.data + 0x04, b.size - 4); wr_le32(b.data + 0x18, 40 * 11026 - 1200 + 600);
+    wr_le32(b.data + 0x1C, lp - 0x1C); wr_le32(b.data + 0x20, 32 * 11026);
+    if (!vgm_parse(&v, b.data, b.size, err, sizeof err)) { printf("compact loop parse FAIL: %s\n", err); return 1; }
+    v2s_defaults(&o); o.row_samples = 5513;
+    memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col); c.keep_order = 1;
+    memset(&r, 0, sizeof r);
+    if (!v2s_compact_propose(&v, &o, &r, &c)) { printf("compact loop propose FAIL: %s\n", r.msg); return 1; }
+    if (!v2s_compact(&v, &o, &c, s, &r, &cr)) { printf("compact loop FAIL: %s\n", r.msg); return 1; }
+    for (i = 0; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) { const Cell *q = block_cell(s->blocks[i], k / 4, k & 3); if (q->cmd2 == 0x0B) jump = q->arg2; }
+    for (i = jump; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) notes += block_cell(s->blocks[i], k / 4, k & 3)->note > 0;
+    if (jump != 1 || notes != 32) { printf("compact loop FAIL: back to block %d, %d notes of 32 from there to the end\n", jump, notes); fails++; }
+    song_free(s); vgm_free(&v); buf_free(&b);
+    return fails;
+}
+
 int main(int argc, char **argv)
 {
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note() + pan_test() + levels_test();
+        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

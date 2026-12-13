@@ -11,6 +11,7 @@
 #include "../ila_amiga.h"
 #include "vgm/vgm2song.h"
 #include "vgm/v2s_assist.h"
+#include "vgm/v2s_compact.h"
 
 const VgmFile *vgmed_file(void);       /* gui/win_vgm.c */
 #include <proto/exec.h>
@@ -24,10 +25,12 @@ const VgmFile *vgmed_file(void);       /* gui/win_vgm.c */
 #include <string.h>
 #include <stdarg.h>
 
-enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COUNT };
+enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COMPACT, C_COUNT };
 
 static struct Gadget *gad[C_COUNT];
 static void assist_drop(void);
+static void compact_drop(void);
+static void compact_open(void);
 static struct List clist;
 static struct Node cnodes[V2S_MAX_CHAN];
 static char clabels[V2S_MAX_CHAN][48];
@@ -147,7 +150,8 @@ static BOOL create(IlaWin *w)
     y += gh + 4;
     g = mk(g, BUTTON_KIND, x0, y, fw * 14, gh, "Convert", C_CONVERT, PLACETEXT_IN, TAG_END);
     g = mk(g, BUTTON_KIND, x0 + fw * 15, y, fw * 10, gh, "Assisted", C_ASSIST, PLACETEXT_IN, TAG_END);
-    g = mk(g, CYCLE_KIND, x0 + fw * 26, y, fw * 14, gh, NULL, C_QUALITY, 0, GTCY_Labels, (ULONG)quality_labels, GTCY_Active, quality, TAG_END);
+    g = mk(g, BUTTON_KIND, x0 + fw * 26, y, fw * 10, gh, "Compact...", C_COMPACT, PLACETEXT_IN, TAG_END);
+    g = mk(g, CYCLE_KIND, x0 + fw * 37, y, fw * 14, gh, NULL, C_QUALITY, 0, GTCY_Labels, (ULONG)quality_labels, GTCY_Active, quality, TAG_END);
     g = mk(g, BUTTON_KIND, right - fw * 10, y, fw * 10, gh, "Close", C_CLOSE, PLACETEXT_IN, TAG_END);
     ila_log("v2s: gadgets %s", g ? "ok" : "FAILED");
     return g != NULL;
@@ -164,10 +168,8 @@ static void update(IlaWin *w)
 }
 
 /* progress bar, drawn over the info line while the conversion runs */
-static void progress(void *ud, int percent)
+static void bar(IlaWin *w, struct Gadget *g, int percent)
 {
-    IlaWin *w = (IlaWin *)ud;
-    struct Gadget *g = gad[C_INFO];
     struct RastPort *rp;
     char txt[8];
     WORD x, y, wd, h, fill, n;
@@ -185,6 +187,8 @@ static void progress(void *ud, int percent)
     Move(rp, x + (wd - TextLength(rp, (CONST_STRPTR)txt, n)) / 2, y + (h - rp->TxHeight) / 2 + rp->TxBaseline);
     Text(rp, (CONST_STRPTR)txt, n);
 }
+
+static void progress(void *ud, int percent) { bar((IlaWin *)ud, gad[C_INFO], percent); }
 
 static void convert(IlaWin *w)
 {
@@ -419,6 +423,189 @@ IlaWin win_assist = {
     NULL, NULL, NULL, NULL
 };
 
+/* ---------------- compact module: the chip's channels on four, whole chords as samples (core/vgm/v2s_compact.c) ---------------- */
+enum { K_LIST = 1, K_COL, K_DB, K_WHOLE, K_KB, K_ORDER, K_MSG, K_PROPOSE, K_GO, K_COUNT };
+
+static struct Gadget *kgad[K_COUNT];
+static struct List    klist;
+static struct Node    knodes[V2S_MAX_CHAN];
+static char           klabels[V2S_MAX_CHAN][64], co_msg[160];
+static STRPTR         col_labels[] = { (STRPTR)"Paula 1", (STRPTR)"Paula 2", (STRPTR)"Paula 3", (STRPTR)"Paula 4", (STRPTR)"Out", NULL };
+static V2SReport      co_rep;
+static V2COptions     co;
+static long           co_kb;
+static int            co_sel;
+
+static void compact_labels(void)
+{
+    int i;
+    NewList(&klist);
+    for (i = 0; i < co_rep.nchan; i++) {
+        v2s_compact_label(&co_rep, &co, i, klabels[i], sizeof klabels[i]);
+        knodes[i].ln_Name = klabels[i];
+        AddTail(&klist, &knodes[i]);
+    }
+}
+
+static struct Gadget *kmk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w, WORD h, const char *label, UWORD id, ULONG place,
+                          ULONG t1, ULONG v1, ULONG t2, ULONG v2)
+{
+    struct NewGadget ng;
+    struct Gadget *g;
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_LeftEdge = x; ng.ng_TopEdge = y; ng.ng_Width = w; ng.ng_Height = h;
+    ng.ng_GadgetText = (UBYTE *)label; ng.ng_TextAttr = &app.ta; ng.ng_VisualInfo = app.vi;
+    ng.ng_GadgetID = id; ng.ng_Flags = place;
+    g = CreateGadget(kind, prev, &ng, t1, v1, t2, v2, TAG_END);
+    if (g) kgad[id] = g;
+    return g;
+}
+
+static BOOL k_create(IlaWin *w)
+{
+    struct Gadget *g;
+    WORD fw = app.fw, gh = app.fh + 6;
+    WORD x0 = w->win->BorderLeft + 6, y = w->win->BorderTop + 4;
+    WORD right = w->win->Width - w->win->BorderRight - 6;
+    WORD lh = w->win->Height - w->win->BorderBottom - 4 - y - 4 * (gh + 4);
+    memset(kgad, 0, sizeof(kgad));
+    compact_labels();
+    g = CreateContext(&w->glist);
+    if (!g) return FALSE;
+    g = kmk(g, LISTVIEW_KIND, x0, y, right - x0, lh, NULL, K_LIST, 0, GTLV_Labels, (ULONG)&klist, GTLV_ShowSelected, 0);
+    y += lh + 4;
+    g = kmk(g, CYCLE_KIND, x0, y, fw * 14, gh, NULL, K_COL, 0, GTCY_Labels, (ULONG)col_labels, TAG_IGNORE, 0);
+    g = kmk(g, INTEGER_KIND, x0 + fw * 19, y, fw * 7, gh, "dB", K_DB, PLACETEXT_LEFT, GTIN_MaxChars, 4, TAG_IGNORE, 0);
+    g = kmk(g, CHECKBOX_KIND, x0 + fw * 28, y, 26, gh, "Whole", K_WHOLE, PLACETEXT_RIGHT, GTCB_Scaled, TRUE, TAG_IGNORE, 0);
+    y += gh + 4;
+    g = kmk(g, INTEGER_KIND, x0 + fw * 16, y, fw * 8, gh, "Max KB (0=any)", K_KB, PLACETEXT_LEFT, GTIN_Number, co_kb, GTIN_MaxChars, 5);
+    g = kmk(g, CHECKBOX_KIND, x0 + fw * 28, y, 26, gh, "Keep order", K_ORDER, PLACETEXT_RIGHT, GTCB_Checked, co.keep_order, GTCB_Scaled, TRUE);
+    y += gh + 4;
+    g = kmk(g, TEXT_KIND, x0, y, right - x0, gh, NULL, K_MSG, 0, GTTX_Text, (ULONG)co_msg, GTTX_Border, TRUE);
+    y += gh + 4;
+    g = kmk(g, BUTTON_KIND, x0, y, fw * 10, gh, "Propose", K_PROPOSE, PLACETEXT_IN, TAG_IGNORE, 0, TAG_IGNORE, 0);
+    g = kmk(g, BUTTON_KIND, x0 + fw * 12, y, fw * 22, gh, "Make compact module", K_GO, PLACETEXT_IN, TAG_IGNORE, 0, TAG_IGNORE, 0);
+    return g != NULL;
+}
+
+static void k_update(IlaWin *w)
+{
+    int ok = co_sel >= 0 && co_sel < co_rep.nchan;
+    if (!w->win || !kgad[K_GO]) return;
+    GT_SetGadgetAttrs(kgad[K_LIST], w->win, NULL, GTLV_Labels, ~0, TAG_END);
+    compact_labels();
+    GT_SetGadgetAttrs(kgad[K_LIST], w->win, NULL, GTLV_Labels, (ULONG)&klist, GTLV_Selected, ok ? co_sel : ~0, TAG_END);
+    GT_SetGadgetAttrs(kgad[K_COL], w->win, NULL, GTCY_Active, ok && co.col[co_sel] < 4 ? co.col[co_sel] : 4, GA_Disabled, !ok, TAG_END);
+    GT_SetGadgetAttrs(kgad[K_DB], w->win, NULL, GTIN_Number, ok ? co.db[co_sel] : 0, GA_Disabled, !ok, TAG_END);
+    GT_SetGadgetAttrs(kgad[K_WHOLE], w->win, NULL, GTCB_Checked, ok && co.whole[co_sel], GA_Disabled, !ok, TAG_END);
+    GT_SetGadgetAttrs(kgad[K_MSG], w->win, NULL, GTTX_Text, (ULONG)co_msg, TAG_END);
+}
+
+static void k_read(void)                /* the fields as typed, also without Return */
+{
+    long v;
+    if (!kgad[K_KB] || !kgad[K_DB]) return;
+    co_kb = ((struct StringInfo *)kgad[K_KB]->SpecialInfo)->LongInt;
+    if (co_kb < 0) co_kb = 0;
+    if (co_kb > 2000) co_kb = 2000;
+    v = ((struct StringInfo *)kgad[K_DB]->SpecialInfo)->LongInt;
+    if (co_sel >= 0 && co_sel < co_rep.nchan) co.db[co_sel] = (int8_t)(v < -24 ? -24 : v > 12 ? 12 : v);
+}
+
+static void compact_drop(void)
+{
+    if (win_compact.win) winmgr_close(&win_compact);
+    co_rep.nchan = 0; co_sel = -1; co_msg[0] = 0;
+}
+
+static void k_progress(void *ud, int percent) { (void)ud; bar(&win_compact, kgad[K_MSG], percent); }
+
+static void compact_options(V2SOptions *o)
+{
+    v2s_defaults(o);
+    range(&o->start, &o->end);
+    if (row_ms10 != auto_ms10) o->row_samples = row_of_field();      /* else a row of its own choice */
+    o->progress = k_progress;
+}
+
+static void compact_propose(IlaWin *w)
+{
+    const VgmFile *v = vgmed_file();
+    V2SOptions o;
+    int ok;
+    if (!v) return;
+    compact_options(&o);
+    memset(&co, 0, sizeof co);
+    co_sel = -1;
+    app_status("Preparing the proposal...");
+    if (w->win) SetWindowPointer(w->win, WA_BusyPointer, TRUE, TAG_END);
+    ok = v2s_compact_propose(v, &o, &co_rep, &co);
+    if (w->win) SetWindowPointer(w->win, TAG_END);
+    snprintf(co_msg, sizeof co_msg, "%s", ok ? "A proposal: the fewest chords. Change it by ear." : co_rep.msg);
+    app_status("Proposal ready");
+}
+
+static void compact_open(void)
+{
+    if (!vgmed_file()) return;
+    if (!co_rep.nchan) compact_propose(&win_v2s);
+    winmgr_open(&win_compact);
+}
+
+static void compact_go(IlaWin *w)
+{
+    const VgmFile *v = vgmed_file();
+    static V2SReport r;
+    V2SOptions o;
+    V2CReport cr;
+    Song *n;
+    int ok;
+    if (!v) return;
+    k_read();
+    if (app.modified && !req_confirm("IlaMED", "Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
+    n = song_new();
+    if (!n) return;
+    compact_options(&o);
+    co.max_bytes = (int)co_kb * 1000;
+    app_status("Making the compact module...");
+    SetWindowPointer(w->win, WA_BusyPointer, TRUE, TAG_END);
+    ok = v2s_compact(v, &o, &co, n, &r, &cr);
+    SetWindowPointer(w->win, TAG_END);
+    snprintf(co_msg, sizeof co_msg, "%s", r.msg);
+    if (!ok) { song_free(n); k_update(w); app_status("Conversion failed"); req_message("IlaMED", "Conversion failed:\n%s", r.msg); return; }
+    app_replace_song(n);
+    app_status("Compact module: %s", r.msg);
+    k_update(w);
+}
+
+static void k_handle(IlaWin *w, struct IntuiMessage *m)
+{
+    struct Gadget *g = (struct Gadget *)m->IAddress;
+    int ok = co_sel >= 0 && co_sel < co_rep.nchan;
+    if (m->Class == IDCMP_NEWSIZE) { k_read(); winmgr_rebuild(w); return; }
+    if (m->Class == IDCMP_RAWKEY) { app_handle_key(m); return; }
+    if (m->Class != IDCMP_GADGETUP) return;
+    switch (g->GadgetID) {
+    case K_LIST: k_read(); if (m->Code < (UWORD)co_rep.nchan) co_sel = m->Code; k_update(w); break;
+    case K_COL: if (ok) co.col[co_sel] = (uint8_t)(m->Code < 4 ? m->Code : V2C_OUT); k_read(); k_update(w); break;
+    case K_DB: case K_KB: k_read(); k_update(w); break;
+    case K_WHOLE: if (ok) co.whole[co_sel] = (g->Flags & GFLG_SELECTED) != 0; k_read(); k_update(w); break;
+    case K_ORDER: co.keep_order = (g->Flags & GFLG_SELECTED) != 0; break;
+    case K_PROPOSE: k_read(); compact_propose(w); k_update(w); break;
+    case K_GO: compact_go(w); break;
+    }
+}
+
+static void k_render(IlaWin *w) { k_update(w); }
+
+IlaWin win_compact = {
+    "vgmcompact", "IlaMED - Compact module",
+    150, 90, 520, 300, 440, 220, TRUE,
+    0,
+    k_create, NULL, k_render, k_handle, k_update,
+    NULL, NULL, NULL, NULL
+};
+
 static void handle(IlaWin *w, struct IntuiMessage *m)
 {
     struct Gadget *g = (struct Gadget *)m->IAddress;
@@ -443,6 +630,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case C_KEEP: keep_vgm = (g->Flags & GFLG_SELECTED) != 0; break;
     case C_CONVERT: convert(w); break;
     case C_ASSIST: assist_open(w); break;
+    case C_COMPACT: compact_open(); break;
     case C_CLOSE: winmgr_close(w); break;
     }
 }
@@ -450,11 +638,11 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
 static void render(IlaWin *w) { update(w); }
 
 /* called by the VGM editor when another VGM is loaded */
-void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); }
+void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); compact_drop(); }
 
 IlaWin win_v2s = {
     "vgmconv", "IlaMED - VGM to module",
-    120, 80, 520, 300, 460, 220, TRUE,
+    120, 80, 560, 300, 520, 220, TRUE,
     0,
     create, NULL, render, handle, update,
     NULL, NULL, NULL, NULL

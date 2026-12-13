@@ -16,6 +16,7 @@
 #include "fmt_mod.h"
 #include "spc/spc.h"
 #include "vgm/v2s_assist.h"
+#include "vgm/v2s_compact.h"
 #include "vgm/vgm2song.h"
 
 #define CONVERT_STACK (4 * WORKER_STACK)
@@ -98,6 +99,9 @@ static void percent_made(void *ud, int percent)
 }
 
 static LONG plain_job(void *data) { (void)data; return vgm_to_song(vgm, &options, song, &report); }
+static const V2COptions *columns;
+static V2CReport compacted;
+static LONG compact_job(void *data) { (void)data; return v2s_compact(vgm, &options, columns, song, &report, &compacted); }
 static LONG propose_job(void *data) { (void)data; return v2s_assist_propose(vgm, &options, song, &plan, message, sizeof message); }
 static LONG apply_job(void *data)
 {
@@ -239,6 +243,26 @@ Song *convert_vgm(const VgmFile *file, const V2SOptions *given, int assisted_way
     if (ok) return song;
     song_free(song);
     buf_free(&module);
+    say("Nothing was converted.");
+    return NULL;
+}
+
+/* The compact module: the same, with the columns the view chose. */
+Song *convert_vgm_compact(const VgmFile *file, const V2SOptions *given, const V2COptions *c, char *msg, int size)
+{
+    int ok;
+    mod_waiting = 0;
+    vgm = file, columns = c;
+    options = *given;
+    options.progress = percent_made;
+    song = song_new();
+    if (!song) { say("There is not enough memory to convert."); return NULL; }
+    report.msg[0] = 0;
+    ok = run(compact_job, "Making the compact module");
+    copy_text(msg, report.msg[0] ? report.msg : "The conversion could not run: memory may be short.", (ULONG)size);
+    if (ok) { keep_vgm(); say(msg); return song; }
+    tell_text("IlaMED - Compact module", msg);
+    song_free(song);
     say("Nothing was converted.");
     return NULL;
 }

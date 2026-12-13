@@ -23,6 +23,7 @@
 #include "sampleops.h"
 #include "synthedit.h"
 #include "vgm/vgm2song.h"
+#include "vgm/v2s_compact.h"
 
 struct Screen;
 struct DrawInfo;
@@ -140,6 +141,7 @@ void convert_vgm_batch(char (*paths)[PATH_BYTES], int n);   /* each VGM a song o
 void import_vgm_files_asked(void);              /* File > Import VGM files as songs... */
 void song_imported(int idx);                    /* songs were added: go to idx, the project is modified */
 Song *convert_vgm(const VgmFile *file, const V2SOptions *options, int assisted_way);
+Song *convert_vgm_compact(const VgmFile *file, const V2SOptions *options, const V2COptions *columns, char *msg, int size);
 void  convert_vgm_save(const char *drawer);
 
 /* A song made by a conversion in place of the live one, not saved yet (Save offers an .ilmd beside source); a VGM's

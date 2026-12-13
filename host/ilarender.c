@@ -11,6 +11,10 @@
  *   ilarender ilbplay <in.ilb> <out.wav> [song] [seconds]   play it with the C player
  *   ilarender info   <song>             the songs of the project and its instruments
  *   (ILA_SONG=n renders / tomod-s the project's song n)
+ *   ilarender compact <in.vgm> <out.ilmd> [columns] [KB]   a 4-channel module for games, its samples whole chords.
+ *                                                columns: "3;8,7,6;5;2" = the chip's channels on Paula 1-4, from 1
+ *                                                (the first three are arranged to balance left and right); after a
+ *                                                channel -7 = dB, * = kept whole; "name:ch" for another chip
  *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
  *
  * License: GPL-2.0-or-later
@@ -22,6 +26,7 @@
 #include "vgm/vgmplay.h"
 #include "ila_math.h"
 #include "vgm/vgm2song.h"
+#include "vgm/v2s_compact.h"
 #include "song.h"
 #include "player.h"
 #include "fmt_ilamed.h"
@@ -225,6 +230,58 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
 }
 
 static void print_progress(void *ud, int percent) { (void)ud; fprintf(stderr, "progress %d %ld\n", percent, (long)clock()); }
+
+static int cmd_compact(const char *in, const char *out, const char *cols, int kb)
+{
+    uint32_t n;
+    uint8_t *d = ila_load_file(in, &n);
+    VgmFile v;
+    V2SOptions o;
+    static V2SReport r;
+    V2COptions c;
+    V2CReport cr;
+    Song *s;
+    char err[96];
+    int i, col = 0, ok, mchip = 0;
+    if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "cannot read %s\n", in); free(d); return 1; }
+    free(d);
+    v2s_defaults(&o);
+    if (getenv("ILA_V2C_ROW")) o.row_samples = (uint32_t)atoi(getenv("ILA_V2C_ROW"));
+    if (getenv("ILA_PROGRESS")) o.progress = print_progress;
+    vgm_analyse(&v, &o, &r);
+    memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col);
+    c.max_bytes = kb * 1000; c.keep_order = getenv("ILA_V2C_ORDER") != NULL;
+    if (!cols || !strcmp(cols, "auto")) {  /* the proposal */
+        cols = "";
+        if (!v2s_compact_propose(&v, &o, &r, &c)) { fprintf(stderr, "%s\n", r.msg); vgm_free(&v); return 1; }
+        for (col = 0; col < 4; col++) { printf("%s", col ? " |" : "columns:"); for (i = 0; i < r.nchan; i++) if (c.col[i] == col) printf(" %s", r.chan[i].name); }
+        printf("\n");
+    }
+    {   /* a bare number is a channel of the chip that plays most notes */
+        int cnt[VC_COUNT] = { 0 };
+        for (i = 0; i < r.nchan; i++) cnt[r.chan[i].chip] += r.chan[i].notes;
+        for (i = 0; i < VC_COUNT; i++) if (cnt[i] > cnt[mchip]) mchip = i;
+    }
+    while (*cols) {
+        char name[16] = ""; int ch = 0, l = 0, found = -1;
+        if (*cols == ';') { col++; cols++; continue; }
+        if (*cols == ',' || *cols == ' ') { cols++; continue; }
+        if (sscanf(cols, "%15[^:;,]:%d%n", name, &ch, &l) != 2) { name[0] = 0; if (sscanf(cols, "%d%n", &ch, &l) != 1) break; }
+        for (i = 0; i < r.nchan && found < 0; i++) if (r.chan[i].ch == ch - 1 && (name[0] ? !strcmp(name, vgm_chip_name(r.chan[i].chip)) : (int)r.chan[i].chip == mchip)) found = i;
+        cols += l;
+        if (found < 0 || col > 3) { fprintf(stderr, "no channel %s%s%d, or more than four columns\n", name, name[0] ? ":" : "", ch); vgm_free(&v); return 1; }
+        c.col[found] = (uint8_t)col;
+        if (*cols == '-') { char *e; c.db[found] = (int8_t)strtol(cols, &e, 10); cols = e; }
+        if (*cols == '*') { c.whole[found] = 1; cols++; }
+    }
+    s = song_new();
+    ok = v2s_compact(&v, &o, &c, s, &r, &cr);
+    printf("%s\n", r.msg);
+    if (ok) printf("row %u samples, BPM %.2f, TPL %d, %d rows, samples step %d, lost %d, size %u%s\n", (unsigned)r.row_samples, r.bpm, r.tpl, r.rows, cr.step, cr.lost, (unsigned)cr.size, cr.fits ? "" : " (over the limit)");
+    if (ok) ok = ilmd_save(s, out);
+    song_free(s); vgm_free(&v);
+    return ok ? 0 : 1;
+}
 
 static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t rowsmp)
 {
@@ -664,6 +721,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
     if (argc >= 4 && !strcmp(argv[1], "vgmbatch")) return cmd_vgmbatch(argc, argv);
     if (argc >= 6 && !strcmp(argv[1], "resample")) return cmd_resample(argc, argv);
+    if (argc >= 4 && !strcmp(argv[1], "compact")) return cmd_compact(argv[2], argv[3], argc > 4 ? argv[4] : NULL, argc > 5 ? atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);

@@ -1165,6 +1165,7 @@ int main(int argc, char **argv)
     win_register(&win_vgm);
     win_register(&win_v2s);
     win_register(&win_assist);
+    win_register(&win_compact);
     win_register(&win_plugins);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);

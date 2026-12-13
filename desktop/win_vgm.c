@@ -19,6 +19,7 @@
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
 #include "vgm/v2s_assist.h"
+#include "vgm/v2s_compact.h"
 
 void export_set_result(const char *msg, const ModWarnings *w);    /* win_export.c */
 #include <stdio.h>
@@ -594,7 +595,8 @@ static int ab_only, csel = -1, cscroll;
 static char cinfo[256];
 
 static void assist_drop(void);
-static void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); }
+static void compact_drop(void);
+static void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); compact_drop(); }
 
 static int picked(void) { int i, n = 0; for (i = 0; i < rep.nchan; i++) n += pick[i]; return n; }
 
@@ -800,6 +802,109 @@ static void assist_draw(DWin *w, Rect r)
 
 DWin win_assist = { "vgmassist", "Assisted conversion", 0, 0, 0, 0, 24, 12, 62, 21, 56, 20, 0, 1, assist_draw, NULL, NULL, NULL };
 
+/* ---------------- compact module: the chip's channels on four, whole chords as samples (core/vgm/v2s_compact.c) ---------------- */
+static V2SReport  co_rep;
+static V2COptions co;
+static long       co_kb, co_db;
+static int        co_sel = -1, co_scroll;
+static char       co_msg[256];
+
+static void compact_drop(void)
+{
+    co_rep.nchan = 0; co_sel = -1; co_msg[0] = 0;
+    if (win_compact.open) win_close(&win_compact);
+}
+
+/* a row of its own choice, unless one was written in VGM to module */
+static void compact_options(V2SOptions *o)
+{
+    conv_options(o);
+    if (row_ms10 == auto_ms10) o->row_samples = 0;
+}
+
+static void compact_propose(void)
+{
+    V2SOptions o;
+    compact_options(&o);
+    memset(&co, 0, sizeof co);
+    co_sel = -1;
+    if (!v2s_compact_propose(&vf, &o, &co_rep, &co)) snprintf(co_msg, sizeof co_msg, "%s", co_rep.msg);
+    else snprintf(co_msg, sizeof co_msg, "A proposal: the fewest different chords. Change it by ear.");
+}
+
+static void compact_open(void)
+{
+    if (!loaded) return;
+    if (!co_rep.nchan) compact_propose();
+    win_open(&win_compact);
+}
+
+static void compact_go(void)
+{
+    V2SOptions o;
+    V2SReport rr;
+    V2CReport cr;
+    Song *n;
+    uint32_t len = 0;
+    uint8_t *v;
+    if (!loaded) return;
+    if (app.modified && !ui_confirm("Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
+    n = song_new();
+    if (!n) return;
+    compact_options(&o);
+    co.max_bytes = (int)co_kb * 1000;
+    if (!v2s_compact(&vf, &o, &co, n, &rr, &cr)) { song_free(n); snprintf(co_msg, sizeof co_msg, "%s", rr.msg); app_status("Conversion failed"); return; }
+    v = vgmed_serialise(&len);                  /* the VGM stays in the project */
+    if (v) { free(n->vgm_data); n->vgm_data = v; n->vgm_size = len; }
+    app_replace_song(n);
+    snprintf(co_msg, sizeof co_msg, "%s", rr.msg);
+    app_status("Compact module: %s", rr.msg);
+}
+
+static void compact_label(int i, char *buf, int n) { v2s_compact_label(&co_rep, &co, i, buf, n); }
+
+static void compact_draw(DWin *w, Rect r)
+{
+    int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y, lh, k;
+    static const char *const cols[5] = { "Paula 1", "Paula 2", "Paula 3", "Paula 4", "Out" };
+    static char id_db, id_kb;
+    Rect b;
+    (void)w;
+    if (!loaded) { ui_text(x, r.y + 6, PEN_BLACK, -1, "Open it from VGM to module."); return; }
+    lh = r.h - 8 - 4 * (bh + gap);
+    if (lh < fh * 3) lh = fh * 3;
+    if (ui_list((Rect){ x, r.y + 4, r.w - 12, lh }, co_rep.nchan, &co_sel, &co_scroll, compact_label) && co_sel >= 0) co_db = co.db[co_sel];
+    y = r.y + 4 + lh + gap;
+    b = (Rect){ x, y, 9 * fw, bh };
+    for (k = 0; k < 5; k++) {                   /* where the chosen channel goes */
+        int on = co_sel >= 0 && co_sel < co_rep.nchan && (k < 4 ? co.col[co_sel] == k : co.col[co_sel] > 3);
+        if (ui_toggle(b, cols[k], on) != on && co_sel >= 0 && co_sel < co_rep.nchan) co.col[co_sel] = (uint8_t)(k < 4 ? k : V2C_OUT);
+        b.x += b.w + gap;
+    }
+    b.x += gap;
+    ui_text(b.x, y + 3, PEN_BLACK, -1, "dB");
+    if (ui_int_field((Rect){ b.x + 3 * fw, y, 6 * fw, bh }, &id_db, &co_db, -24, 12) && co_sel >= 0) co.db[co_sel] = (int8_t)co_db;
+    b.x += 10 * fw; b.w = 8 * fw;
+    k = co_sel >= 0 ? co.whole[co_sel] : 0;
+    if (ui_toggle(b, "Whole", k) != k && co_sel >= 0) co.whole[co_sel] = (uint8_t)!k;
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Max size KB (0=any)");
+    ui_int_field((Rect){ x + 20 * fw, y, 7 * fw, bh }, &id_kb, &co_kb, 0, 2000);
+    b = (Rect){ x + 30 * fw, y, 14 * fw, bh };
+    co.keep_order = ui_toggle(b, "Keep order", co.keep_order);
+    y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, co_msg);
+    y += bh + gap;
+    b = (Rect){ x, y, 10 * fw, bh };
+    if (ui_button(b, "Propose")) compact_propose();
+    b.x += b.w + gap * 2; b.w = 22 * fw;
+    if (ui_button(b, "Make compact module")) compact_go();
+    b.x += b.w + gap * 2;
+    ui_text(b.x, y + 3, PEN_DARK, -1, "Paula 4 is lent to the effects.");
+}
+
+DWin win_compact = { "vgmcompact", "Compact module", 0, 0, 0, 0, 22, 11, 76, 26, 69, 14, 0, 1, compact_draw, NULL, NULL, NULL };
+
 static void v2s_draw(DWin *w, Rect r)
 {
     int fw = ui_fw(), fh = ui_fh(), bh = fh + 6, gap = 4, x = r.x + 6, y, lh;
@@ -829,6 +934,8 @@ static void v2s_draw(DWin *w, Rect r)
         b.x += b.w + gap * 3;
         ui_text(b.x, y + 3, PEN_BLACK, -1, "Sample Hz");
         ui_int_field((Rect){ b.x + 10 * fw, y, 8 * fw, bh }, &rate_id, &conv_rate, 4000, 48000);
+        b.x += 18 * fw + gap * 3; b.w = 11 * fw;
+        conv_keep_vgm = ui_toggle(b, "Keep VGM", conv_keep_vgm);
     }
     y += bh + gap;
     ui_text(x, y + 3, PEN_BLACK, -1, cinfo);
@@ -838,13 +945,13 @@ static void v2s_draw(DWin *w, Rect r)
         if (ui_button(b, "Convert")) convert();
         b.x += b.w + gap * 2; b.w = 24 * fw;
         if (ui_button(b, "Assisted conversion")) assist_open();
+        b.x += b.w + gap * 2; b.w = 10 * fw;
+        if (ui_button(b, "Compact...")) compact_open();
         b.x += b.w + gap * 2; b.w = 20 * fw;
         if (ui_button(b, quality_name[conv_quality])) conv_quality = (conv_quality + 1) % 3;
-        b.x += b.w + gap * 2; b.w = 11 * fw;
-        conv_keep_vgm = ui_toggle(b, "Keep VGM", conv_keep_vgm);
         b.x += b.w + gap * 2;
         ui_text(b.x, y + 3, PEN_DARK, -1, "Lossy: compare with the original.");
     }
 }
 
-DWin win_v2s = { "vgmconv", "VGM to module", 0, 0, 0, 0, 20, 10, 80, 26, 60, 12, 0, 1, v2s_draw, NULL, NULL, NULL };
+DWin win_v2s = { "vgmconv", "VGM to module", 0, 0, 0, 0, 20, 10, 80, 26, 76, 12, 0, 1, v2s_draw, NULL, NULL, NULL };

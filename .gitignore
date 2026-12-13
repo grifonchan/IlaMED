@@ -5,3 +5,4 @@ host/tests/out/
 testdata/
 deps/
 dist/
+__pycache__/
