@@ -19,7 +19,7 @@
 ;        song: the sequencer, then the mixed channels' next block. Interrupt level 1 (software), see below.
 ;   ilb0_hw(a0 ctx)              the hardware channels: what the last ilb0_tick decided, sent to Paula. Call it at the
 ;        timer interrupt, before asking for the next ilb0_tick. -> d0 = channels whose DMA it switched off (to start)
-;   ilb0_dmaon(a0 ctx)           ~576 E-clock ticks after ilb0_hw: the restarted channels play
+;   ilb0_dmaon(a0 ctx)           ~800 E-clock ticks after ilb0_hw: the restarted channels play
 ;   ilb0_setloop(a0 ctx)         ~576 E-clock ticks after ilb0_dmaon: their loops (or the silent word)
 ;   ilb0_hwstart(a0 ctx)         first start: mixed channels on, the first block's hardware state (after one ilb0_tick)
 ;   ilb0_off(a0 ctx)             all 4 channels off, volumes 0
@@ -53,7 +53,8 @@ ILB0_TRACKS     equ 8
 PAL_E100        equ 70937900                    ; E-clock x 100
 NTSC_E100       equ 71590900
 DEF_MIXPER      equ 322                         ; 11015 Hz
-DMADELAY        equ 576
+DMADELAY        equ 800                         ; channel off to on: Paula may take two words (4 x period clocks) to let the old sound go
+LOOPDELAY       equ 576                         ; on to the loop's registers
 
 ; ---- the context --------------------------------------------------------------------------------------------------
         rsreset
@@ -730,7 +731,21 @@ shr64:
 
 ; the period of a note: a1 = instrument record, d0.w = note -> d0.l. uses d1-d6, a0
 note_period:
-        moveq   #0,d5
+        move.l  24(a1),d1               ; ProTracker's table for the notes 1..36?
+        and.l   #$ffffff,d1
+        beq     .calc
+        move.b  24(a1),d2
+        ext.w   d2
+        add.w   d0,d2
+        subq.w  #1,d2
+        cmp.w   #36,d2
+        bcc     .calc
+        lea     0(a3,d1.l),a0
+        add.w   d2,d2
+        moveq   #0,d0
+        move.w  0(a0,d2.w),d0
+        rts
+.calc:  moveq   #0,d5
         move.w  16(a1),d5
         lsl.l   #8,d5
         move.b  22(a1),d5               ; the period of C-2, 8 fraction bits
@@ -1240,6 +1255,7 @@ do_row:
         move.b  d1,v_delay(a4)
 .k3:    dbra    d2,.k1
         clr.b   v_retrig(a4)
+        clr.b   v_cut(a4)               ; a cut past the row's end never comes
         btst    #5,d3
         beq     .nb
         clr.b   v_delay(a4)
@@ -1275,7 +1291,13 @@ do_row:
         move.b  v_cmd1(a4),d0
         move.b  v_arg1(a4),d1
         bsr     rowfx
-        move.l  v_base(a4),v_period(a4)
+        btst    #6,c_mask(a5)           ; ProTracker's E9y without a note: the sample starts again now
+        beq     .nrt
+        tst.b   v_inst(a4)
+        beq     .nrt
+        moveq   #0,d0
+        bsr     trigger
+.nrt:   move.l  v_base(a4),v_period(a4)
         bsr     hold_peek
         tst.w   v_hold(a4)
         bmi     .nx
@@ -1560,6 +1582,31 @@ t00:    tst.w   d1
 .p2:    and.w   #15,d1
 .x:     tst.w   d1
         beq     .r
+        movem.l d2-d3/a1,-(sp)
+        move.w  d1,d3
+        move.b  v_inst(a4),d0
+        bsr     inst_rec
+        beq     .na
+        move.l  24(a1),d0               ; ProTracker's table: up from the first note that is not over the pitch
+        and.l   #$ffffff,d0
+        beq     .na
+        lea     0(a3,d0.l),a1
+        move.l  v_base(a4),d2
+        moveq   #35,d1
+        moveq   #0,d0
+.s:     move.w  (a1)+,d0
+        cmp.l   d0,d2
+        dbge    d1,.s
+        cmp.w   d3,d1                   ; the notes left over it
+        blt     .na
+        add.w   d3,d3
+        move.w  -2(a1,d3.w),d0
+        sub.l   d2,d0
+        move.l  d0,d5
+        movem.l (sp)+,d2-d3/a1
+        rts
+.na:    move.w  d3,d1
+        movem.l (sp)+,d2-d3/a1
         add.w   d1,d1
         lea     dn16w(pc),a0
         move.w  0(a0,d1.w),d0
@@ -2648,8 +2695,6 @@ ilb0_install:
         move.b  d2,CIATALO(a1)
         lsr.w   #8,d2
         move.b  d2,CIATAHI(a1)
-        move.b  #DMADELAY&255,CIATBLO(a1)
-        move.b  #DMADELAY>>8,CIATBHI(a1)
         bsr     ilb0_hwstart
         move.w  d0,d2
         lea     CIAB,a1
@@ -2701,9 +2746,11 @@ ilb0_remove:
         movem.l (sp)+,a2/a6
         rts
 
-; timer B one-shot (DMADELAY): a2 = drv, a1 = CIAB
+; timer B one-shot (DMADELAY, then LOOPDELAY): a2 = drv, a1 = CIAB
 start_tb:
         clr.b   d_tog(a2)
+        move.b  #DMADELAY&255,CIATBLO(a1)
+        move.b  #DMADELAY>>8,CIATBHI(a1)
         move.b  #$19,CIACRB(a1)         ; start, one-shot, load
         rts
 
@@ -2718,6 +2765,8 @@ lev6:   movem.l d0-d1/a0-a2/a6,-(sp)
         beq     .ta
         not.b   d_tog(a2)
         beq     .loop
+        move.b  #LOOPDELAY&255,CIATBLO(a1)
+        move.b  #LOOPDELAY>>8,CIATBHI(a1)
         move.b  #$19,CIACRB(a1)         ; again, for the loops
         move.l  d0,-(sp)
         bsr     ilb0_dmaon

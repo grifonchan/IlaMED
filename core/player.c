@@ -15,6 +15,7 @@ static const uint8_t sine_tab[32] = {
 
 /* period table: notes 1..96 x finetune -8..7, built once */
 static int32_t g_ptab[NOTE_MAX + 1][16];
+static int32_t g_paula[NOTE_MAX + 1][16];      /* the same in Paula's whole periods: ProTracker's table, and over it rounded as the game player does */
 static int g_ptab_ok;
 
 static void build_ptab(void)
@@ -23,7 +24,9 @@ static void build_ptab(void)
     for (n = 1; n <= NOTE_MAX; n++)
         for (f = 0; f < 16; f++) {
             double semis = (n - NOTE_BASE) + (f - 8) / 8.0;
+            double c2 = (double)(uint32_t)((double)PAL_CLOCK / (PT_C2_RATE * ila_exp2((f - 8) / 96.0)) * 256.0 + 0.5) / 256.0;
             g_ptab[n][f] = (int32_t)(428.0 * 16.0 / ila_exp2(semis / 12.0) + 0.5);
+            g_paula[n][f] = (n <= 36 ? pt_periods[(f - 8) & 15][n - 1] : (int32_t)(c2 / ila_exp2((n - NOTE_BASE) / 12.0) + 0.5)) * 16;
         }
     g_ptab_ok = 1;
 }
@@ -38,11 +41,22 @@ int32_t player_note_period(int note, int finetune)
     return g_ptab[note][finetune + 8];
 }
 
+/* A ProTracker song plays on Paula's whole periods, as the game player and the Amiga: the fraction of a period would slide the
+ * phase between the channels, and where they sound together the level comes out different. */
+static int whole_periods(const Player *p, const Instrument *in)
+{
+    return (p->song->flags & SONGF_PT_SWAP) && in->type == INST_SAMPLE && !in->synth && in->smp.base_rate == PT_C2_RATE;
+}
+
 /* a chip instrument has no lowest note: its transpose may take it below C-1
  * (low drums and basses of converted VGMs), an octave down = twice the period */
-static int32_t instr_period(const Instrument *in, int note, int finetune)
+static int32_t instr_period(const Player *p, const Instrument *in, int note, int finetune)
 {
     int k = 0;
+    if (whole_periods(p, in) && note >= 1 && note <= NOTE_MAX && finetune >= -8 && finetune <= 7) {
+        if (!g_ptab_ok) build_ptab();
+        return g_paula[note][finetune + 8];
+    }
     if (in->type == INST_CHIP)
         while (note < 1 && k < 5) { note += 12; k++; }
     return player_note_period(note, finetune) << k;
@@ -132,6 +146,7 @@ static void apply_voice(Player *p, int tr)
     int vol = t->vol + t->trem_out;
     uint64_t hz;
     if (!in || per <= 0) return;
+    if (whole_periods(p, in)) per = ((t->period + t->arp_out) & ~15) + t->vib_out / 16 * 16;      /* (the vibrato is cut towards zero) */
     if (in->synth && t->syn.active) { per = medsynth_period(&t->syn, per); vol = medsynth_volume(&t->syn, vol < 0 ? 0 : vol, (s->flags & SONGF_MED_MIX) != 0); }
     if (per < per_min(in)) per = per_min(in);
     if (vol < 0) vol = 0;
@@ -379,16 +394,16 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
             t->decay = in->hold > 0 ? in->decay : -1;
         }
         /* porta does not retrigger */
-        if (c->cmd == 0x03 || c->cmd == 0x05) {
-            t->porta_target = instr_period(in, n, ft);
+        if ((c->cmd == 0x03 || c->cmd == 0x05) && (t->period || !(s->flags & SONGF_PT_SWAP))) {      /* (ProTracker songs: the first note of a track sounds all the same) */
+            t->porta_target = instr_period(p, in, n, ft);
             return;
         }
         /* 0FFD: the pitch becomes the new note's, the sample is not replayed */
         if (cell_fx(c, 0x0F, 0xFD)) {
-            t->period = t->porta_target = instr_period(in, n, ft);
+            t->period = t->porta_target = instr_period(p, in, n, ft);
             return;
         }
-        t->period = instr_period(in, n, ft);
+        t->period = instr_period(p, in, n, ft);
     }
     if (!(t->wave & 0x04)) t->vib_pos = 0;
     if (!(t->wave & 0x40)) t->trem_pos = 0;
@@ -440,9 +455,9 @@ static void glissando(Player *p, PlayTrack *t)
     if (!in || !(t->wave & 8)) return;
     while (lo < hi) {
         int n = (lo + hi) / 2;
-        if ((instr_period(in, n, in->finetune) + 8) >> 4 <= per) hi = n; else lo = n + 1;
+        if ((instr_period(p, in, n, in->finetune) + 8) >> 4 <= per) hi = n; else lo = n + 1;
     }
-    t->arp_out = instr_period(in, lo, in->finetune) - t->period;
+    t->arp_out = instr_period(p, in, lo, in->finetune) - t->period;
 }
 
 static void med_mix_porta(Player *p, PlayTrack *t);
@@ -511,6 +526,12 @@ static void do_arpeggio(Player *p, PlayTrack *t, int arg)
     if (!arg || !t->instr || t->period <= 0) return;
     if (p->song->flags & SONGF_MED_MIX) x = ph == 0 ? arg >> 4 : ph == 1 ? arg & 15 : 0;
     else x = ph == 1 ? arg >> 4 : ph == 2 ? arg & 15 : 0;
+    if (x && whole_periods(p, &p->song->instr[t->instr])) {      /* ProTracker: up its table from the first note that is not over the pitch */
+        int n = 1, f = p->song->instr[t->instr].finetune + 8;
+        if (!g_ptab_ok) build_ptab();
+        while (n <= 36 && g_paula[n][f & 15] > t->period) n++;
+        if (n + x <= 36) { t->arp_out = g_paula[n + x][f & 15] - t->period; return; }
+    }
     t->arp_out = x ? (int32_t)((double)t->period / ila_exp2(x / 12.0) + 0.5) - t->period : 0;
 }
 
@@ -521,6 +542,15 @@ static void do_tremolo(PlayTrack *t, int mix)
     int d = (wave_at(t->wave >> 4, t->trem_pos, t->vib_pos & 32) * t->trem_depth) >> (mix ? 8 : 6);   /* (the ramp looks at the vibrato's half: ProTracker's slip) */
     t->trem_out = (t->trem_pos & 32) ? -d : d;
     t->trem_pos = (t->trem_pos + t->trem_speed) & 63;
+}
+
+/* the sample of the track starts again: period, volume and vibrato phase stay */
+static void retrigger(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    Instrument *in = &p->song->instr[t->instr];
+    if (in->smp.length) { mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0); t->snd = t->snd_next = t->instr; }
+    else if (p->song->flags & SONGF_PT_SWAP) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; }
 }
 
 static void row_effects_tick0(Player *p, int tr, Cell *c)
@@ -642,6 +672,7 @@ static void row_effects_tick0(Player *p, int tr, Cell *c)
             }
         }
     }
+    if ((p->song->flags & SONGF_PT_SWAP) && !midi && t->instr && cell_pt_retrig(c)) retrigger(p, tr);
 }
 
 static void row_effects_tick(Player *p, int tr)
@@ -680,10 +711,7 @@ static void row_effects_tick(Player *p, int tr)
     }
     if (t->cut_tick && p->tick == t->cut_tick) { t->vol = 0; t->cut_tick = 0; }
     if (((t->retrig && p->tick % t->retrig == 0) || (t->retrig_at && p->tick == t->retrig_at)) && t->instr) {
-        /* restart the sample only: period, volume and vibrato phase stay */
-        Instrument *in = &p->song->instr[t->instr];
-        if (in->smp.length) { mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0); t->snd = t->snd_next = t->instr; }
-        else if (p->song->flags & SONGF_PT_SWAP) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; }
+        retrigger(p, tr);
     }
 }
 
@@ -757,7 +785,7 @@ static void advance_row(Player *p)
     p->repeating = 0;
     if (p->next_row >= 0 && (p->next_row & 0x10000)) {     /* loop inside block */
         p->row = p->next_row & 0xffff;
-        p->next_row = -1;
+        p->next_row = p->next_seq = -1;                    /* a jump on the same row waits for the loop's last turn */
         return;
     }
     if (p->next_seq >= 0 || p->next_row >= 0) {

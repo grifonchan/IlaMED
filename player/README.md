@@ -58,10 +58,16 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 - **Strumento senza nota** nei brani ProTracker (bit 0x20 della cella): il suono in corso, arrivato alla fine o alla fine del loop,
   lascia il posto al loop del nuovo strumento. Chiede il player di IlaMED 0.63: uno più vecchio ignora il bit e cambia solo il volume.
   I driver Paula scrivono solo AUDxLC e AUDxLEN, il cambio lo fa l'hardware; un driver proprio usa `ilb_take_swap` (`ilb.h`).
-- **Driver Paula in C e 68020** (`ilb_paula_update`): quando una nota parte aspettano circa 0,8 ms tra lo spegnimento e la riaccensione del
+- **Altezze di ProTracker**: nei brani nati da un MOD ogni strumento ha la sua tabella di 36 periodi (byte 25-27 del record): il player la legge
+  per le note e per l'arpeggio invece di calcolare. **E9y su una riga senza nota** (bit 0x40 della cella) fa ripartire il suono anche sul
+  primo tick. Chiedono il player di IlaMED 0.64: uno più vecchio li ignora. Corretto nella 0.64: un taglio (18) oltre la fine della riga
+  spegneva la nota della riga dopo.
+- **Driver Paula in C e 68020** (`ilb_paula_update`): quando una nota parte aspettano circa 1,1 ms tra lo spegnimento e la riaccensione del
   canale. Fino alla 0.62, e nella prima 0.63, non aspettavano, e su un Amiga vero molte note non ripartivano (Paula guarda il bit del DMA solo
-  quando ha finito la parola che suona). Il driver 68000 ha sempre aspettato, con un timer. Controllo su una macchina vera:
-  `test_paula.c` + `host/tests/paula_log.py`.
+  quando ha finito una parola, e può volerne due: 4 x periodo, 0,97 ms a 856). Fino alla prima 0.64 tutti e tre aspettavano 0,8-0,9 ms e
+  perdevano circa l'1% delle note dopo un suono lento. Sotto periodo 1000 circa ora non se ne perde nessuna; più in basso può ancora succedere. Controllo su una macchina vera:
+  `test_paula.c` (lo compila `host/tests/paula_build.sh`) + `host/tests/paula_log.py`. Con il driver 68000 controlla anche i canali mixati.
+  Le note perse si contano con `make_slow_mod.py` (1359 ripartenze lente) + `paula_restarts.py`.
 - **Filtro** (0FF8/0FF9): `ilb_paula_update` e `ilb0_hw` scrivono il bit del LED (CIA-A, $BFE001 bit 1) solo quando il brano lo
   chiede, e non lo rimettono mai com'era: lo fa il gioco, se serve. Con il solo mixer software (`ilb_mix`) la richiesta resta in
   `p.filter` (1 spento, 2 acceso): la esegue chi manda il suono all'hardware, e poi la azzera.
@@ -110,7 +116,7 @@ if (ilb0_init(ctx, file, size, 0 /*brano*/, ILB0_LOOP, 0)) {    // file in chip 
 
 `ilb0_install` usa il timer A della CIA-B (il tick del brano, livello 6), il timer B (gli avvii dei campioni, come ptplayer) e
 l'interrupt software di livello 1 (il mixing di un tick, a priorità bassa; il vecchio vettore resta in catena). Senza `ilb0_install`
-si chiamano da sé `ilb0_hw` e `ilb0_tick` al timer, `ilb0_dmaon` e `ilb0_setloop` dopo circa 576 tick dell'E-clock: vedi
+si chiamano da sé `ilb0_hw` e `ilb0_tick` al timer, `ilb0_dmaon` dopo circa 800 tick dell'E-clock e `ilb0_setloop` dopo altri 576: vedi
 l'intestazione di `ilb_play000.s`. Le chiamate prendono gli argomenti nei registri (d0-d1/a0-a1 si perdono).
 
 Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i canali hardware indicati (bit 0-3), e il player

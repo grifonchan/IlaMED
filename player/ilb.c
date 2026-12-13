@@ -124,11 +124,21 @@ void ilb_stop(Ilb *p) { uint32_t i; p->stopped = 1; for (i = 0; i < ILB_MAX_TRAC
 
 uint32_t ilb_tick_hz100(const Ilb *p) { return p->bpm100 * 2u / 5u; }
 
-/* period of a note for an instrument record */
-static int32_t note_period(const uint8_t *in, int note)
+/* ProTracker's periods of the instrument, notes 1..36 (NULL = none) */
+static const uint8_t *pt_tab(const Ilb *p, const uint8_t *in)
 {
+    uint32_t off = be32(in + 24) & 0xFFFFFF;
+    return off ? p->file + off : 0;
+}
+
+/* period of a note for an instrument record */
+static int32_t note_period(const Ilb *p, const uint8_t *in, int note)
+{
+    const uint8_t *tab = pt_tab(p, in);
+    int n = note + (int8_t)in[24];
     int32_t k = note - NOTE_BASE;
     uint64_t pc2 = ((uint64_t)be16(in + 16) << 8) | in[22];        /* the period of C-2, 8 fraction bits */
+    if (tab && n >= 1 && n <= 36) return (int32_t)be16(tab + 2 * (n - 1));
     if (k >= 0) return (int32_t)((pc2 * dn16[k % 12] + ((uint64_t)1 << (23 + k / 12))) >> (24 + k / 12));
     k = -k;
     return (int32_t)(((pc2 * up12[k % 12] << (k / 12)) + ((uint64_t)1 << 23)) >> 24);
@@ -253,7 +263,7 @@ static void note_on(Ilb *p, IlbVoice *v, uint8_t note, int hasinst, uint32_t off
     tr = (int8_t)in[24]; nn = note + tr;
     if (nn < 1 && in[23] != 1) nn = 1;            /* a sample has a lowest note; a rendered chip instrument has none */
     if (nn > 96) nn = 96;
-    per = note_period(in, nn - tr);
+    per = note_period(p, in, nn - tr);
     for (k = 0; k < 2; k++) {
         if (v->cmd[k] == 0x15) per = fine_period(per, (int8_t)v->arg[k] - (int8_t)in[19]);
         if (v->cmd[k] == 0x0F && v->arg[k] == 0xFD) fd = 1;
@@ -289,7 +299,7 @@ static void do_row(Ilb *p)
             if (mask & 0x08) { v->cmd[0] = r[0]; v->arg[0] = r[1]; r += 2; }
             if (mask & 0x10) { v->cmd[1] = r[0]; v->arg[1] = r[1]; r += 2; }
         }
-        v->delay = 0;
+        v->delay = 0; v->cut = 0;             /* a cut past the row's end never comes */
         for (k = 0; k < 2; k++) {
             if (v->cmd[k] == 0x1F && v->arg[k] >> 4) v->delay = v->arg[k] >> 4;
             if (v->cmd[k] == 0x19) { if (v->arg[k]) v->last_offset = (uint32_t)v->arg[k] * 256; off = v->last_offset; }
@@ -344,6 +354,7 @@ static void do_row(Ilb *p)
             case 0x1D: p->next_row = (int16_t)arg; if (p->next_seq < 0) p->next_seq = (int16_t)(p->seq_pos + 1); break;
             }
         }
+        if ((mask & 0x40) && v->inst) trigger(p, v, 0);
         v->period = v->base;
         hold_peek(p, t);
         if (v->hold >= 0) hold_tick(v);
@@ -371,9 +382,21 @@ static int32_t porta_tick(Ilb *p, IlbVoice *v, int32_t arp)
     tr = (int8_t)in[24];
     while (lo < hi) {
         int n = (lo + hi) / 2;
-        if (note_period(in, n - tr) <= v->base) hi = n; else lo = n + 1;
+        if (note_period(p, in, n - tr) <= v->base) hi = n; else lo = n + 1;
     }
-    return note_period(in, lo - tr) - v->base;
+    return note_period(p, in, lo - tr) - v->base;
+}
+
+/* x semitones over the pitch: up ProTracker's table from its first note that is not over it, if there is a table and the note is in it */
+static int32_t arpeggio(const Ilb *p, const IlbVoice *v, int x)
+{
+    const uint8_t *in = inst_rec(p, v->inst), *tab = in ? pt_tab(p, in) : 0;
+    int n = 0;
+    if (tab) {
+        while (n < 36 && (int32_t)be16(tab + 2 * n) > v->base) n++;
+        if (n + x < 36) return (int32_t)be16(tab + 2 * (n + x));
+    }
+    return (int32_t)(((uint32_t)v->base * dn16[x]) >> 16);
 }
 
 static void tick_fx(Ilb *p, IlbVoice *v)
@@ -392,7 +415,7 @@ static void tick_fx(Ilb *p, IlbVoice *v)
         case 0x00:
             if (arg) {
                 int ph = p->tick % 3, x = ph == 1 ? arg >> 4 : ph == 2 ? arg & 15 : 0;
-                if (x) arp = (int32_t)(((uint32_t)v->base * dn16[x]) >> 16) - v->base;
+                if (x) arp = arpeggio(p, v, x) - v->base;
             }
             break;
         case 0x01: v->base = clamp_period(v, v->base - arg); break;

@@ -40,7 +40,8 @@ extern "C" {
 #define SONGF_MED_MIX    0x04   /* OctaMED Mix mode: pitch slides 01/02/11/12/21/22 work on the playback
                                    frequency in Hz as OctaMED's mix player does (measured on 1.03c) */
 #define SONGF_PT_SWAP    0x08   /* a ProTracker song: an instrument number without a note also changes the sound that
-                                   plays, when it comes to its end or to the end of its loop (cell_pt_swap) */
+                                   plays, when it comes to its end or to the end of its loop (cell_pt_swap); E9y without
+                                   a note also plays on tick 0 (cell_pt_retrig); the periods are Paula's whole ones */
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
@@ -264,8 +265,14 @@ void    note_name(int note, char out[4]);     /* "C#2", "---", "===" */
 /* playback rate (Hz) for note n of instrument; 16.16 fixed */
 uint64_t instr_note_rate(const Instrument *in, int note);
 
+/* ProTracker's periods: fine tune 0..7, -8..-1, then notes C-1..B-3. They are not the rounded equal temperament: 14 of the 36 notes
+ * of fine tune 0 are one lower, and two channels that sound together beat differently */
+extern const uint16_t pt_periods[16][36];
+
 /* SONGF_PT_SWAP: does the cell change the sound that plays to the loop of in, its instrument? */
 int cell_pt_swap(const Cell *c, const Instrument *in);
+/* the same songs: does the sample start again on the row's first tick? (1F0y = E9y on a row without a note) */
+int cell_pt_retrig(const Cell *c);
 
 #ifdef __cplusplus
 }

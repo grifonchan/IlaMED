@@ -258,6 +258,39 @@ finecell:
 .fcx:   movem.l (sp)+,d2/d3
         rts
 
+; arpeggio: d1 = semitones over the voice's pitch -> d2 = the period in ProTracker's table, 0 (Z) = none. uses d0, d3
+arp_table:
+        movem.l d1/d4/a0/a1,-(sp)
+        move.l  d1,d4
+        moveq   #0,d0
+        move.b  v_inst(a2),d0
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .no
+        move.l  24(a0),d0
+        and.l   #$ffffff,d0
+        beq   .no
+        move.l  c_file(a5),a0
+        add.l   d0,a0
+        move.l  v_base(a2),d3
+        moveq   #0,d0
+        moveq   #0,d2
+.l:     move.w  (a0,d0.l*2),d2          ; the first note that is not over the pitch
+        cmp.l   d2,d3
+        bge   .f
+        addq.l  #1,d0
+        cmp.l   #36,d0
+        blo   .l
+.no:    moveq   #0,d2
+        bra   .e
+.f:     add.l   d4,d0
+        cmp.l   #36,d0
+        bhs   .no
+        move.w  (a0,d0.l*2),d2
+.e:     movem.l (sp)+,d1/d4/a0/a1
+        tst.l   d2
+        rts
+
 ; d0 = note, a0 = instrument record -> d0 = Paula period
 note_period:
         movem.l d2-d4,-(sp)
@@ -266,6 +299,21 @@ note_period:
         rts
 ; the period of C-2 has 8 fraction bits (16(a0) the whole part, 22(a0) the fraction): the product with the semitone factor is 64 bits
 note_period1:
+        move.l  24(a0),d1               ; ProTracker's table for the notes 1..36?
+        and.l   #$ffffff,d1
+        beq   .calc
+        move.b  24(a0),d2
+        extb.l  d2
+        add.l   d0,d2
+        subq.l  #1,d2
+        cmp.l   #36,d2
+        bhs   .calc
+        move.l  c_file(a5),a1
+        add.l   d1,a1
+        moveq   #0,d0
+        move.w  (a1,d2.l*2),d0
+        rts
+.calc:
         moveq   #0,d2
         move.w  16(a0),d2
         lsl.l   #8,d2
@@ -960,6 +1008,7 @@ do_row:
         beq   .nt
         bsr     next_smp
 .nt:    clr.b   v_retrig(a2)
+        clr.b   v_cut(a2)               ; a cut past the row's end never comes
         bsr     note_on
 .vc:    tst.b   d3
         beq   .fx
@@ -976,7 +1025,13 @@ do_row:
         moveq   #0,d1
         move.b  v_arg1(a2),d1
         bsr     row_fx
-        move.l  v_base(a2),v_period(a2)
+        btst    #6,d5                   ; ProTracker's E9y without a note: the sample starts again now
+        beq   .nr
+        tst.b   v_inst(a2)
+        beq   .nr
+        moveq   #0,d1
+        bsr     trigger
+.nr:    move.l  v_base(a2),v_period(a2)
         bsr     hold_peek
         tst.w   v_hold(a2)
         blt   .nx
@@ -1107,6 +1162,12 @@ tick_fx1:
         and.b   #15,d1
 .ax:    and.l   #15,d1
         beq     .next
+        bsr     arp_table
+        beq   .eq
+        sub.l   v_base(a2),d2
+        move.l  d2,d7
+        bra     .next
+.eq:
         lea     dn16(pc),a0
         move.l  (a0,d1.l*4),d2
         move.l  v_base(a2),d3
@@ -2140,7 +2201,7 @@ ilb_paula_update:
         bra     .ch
 .go:    tst.w   d6
         beq     .done
-        moveq   #13,d0                  ; Paula looks at the DMA bit when the word it plays is over: turned on again
+        moveq   #17,d0                  ; Paula looks at the DMA bit when a word is over, and may take two (4 x period): turned on again
 .wo:    move.b  VHPOSR(a6),d1           ; before that, the old loop would go on (seen on a real A1200)
 .wo2:   cmp.b   VHPOSR(a6),d1
         beq   .wo2

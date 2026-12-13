@@ -1166,7 +1166,7 @@ livello) su brani veri, `ilb_test` (formato, dedup, tempo frazionario, guadagno,
 sotto vamos (anche con eco). Sui brani SNES (SPC) il baked segue l'editor con correlazione dell'inviluppo 0,97-0,999 su 7 di 8 file
 provati; sui brani OctaMED con eco o con molte tracce 0,90-0,997.
 
-**Differenze che restano**: l'altezza è quantizzata al periodo intero di Paula (fino a circa 0,5% sulle note molto acute, 9 cent), l'editor
+**Differenze che restano** (nei MOD di ProTracker le altezze sono invece le stesse): l'altezza è quantizzata al periodo intero di Paula (fino a circa 0,5% sulle note molto acute, 9 cent), l'editor
 usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia in più sopra gli 8 kHz); gli strumenti synth/hybrid di
 OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 20 e 2F, né 0FF1, 0FF4 e 0FF5 (il report li elenca); nei moduli OctaMED un hold prolungato da uno strumento senza nota, a cavallo di una
 ripetizione (16, 1E), può scartare di un passo di volume.
@@ -1181,6 +1181,12 @@ il volume, e il report dice quante volte succede. Vale solo per i brani nati da 
 `.ilmd`): nei moduli OctaMED e negli altri brani un numero di strumento da solo continua a cambiare soltanto il volume. Un progetto
 importato da un MOD con una versione precedente va reimportato. L'export **One row per tick** non può scrivere questi cambi e lo
 dice: per quei brani si usa **M.K.**; l'export OctaMED li scrive come numeri di strumento, che OctaMED legge a modo suo.
+L'**altezza delle note** viene dalla tabella di ProTracker, non dal calcolo: circa una nota su tre è più bassa di un periodo, e due
+canali che suonano insieme battono in un altro modo. Dalla 0.64 la usano l'editor e il player dei giochi (anche per l'arpeggio), e
+il brano suona uguale nei due. Nel file sono 72 byte per ogni finetune usato. Un player più vecchio li ignora e suona le altezze
+calcolate. Vale per i campioni alla frequenza normale (8287 Hz) dei brani nati da un MOD.
+Un **E9x su una riga senza nota** fa ripartire il suono anche sul primo tick, come in ProTracker: serve il player della **0.64**, e il
+report dice quante volte succede. Un **ECx** oltre la fine della riga non taglia niente; i player fino alla 0.63 tagliavano la nota dopo.
 Il ritardo della nota (ED), i tempi da 240 BPM, il filtro (E0), il glissando (E3) e le forme d'onda (E4, E7) chiedono il player di
 IlaMED 0.62 o più recente: uno più vecchio li ignora, e il report lo ricorda. Il **filtro** resta come lo lascia il brano, anche
 dopo la fine (come in ProTracker): il gioco, se vuole, lo rimette a posto quando esce.

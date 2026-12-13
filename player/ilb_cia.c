@@ -27,6 +27,9 @@ static void set_timer(void)
     ULONG hz100 = ilb_tick_hz100(song), t;
     if (!hz100) hz100 = 5000;
     t = (ULONG)(((unsigned long long)eclock * 100 + hz100 / 2) / hz100);   /* E-clock cycles per tick */
+#ifdef ILB_TIMER                                                            /* the 68000 player gives the latch itself: its mixer counts on it */
+    { extern ULONG ILB_TIMER; t = ILB_TIMER; }
+#endif
     if (t < 200) t = 200;
     if (t > 65535) t = 65535;
     CIAB_TALO = (UBYTE)t;                                                   /* the latch: used at the next underflow */

@@ -39,5 +39,6 @@ void     m0_lend(M0 *m, int mask);              /* the hardware channels the gam
 uint32_t m0_hwstart(M0 *m, const uint32_t *ring_addr);
 uint32_t m0_va(const M0 *m, const void *p);           /* the address Paula is given for p */
 const uint8_t *m0_ptr(const M0 *m, uint32_t va);      /* and back */
-#define DMADELAY_CC (576 * 5)                         /* the timer B one-shot, in colour clocks */
+#define DMADELAY_CC (800 * 5)                         /* the timer B one-shots, in colour clocks: channels off to on, */
+#define LOOPDELAY_CC (576 * 5)                        /* on to the loop's registers */
 #endif

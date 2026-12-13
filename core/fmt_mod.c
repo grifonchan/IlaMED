@@ -7,11 +7,6 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-static const uint16_t pt_periods[36] = {
-    856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453,
-    428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226,
-    214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120, 113
-};
 
 static void warn(ModWarnings *w, const char *fmt, ...)
 {
@@ -51,7 +46,7 @@ static int period_to_note(int per)
     int i, best = 0, bd = 100000;
     if (!per) return 0;
     for (i = 0; i < 36; i++) {
-        int dd = per > pt_periods[i] ? per - pt_periods[i] : pt_periods[i] - per;
+        int dd = per > pt_periods[0][i] ? per - pt_periods[0][i] : pt_periods[0][i] - per;
         if (dd < bd) { bd = dd; best = i; }
     }
     return best + 1;
@@ -850,7 +845,7 @@ static int export_song(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings *
                         if (in != was_in && in > 0 && was_in > 0) played[c] *= ila_pow2_semis(oct[in] - oct[was_in]);
                     }
                     if (slide != 1) {
-                        per = pt_periods[n - 1];
+                        per = pt_periods[0][n - 1];
                         if (smp) curft[c] = hdr_ft;
                         cur[c] = fine_period(n, curft[c]);
                         stop_row[c] = -1;

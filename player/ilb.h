@@ -29,11 +29,14 @@
  *              0x08 effect 1 (cmd, arg)  0x10 effect 2 (cmd, arg)   (OctaMED effect numbers)
  *              0x20 (no field) ProTracker's instrument without a note: the sound that plays gives way to the instrument's
  *              loop when it comes to its end or to the end of its own loop (players before IlaMED 0.63 ignore it)
+ *              0x40 (no field) ProTracker's E9y without a note: the sample also starts again on this row's first tick
+ *              (players before IlaMED 0.64 ignore it)
  *   instrument (28 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
  *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it), 22 u8 its fraction (1/256)
  *            18 u8 volume 0..64  19 s8 fine tune (-8..7, already in the period of C-2; 15xx replaces it)  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u8 period fraction  23 u8 lowest period the instrument may play (0 = 16; 1 = a rendered chip
  *            instrument, which has no lowest note)  24 s8 transposition (it is in the period of C-2; the player needs it for the limits of
- *            the note range: note + transposition is held between 1 and 96, 1 only for samples)  25..27 pad.
+ *            the note range: note + transposition is held between 1 and 96, 1 only for samples)  25..27 u24 offset of its 36 u16 periods of
+ *            the notes 1..36 (after transposition), ProTracker's own table; 0 = none, the period of C-2 is used (players before 0.64 always do)
  *            The sample data is signed 8-bit, 2-byte aligned.
  *
  *   The last 2 bytes of the file are zero: Paula plays them where a sample has no loop. The file must start at an even
