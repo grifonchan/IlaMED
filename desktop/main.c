@@ -9,6 +9,7 @@
 #include "fmt_mod.h"
 #include "fmt_med.h"
 #include "fmt_medexp.h"
+#include "fmt_bake.h"
 #include "spc/spc.h"
 #include "fmt_sample.h"
 #include "vgm/vgmplay.h"
@@ -266,7 +267,7 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -473,6 +474,8 @@ void app_request_export(void)
 }
 static const SDL_DialogFileFilter med_filter[] = { { "OctaMED", "med;mmd1;mmd2;mmd3" } };
 void app_request_export_med(int version) { med_export_version = version; SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_MED, window, med_filter, 1, NULL); }
+static const SDL_DialogFileFilter ilb_filter[] = { { "Game music (ILBK)", "ilb" } };
+void app_request_export_ilb(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_ILB, window, ilb_filter, 1, NULL); }
 void app_request_assist_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_ASSIST, window, mod_filter, 1, NULL); }
 static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
 void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
@@ -528,6 +531,20 @@ static void export_med(const char *path)
     if (!ok) { snprintf(pending_report, sizeof pending_report, "OctaMED export failed: %.200s", err); app_status("OctaMED export failed"); return; }
     med_export_report_text(&rep, pending_report, sizeof pending_report);
     app_status("Exported %s (MMD%d)", p, med_export_version & 0xFF);
+}
+
+static void export_ilb(const char *path)
+{
+    char p[1024];
+    size_t n = strlen(path);
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 4 || SDL_strcasecmp(path + n - 4, ".ilb")) ? ".ilb" : "");
+    app_stop();
+    app_lock();
+    bake_set_a500_rate(0);
+    ok = bake_save(app.song, p, pending_report, sizeof pending_report);
+    app_unlock();
+    app_status(ok ? "Exported %s (ILBK)" : "ILBK export failed: %s", p);
 }
 
 static void load_sample(const char *path)
@@ -590,6 +607,7 @@ static void handle_requests(void)
     case REQ_VGM_LOCATE: vgm_located(p); break;
     case REQ_ASSIST: assist_save_mod(p); break;
     case REQ_EXPORT_MED: export_med(p); break;
+    case REQ_EXPORT_ILB: export_ilb(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
     case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }

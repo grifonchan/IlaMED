@@ -113,6 +113,13 @@ static void export_draw(DWin *w, Rect r)
         b.x = x + 16 * fw; b.y = y; b.w = 40 * fw;
         hw8 = ui_toggle(b, "5-8 hw tracks: 8 channels, not Mix", hw8);   /* Mix: exact tempo; 8 channels: Paula, ten tempos */
     }
+    y += bh + gap;
+    {   /* ILBK: the file the game player reads (player/), every song of the project */
+        Rect b = { x + 16 * fw, y, 9 * fw, bh };
+        ui_text(x, y + 3, PEN_BLACK, -1, "Game player:");
+        if (ui_button(b, "ILBK...")) app_request_export_ilb();
+        ui_text(b.x + b.w + gap * 2, y + 3, PEN_BLACK, -1, "every song of the project, without the muted tracks");
+    }
     y += bh + gap * 2;
     if (last_msg[0]) {
         ui_text(x, y, PEN_BLACK, -1, last_msg);
@@ -126,4 +133,4 @@ static void export_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_export = { "export", "Export ProTracker MOD", 0, 0, 0, 0, 16, 14, 90, 22, 60, 12, 0, 1, export_draw, NULL, NULL, NULL };
+DWin win_export = { "export", "Export MOD, OctaMED, ILBK", 0, 0, 0, 0, 16, 14, 90, 24, 60, 14, 0, 1, export_draw, NULL, NULL, NULL };

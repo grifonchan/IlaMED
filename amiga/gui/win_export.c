@@ -7,6 +7,7 @@
 #include "../ila_amiga.h"
 #include "fmt_mod.h"
 #include "fmt_medexp.h"
+#include "fmt_bake.h"
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <stdio.h>
@@ -136,4 +137,31 @@ void export_med_dialog(void)
     else { snprintf(text, sizeof text, "Exported to %s\n\n", path); med_export_report_text(&rep, text + strlen(text), (int)sizeof text - (int)strlen(text)); }
     req_message("Export OctaMED module", "%s", text);
     app_status(ok ? "OctaMED module exported" : "OctaMED export failed");
+}
+
+/* ILBK, the file the game player (player/) reads: every song of the project */
+void export_ilb_dialog(void)
+{
+    static char rep[1200], text[1600];
+    char path[256];
+    const char *c;
+    char *o = text, *space = NULL;
+    Song *s = app.song;
+    int ok, col = 0;
+    snprintf(path, sizeof(path), "%s.ilb", s->name[0] ? s->name : "song");
+    if (!req_file("Export ILBK for games as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
+    app_stop();
+    app_lock();
+    bake_set_a500_rate(0);
+    ok = bake_save(s, path, rep, sizeof rep);
+    app_unlock();
+    for (c = rep; *c && o < text + sizeof text - 1; c++) {         /* lines of 60 at most: a requester does not wrap */
+        *o = *c;
+        if (*c == '\n') { col = 0; space = NULL; }
+        else { if (*c == ' ') space = o; if (++col > 60 && space) { *space = '\n'; col = (int)(o - space); space = NULL; } }
+        o++;
+    }
+    *o = 0;
+    choose("Export ILBK for games", "OK", text);
+    app_status(ok ? "ILBK exported" : "ILBK export failed");
 }

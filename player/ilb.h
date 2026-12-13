@@ -74,6 +74,7 @@ typedef struct IlbVoice {
     uint8_t  tvol;                 /* the track's own volume 0..64 */
     uint8_t  dry;                  /* not sent to the song's echo */
     uint8_t  minper;               /* lowest period of the instrument */
+    uint8_t  delay, dnote, dinst, dvol;   /* 1Fx0: the cell's note, instrument and volume wait for tick x (0 = none) */
 } IlbVoice;
 
 typedef struct Ilb {

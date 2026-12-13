@@ -125,7 +125,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
     for (c = 0; c < 4; c++) last[c] = -1;
     while (!p->stopped) {
         if (p->tick == 0) {
-            uint32_t key = ((uint32_t)p->seq_pos << 10) + p->row + 1, g = key * 2654435761u >> 18;
+            uint32_t key = ((uint32_t)p->seq_pos << 13) + p->row + 1, g = key * 2654435761u >> 18;
             while (seen[2 * g] && (uint32_t)seen[2 * g] != key) g = (g + 1) & 16383;
             if (seen[2 * g]) { back = seen[2 * g + 1]; break; }
             seen[2 * g] = (int32_t)key; seen[2 * g + 1] = total;

@@ -131,6 +131,7 @@ void load_sample_asked(void);
 void save_sample_asked(void);
 void export_mod_asked(void);
 void export_med_asked(void);
+void export_ilb_asked(void);
 void take_drop(const char *path);
 /* convert.c: a song made from SNES music or a VGM (NULL when none was made); convert_vgm_save writes the assisted
  * conversion's .mod once the song is in the window */

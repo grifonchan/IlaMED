@@ -127,7 +127,7 @@ $(W)/third_party/resid/%.o: WIN_FLAGS += -fno-strict-aliasing
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/sid_test
+host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/ptcmd_test $(H)/sid_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -144,6 +144,9 @@ $(H)/multisong_test: $(H)/host/tests/multisong_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/sid_test: $(H)/host/tests/sid_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/ptcmd_test: $(H)/host/tests/ptcmd_test.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/modtick_test: $(H)/host/tests/modtick_test.o $(H)/libilacore.a

@@ -690,7 +690,7 @@ Su FamiOS: **Channel...** (o Invio) apre colonna, livello e suono del canale sce
 
 **Limiti**: 255 suoni. Un brano troppo fitto (arrangiamenti con 8 voci indipendenti) dà il messaggio *Too many different chords*: escludi un canale o cambia le colonne. La riga del brano viene scelta da sola (terzine comprese); se ne scrivi una tua nel campo **Row** di VGM to module viene usata quella. Il punto di ripetizione del VGM viene mantenuto. Gli strumenti del modulo sono accordi, quindi **Resample** non può rifarli dal VGM: per cambiarli rifai il modulo. Sull'Amiga la conversione richiede molta Fast RAM (circa 5 MB al minuto per ogni canale scelto).
 
-Per metterlo in un gioco: salva il progetto e usa `ilarender bake` (sezione 22).
+Per metterlo in un gioco: **Export ILBK** (sezione 22).
 
 **Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note). L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
 
@@ -813,7 +813,7 @@ Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
 | `.syx` (o qualunque file) | Messaggio MIDI grezzo, per la finestra MIDI | sì | sì |
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | sì: MMD3, MMD2, MMD1 (sezione 13b) |
-| `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | `ilarender bake` |
+| `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | **Export ILBK**, `ilarender bake` |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
 | `.sid` | Musica del Commodore 64 (PSID v1–v4), nel VGM Editor: vedi sezione 10, [File SID](#file-sid-commodore-64) | sì (RSID no) | come `.vgm` |
@@ -853,6 +853,7 @@ La conversione richiede qualche secondo di calcolo, e più tempo sulle macchine 
 | Save | Amiga-S |
 | Save As... | Amiga-A |
 | Export ProTracker MOD... | Amiga-E |
+| Export ILBK for games... | |
 | Screen mode... | — |
 | About... | — |
 | Quit | Amiga-Q |
@@ -1026,7 +1027,7 @@ In alto c'è la barra dei menu, come sullo schermo Amiga. Un clic su un titolo a
 
 | Menu | Voci |
 |---|---|
-| **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export (MOD, OctaMED)...** (apre la finestra Export), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
+| **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export (MOD, OctaMED, ILBK)...** (apre la finestra Export), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
 | **Windows** | Le finestre, con le loro scorciatoie (**Ctrl-1** … **Ctrl-0**), più **Export** e **Plugins**. Un segno di spunta indica quelle aperte. In fondo **Reset layout**. |
 | **Settings** | **Show 2nd effect + volume columns**, **Edit mode**, **Follow playback**; **Quality** (Nearest, Linear, Cubic, Sinc: l'interpolazione del mixer); **Font**, **Zoom** (1x-4x), **Full screen** (**F11**); **Save settings** |
 | **MIDI** | Come il menu MIDI dell'Amiga (sezione 17): **Input Active**, **Input Channel** (All, 1-16), **Read Volume**, **Read Key-Up's**, **Send Out Input**, **Note Killing: also $Bx 7B 00**; **Reset Pitch/Presets**, **Send MIDI Reset**, **Controllers & Messages...** (**Ctrl-0**) |
@@ -1057,7 +1058,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
 | **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |
 | **MIDI** | Si apre con il bottone **MIDI** o **Ctrl-0**. In alto la porta, poi le voci del menu MIDI dell'Amiga come interruttori (**Input Active**, **Read Volume**, **Read Key-Up's**, **Send Out Input**, **In chan**, **Kill: Bx 7B 00**, **Reset pitch**, **MIDI reset**), sotto i controller 31-3F e i messaggi, come la finestra MIDI dell'Amiga (sezione 17). |
-| **Export ProTracker MOD** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**), **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati) oppure, fino a 4 tracce, **One row per tick**. **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
+| **Export MOD, OctaMED, ILBK** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**), **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati) oppure, fino a 4 tracce, **One row per tick**. **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
 I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore. Nei campi di testo (nomi, Loop, C-2 Hz, ms...) si clicca e si scrive: **Return** o **Tab** confermano, così come un clic fuori dal campo; **Esc** annulla. Mentre un campo è in modifica, la tastiera non suona note.
@@ -1133,7 +1134,10 @@ usato da due brani sta in memoria, e nel file, una volta sola.
 
 ## 22. Musica per giochi (ILBK)
 
-Per usare un brano in un gioco: `ilarender bake brano.ilmd brano.ilb` (accetta ogni formato che IlaMED legge) lo converte in un file
+Per usare un brano in un gioco si apre in IlaMED (va bene anche un MOD fatto altrove) e si sceglie **Export ILBK**: su desktop il bottone
+**ILBK...** della finestra Export (Ctrl-E), su Amiga **Project ▸ Export ILBK for games...**, su FamiOS **File ▸ Export ILBK for games...**. Alla fine compare il report. Dentro vanno
+tutti i brani del progetto, senza le tracce messe in muto. Da riga di comando: `ilarender bake brano.ilmd brano.ilb` (accetta ogni formato che
+IlaMED legge), dove si può anche scegliere la frequenza di mixing per l'Amiga 500 (dalla finestra è quella predefinita). Si ottiene un file
 compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula
 (il periodo di base dello strumento ha una frazione), pattern compressi. Il report dice cosa il player non ha (viene tolto) e se il brano ha l'eco.
 
@@ -1153,8 +1157,8 @@ Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`)
 "halve" di OctaMED), pan, separazione stereo, **eco** (Normal, Cross e SNES con il suo filtro; vuole un buffer di RAM dato dal
 chiamante con `ilb_set_echo_buffer`, senza il brano suona asciutto), limiti di nota e di periodo degli strumenti.
 
-**Effetti**: arpeggio, slide, portamento, vibrato, tremolo (07), hold/decay, salto/pausa, volume, velocità e tempo, slide fini, note cut, sample
-offset, retrigger, pan, **15xx** (finetune) e **0FFD** (cambia altezza senza ripartire: li usano le conversioni da SNES e VGM).
+**Effetti**: arpeggio, slide, portamento, vibrato, tremolo (07), hold/decay, salti, volume, velocità e tempo, slide fini, note cut, sample
+offset, retrigger, **ritardo della nota** (1Fx0, EDx di ProTracker), **ripetizione di un pezzo di blocco** (16, E6x) e **pausa** (1E, EEx), pan, **15xx** (finetune) e **0FFD** (cambia altezza senza ripartire: li usano le conversioni da SNES e VGM).
 
 **Verifiche** (`sh host/tests/run.sh`): il file suonato dal player C contro il render dell'editor (correlazione dell'inviluppo e
 livello) su brani veri, `ilb_test` (formato, dedup, tempo frazionario, guadagno, 15xx, 0FFD, eco) e il player asm identico a quello C
@@ -1163,7 +1167,14 @@ provati; sui brani OctaMED con eco o con molte tracce 0,90-0,997.
 
 **Differenze che restano**: l'altezza è quantizzata al periodo intero di Paula (fino a circa 0,5% sulle note molto acute, 9 cent), l'editor
 usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia in più sopra gli 8 kHz); gli strumenti synth/hybrid di
-OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 16, 1E, 20, 2B, 2F, né 0F F1-F5 (il report li elenca).
+OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 20 e 2F, né 0FF1, 0FF4 e 0FF5 (il report li elenca); nei moduli OctaMED un hold prolungato da uno strumento senza nota, a cavallo di una
+ripetizione (16, 1E), può scartare di un passo di volume.
+
+**MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F ed E1, E2, E5, E6, E9, EA, EB, EC, ED, EE.
+IlaMED non legge, e quindi non passa al player: **E0** (filtro), **E3** (glissando), **E4** ed **E7** (forma d'onda di vibrato e tremolo:
+resta la sinusoide), **EF** (invert loop), e 8xx nei MOD a 4 canali. Questi, non essendo letti, non compaiono nel report.
+Il ritardo della nota chiede il player di questa versione: un gioco che ne ha uno più vecchio va rifatto con il nuovo.
+
 Il report del convertitore va letto prima di usare un brano. La qualità della conversione SPC→brano (editor contro l'SPC originale)
 è un'altra cosa: su alcuni file (sfondi rumorosi, effetti) è bassa già nell'editor.
 

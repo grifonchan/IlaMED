@@ -152,7 +152,8 @@ static void trigger(Ilb *p, IlbVoice *v, uint32_t offset)
     v->smp = (const int8_t *)(p->file + be32(in));
     v->len = len; v->lstart = ls; v->llen = ll > 2 && ls + ll <= len ? ll : 0;
     v->pos = 0; v->frac = 0;
-    if (offset) { if (offset >= len) { v->smp = 0; return; } v->pos = offset; }
+    if (offset >= len) { if (!v->llen) { v->smp = 0; return; } offset = ls; }     /* past the end: in its loop, as ProTracker */
+    v->pos = offset;
     v->trig = 1;
 }
 
@@ -209,52 +210,68 @@ static void hold_peek(Ilb *p, uint32_t t)
     }
 }
 
+static void set_inst(Ilb *p, IlbVoice *v, uint8_t inst)
+{
+    const uint8_t *in;
+    v->inst = inst;
+    in = inst_rec(p, inst);
+    if (in) v->vol = in[18];
+}
+
+/* a note of the row, or one that waited for its tick; the row's effects are in v */
+static void note_on(Ilb *p, IlbVoice *v, uint8_t note, int hasinst, uint32_t off)
+{
+    const uint8_t *in = inst_rec(p, v->inst);
+    int k, tp = 0, tr, nn, fd = 0;
+    int32_t per;
+    if (note == NOTE_OFF) { v->vol = 0; return; }
+    if (!in) return;
+    for (k = 0; k < 2; k++) if (v->cmd[k] == 0x03 || v->cmd[k] == 0x05) tp = 1;
+    tr = (int8_t)in[24]; nn = note + tr;
+    if (nn < 1 && in[23] != 1) nn = 1;            /* a sample has a lowest note; a rendered chip instrument has none */
+    if (nn > 96) nn = 96;
+    per = note_period(in, nn - tr);
+    for (k = 0; k < 2; k++) {
+        if (v->cmd[k] == 0x15) per = fine_period(per, (int8_t)v->arg[k] - (int8_t)in[19]);
+        if (v->cmd[k] == 0x0F && v->arg[k] == 0xFD) fd = 1;
+    }
+    v->minper = in[23];
+    per = clamp_period(v, per);
+    if (tp && v->base) v->target = per;
+    else if (fd) { v->base = per; v->target = 0; }      /* 0FFD: the pitch changes, the sample goes on */
+    else {
+        v->base = per; v->vpos = v->tpos = 0; trigger(p, v, off);
+        if (hasinst) { v->hold = in[20] ? in[20] : -1; v->decay = in[20] ? in[21] : -1; }
+    }
+}
+
 static void do_row(Ilb *p)
 {
     const uint8_t *r = p->block + be16(p->block + 2 + 2 * (uint32_t)p->row);
     uint32_t n = *r++, t;
     for (t = 0; t < p->tracks; t++) {
         IlbVoice *v = &p->v[t];
-        uint8_t mask = 0, note = 0, vcol = 0;
-        int k, tp = 0;
+        uint8_t mask = 0, note = 0, inst = 0, vcol = 0;
+        int k;
         uint32_t off = 0;
         v->cmd[0] = v->cmd[1] = 0; v->arg[0] = v->arg[1] = 0;
         if (t < n) {
             mask = *r++;
             if (mask & 0x01) note = *r++;
-            if (mask & 0x02) { const uint8_t *in; v->inst = *r++; in = inst_rec(p, v->inst); if (in) v->vol = in[18]; }
+            if (mask & 0x02) inst = *r++;
             if (mask & 0x04) vcol = *r++;
             if (mask & 0x08) { v->cmd[0] = r[0]; v->arg[0] = r[1]; r += 2; }
             if (mask & 0x10) { v->cmd[1] = r[0]; v->arg[1] = r[1]; r += 2; }
         }
+        v->delay = 0;
         for (k = 0; k < 2; k++) {
-            if (v->cmd[k] == 0x03 || v->cmd[k] == 0x05) tp = 1;
+            if (v->cmd[k] == 0x1F && v->arg[k] >> 4) v->delay = v->arg[k] >> 4;
             if (v->cmd[k] == 0x19) { if (v->arg[k]) v->last_offset = (uint32_t)v->arg[k] * 256; off = v->last_offset; }
         }
+        if (v->delay) { v->dnote = note; v->dinst = inst; v->dvol = vcol; note = inst = 0; mask &= (uint8_t)~2; }
+        if (inst) set_inst(p, v, inst);
         v->retrig = 0;
-        if (note == NOTE_OFF) v->vol = 0;
-        else if (note) {
-            const uint8_t *in = inst_rec(p, v->inst);
-            if (in) {
-                int tr = (int8_t)in[24], nn = note + tr, fd = 0;
-                int32_t per;
-                if (nn < 1 && in[23] != 1) nn = 1;            /* a sample has a lowest note; a rendered chip instrument has none */
-                if (nn > 96) nn = 96;
-                per = note_period(in, nn - tr);
-                for (k = 0; k < 2; k++) {
-                    if (v->cmd[k] == 0x15) per = fine_period(per, (int8_t)v->arg[k] - (int8_t)in[19]);
-                    if (v->cmd[k] == 0x0F && v->arg[k] == 0xFD) fd = 1;
-                }
-                v->minper = in[23];
-                per = clamp_period(v, per);
-                if (tp && v->base) v->target = per;
-                else if (fd) { v->base = per; v->target = 0; }      /* 0FFD: the pitch changes, the sample goes on */
-                else {
-                    v->base = per; v->vpos = v->tpos = 0; trigger(p, v, off);
-                    if ((mask & 2) && !(v->cmd[0] == 0x0F && v->arg[0] == 0xFD) && !(v->cmd[1] == 0x0F && v->arg[1] == 0xFD)) { v->hold = in[20] ? in[20] : -1; v->decay = in[20] ? in[21] : -1; }
-                }
-            }
-        }
+        if (note) note_on(p, v, note, (mask & 2) != 0, off);
         if (vcol) v->vol = vclamp(vcol - 1);
         for (k = 0; k < 2; k++) {
             int cmd = v->cmd[k], arg = v->arg[k];
@@ -280,7 +297,8 @@ static void do_row(Ilb *p)
                 else if (arg == 0xFE) p->stopped = 1;
                 else if (arg == 0xFF) { v->smp = 0; v->trig = 0; }
                 break;
-            case 0x1F: if ((arg & 15) && !(arg >> 4)) v->retrig = (uint8_t)(arg & 15); break;
+            case 0x1F: if (arg & 15) v->retrig = (uint8_t)(arg & 15); break;
+            case 0x2B: p->bpm = (uint16_t)(240 + arg); p->bpm100 = (uint32_t)p->bpm * 100; calc_tick_len(p); break;
             case 0x2D: if (arg) { uint32_t t = 10u + (arg > 10 ? 10 : arg); p->bpm100 = (390625u + t) / (2u * t); p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2C: if (arg >= 8) { p->bpm100 = ((uint32_t)arg * 100000u + 132u) / 264u; p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
             case 0x2E: { int pn = (int8_t)arg; v->pan = (int8_t)(pn < -16 ? -16 : pn > 16 ? 16 : pn); break; }
@@ -303,6 +321,12 @@ static void tick_fx(Ilb *p, IlbVoice *v)
 {
     int k;
     int32_t vib = 0, arp = 0, trem = 0;
+    if (v->delay && p->tick == v->delay) {
+        v->delay = 0;
+        if (v->dinst) set_inst(p, v, v->dinst);
+        if (v->dnote) note_on(p, v, v->dnote, v->dinst != 0, 0);
+        if (v->dvol) v->vol = vclamp(v->dvol - 1);
+    }
     for (k = 0; k < 2; k++) {
         int cmd = v->cmd[k], arg = v->arg[k];
         switch (cmd) {
@@ -333,9 +357,9 @@ static void tick_fx(Ilb *p, IlbVoice *v)
         case 0x0A: case 0x0D: volslide(v, arg); break;
         }
     }
+    if (v->cut && p->tick == v->cut) { v->vol = 0; v->cut = 0; }
     if (v->retrig && p->tick % v->retrig == 0 && v->inst) trigger(p, v, 0);
     if (v->hold >= 0) hold_tick(v);
-    if (v->cut && p->tick == v->cut) { v->vol = 0; v->cut = 0; }
     v->period = clamp_period(v, v->base + vib + arp);
     v->vout = vclamp(v->vol + trem);
 }

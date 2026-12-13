@@ -69,7 +69,7 @@ static int build(int menu, MItem *it)
         ITEM("Load...", "Ctrl-O", M_LOAD);
         ITEM("Save", "Ctrl-S", M_SAVE);
         ITEM("Save As...", "Ctrl-Shift-S", M_SAVEAS);
-        ITEM("Export (MOD, OctaMED)...", "Ctrl-E", M_EXPORT);
+        ITEM("Export (MOD, OctaMED, ILBK)...", "Ctrl-E", M_EXPORT);
         ITEM("Load sample...", NULL, M_SAMPLE);
         ITEM("Import VGM files as songs...", NULL, M_VGM_BATCH);
         SEP();

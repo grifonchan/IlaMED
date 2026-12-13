@@ -22,6 +22,7 @@
 #include "ila_libc.h"
 #include "fmt_ilamed.h"
 #include "fmt_med.h"
+#include "fmt_bake.h"
 #include "fmt_sample.h"
 
 extern struct Library *AslBase;
@@ -531,4 +532,51 @@ void export_med_asked(void)
     text_wrap(report, 70);
     say2("Exported: ", file_part(path));
     ask_yes(app.window, "Export OctaMED module", report, "OK");
+}
+
+/* ILBK, the file the game player (player/) reads: every song of the project */
+static char ilb_report[2400];
+static int ilb_made;
+
+static int write_ilb(const char *path, void *data)
+{
+    uint8_t *d = NULL;
+    uint32_t n = 0;
+    int ok;
+    (void)data;
+    freeze_chip_instruments();
+    audio_lock();
+    bake_set_a500_rate(0);
+    ok = ilb_made = bake_project(app.song, &d, &n, ilb_report, sizeof ilb_report);
+    audio_unlock();
+    ok = ok && save_whole(path, d, n, NULL);
+    free(d);
+    return ok;
+}
+
+void export_ilb_asked(void)
+{
+    static struct SaveAsKind kind = {"Export as ILBK, for games", "#?.ilb", ".ilb", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80];
+    int done;
+    if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
+    if (playing()) play_stop();
+    safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 6);
+    add_text(untitled + text_length(untitled), ".ilb");
+    kind.untitled = untitled;
+    kind.drawer = song_drawer[0] ? song_drawer : NULL;
+    copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
+    say("Exporting...");
+    ilb_made = 1;
+    ilb_report[0] = 0;
+    done = saveas_ask(app.window, &kind, path, sizeof path, write_ilb, NULL);
+    if (done == SAVEAS_FAILED) {
+        if (ilb_made) tell("The music could not be exported to ", path, ": the disk may be full or write-protected.");
+        else tell("The music was not exported. ", ilb_report, NULL);
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    text_wrap(ilb_report, 70);
+    say2("Exported: ", file_part(path));
+    ask_yes(app.window, "Export ILBK for games", ilb_report, "OK");
 }

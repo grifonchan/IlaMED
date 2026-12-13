@@ -46,7 +46,8 @@ static int fx_ok(int cmd, int arg)
     switch (cmd) {
     case 0x00: return arg != 0;
     case 0x08: case 0x15: case 0x19: case 0x2E: return 1;
-    case 0x1F: return (arg & 15) && !(arg >> 4);
+    case 0x1F: return arg != 0;
+    case 0x2B: return 1;
     case 0x2C: return arg >= 8;
     case 0x2D: return arg >= 1;
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
@@ -64,6 +65,9 @@ typedef struct {
     uint32_t dropped_cells;
     uint32_t high_notes;
     uint32_t sample_bytes, shared_samples, shared_blocks;
+    uint32_t later;                   /* effects that a player older than 2026-12-13 does not have */
+    uint32_t unsure;                  /* pattern loops whose start is in another pattern, or left by a jump */
+    uint32_t unrolled, bad_jumps;     /* rows added by pattern loops and delays; jumps to a row that two patterns disagree on */
     int mix;                          /* the song is an OctaMED Mix one: its tremolo is a quarter as deep */
     uint8_t half[MAX_INSTR + 1];      /* Paula songs: the sample is stored at half its rate */
 } Bk;
@@ -72,12 +76,14 @@ static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
 {
     int cm = k ? c->cmd2 : c->cmd, ar = k ? c->arg2 : c->arg;
     if (!cm && !ar) return 0;
+    if (cm == 0x0F && (ar == 0xF2 || ar == 0xF3)) { ar = ar == 0xF2 ? 0x30 : 0x02; cm = 0x1F; }     /* OctaMED's other names */
     if (!fx_ok(cm, ar)) { if (cm == 0 && ar == 0) return 0; b->dropped[cm & 63]++; return 0; }
     if (cm == 0x07 && b->mix && (ar & 15)) {            /* to the player's depth; too shallow for it: no tremolo */
         int d = ((ar & 15) + 2) / 4;
         if (!d) return 0;
         ar = (ar & 0xF0) | d;
     }
+    if (cm == 0x2B || (cm == 0x1F && ar >> 4)) b->later++;
     *cmd = cm; *arg = ar;
     return 1;
 }
@@ -128,6 +134,151 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
     return len;
 }
 
+/* Pattern loops (16, E6x) and pattern delays (1E, EEx) written out: the player needs no code for them, and a row that is
+ * there again costs two bytes. src[new row] = the old one, map[old row] = the new one. NULL: nothing to write out. */
+enum { UNROLL_MAX = 4096 };
+typedef struct { Block *b; uint16_t *src, map[MAX_ROWS]; uint8_t placed, left; } Unrolled;     /* left: a loop is still counting at a jump */
+
+static Block *long_block(int rows, int tracks)        /* block_new stops at the editor's MAX_ROWS */
+{
+    Block *b = block_new(1, tracks);
+    Cell *c = b ? (Cell *)calloc((size_t)rows * tracks, sizeof(Cell)) : NULL;
+    if (!c) { if (b) block_free(b); return NULL; }
+    free(b->cells); b->cells = c; b->rows = (uint16_t)rows;
+    return b;
+}
+
+static int is_break(int cmd, int arg) { return cmd == 0x0B || cmd == 0x1D || (cmd == 0x0F && !arg); }
+
+static int has_unroll(const Block *bl)
+{
+    size_t c, cells = (size_t)bl->rows * bl->tracks;
+    for (c = 0; c < cells; c++) if (bl->cells[c].cmd == 0x16 || bl->cells[c].cmd2 == 0x16 || bl->cells[c].cmd == 0x1E || bl->cells[c].cmd2 == 0x1E) return 1;
+    return 0;
+}
+
+/* entering the block at this row, does a loop end come before its start? far[t]: the track has a loop start past row 0 somewhere */
+static int stray_loops(const Block *bl, int row, const uint8_t *far)
+{
+    int t, r, n = 0;
+    for (t = 0; t < bl->tracks; t++) {
+        if (!far[t]) continue;
+        for (r = row; r < bl->rows; r++) {
+            const Cell *c = &bl->cells[(size_t)r * bl->tracks + t];
+            if (c->cmd != 0x16 && c->cmd2 != 0x16) continue;
+            if (c->cmd == 0x16 ? c->arg : c->arg2) n++;
+            break;
+        }
+    }
+    return n;
+}
+
+static int unroll_block(const Block *bl, Unrolled *u)
+{
+    int t, k, n = 0, cur = 0, r, more = 0, lrow[MAX_TRACKS], lcnt[MAX_TRACKS];
+    uint8_t *again;
+    if (!has_unroll(bl)) return 0;
+    u->src = (uint16_t *)malloc(UNROLL_MAX * sizeof(uint16_t));
+    again = (uint8_t *)malloc(UNROLL_MAX);                  /* 1: no new notes, 2: its jump does not happen here */
+    if (!u->src || !again) { free(again); return 0; }
+    memset(u->map, 0xFF, sizeof u->map); memset(lrow, 0, sizeof lrow); memset(lcnt, 0, sizeof lcnt);
+    while (cur >= 0) {
+        int rep = 0, loop = -1, brk = 0;
+        for (t = 0; t < bl->tracks; t++)
+            for (k = 0; k < 2; k++) {
+                const Cell *ce = &bl->cells[(size_t)cur * bl->tracks + t];
+                int cmd = k ? ce->cmd2 : ce->cmd, arg = k ? ce->arg2 : ce->arg;
+                if (cmd == 0x16) {
+                    if (!arg) lrow[t] = cur;
+                    else {
+                        if (!lcnt[t]) lcnt[t] = arg; else lcnt[t]--;
+                        if (lcnt[t]) loop = lrow[t];
+                    }
+                } else if (cmd == 0x1E && !rep) rep = arg + 1;
+                else if (is_break(cmd, arg)) brk = 1;
+            }
+        if (!rep) rep = 1;
+        if (n + rep > UNROLL_MAX) { free(again); free(u->src); u->src = NULL; return 0; }            /* left out, and said */
+        if (u->map[cur] == 0xFFFF) u->map[cur] = (uint16_t)n;
+        for (k = 0; k < rep; k++) { u->src[n] = (uint16_t)cur; again[n++] = (uint8_t)((k > 0) | (k < rep - 1 || loop >= 0 ? 2 : 0)); }
+        if (loop >= 0) cur = loop;
+        else if (!brk && cur + 1 < bl->rows) cur++;
+        else {                               /* the rows after a jump: another pattern may come in there */
+            cur = -1;
+            if (!more) for (t = 0; t < bl->tracks; t++) if (lcnt[t]) u->left = 1;      /* (what follows may never be played) */
+            memset(lcnt, 0, sizeof lcnt); more = 1;
+            if (brk) for (r = 0; r < bl->rows; r++) if (u->map[r] == 0xFFFF) { cur = r; break; }
+        }
+    }
+    u->b = long_block(n, bl->tracks);
+    if (!u->b) { free(again); return 0; }
+    for (r = 0; r < n; r++)
+        for (t = 0; t < bl->tracks; t++) {
+            Cell *ce = &u->b->cells[(size_t)r * bl->tracks + t];
+            *ce = bl->cells[(size_t)u->src[r] * bl->tracks + t];
+            if (again[r] & 1) ce->note = ce->instr = ce->vol = 0;
+            if (ce->cmd == 0x16 || ce->cmd == 0x1E || ((again[r] & 2) && is_break(ce->cmd, ce->arg))) ce->cmd = ce->arg = 0;
+            if (ce->cmd2 == 0x16 || ce->cmd2 == 0x1E || ((again[r] & 2) && is_break(ce->cmd2, ce->arg2))) ce->cmd2 = ce->arg2 = 0;
+        }
+    free(again);
+    return 1;
+}
+
+/* the same for a song: u has one entry per block; its blocks are replaced by the written out copies */
+static void unroll_song(Bk *b, SubSong *s, Unrolled *u)
+{
+    int i, k, t, r, any = 0;
+    Block *old[MAX_BLOCKS];
+    uint8_t far[MAX_TRACKS];
+    memcpy(old, s->blocks, sizeof old);
+    for (i = 0; i < s->num_blocks; i++) if (old[i] && unroll_block(old[i], &u[i])) { any = 1; b->unrolled += (uint32_t)(u[i].b->rows - old[i]->rows); }
+    if (!any) return;
+    memset(far, 0, sizeof far);
+    for (i = 0; i < s->num_blocks; i++)
+        for (r = 1; old[i] && r < old[i]->rows; r++)
+            for (t = 0; t < old[i]->tracks; t++) { const Cell *c = &old[i]->cells[(size_t)r * old[i]->tracks + t]; if ((c->cmd == 0x16 && !c->arg) || (c->cmd2 == 0x16 && !c->arg2)) far[t] = 1; }
+    for (i = 0; i < s->num_blocks; i++) if (u[i].b) b->unsure += (uint32_t)(u[i].left + stray_loops(old[i], 0, far));
+    for (i = 0; i < s->seq_len; i++) {       /* 1Dxx into a pattern whose rows moved */
+        int sb = s->seq[i] < s->num_blocks ? s->seq[i] : 0;
+        const Block *o = old[sb];
+        int rows;
+        if (!o) continue;
+        rows = u[sb].b ? u[sb].b->rows : o->rows;
+        for (r = 0; r < rows; r++) {
+            int from = u[sb].b ? u[sb].src[r] : r, to = i + 1;
+            for (t = 0; t < o->tracks; t++) { const Cell *c = &o->cells[(size_t)from * o->tracks + t]; if (c->cmd == 0x0B) to = c->arg; if (c->cmd2 == 0x0B) to = c->arg2; }
+            if (to >= s->seq_len) to = 0;
+            to = s->seq[to] < s->num_blocks ? s->seq[to] : 0;
+            for (t = 0; t < o->tracks; t++)
+                for (k = 0; k < 2; k++) {
+                    const Cell *c = &o->cells[(size_t)from * o->tracks + t];
+                    Cell *n;
+                    int arg = k ? c->arg2 : c->arg, want = arg, is;
+                    if ((k ? c->cmd2 : c->cmd) != 0x1D) continue;
+                    if (u[to].b && old[to] && arg && arg < old[to]->rows && !u[sb].placed) b->unsure += (uint32_t)stray_loops(old[to], arg, far);
+                    if (u[to].b && old[to] && arg < old[to]->rows) want = u[to].map[arg];
+                    if (want > 255) { b->bad_jumps++; continue; }
+                    if (want != arg && !u[sb].b) {                     /* only its jumps change: a plain copy */
+                        size_t cells = (size_t)o->rows * o->tracks;
+                        u[sb].src = (uint16_t *)malloc((size_t)o->rows * sizeof(uint16_t));
+                        u[sb].b = u[sb].src ? long_block(o->rows, o->tracks) : NULL;
+                        if (!u[sb].b) { b->bad_jumps++; continue; }
+                        memcpy(u[sb].b->cells, o->cells, cells * sizeof(Cell));
+                        for (is = 0; is < o->rows; is++) u[sb].src[is] = u[sb].map[is] = (uint16_t)is;
+                    }
+                    if (!u[sb].b) continue;
+                    n = &u[sb].b->cells[(size_t)r * o->tracks + t];
+                    if ((k ? n->cmd2 : n->cmd) != 0x1D) continue;
+                    is = k ? n->arg2 : n->arg;
+                    if (!u[sb].placed) { if (k) n->arg2 = (uint8_t)want; else n->arg = (uint8_t)want; }
+                    else if (is != want) b->bad_jumps++;               /* played before two different patterns */
+                }
+        }
+        if (u[sb].b) u[sb].placed = 1;
+    }
+    for (i = 0; i < s->num_blocks; i++) if (u[i].b) s->blocks[i] = u[i].b;
+}
+
 int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rlen)
 {
     Bk b;
@@ -142,7 +293,9 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     /* identical blocks are written once, over all the songs */
     uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
     char tmp[256];
+    Unrolled *un = NULL;
     memset(&b, 0, sizeof b);
+    memset(sv, 0, sizeof sv);
     if (report && rlen > 0) report[0] = 0;
     if (!scratch) return 0;
     if (nsongs > 255) nsongs = 255;
@@ -157,6 +310,10 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         memcpy(keep, u, sizeof *keep);
         sv[i] = keep;
     }
+    for (i = 0; i < nsongs && !un; i++)
+        for (k = 0; k < sv[i]->num_blocks; k++)
+            if (sv[i]->blocks[k] && has_unroll(sv[i]->blocks[k])) { un = (Unrolled *)calloc((size_t)nsongs * MAX_BLOCKS, sizeof *un); if (!un) goto done; break; }
+    if (un) for (i = 0; i < nsongs; i++) unroll_song(&b, (SubSong *)sv[i], un + (size_t)i * MAX_BLOCKS);
     for (i = 0; i < nsongs; i++)
         for (k = 0; k < sv[i]->seq_len; k++) {
             const Block *bl = sv[i]->blocks[sv[i]->seq[k] < sv[i]->num_blocks ? sv[i]->seq[k] : 0];
@@ -346,6 +503,10 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             nw = snprintf(w, (size_t)left, "\n"); if (nw > 0 && nw < left) { w += nw; left -= nw; }
         }
         (void)tmp;
+        if (b.unrolled) { nw = snprintf(w, (size_t)left, "- pattern loops and delays written out: %u more rows\n", b.unrolled); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.unsure) { nw = snprintf(w, (size_t)left, "- %u pattern loops start in another pattern or are left by a jump: listen to them, they may repeat other rows\n", b.unsure); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.later) { nw = snprintf(w, (size_t)left, "- note delays or tempos from 240 BPM (%u): the game needs the player of 2026-12-13 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.bad_jumps) { nw = snprintf(w, (size_t)left, "- %u jumps to a row land on another one (pattern loops and delays there)\n", b.bad_jumps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (echo_songs) { nw = snprintf(w, (size_t)left, "- %d songs use the editor's echo: give the player a delay line (ilb_set_echo_buffer), or they play dry\n", echo_songs); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
@@ -367,6 +528,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
                 if (mx > mixmax) mixmax = mx;
             }
             if (over8 == nsongs) nw = snprintf(w, (size_t)left, "- Amiga 500 (68000 player): more than 8 tracks, it cannot play %s\n", nsongs > 1 ? "these songs" : "this song");
+            else if (!mixmax) nw = snprintf(w, (size_t)left, "- Amiga 500 (68000 player): %d of %d songs play, nothing to mix: about 4%% of a 68000%s\n", nsongs - over8, nsongs, over8 ? "; the others have more than 8 tracks" : "");
             else nw = snprintf(w, (size_t)left, "- Amiga 500 (68000 player, mixing at %u Hz): %d of %d songs play (%d channels mixed at most: about %d%% of a 68000 each)%s%s\n",
                           a500_per ? (unsigned)(PAL_CLOCK / a500_per + 0.5) : 11015u, nsongs - over8, nsongs, mixmax,
                           (int)(14.0 * 322 / (a500_per ? a500_per : 322) + 0.5),
@@ -375,6 +537,8 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         }
     }
 done:
+    if (un) for (i = 0; i < nsongs * MAX_BLOCKS; i++) { if (un[i].b) block_free(un[i].b); free(un[i].src); }
+    free(un);
     for (i = 0; i < nsongs; i++) { free((void *)sv[i]); sv[i] = NULL; }
     free(scratch); free(blk_off); free(blk_len);
     if (!ok) free(b.o.d);

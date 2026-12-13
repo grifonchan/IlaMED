@@ -103,6 +103,10 @@ v_dry           rs.b 1
 v_minper        rs.b 1
 v_tdepth        rs.b 1
 v_tpos          rs.b 1
+v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
+v_dnote         rs.b 1
+v_dinst         rs.b 1
+v_dvol          rs.b 1
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
@@ -368,8 +372,11 @@ trigger1:
         tst.l   d1
         beq   .go
         cmp.l   d2,d1
-        bhs   .none
-        move.l  d1,v_pos(a2)
+        blo   .in
+        tst.l   v_llen(a2)              ; past the end: in its loop, as ProTracker, or silent
+        beq   .none
+        move.l  d3,d1
+.in:    move.l  d1,v_pos(a2)
 .go:    move.b  #1,v_trig(a2)
         rts
 .none:  clr.l   v_smp(a2)
@@ -612,11 +619,14 @@ row_fx:
         move.b  d1,d0
         and.b   #15,d0
         beq   .ret
-        cmp.b   #$10,d1
-        bhs   .ret
         move.b  d0,v_retrig(a2)
         rts
-.f2c:   cmp.b   #$2c,d0
+.f2b:   and.l   #$ff,d1                 ; tempo 240 + xx
+        add.w   #240,d1
+        bra   .t3
+.f2c:   cmp.b   #$2b,d0
+        beq   .f2b
+        cmp.b   #$2c,d0
         bne   .f2d
         and.l   #$ff,d1
         cmp.l   #8,d1
@@ -707,6 +717,91 @@ row_fx:
         move.w  d0,c_nextseq(a5)
 .ret2:  rts
 
+; the instrument in v_dinst (0 = none) becomes the voice's, with its volume
+set_inst:
+        moveq   #0,d0
+        move.b  v_dinst(a2),d0
+        beq   .e
+        move.b  d0,v_inst(a2)
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .e
+        moveq   #0,d0
+        move.b  18(a0),d0
+        move.l  d0,v_vol(a2)
+.e:     rts
+
+; a note of the row, or one that waited for its tick: d4 = note, d5 bit 1 = it has an instrument, d2 = sample offset.
+; Keeps d3, d7, a3; uses d5's bits 8 and 9
+note_on:
+        cmp.b   #$80,d4
+        bne   .nn
+        clr.l   v_vol(a2)
+        rts
+.nn:    tst.b   d4
+        beq   .no
+        moveq   #0,d0
+        move.b  v_inst(a2),d0
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .no
+        move.l  a0,a4                   ; the instrument record
+        and.w   #$00ff,d5
+        cmp.b   #3,v_cmd0(a2)
+        beq   .tp
+        cmp.b   #5,v_cmd0(a2)
+        beq   .tp
+        cmp.b   #3,v_cmd1(a2)
+        beq   .tp
+        cmp.b   #5,v_cmd1(a2)
+        bne   .pt
+.tp:    bset    #8,d5                   ; tone portamento
+.pt:
+        moveq   #0,d0
+        move.b  d4,d0
+        bsr     notefix
+        bsr     note_period
+        bsr     finecell                ; 15xx, and bit 9 of d5 for 0FFD
+        move.b  23(a4),v_minper(a2)
+        bsr     clamp_period
+        btst    #8,d5
+        beq   .ntp
+        tst.l   v_base(a2)
+        beq   .ntp
+        move.l  d0,v_target(a2)
+        rts
+.ntp:   btst    #9,d5
+        beq   .strike
+        move.l  d0,v_base(a2)           ; 0FFD: the pitch changes, the sample goes on
+        clr.l   v_target(a2)
+        rts
+.strike: move.l d0,v_base(a2)
+        clr.b   v_vpos(a2)
+        clr.b   v_tpos(a2)
+        move.l  d2,d1
+        bsr     trigger
+        btst    #1,d5
+        beq   .no
+        cmp.b   #$0f,v_cmd0(a2)
+        bne   .hs0
+        cmp.b   #$fd,v_arg0(a2)
+        beq   .no
+.hs0:   cmp.b   #$0f,v_cmd1(a2)
+        bne   .hs1
+        cmp.b   #$fd,v_arg1(a2)
+        beq   .no
+.hs1:   moveq   #0,d0
+        move.b  20(a4),d0
+        beq   .hoff
+        move.w  d0,v_hold(a2)
+        moveq   #0,d0
+        move.b  21(a4),d0
+        move.w  d0,v_decay(a2)
+        rts
+.hoff:  move.w  #-1,v_hold(a2)
+        move.w  #-1,v_decay(a2)
+.no:    rts
+
 do_row:
         move.l  c_block(a5),a0
         moveq   #0,d0
@@ -724,6 +819,8 @@ do_row:
         clr.b   v_cmd1(a2)
         clr.b   v_arg0(a2)
         clr.b   v_arg1(a2)
+        clr.b   v_delay(a2)
+        clr.b   v_dinst(a2)
         moveq   #0,d5                   ; mask
         moveq   #0,d4                   ; note
         moveq   #0,d3                   ; volume column
@@ -735,15 +832,7 @@ do_row:
         move.b  (a3)+,d4
 .m1:    btst    #1,d5
         beq   .m2
-        move.b  (a3)+,v_inst(a2)
-        moveq   #0,d0
-        move.b  v_inst(a2),d0
-        bsr     inst_rec
-        move.l  a0,d0
-        beq   .m2
-        moveq   #0,d0
-        move.b  18(a0),d0
-        move.l  d0,v_vol(a2)
+        move.b  (a3)+,v_dinst(a2)
 .m2:    btst    #2,d5
         beq   .m3
         move.b  (a3)+,d3
@@ -756,94 +845,34 @@ do_row:
         move.b  (a3)+,v_cmd1(a2)
         move.b  (a3)+,v_arg1(a2)
 .scan:  moveq   #0,d2                   ; sample offset
-        bclr    #8,d5                   ; (bit 8: tone portamento on this row)
-        bclr    #9,d5                   ; (bit 9: 0FFD on this row)
-        move.b  v_cmd0(a2),d0
-        cmp.b   #3,d0
-        beq   .tp0
-        cmp.b   #5,d0
-        bne   .o0
-.tp0:   bset    #8,d5
-.o0:    cmp.b   #$19,d0
-        bne   .k1
-        tst.b   v_arg0(a2)
-        beq   .o0b
-        moveq   #0,d1
-        move.b  v_arg0(a2),d1
-        lsl.l   #8,d1
-        move.l  d1,v_lastoff(a2)
-.o0b:   move.l  v_lastoff(a2),d2
-.k1:    move.b  v_cmd1(a2),d0
-        cmp.b   #3,d0
-        beq   .tp1
-        cmp.b   #5,d0
+        lea     v_cmd0(a2),a0
+        moveq   #1,d1
+.o0:    moveq   #0,d0
+        move.b  v_arg0-v_cmd0(a0),d0
+        cmp.b   #$19,(a0)
         bne   .o1
-.tp1:   bset    #8,d5
-.o1:    cmp.b   #$19,d0
-        bne   .nt
-        tst.b   v_arg1(a2)
-        beq   .o1b
-        moveq   #0,d1
-        move.b  v_arg1(a2),d1
-        lsl.l   #8,d1
-        move.l  d1,v_lastoff(a2)
-.o1b:   move.l  v_lastoff(a2),d2
+        lsl.l   #8,d0
+        beq   .o00
+        move.l  d0,v_lastoff(a2)
+.o00:   move.l  v_lastoff(a2),d2
+        bra   .o2
+.o1:    cmp.b   #$1f,(a0)
+        bne   .o2
+        lsr.b   #4,d0
+        beq   .o2
+        move.b  d0,v_delay(a2)
+.o2:    addq.l  #1,a0
+        dbra    d1,.o0
+        tst.b   v_delay(a2)
+        beq   .now
+        move.b  d4,v_dnote(a2)          ; the cell waits for its tick
+        move.b  d3,v_dvol(a2)
+        moveq   #0,d4
+        bclr    #1,d5
+        bra   .nt
+.now:   bsr     set_inst
 .nt:    clr.b   v_retrig(a2)
-        cmp.b   #$80,d4
-        bne   .nn
-        clr.l   v_vol(a2)
-        bra   .vc
-.nn:    tst.b   d4
-        beq   .vc
-        moveq   #0,d0
-        move.b  v_inst(a2),d0
-        bsr     inst_rec
-        move.l  a0,d0
-        beq   .vc
-        move.l  a0,a4                   ; the instrument record
-        moveq   #0,d0
-        move.b  d4,d0
-        bsr     notefix
-        bsr     note_period
-        bsr     finecell                ; 15xx, and bit 9 of d5 for 0FFD
-        move.b  23(a4),v_minper(a2)
-        bsr     clamp_period
-        btst    #8,d5
-        beq   .ntp
-        tst.l   v_base(a2)
-        beq   .ntp
-        move.l  d0,v_target(a2)
-        bra   .vc
-.ntp:   btst    #9,d5
-        beq   .strike
-        move.l  d0,v_base(a2)           ; 0FFD: the pitch changes, the sample goes on
-        clr.l   v_target(a2)
-        bra   .vc
-.strike: move.l d0,v_base(a2)
-        clr.b   v_vpos(a2)
-        clr.b   v_tpos(a2)
-        move.l  d2,d1
-        bsr     trigger
-        btst    #1,d5
-        beq   .vc
-        cmp.b   #$0f,v_cmd0(a2)
-        bne   .hs0
-        cmp.b   #$fd,v_arg0(a2)
-        beq   .vc
-.hs0:   cmp.b   #$0f,v_cmd1(a2)
-        bne   .hs1
-        cmp.b   #$fd,v_arg1(a2)
-        beq   .vc
-.hs1:   moveq   #0,d0
-        move.b  20(a4),d0
-        beq   .hoff
-        move.w  d0,v_hold(a2)
-        moveq   #0,d0
-        move.b  21(a4),d0
-        move.w  d0,v_decay(a2)
-        bra   .vc
-.hoff:  move.w  #-1,v_hold(a2)
-        move.w  #-1,v_decay(a2)
+        bsr     note_on
 .vc:    tst.b   d3
         beq   .fx
         moveq   #0,d0
@@ -882,6 +911,27 @@ tick_fx1:
         moveq   #0,d7                   ; arpeggio
         moveq   #0,d5                   ; k
         clr.l   v_vout(a2)              ; tremolo (added to the volume at the end)
+        moveq   #0,d0
+        move.b  v_delay(a2),d0
+        beq   .k
+        cmp.w   c_tick(a5),d0
+        bne   .k
+        clr.b   v_delay(a2)             ; the cell that waited
+        bsr     set_inst
+        moveq   #0,d5
+        tst.b   v_dinst(a2)
+        beq   .d1
+        bset    #1,d5
+.d1:    move.b  v_dnote(a2),d4
+        moveq   #0,d2
+        bsr     note_on
+        moveq   #0,d5
+        moveq   #0,d0
+        move.b  v_dvol(a2),d0
+        beq   .k
+        subq.l  #1,d0
+        bsr     vclamp
+        move.l  d0,v_vol(a2)
 .k:     tst.b   d5
         bne   .k1
         move.b  v_cmd0(a2),d0
@@ -1008,7 +1058,14 @@ tick_fx1:
 .next:  addq.b  #1,d5
         cmp.b   #2,d5
         blo     .k
-        ; retrigger (1F0y)
+        moveq   #0,d0                   ; note cut, before the hold as the editor does
+        move.b  v_cut(a2),d0
+        beq   .nc
+        cmp.w   c_tick(a5),d0
+        bne   .nc
+        clr.l   v_vol(a2)
+        clr.b   v_cut(a2)
+.nc:    ; retrigger (1F0y)
         moveq   #0,d0
         move.b  v_retrig(a2),d0
         beq   .nr
@@ -1025,14 +1082,7 @@ tick_fx1:
 .nr:    tst.w   v_hold(a2)
         blt   .nh
         bsr     hold_tick
-.nh:    moveq   #0,d0
-        move.b  v_cut(a2),d0
-        beq   .nc
-        cmp.w   c_tick(a5),d0
-        bne   .nc
-        clr.l   v_vol(a2)
-        clr.b   v_cut(a2)
-.nc:    move.l  v_vol(a2),d0
+.nh:    move.l  v_vol(a2),d0
         add.l   v_vout(a2),d0
         bsr     vclamp
         move.l  d0,v_vout(a2)

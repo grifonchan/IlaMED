@@ -352,7 +352,7 @@ void choose_instrument(LONG instr)
 
 /* ---------------------------------------------------------------- the menus */
 enum {
-    A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_VGM_BATCH, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_CLOSE,
+    A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_VGM_BATCH, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_EXPORT_ILB, A_CLOSE,
     A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
     A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
     A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
@@ -374,6 +374,7 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"Save the sample...", NULL, 0, 0, (APTR)A_SAVE_SAMPLE},
     {NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)A_EXPORT},
     {NM_ITEM, (STRPTR)"Export OctaMED module...", NULL, 0, 0, (APTR)A_EXPORT_MED},
+    {NM_ITEM, (STRPTR)"Export ILBK for games...", NULL, 0, 0, (APTR)A_EXPORT_ILB},
     {NM_ITEM, (STRPTR)"Import VGM files as songs...", NULL, 0, 0, (APTR)A_VGM_BATCH},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Close", (STRPTR)"W", 0, 0, (APTR)A_CLOSE},
@@ -689,6 +690,7 @@ static int act(LONG action)
     case A_SAVE_SAMPLE: save_sample_asked(); break;
     case A_EXPORT: export_mod_asked(); break;
     case A_EXPORT_MED: export_med_asked(); break;
+    case A_EXPORT_ILB: export_ilb_asked(); break;
     case A_UNDO: if (app.view == VIEW_VGM && vged_can_undo()) { vged_undo(); break; }
         if (history_undo()) { say("Undone."); draw_all(); } else say("There is nothing to undo."); break;
     case A_REDO: if (app.view == VIEW_VGM && vged_can_redo()) { vged_redo(); break; }

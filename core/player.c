@@ -676,9 +676,9 @@ static void play_row(Player *p)
             if (a) t->last_offset = (uint32_t)a * 256;
             offset = t->last_offset;
         }
-        if ((c->cmd == 0x1F && (c->arg >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
+        if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd2 == 0x1F && (c->arg2 >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
             /* 0FF2 = 1F30; 0FF4 / 0FF5: tick TPL/3 and 2*(TPL/3), as OctaMED (integer division) */
-            t->delay_tick = c->cmd == 0x1F ? (c->arg >> 4) : cell_fx(c, 0x0F, 0xF2) ? 3 :
+            t->delay_tick = c->cmd == 0x1F && (c->arg >> 4) ? (c->arg >> 4) : c->cmd2 == 0x1F && (c->arg2 >> 4) ? (c->arg2 >> 4) : cell_fx(c, 0x0F, 0xF2) ? 3 :
                             cell_fx(c, 0x0F, 0xF4) ? p->tpl / 3 : 2 * (p->tpl / 3);
             t->pending = *c;
         } else trigger(p, tr, c, offset);

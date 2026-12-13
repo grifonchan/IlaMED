@@ -74,6 +74,7 @@ static void pt_to_med(int fx, int par, uint8_t *cmd, uint8_t *arg)
         switch (x) {
         case 0x1: *cmd = 0x11; *arg = (uint8_t)y; break;
         case 0x2: *cmd = 0x12; *arg = (uint8_t)y; break;
+        case 0x5: *cmd = 0x15; *arg = (uint8_t)(y > 7 ? y - 16 : y); break;
         case 0x6: *cmd = 0x16; *arg = (uint8_t)y; break;
         case 0x9: *cmd = 0x1F; *arg = (uint8_t)y; break;
         case 0xA: *cmd = 0x1A; *arg = (uint8_t)y; break;
@@ -87,7 +88,8 @@ static void pt_to_med(int fx, int par, uint8_t *cmd, uint8_t *arg)
     case 0xF:
         if (par == 0) { *cmd = 0x0F; *arg = 0xFE; break; }               /* F00: PT stops the song */
         if (par < 0x20) { *cmd = 0x09; *arg = (uint8_t)par; }
-        else { *cmd = 0x0F; *arg = (uint8_t)(par > 0xF0 ? 0xF0 : par); }   /* 0FF1-FF are special in MED */
+        else if (par > 0xF0) { *cmd = 0x2B; *arg = (uint8_t)(par - 240); }   /* 0FF1-FF are special in MED */
+        else { *cmd = 0x0F; *arg = (uint8_t)par; }
         break;
     }
 }
@@ -353,7 +355,7 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
     case 0x1F:
         if (arg >> 4) { *fx = 0xE; *par = 0xD0 | (arg >> 4); return 1; }
         *fx = 0xE; *par = 0x90 | (arg & 15); return 1;
-    case 0x2B: *fx = 0xF; *par = 0xFF; return 1;      /* above 255 BPM: as fast as PT goes */
+    case 0x2B: *fx = 0xF; *par = arg > 15 ? 0xFF : 240 + arg; return 1;      /* above 255 BPM: as fast as PT goes */
     case 0x2C: {                                      /* OctaMED SPD tempo */
         int bpm = (arg * 1000 + 132) / 264;
         if (arg < 8) return 0;

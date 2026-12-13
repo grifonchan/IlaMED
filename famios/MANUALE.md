@@ -109,6 +109,8 @@ sezione 6 del manuale.
 **Export MOD** ha il formato **One row per tick** (fino a 4 tracce), che tiene tutti i suoni e i volumi di un modulo compatto;
 se l'export normale ne perderebbe, il programma lo dice prima e lo propone. Vedi la sezione 12 di `docs/MANUAL.md`.
 
+**Export ILBK for games...** salva tutti i brani del progetto nel formato del player per i giochi e mostra il report (sezione 22).
+
 ## Sample Editor
 
 La vista **Sample** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un

@@ -202,6 +202,7 @@ void app_request_load(void);
 void app_request_save(int ask);
 void app_request_export(void);
 void app_request_export_med(int version);   /* OctaMED MMD1/2/3 */
+void app_request_export_ilb(void);          /* ILBK: every song of the project for the game player */
 void app_request_assist_save(void);
 void assist_save_mod(const char *path);           /* win_vgm.c */
 void app_request_sample(void);

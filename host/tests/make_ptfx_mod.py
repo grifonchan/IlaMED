@@ -14,7 +14,7 @@ def cell(note=None, smp=0, fx=0, par=0):
     p = PER[note] if note is not None else 0
     return bytes([(smp & 0xF0) | (p >> 8), p & 255, ((smp & 15) << 4) | fx, par])
 
-def main(out):
+def main(out, cmds=False):
     # samples: 1 = looping saw (one cycle 32 bytes), 2 = long decaying square (offset tests)
     s1 = bytes((int(127 - i * 8) & 255) for i in range(32))
     s2 = bytearray()
@@ -55,8 +55,23 @@ def main(out):
     q[0][1] = cell(12, 1, 0x7, 0x48)          # tremolo
     q[8][1] = cell(12, 1, 0, 0)               # new note: tremolo phase resets
     q[16][0] = cell(None, 0, 0xB, 0x00)       # back to order 0? (ends the test: jump)
+    if cmds:                                  # E5x, E6x, EDx, EEx: what the game player (ILBK) must do like ProTracker
+        for rows in pats:
+            for row in rows: row[:] = [cell() for _ in range(4)]
+        r, q = pats
+        for i in range(0, 64, 4): r[i][0] = cell(12 + i // 4 % 12, 1, 0xC, 8)      # low: two channels on nearly the same pitch beat
+        for i in range(0, 64, 8):
+            r[i][1] = cell(12 + i // 8, 2, 0xE, 0xD3)      # the note on tick 3
+            r[i + 4][1] = cell(19, 2, 0xE, 0x57 if i & 8 else 0x58)
+            r[i + 2][2] = cell(24, 1, 0xE, 0xD9)           # a delay over the speed: no note
+        r[8][3] = cell(None, 0, 0xE, 0x60); r[15][3] = cell(None, 0, 0xE, 0x62)     # rows 8-15 three times
+        r[20][3] = cell(None, 0, 0xE, 0xE3)                                         # row 20 four times as long
+        r[40][3] = cell(None, 0, 0xD, 0x10)                                         # row 10 of the next: after its loop's start
+        q[8][3] = cell(None, 0, 0xE, 0x60); q[19][3] = cell(None, 0, 0xE, 0x61)
+        for i in range(0, 64, 2): q[i][0] = cell(12 + i // 2 % 20, 1, 0xC, 8); q[i][1] = cell(30 - i // 4, 2, 0xE, 0xD2)
+        q[40][3] = cell(None, 0, 0xB, 0x00)
     body = b''.join(b''.join(c for c in row) for p in pats for row in p)
     with open(out, 'wb') as f:
         f.write(hdr + body + s1 + bytes(s2))
 
-main(sys.argv[1])
+main(sys.argv[1], len(sys.argv) > 2)
