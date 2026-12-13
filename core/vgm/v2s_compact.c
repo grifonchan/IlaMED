@@ -39,16 +39,18 @@ typedef struct {
 typedef struct { int ins, win, semi, len, att, per, lp, ne; float *z, *e; double fs; } One;
 
 /* what a sample may take. Each step down gives bytes back, the least heard first */
-typedef struct { double fmin, fmax, fmix, att1, attn, lmin, lmax, amax; } Lim;
+typedef struct { double fmin, fmax, fmix, att1, attn, lmin, amax; } Lim;
 static const Lim lims[] = {
-    { 12000, 14500, 14000, .150, .0825, .030, .100, .120 },
-    { 12000, 14000, 13500, .100, .0800, .030, .090, .100 },
-    { 11000, 13000, 12500, .080, .0750, .025, .070, .090 },
-    { 10000, 12000, 11500, .080, .0700, .020, .060, .080 },
-    {  9000, 10500, 10000, .080, .0640, .020, .050, .080 },
-    {  8000,  9300,  9000, .070, .0560, .015, .045, .070 },
-    {  7000,  8000,  8000, .060, .0480, .015, .040, .060 } };
+    { 12000, 14500, 14000, .150, .0825, .030, .120 },
+    { 12000, 14000, 13500, .100, .0800, .030, .100 },
+    { 11000, 13000, 12500, .080, .0750, .025, .090 },
+    { 10000, 12000, 11500, .080, .0700, .020, .080 },
+    {  9000, 10500, 10000, .080, .0640, .020, .080 },
+    {  8500,  9900,  9500, .075, .0600, .018, .075 },
+    {  8000,  9300,  9000, .070, .0560, .015, .070 },
+    {  7000,  8000,  8000, .060, .0480, .015, .060 } };
 #define NLIM ((int)(sizeof lims / sizeof lims[0]))
+#define TOP_RATE 16800.0
 
 typedef struct {
     const V2SOptions *o;
@@ -498,9 +500,19 @@ static int split_sounds(Cx *x)
     return 1;
 }
 
+static uint32_t sounds_for(const Cx *x, const Ev *e)
+{
+    uint32_t l = e->te - e->t, m = 0;
+    int k;
+    for (k = 0; k < e->nv; k++) if (x->n[e->v[k]].t1 - e->t > m) m = x->n[e->v[k]].t1 - e->t;
+    if (l > m) l = m;
+    return l > RATE * 3 / 2 ? RATE * 3 / 2 : l;
+}
+
 static int make_sounds(Cx *x, int split)
 {
     enum { HB = 1024 };
+    float *by;
     int i, j, k, *next = (int *)malloc(((size_t)x->ne + 1) * sizeof *next), *last = (int *)malloc(((size_t)x->ne + 1) * sizeof *last), *hn = (int *)malloc(((size_t)x->ne + 1) * sizeof *hn), *head = (int *)malloc(HB * sizeof *head);
     free(x->snd); x->ns = 0;
     x->snd = (Snd *)calloc((size_t)x->ne + 1, sizeof *x->snd);
@@ -543,16 +555,24 @@ static int make_sounds(Cx *x, int split)
     free(next); free(last); free(hn); free(head);
     if (split && !split_sounds(x)) return 0;
     for (i = 0; i < x->ns; i++) x->snd[i].ex = -1;
-    for (j = 0; j < x->ne; j++) {         /* where it is taken from: the note that sounds longest, not the one with a silence after it */
+    by = (float *)calloc((size_t)x->ns * 128 + 1, sizeof *by);
+    if (!by) return 0;
+    for (j = 0; j < x->ne; j++) by[x->ev[j].snd * 128 + (x->ev[j].root & 127)] += 1;
+    for (j = 0; j < x->ne; j++) {         /* where it is taken from: the note that sounds longest, not the one with a silence after it.
+                                           * Of short single ones, the pitch that is heard far more, if near: an FM cymbal has another sound at another pitch */
         const Ev *e = &x->ev[j];
         Snd *s = &x->snd[e->snd];
-        uint32_t l = e->te - e->t, m = 0;
-        for (k = 0; k < e->nv; k++) if (x->n[e->v[k]].t1 - e->t > m) m = x->n[e->v[k]].t1 - e->t;
-        if (l > m) l = m;
-        if (l > RATE * 3 / 2) l = RATE * 3 / 2;
+        uint32_t l = sounds_for(x, e);
+        int same = s->ex >= 0 && l + 220 >= sounds_for(x, &x->ev[s->ex]) && e->te - e->t + 220 >= x->ev[s->ex].te - x->ev[s->ex].t;      /* as long, with its tail */
         l /= 2000;
-        if (s->ex < 0 || (int)l > s->best || ((int)l == s->best && e->root > x->ev[s->ex].root)) { s->best = (int)l; s->ex = j; }
+        if (s->ex >= 0 && (int)l == s->best) {
+            int a = e->root & 127, b = x->ev[s->ex].root & 127;
+            const float *w = &by[e->snd * 128];
+            int few = l <= 5 && e->nv == 1 && a - b <= 4 && b - a <= 4, more = few && w[a] >= 16 && w[a] > w[b] * 4, less = few && w[b] >= 16 && w[b] > w[a] * 4;
+            if (more ? same : a > b && !less) s->ex = j;
+        } else if (s->ex < 0 || (int)l > s->best) { s->best = (int)l; s->ex = j; }
     }
+    free(by);
     return 1;
 }
 
@@ -744,7 +764,7 @@ static void release_of(const Cx *x, int snd, int k, double *g)
 static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, int *att, int *ll)
 {
     const Ev *ex = &x->ev[s->ex];
-    double ends[MAXV], mn = lm->attn, dur = 0, A, F = fs * 4, *y, *z, *r;
+    double ends[MAXV], cyc[MAXV], mn = lm->attn, dur = 0, A, F = fs * 4, *y, *z, *r;
     int held[MAXV], k, i, j, m, nh = 0, looped, a, l = 0;
     for (j = 0; j < x->ne; j++) if (x->ev[j].snd == (int)(s - x->snd)) {
         const Ev *e = &x->ev[j];
@@ -765,6 +785,7 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
             if (en > ends[k]) ends[k] = en;
         }
         held[k] = good > bad && o->lp;
+        cyc[k] = o->fs * ila_pow2_semis(x->n[ex->v[k]].semi - o->semi) / o->per;       /* its own cycle: longer than the pitch says, for some */
         nh += held[k];
     }
     A = mn;
@@ -784,19 +805,19 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
     }
     if (A > lm->amax) A = lm->amax;
     looped = nh > 0 && dur > A + .08;
-    if (looped) {                         /* the length that every held note closes best in, retuned by so little nobody hears */
+    if (looped) {                         /* the length that every held note closes best in. Over 5 cents off, longer is worth its bytes: a short loop
+                                           * put the notes of a chord up to 60 cents apart. So this has the same limit at every step down */
         double best = 1e30;
-        int q, q0 = (int)(lm->lmin * fs) / 2 * 2, q1 = (int)(lm->lmax * fs) / 2 * 2;
+        int q, q0 = (int)(lm->lmin * fs) / 2 * 2, q1 = (int)(.15 * fs) / 2 * 2;
         for (q = q0; q <= q1; q += 2) {
             double c = 0, v;
             for (k = 0; k < ex->nv; k++) if (held[k]) {
-                const CNote *n = &x->n[ex->v[k]];
-                double cy = n->hz * (n->half ? .5 : 1) * q / fs, w = iround(cy);
+                double cy = cyc[k] * q / fs, w = iround(cy);
                 if (w < 1) w = 1;
                 v = 1200 * ila_fabs(ila_log2(w / cy));
                 if (v > c) c = v;
             }
-            c += 100 * q / fs;
+            c = (c > 5 ? (c - 5) * 2 : 0) + 100 * q / fs;
             if (c < best) { best = c; l = q; }
         }
     }
@@ -862,7 +883,7 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
     return r;
 }
 
-static int make_sample(Cx *x, Snd *s, const Lim *lm)
+static int sample_at(Cx *x, Snd *s, const Lim *lm, double fmax, double *more)
 {
     const Ev *ex = &x->ev[s->ex];
     uint32_t need = 0;
@@ -877,7 +898,9 @@ static int make_sample(Cx *x, Snd *s, const Lim *lm)
     bw = bandwidth(m, n);
     fs = bw * 2.3;
     if (fs < lm->fmin / up) fs = lm->fmin / up;
-    if (fs > lm->fmax / up) fs = lm->fmax / up;
+    *more = fs < TOP_RATE / up ? fs : TOP_RATE / up;
+    if (fs > fmax / up) fs = fmax / up;
+    *more /= fs;
     if (single) {
         const CNote *q = &x->n[ex->v[0]];
         double hz = q->hz * (q->half ? .5 : 1);
@@ -891,7 +914,7 @@ static int make_sample(Cx *x, Snd *s, const Lim *lm)
     }
     if (!single && !whole) {
         int a = 0, l = 0;
-        if (fs > lm->fmix) fs = lm->fmix;
+        if (fs > lm->fmix && fmax <= lm->fmax) fs = lm->fmix;
         y = mix_loop(x, s, fs, need / 44100.0, lm, &a, &l);
         if (!y) { free(m); return 0; }
         if (l) { s->loop = a; s->llen = l; }
@@ -951,6 +974,17 @@ static int make_sample(Cx *x, Snd *s, const Lim *lm)
     if (s->len < 4) { for (i = s->len > 0 ? s->len : 0; i < 4; i++) y[i] = 0; s->len = 4; }
     s->y = y; s->fs = fs; s->amp = pk + 1e-9;
     return 1;
+}
+
+/* a cymbal that loses its highs is a knock, plain to hear where it is alone: a short sound that comes back often gets them, for few bytes */
+static int make_sample(Cx *x, Snd *s, const Lim *lm)
+{
+    double more, r;
+    int i, uses = 0;
+    if (!sample_at(x, s, lm, lm->fmax, &more)) return 0;
+    for (i = 0; i < x->ne; i++) uses += x->ev[i].snd == (int)(s - x->snd);
+    if (s->llen || more < 1.3 || s->len * (more - 1) > 12.0 * uses) return 1;
+    return sample_at(x, s, lm, TOP_RATE, &r);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1031,13 +1065,52 @@ static int make_levels(Cx *x)
 /* ------------------------------------------------------------------ */
 typedef struct { uint8_t note, ins, cmd, arg, dly, stop; int8_t vol; } Out;     /* vol -1: none; dly: ticks after the row; stop: silent from this tick, 0 = not */
 
+/* 1 if the row before event i is free in its column, for a start that comes before its own row */
+static int early_ok(const Cx *x, int i)
+{
+    const Ev *e = &x->ev[i];
+    return e->row > 0 && (i == 0 || x->ev[i - 1].col != e->col || x->ev[i - 1].row < e->row - 1);
+}
+
+/* the tick each event starts on. The chip's notes of one moment are written one after the other, over some 15 ms: rounded each
+ * on its own, two columns could start a tick apart, a knock and then the rest. What starts together there does so here */
+static int *start_ticks(const Cx *x)
+{
+    int i, n = x->ne, c, *tk = (int *)malloc(((size_t)n + 1) * sizeof *tk), at[4], end[4];
+    double tick = x->row / x->tpl;
+    if (!tk) return NULL;
+    for (i = 0; i < n; i++) tk[i] = iround((x->ev[i].t - x->s0) / tick);
+    for (c = 0; c < 4; c++) at[c] = end[c] = 0;           /* each column's events, in order of time */
+    for (i = 0; i < n; i++) { if (!end[x->ev[i].col]) at[x->ev[i].col] = i; end[x->ev[i].col] = i + 1; }
+    for (;;) {
+        uint32_t t0 = 0xFFFFFFFFu;
+        int in[4], lo = 0x7FFFFFFF, hi = -1, m = 0, T;
+        double sum = 0;
+        for (c = 0; c < 4; c++) if (at[c] < end[c] && x->ev[at[c]].t < t0) t0 = x->ev[at[c]].t;
+        if (t0 == 0xFFFFFFFFu) break;
+        for (c = 0; c < 4; c++) {
+            in[c] = at[c] < end[c] && x->ev[at[c]].t - t0 < RATE * 16 / 1000;
+            if (!in[c]) continue;
+            i = x->ev[at[c]].row; sum += x->ev[at[c]].t; m++;
+            if (i < lo) lo = i;
+            if (i > hi) hi = i;
+        }
+        T = iround((sum / m - x->s0) / tick);
+        for (c = 0; c < 4; c++) if (in[c] && T < x->ev[at[c]].row * x->tpl && !early_ok(x, at[c])) T = x->ev[at[c]].row * x->tpl;
+        if (T > lo * x->tpl + x->tpl - 1) T = lo * x->tpl + x->tpl - 1;       /* on a row all of them can reach */
+        if (hi > 0 && T < (hi - 1) * x->tpl) T = (hi - 1) * x->tpl;
+        for (c = 0; c < 4; c++) if (in[c]) { if (hi != lo || m > 1) tk[at[c]] = T; at[c]++; }
+    }
+    return tk;
+}
+
 static int write_song(Cx *x, Song *song, const VgmFile *v)
 {
     double top = 1e-9, G, bpm;
     int again[4] = { 0, 0, 0, 0 };        /* the note just before the row the song comes back to belongs to the last row too */
     Out *out = (Out *)calloc((size_t)x->rows * 4, sizeof *out);
-    int i, k, r, g, n = 0, sp, ok = 0, lr = x->again && x->back ? iround((x->back - x->s0) / x->row) : 0, lb = 0;
-    if (!out) return 0;
+    int *tk = start_ticks(x), i, k, r, g, n = 0, sp, ok = 0, lr = x->again && x->back ? iround((x->back - x->s0) / x->row) : 0, lb = 0;
+    if (!out || !tk) { free(out); free(tk); return 0; }
     for (i = 0; i < x->rows * 4; i++) out[i].vol = -1;
     for (i = 0; i < x->ns; i++) x->snd[i].top = 0;
     for (i = 0; i < x->ne; i++) { Snd *s = &x->snd[x->ev[i].snd]; if (x->ev[i].lev[0] > s->top) s->top = x->ev[i].lev[0]; }
@@ -1092,9 +1165,9 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
             }
             if (e->cut == k && cur && t1) { cmd = 0x0D; arg = cur < 2 ? 2 : cur > 15 ? 15 : cur; next = 0; }
             if (!k) {                     /* off its row: later by ticks, from the row before if it comes early */
-                int dl = iround((e->t - x->s0 - e->row * x->row) / (x->row / x->tpl));
+                int dl = tk[i] - e->row * x->tpl;
                 if (dl < 0) {
-                    if (e->row > 0 && (i == 0 || x->ev[i - 1].col != e->col || x->ev[i - 1].row < e->row - 1)) { Out *p = c - 4; memset(p, 0, sizeof *p); dl += x->tpl; if (dl < 0) dl = 0;
+                    if (early_ok(x, i)) { Out *p = c - 4; memset(p, 0, sizeof *p); dl += x->tpl; if (dl < 0) dl = 0;
                         p->note = (uint8_t)(s->note + e->root - x->ev[s->ex].root); p->ins = (uint8_t)(e->snd + 1); p->vol = (int8_t)vol; p->dly = (uint8_t)dl;
                         if (e->row == lr) again[e->col] = 1;
                         cur = next; continue; }
@@ -1150,7 +1223,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
     if ((n & 63) || lb) { Cell *q = block_cell(song->blocks[(n - 1) / 64], (n - 1) & 63, 1); q->cmd2 = lb ? 0x0B : 0x0F; q->arg2 = (uint8_t)lb; }
     ok = 1;
 done:
-    free(out);
+    free(tk); free(out);
     return ok;
 }
 
