@@ -107,6 +107,7 @@ v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
 v_dnote         rs.b 1
 v_dinst         rs.b 1
 v_dvol          rs.b 1
+v_swap          rs.b 1          ; the instrument whose loop follows at the end of the sample or of the loop (0 = none)
 v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
 v_pad           rs.b 3
 v_size          rs.b 0
@@ -344,6 +345,7 @@ trigger:
         movem.l (sp)+,d2-d4
         rts
 trigger1:
+        clr.b   v_swap(a2)
         move.l  d1,-(sp)                ; (inst_rec uses d1)
         moveq   #0,d0
         move.b  v_inst(a2),d0
@@ -382,6 +384,48 @@ trigger1:
 .go:    move.b  #1,v_trig(a2)
         rts
 .none:  clr.l   v_smp(a2)
+        moveq   #1,d0                   ; (not 0: the voice came to its end, it was not stopped)
+        move.l  d0,v_len(a2)
+        rts
+
+; a2 = voice: its new instrument follows the sound that plays; at once if that came to its end. uses d0, d1, a0
+next_smp:
+        tst.l   v_smp(a2)
+        beq   .end
+        move.b  v_inst(a2),v_swap(a2)
+        rts
+.end:   moveq   #-1,d1
+        tst.l   v_len(a2)
+        bne     trigger
+        rts
+
+; a2 = voice: the instrument in v_swap becomes the one that plays (its loop). Z = silence follows. uses d0, d1
+take_swap:
+        move.l  a0,-(sp)
+        moveq   #0,d0
+        move.b  v_swap(a2),d0
+        clr.b   v_swap(a2)
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .no
+        move.l  12(a0),d1
+        moveq   #2,d0
+        cmp.l   d0,d1
+        bls   .no
+        move.l  8(a0),d0
+        add.l   d1,d0
+        cmp.l   4(a0),d0
+        bhi   .no
+        move.l  (a0),d0
+        add.l   c_file(a5),d0
+        move.l  d0,v_smp(a2)
+        move.l  4(a0),v_len(a2)
+        move.l  8(a0),v_lstart(a2)
+        move.l  (sp)+,a0
+        move.l  d1,v_llen(a2)
+        rts
+.no:    move.l  (sp)+,a0
+        clr.l   v_llen(a2)
         rts
 
 ; a2 = voice, d0 = volume slide argument
@@ -614,6 +658,7 @@ row_fx:
 .t4:    cmp.b   #$ff,d1
         bne   .t5
         clr.l   v_smp(a2)
+        clr.l   v_len(a2)
         clr.b   v_trig(a2)
         rts
 .t5:    sub.b   #$f7,d1                 ; the filter: f8 off, f9 on
@@ -900,7 +945,10 @@ do_row:
         move.b  d0,v_delay(a2)
 .o2:    addq.l  #1,a0
         dbra    d1,.o0
-        tst.b   v_delay(a2)
+        btst    #5,d5
+        beq   .nb
+        clr.b   v_delay(a2)
+.nb:    tst.b   v_delay(a2)
         beq   .now
         move.b  d4,v_dnote(a2)          ; the cell waits for its tick
         move.b  d3,v_dvol(a2)
@@ -908,6 +956,9 @@ do_row:
         bclr    #1,d5
         bra   .nt
 .now:   bsr     set_inst
+        btst    #5,d5
+        beq   .nt
+        bsr     next_smp
 .nt:    clr.b   v_retrig(a2)
         bsr     note_on
 .vc:    tst.b   d3
@@ -1940,6 +1991,8 @@ mixvoice:
 .le:    move.l  v_smp(a2),a1
 .sm:    cmp.l   a3,d2
         blo   .in
+        tst.b   v_swap(a2)
+        bne   .sw
         move.l  a6,d0
         beq   .end                    ; no loop: the sample is over
         sub.l   a6,d2
@@ -1955,6 +2008,19 @@ mixvoice:
         cmp.l   a4,a0
         blo   .sm
         bra   .save
+.sw:    sub.l   a3,d2                   ; another sound follows, from its loop
+        bsr     take_swap
+        beq   .end
+        move.l  v_llen(a2),a6
+.sl:    cmp.l   a6,d2
+        blo   .sd
+        sub.l   a6,d2
+        bra   .sl
+.sd:    move.l  v_lstart(a2),a3
+        add.l   a3,d2
+        add.l   a6,a3
+        move.l  v_smp(a2),a1
+        bra   .in
 .end:   clr.l   v_smp(a2)
 .save:  move.l  d2,v_pos(a2)
         and.l   #$ffff,d5
@@ -2026,7 +2092,7 @@ ilb_paula_update:
         lsr.l   #4,d0
 .vo:    move.w  d0,8(a3)                ; AUDxVOL
         tst.b   v_trig(a2)
-        beq     .next
+        beq     .swp
         clr.b   v_trig(a2)
         moveq   #1,d0
         lsl.w   d7,d0
@@ -2050,6 +2116,25 @@ ilb_paula_update:
         moveq   #1,d0
         lsl.w   d7,d0
         or.w    d0,d6
+        bra   .next
+.swp:   tst.b   v_swap(a2)              ; another sound follows: the hardware takes it at the end of the loop
+        beq   .next
+        tst.l   v_smp(a2)
+        beq   .next
+        bsr     take_swap
+        beq   .qt
+        move.l  v_smp(a2),d0
+        add.l   v_lstart(a2),d0
+        move.l  d0,(a3)
+        move.l  v_llen(a2),d0
+        lsr.l   #1,d0
+        move.w  d0,4(a3)
+        bra   .next
+.qt:    move.l  c_file(a5),d0
+        add.l   c_size(a5),d0
+        subq.l  #2,d0                   ; the silent word
+        move.l  d0,(a3)
+        move.w  #1,4(a3)
 .next:  lea     v_size(a2),a2
         addq.b  #1,d7
         bra     .ch

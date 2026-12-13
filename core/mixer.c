@@ -155,7 +155,7 @@ void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
     MixVoice *v;
     if (voice < 0 || voice >= MIX_VOICES) return;
     v = &m->v[voice];
-    v->active = 0;
+    v->active = 0; v->ended = 0; v->nx_on = 0;
     if (!data || !len || offset >= len) return;
     if (loop_len && loop_start + loop_len > len) loop_len = len > loop_start ? len - loop_start : 0;
     v->data = data;
@@ -191,7 +191,31 @@ void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t
     if (v->pos >= len) { v->pos = 0; v->frac = 0; }
 }
 
-void mixer_stop(Mixer *m, int voice) { if (voice >= 0 && voice < MIX_VOICES) m->v[voice].active = 0; }
+void mixer_stop(Mixer *m, int voice) { if (voice >= 0 && voice < MIX_VOICES) m->v[voice].active = m->v[voice].ended = m->v[voice].nx_on = 0; }
+
+void mixer_next(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len)
+{
+    MixVoice *v;
+    if (voice < 0 || voice >= MIX_VOICES) return;
+    v = &m->v[voice];
+    if (!data || loop_start >= len) loop_len = 0;
+    else if (loop_len > len - loop_start) loop_len = len - loop_start;
+    if (v->active) { v->nx_on = 1; v->nx_data = data; v->nx_start = loop_start; v->nx_len = loop_len; }
+    else if (v->ended && loop_len) { mixer_play(m, voice, data, len, loop_start, loop_len, loop_start); v->looped = 1; }
+}
+
+/* the voice is 'over' frames past its end: the sound that waited goes on from its loop. Returns 0 when the voice ends */
+static int take_next(MixVoice *v, uint64_t over)
+{
+    v->nx_on = 0;
+    if (!v->nx_len) { v->active = 0; v->ended = 1; v->pos = 0; return 0; }
+    v->data = v->nx_data;
+    v->loop_start = v->nx_start; v->loop_len = v->nx_len;
+    v->length = v->loop_start + v->loop_len;
+    v->pos = v->loop_start + (uint32_t)(over % v->loop_len);
+    v->looped = 1;
+    return 1;
+}
 
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz)
 {
@@ -243,8 +267,9 @@ static void skip_voice(MixVoice *v, uint32_t frames)
     uint64_t pos = v->pos + (adv >> 16);
     v->frac = (uint32_t)(adv & 0xffff);
     if (pos >= v->length) {
+        if (v->nx_on) { take_next(v, pos - v->length); return; }
         if (v->loop_len) { pos = v->loop_start + (pos - v->loop_start) % v->loop_len; v->looped = 1; }
-        else { v->active = 0; pos = 0; }
+        else { v->active = 0; v->ended = 1; pos = 0; }
     }
     v->pos = (uint32_t)pos;
 }
@@ -373,10 +398,13 @@ static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int 
         pos += frac >> 16;
         frac &= 0xffff;
         if (pos >= end) {
-            if (v->loop_len) {
+            if (v->nx_on) {
+                if (!take_next(v, pos - end)) { pos = 0; break; }
+                pos = v->pos; end = v->length;
+            } else if (v->loop_len) {
                 while (pos >= end) pos -= v->loop_len;
                 v->looped = 1;
-            } else { v->active = 0; break; }
+            } else { v->active = 0; v->ended = 1; break; }
         }
     }
     v->pos = pos; v->frac = frac;

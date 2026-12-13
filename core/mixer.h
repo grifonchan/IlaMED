@@ -36,6 +36,10 @@ typedef struct {
     int      looped;                /* has wrapped at least once: before the loop start comes the loop end */
     int      lvol, rvol;            /* cached 0..1024 */
     uint8_t  dry;           /* not sent to the echo */
+    uint8_t  ended;                 /* not active because its sample came to the end (not stopped) */
+    uint8_t  nx_on;                 /* the sound that follows at the end of the sample or of the loop */
+    const int16_t *nx_data;
+    uint32_t nx_start, nx_len;      /* its loop; nx_len 0 = silence */
 } MixVoice;
 
 /* external stream: must ADD frames into acc (interleaved stereo int32) */
@@ -78,6 +82,9 @@ void mixer_stop(Mixer *m, int voice);
 /* change the sample of a playing voice without restarting it (OctaMED synth
  * waveforms): the position is kept, or restarts at 0 past the new end */
 void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len);
+/* ProTracker's instrument number without a note: the loop of this sample follows when the voice comes to its end or to the
+ * end of its loop (no loop: silence); at once if it had already ended. A stopped voice stays silent */
+void mixer_next(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len);
 /* play backwards; a voice that has just started jumps to the sample end */
 void mixer_set_reverse(Mixer *m, int voice, int on);
 void mixer_set_rate(Mixer *m, int voice, uint64_t hz_16_16);  /* playback rate in Hz (16.16, 64-bit) */

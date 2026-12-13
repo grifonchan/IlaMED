@@ -73,6 +73,7 @@ typedef struct {
     int      pan, pan_set;   /* 2E: pan -16..16 overrides the track pan */
     MedSynState syn;         /* OctaMED synth / hybrid instrument state */
     int      hold, decay;    /* OctaMED hold/decay of samples: hold ticks left (-1 off), decay per tick */
+    int      snd, snd_next;  /* the instrument whose sample plays, and the one that follows it (mixer_next) */
     int      hold_sus;       /* the next row sustains the hold (hold symbol) */
     int32_t  freq;           /* SONGF_MED_MIX: playback frequency in whole Hz, as OctaMED keeps it ... */
     int32_t  freq_per;       /* ... valid while period == freq_per */

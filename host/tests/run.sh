@@ -20,6 +20,7 @@ step "baked game music (ILBK converter and C player)"; $B/ilb_test $O/fx8.ilb >$
 step "ProTracker E0x, E3x-E7x, EDx, EEx in the game player"; $B/ptcmd_test 2 60 $O/ptcmd.ilb >$O/ptcmd.txt && ok || ko "(see $O/ptcmd.txt)"
 step "the same commands, sound against the editor"; python3 host/tests/make_ptfx_mod.py $O/ptc.mod cmds && $B/ilarender bake $O/ptc.mod $O/ptc.ilb >/dev/null && $B/ilarender ilbplay $O/ptc.ilb $O/ptc_ilb.wav 0 12 >/dev/null && $B/ilarender render $O/ptc.mod $O/ptc.wav 12 >/dev/null && python3 host/tests/compare_wav.py $O/ptc.wav $O/ptc_ilb.wav 0.9 1.3 || fail=1
 step "glissando and waveforms, sound against the editor"; for k in 0 1 2 3; do python3 host/tests/make_ptfx_mod.py $O/ptw.mod wave$k && $B/ilarender bake $O/ptw.mod $O/ptw.ilb >/dev/null && $B/ilarender ilbplay $O/ptw.ilb $O/ptw_ilb.wav 0 8 >/dev/null && $B/ilarender render $O/ptw.mod $O/ptw.wav 8 >/dev/null && python3 host/tests/compare_wav.py $O/ptw.wav $O/ptw_ilb.wav 0.9 1.3 || fail=1; done
+step "ProTracker instruments without a note, sound against the editor"; for k in "1 4" "2 4" "3 8" "4 8"; do python3 host/tests/make_swap_mod.py $O/sw.mod $k && $B/ilarender bake $O/sw.mod $O/sw.ilb >/dev/null && $B/ilarender ilbplay $O/sw.ilb $O/sw_ilb.wav 0 20 >/dev/null && $B/ilarender render $O/sw.mod $O/sw.wav 20 >/dev/null && python3 host/tests/compare_wav.py $O/sw.wav $O/sw_ilb.wav 0.95 1.1 || fail=1; done
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"
 step "SID music (PSID, wrapper, 0xD7 VGM, reSID)"; $B/sid_test >$O/sid.txt && ok || ko "(see $O/sid.txt)"
@@ -48,6 +49,7 @@ if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/am
   $B/ptcmd_test 3 1 $O/ptcmd3.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/ptcmd.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/ptcmd.ilb 0 3000 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/ptcmd3.ilb 0 3000 >/dev/null 2>&1 && ok || ko "(the same checks on $O/ptcmd.ilb)"
   step "ILBK assembler players, tremolo and vibrato"
   sh host/tests/ilb_asm_check.sh $O/fx8.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/fx8.ilb 0 1500 0 17 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/fx8.ilb)"
+  step "68k players: instruments without a note, 4 and 8 tracks"; python3 host/tests/make_swap_mod.py $O/sw4.mod 5 4 && $B/ilarender bake $O/sw4.mod $O/sw4.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/sw4.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/sw.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw4.ilb 0 2000 0 17 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw.ilb 0 2000 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/sw4.ilb and $O/sw.ilb)"
 fi
 # OctaMED modules: testdata/med is not in the repository (copyrighted songs); skipped when absent
 MED="testdata/med/OctaMED Soundstudio"

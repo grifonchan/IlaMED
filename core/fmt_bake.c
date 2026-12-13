@@ -69,6 +69,8 @@ typedef struct {
     uint32_t later;                   /* effects that a player older than IlaMED 0.62 does not have */
     uint32_t unsure;                  /* pattern loops whose start is in another pattern, or left by a jump */
     uint32_t unrolled, bad_jumps;     /* rows added by pattern loops and delays; jumps to a row that two patterns disagree on */
+    int pt;                           /* the song is a ProTracker one: instruments without a note change the sound (cell mask 0x20) */
+    uint32_t swaps;
     int mix;                          /* the song is an OctaMED Mix one: its tremolo is a quarter as deep */
     uint8_t half[MAX_INSTR + 1];      /* Paula songs: the sample is stored at half its rate */
 } Bk;
@@ -95,7 +97,6 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
     uint32_t n = 0, last = 0, len = 1;
     int t;
     uint8_t cellb[ILB_CELL_MAX];
-    (void)ins;
     for (t = 0; t < tracks; t++) {
         const Cell *c = &bl->cells[(size_t)row * bl->tracks + t];
         uint32_t m = 0, l = 1;
@@ -110,6 +111,7 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
             double per = pc2[c->instr] * ila_exp2(-(c->note - 13) / 12.0);
             if (per < 113.0) b->high_notes++;
         }
+        if (b->pt && c->instr && cell_pt_swap(c, &ins[c->instr])) m |= 0x20;
         cellb[0] = (uint8_t)m;
         memcpy(dst + len, cellb, l); len += l; last = (uint32_t)t + 1;
         continue;
@@ -290,7 +292,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     double pc2[MAX_INSTR + 1];
     uint32_t song_rec[MAX_SONGS], inst_tab, song_tab, inst_rec_off[MAX_INSTR + 1], data_off[MAX_INSTR + 1], data_len[MAX_INSTR + 1];
     uint32_t sample_start[MAX_INSTR + 1];
-    int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0, echo_songs = 0;
+    int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0, echo_songs = 0, pt = 0;
     /* identical blocks are written once, over all the songs */
     uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
     char tmp[256];
@@ -315,7 +317,10 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         for (k = 0; k < sv[i]->num_blocks; k++)
             if (sv[i]->blocks[k] && has_unroll(sv[i]->blocks[k])) { un = (Unrolled *)calloc((size_t)nsongs * MAX_BLOCKS, sizeof *un); if (!un) goto done; break; }
     if (un) for (i = 0; i < nsongs; i++) unroll_song(&b, (SubSong *)sv[i], un + (size_t)i * MAX_BLOCKS);
-    for (i = 0; i < nsongs; i++)
+    for (i = 0; i < nsongs; i++) {
+        uint8_t last[MAX_TRACKS];
+        memset(last, 0, sizeof last);
+        if (sv[i]->flags & SONGF_PT_SWAP) pt = 1;
         for (k = 0; k < sv[i]->seq_len; k++) {
             const Block *bl = sv[i]->blocks[sv[i]->seq[k] < sv[i]->num_blocks ? sv[i]->seq[k] : 0];
             int r, t;
@@ -323,14 +328,18 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             for (r = 0; r < bl->rows; r++)
                 for (t = 0; t < sv[i]->tracks; t++) {
                     const Cell *c = &bl->cells[(size_t)r * bl->tracks + t];
-                    if (c->instr) used[c->instr] = 1;
+                    if (!c->instr) continue;
+                    used[c->instr] = 1;
+                    if ((sv[i]->flags & SONGF_PT_SWAP) && last[t] && last[t] != c->instr && cell_pt_swap(c, &s->instr[c->instr])) b.swaps++;
+                    last[t] = c->instr;
                 }
         }
+    }
     for (i = 1; i <= MAX_INSTR; i++) {
         Instrument *in = &s->instr[i];
         if (!used[i]) continue;
         if (in->type == INST_CHIP) instr_render_chip(in, in->smp.base_rate ? in->smp.base_rate : 44100, 0);
-        if (in->type == INST_EMPTY || !in->smp.length || !in->smp.data) { used[i] = 0; empty_used++; continue; }
+        if (in->type == INST_EMPTY || !in->smp.length || !in->smp.data) { empty_used++; if (!pt) { used[i] = 0; continue; } ninst--; }       /* ProTracker: silence, at the note's pitch */
         if (in->synth) synth_dropped++;
         {
             double rate = (double)in->smp.base_rate * ila_exp2((in->transpose + in->finetune / 8.0) / 12.0);
@@ -373,6 +382,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         int nb = 0, bi;
         memset(map, 0xFF, sizeof map);
         b.mix = (u->flags & SONGF_MED_MIX) != 0;
+        b.pt = (u->flags & SONGF_PT_SWAP) != 0;
         align2(&b.o);
         rec = b.o.n; song_rec[i] = rec;
         o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
@@ -507,6 +517,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (b.unrolled) { nw = snprintf(w, (size_t)left, "- pattern loops and delays written out: %u more rows\n", b.unrolled); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.unsure) { nw = snprintf(w, (size_t)left, "- %u pattern loops start in another pattern or are left by a jump: listen to them, they may repeat other rows\n", b.unsure); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.later) { nw = snprintf(w, (size_t)left, "- %u commands (note delay, tempo from 240 BPM, filter, glissando, waveforms) need the game player of IlaMED 0.62 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.swaps) { nw = snprintf(w, (size_t)left, "- %u instruments without a note change the sound that plays (ProTracker): they need the game player of IlaMED 0.63 or later\n", b.swaps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.bad_jumps) { nw = snprintf(w, (size_t)left, "- %u jumps to a row land on another one (pattern loops and delays there)\n", b.bad_jumps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }

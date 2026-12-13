@@ -46,6 +46,10 @@ void ilb_paula_update(Ilb *p)
             words = (end - start) >> 1;
             W(reg + 4) = (uint16_t)(words ? words : 1);                 /* AUDxLEN */
             started |= 1u << ch;
+        } else if (v->swap && v->smp) {                                 /* another sound follows: the hardware takes it at the end of the loop */
+            const uint8_t *silent = p->file + p->size - 2;
+            if (ilb_take_swap(p, v)) { L(reg) = (uint32_t)(uintptr_t)v->smp + v->lstart; W(reg + 4) = (uint16_t)(v->llen >> 1); }
+            else { L(reg) = (uint32_t)(uintptr_t)silent; W(reg + 4) = 1; }
         }
     }
     if (started) {

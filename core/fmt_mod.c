@@ -207,6 +207,7 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
     memcpy(s->name, d, 20); s->name[20] = 0;
     s->tracks = ch;
     s->bpm = 125; s->tpl = 6;
+    s->flags |= SONGF_PT_SWAP;
     for (i = 0; i < MAX_TRACKS; i++) s->track[i].pan = (int8_t)(((i & 3) == 0 || (i & 3) == 3) ? -16 : 16);
 
     for (p = 0; p < npat; p++) {

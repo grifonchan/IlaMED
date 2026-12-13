@@ -41,6 +41,7 @@ static int cmp_voices(unsigned long tick)
         const uint8_t *v = c + C_VOICES + t * V_SIZE;
         const IlbVoice *r = &m.p.v[t];
         uint32_t smp = rd32(v + V_SMP), per = rd32(v + V_PERIOD), vol = rd16(v + V_VOL), pos = rd32(v + V_POS), frac = rd16(v + V_FRAC);
+        if (v[V_SWAP] != r->swap) { fprintf(stderr, "DIFFERENT at tick %lu, track %d: the sound that follows: assembler %d, C %d (smp %08x / %08x)\n", tick, t, v[V_SWAP], r->swap, (unsigned)smp, (unsigned)(uintptr_t)r->smp); return 1; }
         if (smp != (uint32_t)(uintptr_t)r->smp || per != (uint32_t)r->period || vol != (uint32_t)r->vol || rd16(v + V_VOUT) != (uint32_t)r->vout
             || (r->smp && (pos != r->pos || frac != (r->frac & 0xFFFF)))) {
             fprintf(stderr, "DIFFERENT at tick %lu, track %d: assembler smp %08x period %u vol %u pos %u.%04x, C smp %08x period %d vol %d pos %u.%04x\n",

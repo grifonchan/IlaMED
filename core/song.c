@@ -546,3 +546,18 @@ int song_adopt_parked(Song *s, SubSong *u)
     s->nsongs = n + 1;
     return n;
 }
+
+int cell_pt_swap(const Cell *c, const Instrument *in)
+{
+    int k, porta = 0, delay = 0;
+    if (!c->instr || in->midi_ch || in->synth) return 0;
+    /* the period goes on: only samples at the common rate (no sample at all = silence) */
+    if (in->type == INST_CHIP || (in->type == INST_SAMPLE && in->smp.length && in->smp.base_rate != 8287)) return 0;
+    if (!c->note) return 1;
+    for (k = 0; k < 2; k++) {
+        int cmd = k ? c->cmd2 : c->cmd, arg = k ? c->arg2 : c->arg;
+        if (cmd == 0x03 || cmd == 0x05 || (cmd == 0x0F && arg == 0xFD)) porta = 1;
+        if ((cmd == 0x1F && arg >> 4) || (cmd == 0x0F && (arg == 0xF2 || arg == 0xF4 || arg == 0xF5))) delay = 1;
+    }
+    return c->note != NOTE_OFF && porta && !delay;
+}

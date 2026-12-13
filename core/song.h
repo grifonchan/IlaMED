@@ -39,6 +39,8 @@ extern "C" {
                                    saved in that mode already contain the halved samples) */
 #define SONGF_MED_MIX    0x04   /* OctaMED Mix mode: pitch slides 01/02/11/12/21/22 work on the playback
                                    frequency in Hz as OctaMED's mix player does (measured on 1.03c) */
+#define SONGF_PT_SWAP    0x08   /* a ProTracker song: an instrument number without a note also changes the sound that
+                                   plays, when it comes to its end or to the end of its loop (cell_pt_swap) */
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
@@ -261,6 +263,9 @@ int     instr_render_chip(Instrument *in, uint32_t rate, int force);
 void    note_name(int note, char out[4]);     /* "C#2", "---", "===" */
 /* playback rate (Hz) for note n of instrument; 16.16 fixed */
 uint64_t instr_note_rate(const Instrument *in, int note);
+
+/* SONGF_PT_SWAP: does the cell change the sound that plays to the loop of in, its instrument? */
+int cell_pt_swap(const Cell *c, const Instrument *in);
 
 #ifdef __cplusplus
 }

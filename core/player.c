@@ -347,6 +347,7 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     PlayTrack *t = &p->t[tr];
     Song *s = p->song;
     Instrument *in;
+    int empty;
     if (c->instr) {
         t->instr = c->instr;
         in = &s->instr[t->instr];
@@ -360,7 +361,8 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     if (t->midi_note >= 0 && (c->note || c->instr)) midi_track_off(p, t);   /* a sample after a MIDI note */
     if (c->note == NOTE_OFF) { mixer_stop(p->mix, tr); t->syn.active = 0; return; }   /* the synth script stops too */
     if (!c->note) return;
-    if (!in || in->type == INST_EMPTY || !in->smp.length) { mixer_stop(p->mix, tr); return; }
+    empty = !in || in->type == INST_EMPTY || !in->smp.length;
+    if (empty && (!in || !(s->flags & SONGF_PT_SWAP))) { mixer_stop(p->mix, tr); return; }      /* (ProTracker: silence at the note's pitch) */
     if (in->type == INST_CHIP && (in->chip_dirty || !in->smp.data)) return;  /* not frozen yet */
     {
         int n = c->note + in->transpose, ft = in->finetune;
@@ -391,12 +393,14 @@ static void trigger(Player *p, int tr, const Cell *c, uint32_t offset)
     if (!(t->wave & 0x04)) t->vib_pos = 0;
     if (!(t->wave & 0x40)) t->trem_pos = 0;
     if (in->synth) medsynth_trigger(&t->syn); else t->syn.active = 0;
+    if (empty) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; return; }
     /* offset past the end: a looping sample continues in its loop (PT) */
     if (offset >= in->smp.length) {
-        if (!in->smp.loop_len) { mixer_stop(p->mix, tr); return; }
+        if (!in->smp.loop_len) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; return; }
         offset = in->smp.loop_start;
     }
     mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, offset);
+    t->snd = t->snd_next = t->instr;
     if ((c->cmd == 0x20 && !c->arg) || (c->cmd2 == 0x20 && !c->arg2)) mixer_set_reverse(p->mix, tr, 1);
 }
 
@@ -678,8 +682,20 @@ static void row_effects_tick(Player *p, int tr)
     if (((t->retrig && p->tick % t->retrig == 0) || (t->retrig_at && p->tick == t->retrig_at)) && t->instr) {
         /* restart the sample only: period, volume and vibrato phase stay */
         Instrument *in = &p->song->instr[t->instr];
-        if (in->smp.length) mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
+        if (in->smp.length) { mixer_play(p->mix, tr, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0); t->snd = t->snd_next = t->instr; }
+        else if (p->song->flags & SONGF_PT_SWAP) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; }
     }
+}
+
+/* ProTracker's instrument number without a note (or with a portamento): the sound that plays gives way to the loop of the
+ * new one when it comes to its end */
+static void pt_swap(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    const Instrument *in = &p->song->instr[t->instr];
+    if (!p->mix->v[tr].nx_on) t->snd = t->snd_next;
+    t->snd_next = t->instr;
+    mixer_next(p->mix, tr, in->smp.data, in->type == INST_EMPTY ? 0 : in->smp.length, in->smp.loop_start, in->smp.loop_len);
 }
 
 static int seq_block(Player *p, int pos)
@@ -702,6 +718,7 @@ static void play_row(Player *p)
         Cell *c = block_cell(b, p->row, tr);
         PlayTrack *t = &p->t[tr];
         uint32_t offset = 0;
+        int swap = (s->flags & SONGF_PT_SWAP) && c->instr && cell_pt_swap(c, &s->instr[c->instr]);
         t->cut_tick = 0; t->retrig = 0; t->retrig_at = 0; t->delay_tick = -1;
         t->vib_out = 0; t->trem_out = 0; t->arp_out = 0;
         if (p->repeating) {                  /* 1E / EEx: the row repeats without new notes */
@@ -714,7 +731,8 @@ static void play_row(Player *p)
             if (a) t->last_offset = (uint32_t)a * 256;
             offset = t->last_offset;
         }
-        if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd2 == 0x1F && (c->arg2 >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
+        if (swap) { trigger(p, tr, c, offset); pt_swap(p, tr); }          /* a note delay does not hold it back */
+        else if ((c->cmd == 0x1F && (c->arg >> 4)) || (c->cmd2 == 0x1F && (c->arg2 >> 4)) || cell_fx(c, 0x0F, 0xF2) || cell_fx(c, 0x0F, 0xF4) || cell_fx(c, 0x0F, 0xF5)) {
             /* 0FF2 = 1F30; 0FF4 / 0FF5: tick TPL/3 and 2*(TPL/3), as OctaMED (integer division) */
             t->delay_tick = c->cmd == 0x1F && (c->arg >> 4) ? (c->arg >> 4) : c->cmd2 == 0x1F && (c->arg2 >> 4) ? (c->arg2 >> 4) : cell_fx(c, 0x0F, 0xF2) ? 3 :
                             cell_fx(c, 0x0F, 0xF4) ? p->tpl / 3 : 2 * (p->tpl / 3);
@@ -1019,7 +1037,7 @@ void player_stop_instr(Player *p, int instr)
 {
     int tr, v;
     for (tr = 0; tr < MAX_TRACKS; tr++)
-        if (p->t[tr].instr == instr) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; midi_track_off(p, &p->t[tr]); }
+        if (p->t[tr].instr == instr || (p->mix->v[tr].active && (p->t[tr].snd == instr || p->t[tr].snd_next == instr))) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; midi_track_off(p, &p->t[tr]); }
     for (v = 0; v < 4; v++)
         if (p->jam[v].instr == instr) { mixer_stop(p->mix, MIX_JAM + v); p->jam[v].syn.active = 0; p->jam_syn &= ~(1 << v); }
 }

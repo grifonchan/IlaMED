@@ -147,15 +147,37 @@ static void trigger(Ilb *p, IlbVoice *v, uint32_t offset)
 {
     const uint8_t *in = inst_rec(p, v->inst);
     uint32_t len, ls, ll;
-    if (!in) { v->smp = 0; return; }
-    len = be32(in + 4); ls = be32(in + 8); ll = be32(in + 12);
-    if (!len) { v->smp = 0; return; }
+    v->swap = 0;
+    len = in ? be32(in + 4) : 0;
+    if (!len) { v->smp = 0; v->len = 1; return; }
+    ls = be32(in + 8); ll = be32(in + 12);
     v->smp = (const int8_t *)(p->file + be32(in));
     v->len = len; v->lstart = ls; v->llen = ll > 2 && ls + ll <= len ? ll : 0;
     v->pos = 0; v->frac = 0;
     if (offset >= len) { if (!v->llen) { v->smp = 0; return; } offset = ls; }     /* past the end: in its loop, as ProTracker */
     v->pos = offset;
     v->trig = 1;
+}
+
+int ilb_take_swap(const Ilb *p, IlbVoice *v)
+{
+    const uint8_t *in = inst_rec(p, v->swap);
+    uint32_t len, ls, ll;
+    v->swap = 0;
+    v->llen = 0;
+    if (!in) return 0;
+    len = be32(in + 4); ls = be32(in + 8); ll = be32(in + 12);
+    if (ll <= 2 || ls + ll > len) return 0;
+    v->smp = (const int8_t *)(p->file + be32(in));
+    v->len = len; v->lstart = ls; v->llen = ll;
+    return 1;
+}
+
+/* the voice's new instrument follows the sound that plays; at once if that came to its end */
+static void next_smp(Ilb *p, IlbVoice *v)
+{
+    if (v->smp) v->swap = v->inst;
+    else if (v->len) trigger(p, v, 0xFFFFFFFFu);
 }
 
 static int vclamp(int x) { return x < 0 ? 0 : x > 64 ? 64 : x; }
@@ -272,8 +294,10 @@ static void do_row(Ilb *p)
             if (v->cmd[k] == 0x1F && v->arg[k] >> 4) v->delay = v->arg[k] >> 4;
             if (v->cmd[k] == 0x19) { if (v->arg[k]) v->last_offset = (uint32_t)v->arg[k] * 256; off = v->last_offset; }
         }
+        if (mask & 0x20) v->delay = 0;
         if (v->delay) { v->dnote = note; v->dinst = inst; v->dvol = vcol; note = inst = 0; mask &= (uint8_t)~2; }
         if (inst) set_inst(p, v, inst);
+        if (mask & 0x20) next_smp(p, v);
         v->retrig = 0;
         if (note) note_on(p, v, note, (mask & 2) != 0, off);
         if (vcol) v->vol = vclamp(vcol - 1);
@@ -299,7 +323,7 @@ static void do_row(Ilb *p)
                 if (arg == 0x00) { p->next_row = 0; if (p->next_seq < 0) p->next_seq = (int16_t)(p->seq_pos + 1); }
                 else if (arg <= 0xF0) { p->bpm = (uint16_t)(arg < 32 ? 32 : arg); p->bpm100 = (uint32_t)p->bpm * 100; calc_tick_len(p); }
                 else if (arg == 0xFE) p->stopped = 1;
-                else if (arg == 0xFF) { v->smp = 0; v->trig = 0; }
+                else if (arg == 0xFF) { v->smp = 0; v->len = 0; v->trig = 0; }
                 else if (arg == 0xF8 || arg == 0xF9) p->filter = (uint8_t)(arg - 0xF7);
                 break;
             case 0x1F: if (arg & 15) v->retrig = (uint8_t)(arg & 15); break;
@@ -514,7 +538,12 @@ static void mix_voice(Ilb *p, IlbVoice *v, uint32_t n)
     for (i = 0; i < n; i++) {
         int32_t s;
         if (pos >= end) {
-            if (v->llen) pos -= v->llen;
+            if (v->swap) {
+                pos -= end;
+                if (!ilb_take_swap(p, v)) { v->smp = 0; break; }
+                while (pos >= v->llen) pos -= v->llen;
+                pos += v->lstart; end = v->lstart + v->llen;
+            } else if (v->llen) pos -= v->llen;
             else { v->smp = 0; break; }
         }
         s = v->smp[pos];

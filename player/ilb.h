@@ -27,6 +27,8 @@
  *            A cell is: u8 mask, then in this order the fields the mask names:
  *              0x01 note (1..96, 0x80 = note off)  0x02 instrument (1..255)  0x04 volume column (1..65 = volume 0..64)
  *              0x08 effect 1 (cmd, arg)  0x10 effect 2 (cmd, arg)   (OctaMED effect numbers)
+ *              0x20 (no field) ProTracker's instrument without a note: the sound that plays gives way to the instrument's
+ *              loop when it comes to its end or to the end of its own loop (players before IlaMED 0.63 ignore it)
  *   instrument (28 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
  *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it), 22 u8 its fraction (1/256)
  *            18 u8 volume 0..64  19 s8 fine tune (-8..7, already in the period of C-2; 15xx replaces it)  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u8 period fraction  23 u8 lowest period the instrument may play (0 = 16; 1 = a rendered chip
@@ -55,7 +57,7 @@
 typedef struct IlbVoice {
     /* what the sound hardware (or the mixer) plays: read by ilb_paula_update() and ilb_mix() */
     const int8_t *smp;             /* sample being played (NULL = silent) */
-    uint32_t len, lstart, llen;    /* its length, loop start, loop length in bytes */
+    uint32_t len, lstart, llen;    /* its length, loop start, loop length in bytes (smp NULL: len is not 0 if it came to its end) */
     int32_t  period;               /* Paula period */
     int32_t  vol;                  /* 0..64: the note's volume */
     int32_t  vout;                 /* 0..64: the volume to play = vol with the tremolo */
@@ -74,6 +76,7 @@ typedef struct IlbVoice {
     uint8_t  tvol;                 /* the track's own volume 0..64 */
     uint8_t  dry;                  /* not sent to the song's echo */
     uint8_t  minper;               /* lowest period of the instrument */
+    uint8_t  swap;                 /* the instrument whose loop follows at the end of the sample or of the loop (0 = none) */
     uint8_t  wave;                 /* 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform */
     uint8_t  delay, dnote, dinst, dvol;   /* 1Fx0: the cell's note, instrument and volume wait for tick x (0 = none) */
 } IlbVoice;
@@ -117,6 +120,9 @@ void ilb_stop(Ilb *p);
 void ilb_set_master(Ilb *p, int vol);        /* 0..64 on top of the song's own: fades */
 /* one tick of the song. The Paula player calls it from a timer (ilb_tick_hz()); ilb_mix() calls it itself */
 void ilb_tick(Ilb *p);
+/* for a driver that sends the voices to the hardware: v->swap (and v->smp) set = v becomes that instrument, to be given as the
+ * next loop of the channel. Returns 0 when what follows is silence */
+int  ilb_take_swap(const Ilb *p, IlbVoice *v);
 uint32_t ilb_tick_hz100(const Ilb *p);       /* ticks per second x 100 (BPM * 2 / 5) */
 /* software mixer: frames of 16-bit stereo (L, R interleaved) */
 void ilb_mix(Ilb *p, int16_t *out, uint32_t frames);

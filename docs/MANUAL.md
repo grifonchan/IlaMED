@@ -1173,8 +1173,14 @@ ripetizione (16, 1E), può scartare di un passo di volume.
 
 **MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F e da E0 a EE (tranne E8).
 IlaMED non legge, e quindi non passa al player: **E8**, **EF** (invert loop), e 8xx nei MOD a 4 canali. Questi, non essendo letti, non
-compaiono nel report. Non riproduce nemmeno il **cambio di strumento senza nota**: in ProTracker il suono in loop che sta
-suonando lascia il posto a quello del nuovo strumento, qui cambia solo il volume.
+compaiono nel report.
+Il **cambio di strumento senza nota** suona come in ProTracker: il volume cambia subito, e il suono in corso, arrivato in fondo (o
+alla fine del giro di loop), lascia il posto al loop del nuovo strumento; se questo non ha loop, segue il silenzio. Vale anche per
+uno strumento con portamento (3xx, 5xx). Il player deve essere quello di IlaMED **0.63** o più recente: uno più vecchio cambia solo
+il volume, e il report dice quante volte succede. Vale solo per i brani nati da un MOD importato con la 0.63 (l'indicazione resta nel
+`.ilmd`): nei moduli OctaMED e negli altri brani un numero di strumento da solo continua a cambiare soltanto il volume. Un progetto
+importato da un MOD con una versione precedente va reimportato. L'export **One row per tick** non può scrivere questi cambi e lo
+dice: per quei brani si usa **M.K.**; l'export OctaMED li scrive come numeri di strumento, che OctaMED legge a modo suo.
 Il ritardo della nota (ED), i tempi da 240 BPM, il filtro (E0), il glissando (E3) e le forme d'onda (E4, E7) chiedono il player di
 IlaMED 0.62 o più recente: uno più vecchio li ignora, e il report lo ricorda. Il **filtro** resta come lo lascia il brano, anche
 dopo la fine (come in ProTracker): il gioco, se vuole, lo rimette a posto quando esce.

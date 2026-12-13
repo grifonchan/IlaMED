@@ -156,8 +156,15 @@ static uint16_t until_end(const M0 *m, const IlbVoice *v, int vi, uint16_t n)
 
 static uint32_t vend(const IlbVoice *v) { return v->llen ? v->lstart + v->llen : v->len; }
 
-static void wrap(IlbVoice *v)
+static void wrap(M0 *m, IlbVoice *v)
 {
+    if (v->swap) {
+        uint32_t over = v->pos - vend(v);
+        if (!ilb_take_swap(&m->p, v)) { v->smp = 0; return; }
+        while (over >= v->llen) over -= v->llen;
+        v->pos = v->lstart + over;
+        return;
+    }
     if (!v->llen) { v->smp = 0; return; }
     do v->pos -= v->llen; while (v->pos >= vend(v));
 }
@@ -169,7 +176,7 @@ static void mix_one(M0 *m, int vi, int8_t *dst, uint16_t n, int add)
         uint16_t k, idx = 0, frac, sint = (uint16_t)(m->step[vi] >> 16), sfrac = (uint16_t)m->step[vi];
         const int8_t *base, *row = m->row[vi];
         if (!v->smp) { if (!add) memset(dst, 0, n); return; }
-        if (v->pos >= vend(v)) { wrap(v); continue; }
+        if (v->pos >= vend(v)) { wrap(m, v); continue; }
         k = until_end(m, v, vi, n);
         n = (uint16_t)(n - k);
         base = v->smp + v->pos;
@@ -184,7 +191,7 @@ static void mix_one(M0 *m, int vi, int8_t *dst, uint16_t n, int add)
         }
         v->pos += idx;
         v->frac = frac;
-        if (v->pos >= vend(v)) wrap(v);
+        if (v->pos >= vend(v)) wrap(m, v);
     }
 }
 
@@ -196,8 +203,8 @@ static void mix_pair(M0 *m, int a, int b, int8_t *dst, uint16_t n)
         const int8_t *ba, *bb;
         if (!va->smp) { mix_one(m, b, dst, n, 0); return; }
         if (!vb->smp) { mix_one(m, a, dst, n, 0); return; }
-        if (va->pos >= vend(va)) { wrap(va); continue; }
-        if (vb->pos >= vend(vb)) { wrap(vb); continue; }
+        if (va->pos >= vend(va)) { wrap(m, va); continue; }
+        if (vb->pos >= vend(vb)) { wrap(m, vb); continue; }
         k = until_end(m, vb, b, n);
         ka = until_end(m, va, a, n);
         if (ka < k) k = ka;
@@ -215,8 +222,8 @@ static void mix_pair(M0 *m, int a, int b, int8_t *dst, uint16_t n)
         }
         va->pos += ia; va->frac = fa;
         vb->pos += ib; vb->frac = fb;
-        if (va->pos >= vend(va)) wrap(va);      /* at once, as mix_one does */
-        if (vb->pos >= vend(vb)) wrap(vb);
+        if (va->pos >= vend(va)) wrap(m, va);      /* at once, as mix_one does */
+        if (vb->pos >= vend(vb)) wrap(m, vb);
     }
 }
 
@@ -313,6 +320,10 @@ static void hw_chan(M0 *m, int c, uint32_t *started)
         *started |= 1u << c;
         if (v->llen) { m->lplen[c] = (uint16_t)(v->llen >> 1); m->lploc[c] = m0_va(m, v->smp + v->lstart); }
         else { m->lplen[c] = 1; m->lploc[c] = m0_va(m, m->silent); }
+    } else if (v->swap && v->smp) {                         /* another sound follows: Paula takes it at the end of the loop */
+        int on = ilb_take_swap(&m->p, v);
+        wr32(m, off, on ? m0_va(m, v->smp + v->lstart) : m0_va(m, m->silent));
+        wr16(m, off + 4, on ? v->llen >> 1 : 1);
     }
 }
 

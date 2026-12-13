@@ -169,7 +169,7 @@ v_dnote         rs.b 1
 v_dinst         rs.b 1
 v_dvol          rs.b 1
 v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
-v_pad           rs.b 1
+v_swap          rs.b 1          ; the instrument whose loop follows at the end of the sample or of the loop (0 = none)
 v_size          rs.b 0
 
 ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
@@ -916,12 +916,14 @@ porta_step:
 
 ; the voice's instrument starts again at offset d0.l. uses d0-d2, a1
 trigger:
+        clr.b   v_swap(a4)
         move.l  d0,d2
         move.b  v_inst(a4),d0
         bsr     inst_rec
         beq     trig_off
 ; a1 = the instrument record, d2 = offset
 trigger_in:
+        clr.b   v_swap(a4)
         move.l  4(a1),d0                ; length
         beq     trig_off
         move.l  (a1),d1
@@ -955,6 +957,43 @@ trigger_in:
         rts
 trig_off:
         clr.l   v_smp(a4)
+        moveq   #1,d0                   ; (not 0: the voice came to its end, it was not stopped)
+        move.l  d0,v_len(a4)
+        rts
+
+; the voice's new instrument follows the sound that plays; at once if that came to its end. uses d0-d2, a1
+next_smp:
+        tst.l   v_smp(a4)
+        beq     .end
+        move.b  v_inst(a4),v_swap(a4)
+        rts
+.end:   moveq   #-1,d0
+        tst.l   v_len(a4)
+        bne     trigger
+        rts
+
+; the instrument in v_swap becomes the one that plays (its loop). Z = silence follows. a3 = file. uses d0, a1
+take_swap:
+        move.b  v_swap(a4),d0
+        clr.b   v_swap(a4)
+        bsr     inst_rec
+        beq     .no
+        moveq   #2,d0
+        cmp.l   12(a1),d0
+        bcc     .no
+        move.l  12(a1),d0
+        add.l   8(a1),d0
+        cmp.l   4(a1),d0
+        bhi     .no
+        move.l  d0,v_end(a4)
+        move.l  (a1),d0
+        add.l   a3,d0
+        move.l  d0,v_smp(a4)
+        move.l  4(a1),v_len(a4)
+        move.l  8(a1),v_lstart(a4)
+        move.l  12(a1),v_llen(a4)
+        rts
+.no:    clr.l   v_llen(a4)
         rts
 
 ; OctaMED hold and decay, once a tick
@@ -1201,7 +1240,10 @@ do_row:
         move.b  d1,v_delay(a4)
 .k3:    dbra    d2,.k1
         clr.b   v_retrig(a4)
-        tst.b   v_delay(a4)
+        btst    #5,d3
+        beq     .nb
+        clr.b   v_delay(a4)
+.nb:    tst.b   v_delay(a4)
         beq     .now
         move.b  d4,v_dnote(a4)          ; the cell waits for its tick
         move.b  d5,v_dvol(a4)
@@ -1211,7 +1253,10 @@ do_row:
         bra     .vc
 .now:   move.b  d3,c_mask(a5)
         bsr     set_inst
-        tst.b   d4
+        btst    #5,d3
+        beq     .nq
+        bsr     next_smp
+.nq:    tst.b   d4
         beq     .vc
         bsr     note_on
 .vc:    move.b  d4,c_note(a5)
@@ -1323,6 +1368,7 @@ fx0f:   tst.w   d1
 .3:     cmp.w   #$ff,d1
         bne     .4
         clr.l   v_smp(a4)
+        clr.l   v_len(a4)
         move.b  v_hwbit(a4),d0
         not.b   d0
         and.b   d0,c_trigmask(a5)
@@ -1967,7 +2013,9 @@ until_end:
         rts
 
 ; the voice a4 at its end: loop (back by the loop length until inside it) or stop
-wrap:   move.l  v_llen(a4),d0
+wrap:   tst.b   v_swap(a4)
+        bne     .sw
+        move.l  v_llen(a4),d0
         beq     .stop
         move.l  v_pos(a4),d1
 .l:     sub.l   d0,d1
@@ -1976,6 +2024,18 @@ wrap:   move.l  v_llen(a4),d0
         move.l  d1,v_pos(a4)
         rts
 .stop:  clr.l   v_smp(a4)
+        rts
+.sw:    move.l  v_pos(a4),d1            ; another sound follows, from its loop
+        sub.l   v_end(a4),d1
+        bsr     take_swap
+        beq     .stop
+        move.l  v_llen(a4),d0
+.s1:    cmp.l   d0,d1
+        bcs     .s2
+        sub.l   d0,d1
+        bra     .s1
+.s2:    add.l   v_lstart(a4),d1
+        move.l  d1,v_pos(a4)
         rts
 
 ; one voice a4 into a6, d7.w samples; d4 = 0 set, 1 add
@@ -2351,7 +2411,7 @@ ilb0_hw:
         lsr.w   d5,d1
 .v:     move.w  d1,8(a1)
         btst    d0,d2
-        beq     .cn
+        beq     .sw
         move.l  v_smp(a4),d1
         beq     .cn
         move.l  v_pos(a4),d4
@@ -2389,6 +2449,25 @@ ilb0_hw:
         movem.l (sp)+,d2-d5/a2/a4-a6
         rts
 .lent:  swap    d5
+        bra     .cn
+.sw:    tst.b   v_swap(a4)              ; another sound follows: Paula takes it at the end of the loop
+        beq     .cn
+        tst.l   v_smp(a4)
+        beq     .cn
+        movem.l d0/a1/a3,-(sp)
+        move.l  c_file(a5),a3
+        bsr     take_swap
+        movem.l (sp)+,d0/a1/a3          ; (the flags stay)
+        beq     .qt
+        move.l  v_smp(a4),d1
+        add.l   v_lstart(a4),d1
+        move.l  d1,(a1)
+        move.l  v_llen(a4),d1
+        lsr.l   #1,d1
+        move.w  d1,4(a1)
+        bra     .cn
+.qt:    move.l  c_silent(a5),(a1)
+        move.w  #1,4(a1)
         bra     .cn
 
 _ilb0_lend:
