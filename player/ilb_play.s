@@ -21,6 +21,9 @@
 
 ILB_MAX_TRACKS  equ 32
 ILB_CHUNK       equ 512
+        ifnd ILB_VTABS
+ILB_VTABS       equ 16                  ; the mixer's volume tables kept in the context, 1 KB each (a power of two)
+        endc
 PAL_CLOCK       equ 3546895
 
 ; ---- the context ----------------------------------------------------------------------------------
@@ -60,8 +63,13 @@ c_eon           rs.b 1
 c_efb           rs.b 1
 c_pass          rs.b 1
 c_efir          rs.b 8
+c_pl            rs.w 1          ; the gains already in the packed sums, left and right: up to 256 they cannot leave 16 bits
+c_pr            rs.w 1
+c_pl2           rs.w 1          ; the same for the second packed sums, used when the first ones are full
+c_pr2           rs.w 1
+c_puse          rs.l 1          ; the packed sums of the voice being mixed
 c_ptstart       rs.b 1          ; 19xx moves the start of the sample (ProTracker)
-c_epad          rs.b 1
+c_wide          rs.b 1          ; the 32-bit sums of this chunk are in use
 c_ebuf          rs.l 1
 c_ecap          rs.l 1
 c_elen          rs.l 1
@@ -118,7 +126,11 @@ v_start         rs.l 1          ; where the instrument's sample starts (ProTrack
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
-ILB_CTX_SIZE    equ c_acc+ILB_CHUNK*2*4
+c_pack          equ c_acc+ILB_CHUNK*2*4         ; packed sums: left << 16 + right, a long a frame
+c_pack2         equ c_pack+ILB_CHUNK*4
+c_vtag          equ c_pack2+ILB_CHUNK*4         ; the gains each volume table is for
+c_vtab          equ c_vtag+ILB_VTABS*4
+ILB_CTX_SIZE    equ c_vtab+ILB_VTABS*256*4
 
         xdef    ILB_CTX_SIZE
         xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_echo_frames,_ilb_set_echo_buffer
@@ -1594,6 +1606,13 @@ ilb_start:
         clr.l   c_loops(a5)
         clr.l   c_tickleft(a5)
         clr.b   c_filter(a5)
+        tst.l   d4                      ; (Paula plays: the mixer's part of the context, from c_acc on, is never touched)
+        beq   .novt
+        lea     c_vtag(a5),a0           ; no volume table made yet
+        move.w  #ILB_VTABS-1,d0
+.vt:    clr.l   (a0)+
+        dbra    d0,.vt
+.novt:
         moveq   #0,d0
         move.b  c_tracks(a5),d0
         moveq   #0,d1                   ; shift
@@ -1730,6 +1749,11 @@ ilb_start:
         rts
 
 ; ---- the software mixer -----------------------------------------------------------------------------------
+; The result is ilb.c's, sample for sample, without its two multiplications a sample: a voice's samples go through a table of its two
+; gains (256 longs, left << 16 + right), so that one read and one add do both sides. The packed sums are exact as long as the gains in
+; them add up to 256 or less a side (128 * 256 = 16 bits: no clipping either). There are two of them, enough for the usual mix level;
+; added at the end, the V flag says where to clip. When both are full they are moved to the 32-bit sums and start again. The 32-bit
+; sums also serve the echo, the stereo separation and a voice with a gain over 256.
 _ilb_mix:
 ilb_mix:
         movem.l REGS,-(sp)
@@ -1789,13 +1813,9 @@ ilb_mix:
         bra   .n5
 .n4:    sub.l   d0,d1
 .n5:    move.l  d1,c_tickleft(a5)
-        lea     c_acc(a5),a0            ; clear the sums
-        move.l  d6,d0
-        subq.l  #1,d0
-        moveq   #0,d1
-.cl:    move.l  d1,(a0)+
-        move.l  d1,(a0)+
-        dbra    d0,.cl
+        clr.l   c_pl(a5)                ; nothing in the sums (with c_pr, c_pl2, c_pr2)
+        clr.l   c_pl2(a5)
+        clr.b   c_wide(a5)
         clr.b   c_pass(a5)
 .pass:  lea     c_voices(a5),a2         ; pass 0: the voices sent to the echo (all of them when there is none), pass 1: the dry ones
         moveq   #0,d4
@@ -1819,10 +1839,76 @@ ilb_mix:
         bne   .out
         tst.b   c_eon(a5)
         beq   .out
+        bsr     packflush
         bsr     echo
         move.b  #1,c_pass(a5)
         bra   .pass
-.out:   move.b  c_sep(a5),d0
+.out:   tst.b   c_wide(a5)
+        bne   .gen
+        tst.b   c_sep(a5)
+        bne   .gen
+        lea     c_pack(a5),a0
+        tst.l   c_pl(a5)
+        bne   .some
+        bsr     packfill                ; not a sound
+.some:  tst.l   c_pl2(a5)
+        bne     .two
+        move.l  #$8000,d2
+        move.l  d6,d1
+        lsr.l   #2,d1
+        bra   .p4n
+.p4:    move.l  (a0)+,d0
+        eor.l   d2,d0
+        move.l  d0,(a4)+
+        move.l  (a0)+,d0
+        eor.l   d2,d0
+        move.l  d0,(a4)+
+        move.l  (a0)+,d0
+        eor.l   d2,d0
+        move.l  d0,(a4)+
+        move.l  (a0)+,d0
+        eor.l   d2,d0
+        move.l  d0,(a4)+
+.p4n:   dbra    d1,.p4
+        moveq   #3,d1
+        and.l   d6,d1
+        bra   .p1n
+.p1:    move.l  (a0)+,d0
+        eor.l   d2,d0
+        move.l  d0,(a4)+
+.p1n:   dbra    d1,.p1
+        sub.l   d6,d7
+        bra     .loop
+.two:   lea     c_pack2(a5),a1          ; the two packed sums together: past 16 bits = V set
+        move.w  #$8000,d2
+        move.l  d6,d3
+        subq.l  #1,d3
+.t1:    move.w  (a0)+,d0
+        add.w   (a1)+,d0
+        bvs   .t1c
+.t2:    move.w  d0,(a4)+
+        move.w  (a0)+,d0
+        move.w  (a1)+,d1
+        eor.w   d2,d0
+        eor.w   d2,d1
+        add.w   d1,d0
+        bvs   .t2c
+.t3:    move.w  d0,(a4)+
+        dbra    d3,.t1
+        sub.l   d6,d7
+        bra     .loop
+.t1c:   bsr   .clip
+        bra   .t2
+.t2c:   bsr   .clip
+        bra   .t3
+.clip:  tst.w   d0                      ; the sign is the wrong one
+        bmi   .cpos
+        move.w  #-32768,d0
+        rts
+.cpos:  move.w  #32767,d0
+        rts
+.gen:   bsr     packflush
+        move.b  c_sep(a5),d0
         beq   .nosep
         ext.w   d0
         ext.l   d0
@@ -2129,13 +2215,89 @@ echo_snes:
         movem.l (sp)+,d2-d7/a0-a4/a6
         rts
 
+; a0 = packed sums, d6 = frames: they start from $8000 (the right side never borrows from the left one). uses d0, d1
+packfill:
+        move.l  a0,-(sp)
+        move.l  d6,d0
+        addq.l  #3,d0
+        lsr.l   #2,d0
+        subq.l  #1,d0
+        move.l  #$8000,d1
+.f:     move.l  d1,(a0)+
+        move.l  d1,(a0)+
+        move.l  d1,(a0)+
+        move.l  d1,(a0)+
+        dbra    d0,.f
+        move.l  (sp)+,a0
+        rts
+
+; the packed sums -> the 32-bit ones, which are valid from here on. d6 = frames, a5 = ctx. uses d0, d1, a0
+packflush:
+        movem.l d2/d3/a1,-(sp)
+        tst.l   c_pl(a5)
+        beq   .p2
+        lea     c_pack(a5),a0
+        bsr   .one
+.p2:    tst.l   c_pl2(a5)
+        beq   .p3
+        lea     c_pack2(a5),a0
+        bsr   .one
+.p3:    tst.b   c_wide(a5)
+        bne   .e
+        lea     c_acc(a5),a1            ; nothing yet: they start from 0
+        move.l  d6,d2
+        subq.l  #1,d2
+        moveq   #0,d0
+.z:     move.l  d0,(a1)+
+        move.l  d0,(a1)+
+        dbra    d2,.z
+        move.b  #1,c_wide(a5)
+.e:     clr.l   c_pl(a5)                ; (with c_pr, c_pr2)
+        clr.l   c_pl2(a5)
+        movem.l (sp)+,d2/d3/a1
+        rts
+.one:   lea     c_acc(a5),a1
+        move.l  d6,d2
+        subq.l  #1,d2
+        move.l  #$8000,d3
+        tst.b   c_wide(a5)
+        bne   .add
+.set:   move.l  (a0)+,d0
+        move.w  d0,d1
+        eor.w   d3,d1
+        swap    d0
+        ext.l   d1
+        ext.l   d0
+        move.l  d0,(a1)+
+        move.l  d1,(a1)+
+        dbra    d2,.set
+        move.b  #1,c_wide(a5)
+        rts
+.add:   move.l  (a0)+,d0
+        move.w  d0,d1
+        eor.w   d3,d1
+        swap    d0
+        ext.l   d1
+        ext.l   d0
+        add.l   d0,(a1)+
+        add.l   d1,(a1)+
+        dbra    d2,.add
+        rts
+
+; a1 -> the gains in the packed sums, d3, d7 = a voice's: LS = there is room. uses d1
+packroom:
+        move.w  (a1),d1
+        add.w   d3,d1
+        cmp.w   #256,d1
+        bhi   .e
+        move.w  2(a1),d1
+        add.w   d7,d1
+        cmp.w   #256,d1
+.e:     rts
+
 ; a2 = voice, a5 = ctx, d6 = frames: adds the voice to the sums (d4, d6, d7, a4 are kept)
 mixvoice:
         movem.l d4/d6/d7/a3/a4/a6,-(sp)
-        lea     c_acc(a5),a0
-        move.l  d6,d0
-        lsl.l   #3,d0
-        lea     (a0,d0.l),a4            ; end of this chunk's sums
         move.l  v_vout(a2),d0           ; vol = vol * track volume * master >> 12
         moveq   #0,d1
         move.b  v_tvol(a2),d1
@@ -2161,6 +2323,183 @@ mixvoice:
         mulu.w  c_gain(a5),d1
         lsr.l   #8,d1
         move.l  d1,d7                   ; right gain
+        cmp.l   #256,d3
+        bhi     mixwide
+        cmp.l   #256,d7
+        bhi     mixwide
+        sub.l   a3,a3                   ; no table: a silent voice only goes on
+        move.l  d3,d0
+        swap    d0
+        add.l   d7,d0                   ; left << 16 + right
+        beq   .tab
+        lea     c_pack(a5),a0           ; the packed sums with room for these gains
+        lea     c_pl(a5),a1
+        bsr     packroom
+        bls   .room
+        lea     c_pack2(a5),a0
+        addq.l  #c_pl2-c_pl,a1
+        bsr     packroom
+        bls   .room
+        move.l  d0,-(sp)
+        bsr     packflush
+        move.l  (sp)+,d0
+        lea     c_pack(a5),a0
+        lea     c_pl(a5),a1
+        bsr     packroom
+.room:  move.l  a0,c_puse(a5)
+        tst.l   (a1)
+        bne   .used
+        move.l  d0,-(sp)
+        bsr     packfill
+        move.l  (sp)+,d0
+.used:  add.w   d3,(a1)
+        add.w   d7,2(a1)
+        move.l  d7,d1                   ; which table: (left + 2 * right + right / 8) mod ILB_VTABS
+        lsr.l   #3,d1
+        add.l   d7,d1
+        add.l   d7,d1
+        add.l   d3,d1
+        and.l   #ILB_VTABS-1,d1
+        lea     c_vtag(a5),a0
+        lea     (a0,d1.l*4),a0
+        lsl.l   #8,d1
+        lea     c_vtab(a5),a3
+        lea     (a3,d1.l*4),a3
+        cmp.l   (a0),d0
+        beq   .tab
+        move.l  d0,(a0)                 ; not there: made now, samples 0..127 then -128..-1
+        move.l  a3,a0
+        moveq   #0,d1
+        moveq   #1,d3
+.mk:    moveq   #15,d2
+.mk8:   rept    8
+        move.l  d1,(a0)+
+        add.l   d0,d1
+        endr
+        dbra    d2,.mk8
+        neg.l   d1
+        dbra    d3,.mk
+.tab:   move.l  c_puse(a5),a0
+        move.l  d6,d3                   ; frames left
+        move.l  v_pos(a2),d2
+        move.l  v_frac(a2),d5
+        move.l  v_step(a2),d4
+        move.w  d4,d6                   ; fraction of the step
+        swap    d4
+        and.l   #$ffff,d4               ; whole bytes of the step
+        move.l  v_llen(a2),a6
+        move.l  a6,d0
+        beq   .nl
+        move.l  v_lstart(a2),a4
+        add.l   a6,a4                   ; end of the loop
+        bra   .le
+.nl:    move.l  v_len(a2),a4
+.le:    move.l  v_smp(a2),a1
+.sm:    move.l  a4,d7
+        sub.l   d2,d7                   ; bytes to the end
+        bhi   .run
+        tst.b   v_swap(a2)
+        bne     .sw
+        move.l  a6,d0
+        beq     .end                    ; no loop: the sample is over
+        sub.l   a6,d2
+        move.l  a4,d7
+        sub.l   d2,d7
+        bhi   .run
+        moveq   #1,d0                   ; (a step longer than the loop: one sample, then back again)
+        bra   .go
+.run:   move.l  d4,d0                   ; how many samples before the end: all of them, seen without dividing?
+        addq.l  #1,d0
+        mulu.l  d3,d0
+        cmp.l   d0,d7
+        bhs   .all
+        cmp.l   #$ffff,d7
+        bhi   .far
+        move.l  d7,d0                   ; ((bytes << 16) - fraction - 1) / step + 1  (32 bits: a 68060 has no 64-bit divisions)
+        swap    d0
+        sub.l   d5,d0
+        subq.l  #1,d0
+        divu.l  v_step(a2),d0
+        addq.l  #1,d0
+        cmp.l   d3,d0
+        bls   .go
+        bra   .all
+.far:   move.l  d4,d1                   ; a long way in long steps: not more than this, the rest at the next turn
+        addq.l  #1,d1
+        move.l  d7,d0
+        divu.l  d1,d0
+        bne   .go
+        moveq   #1,d0
+        bra   .go
+.all:   move.l  d3,d0
+.go:    sub.l   d0,d3                   ; d0 samples with no check
+        move.l  a3,d1
+        beq     .quiet
+        move.l  d0,d7
+        addq.l  #7,d7
+        lsr.l   #3,d7
+        subq.l  #1,d7
+        neg.l   d0                      ; into the loop, past the samples that are not wanted
+        and.l   #7,d0
+        add.l   d0,d0
+        move.l  d0,d1
+        lsl.l   #3,d1
+        sub.l   d0,d1                   ; * 14 bytes
+        moveq   #0,d0
+        jmp     .lp(pc,d1.l)
+.lp:    rept    8
+        move.b  (a1,d2.l),d0
+        move.l  (a3,d0.l*4),d1
+        add.l   d1,(a0)+
+        add.w   d6,d5
+        addx.l  d4,d2                   ; position += whole + carry of the fraction
+        endr
+.lpe:   dbra    d7,.lp
+        ifne    (.lpe-.lp)-8*14
+        fail    "the mixing loop's steps are not 14 bytes"
+        endc
+.more:  tst.l   d3
+        bne     .sm
+        bra     .save
+.quiet: lea     (a0,d0.l*4),a0          ; volume 0: the position only
+        move.l  d0,d1                   ; samples * step, whole and fraction apart (at most 512 samples)
+        mulu.l  d4,d1
+        add.l   d1,d2
+        mulu.w  d6,d0
+        add.l   d5,d0
+        move.w  d0,d5
+        clr.w   d0
+        swap    d0
+        add.l   d0,d2
+        bra   .more
+.sw:    sub.l   a4,d2                   ; another sound follows, from its loop
+        bsr     take_swap
+        beq   .end
+        move.l  v_llen(a2),a6
+.sl:    cmp.l   a6,d2
+        blo   .sd
+        sub.l   a6,d2
+        bra   .sl
+.sd:    move.l  v_lstart(a2),a4
+        add.l   a4,d2
+        add.l   a6,a4
+        move.l  v_smp(a2),a1
+        bra     .sm
+.end:   clr.l   v_smp(a2)
+.save:  move.l  d2,v_pos(a2)
+        and.l   #$ffff,d5
+        move.l  d5,v_frac(a2)
+        movem.l (sp)+,d4/d6/d7/a3/a4/a6
+        rts
+
+; a voice louder than the packed sums can hold (gains d3, d7 over 256: few voices and a high mix level): two multiplications a sample
+; into the 32-bit sums. mixvoice's registers are on the stack
+mixwide:
+        bsr     packflush
+        lea     c_acc(a5),a0
+        move.l  d6,d0
+        lsl.l   #3,d0
+        lea     (a0,d0.l),a4            ; end of this chunk's sums
         move.l  v_pos(a2),d2
         move.l  v_frac(a2),d5
         move.l  v_step(a2),d4

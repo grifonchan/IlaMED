@@ -16,7 +16,7 @@ extern void a_set_echo(void *, int32_t *, uint32_t) __asm__("ilb_set_echo_buffer
 #define ECHO_FRAMES 40000                                       /* 0.9 s at 44100: enough for the songs checked */
 static int32_t echo_c[ECHO_FRAMES * 2], echo_a[ECHO_FRAMES * 2];
 static uint8_t filebuf[1800000] __attribute__((aligned(4)));
-static uint8_t ctxbuf[16384] __attribute__((aligned(4)));
+static uint8_t ctxbuf[32768] __attribute__((aligned(4)));
 static Ilb c;
 static int16_t oc[1000 * 2], oa[1000 * 2];
 

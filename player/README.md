@@ -23,7 +23,7 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 ## Come si usa
 
 ```c
-static Ilb p;                                   // circa 7 KB (in asm: ILB_CTX_SIZE)
+static Ilb p;                                   // circa 7 KB (in asm: ILB_CTX_SIZE, circa 28 KB)
 ilb_open(&p, file, size);                       // file: il .ilb in memoria (a indirizzo pari). Ritorna i brani, 0 = non valido
 ilb_start(&p, 0, 1 /*loop*/, 44100);            // brano 0, rate del mixer
 ...
@@ -45,6 +45,21 @@ versione C sì, su Amiberry).
 
 In assembler le chiamate sono le stesse (argomenti sullo stack, come in C; `d0` ritorna): vedi l'intestazione di `ilb_play.s`.
 Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
+
+**CPU del mixer 68020**: `ilb_play.s` non moltiplica a ogni campione. Per ogni coppia di volumi (sinistra, destra) prepara una tabella
+di 256 long con i due prodotti già impacchettati: una lettura e una somma fanno i due lati. Il risultato resta identico, campione per
+campione, a quello di `ilb.c`. Le tabelle stanno nel contesto (16, 1 KB ciascuna: `-DILB_VTABS=32` ne tiene di più, sempre una
+potenza di due) e si rifanno quando il volume di una voce cambia. Chi alloca il contesto deve usare `ILB_CTX_SIZE`, che ora è più
+grande, e metterlo in fast RAM. Le somme impacchettate bastano con il livello di mix normale; un mix molto più alto, l'eco e la
+separazione stereo passano dalle somme a 32 bit e costano un po' di più. Misura su 15 brani convertiti da VGM (4-11 tracce),
+uscita a 11374 Hz stereo, cicli contati da Musashi su un 68020 a 14,3 MHz senza attese di memoria (su una macchina vera costa un po'
+di più):
+
+| | Prima | Ora |
+|---|---|---|
+| 4 tracce | 42-43% | 15-18% |
+| 7 tracce | 70-73% | 25-31% |
+| 9-11 tracce | 91-108% | 29-44% |
 
 ## Cosa fa e non fa
 
