@@ -33,7 +33,9 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 | File | What |
 |---|---|
-| `ilamed.c` | `PROGRAM()`, Shell arguments, machine checks, `app_begin`, splash, window, menus, tool bar, the song's line, keys, the loop |
+| `ilamed.c` | `PROGRAM()`, Shell arguments, machine checks, `app_begin`, splash, the main window, menus, keys, the loop |
+| `windows.c` | a window for each view: open, close, place kept, refresh, the events given to the view; which view `app.window` is |
+| `panel.c` | the main window's panel (the AmigaOS version's rows) and status line; values edited where they are shown |
 | `audio.c` | the player and the mixer played through `core_asio` (AHI or Paula), under one semaphore as the AmigaOS version does |
 | `history.c` | Undo and Redo through `core_undo`: snapshots of the whole song with shared, counted pieces |
 | `files.c` | open (requester, drop, second start), Save / Save as through `core_saveas` and `save_whole`, samples, MOD export |
@@ -52,7 +54,6 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
 | `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
 | `ila_cxx.cpp`, `cxx/` | what the C++ parts (ymfm, snes_spc, spc2song) need: new/delete, FINTRZ helpers, small headers |
-| `Skills/IlaMED.md` | the agent's skill, for `SYS:FamiOS/Skills/` |
 | `tests/` | the host test of `ila_libc.c` |
 | `MANUALE.md` | for the user, in Italian: what differs from the other versions |
 
@@ -95,15 +96,20 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 
 ## What is in
 
-- One window (FamiOS programs have one), the AmigaOS version's windows as nine views: Block editor, Sequence and
-  blocks, Instruments, Mixer, the VGM, Sample and Synth editors MIDI and the Chip Sample Lab (View menu, Ctrl+1 to Ctrl+9, the tool bar's last icons).
+- The AmigaOS version's layout: the main window with the panel, the Block Editor under it, and a window each for Sequence &
+  Blocks, Instruments, Mixer, the VGM, Sample and Synth editors, MIDI and the Chip Sample Lab (View menu, Ctrl+1 to Ctrl+9),
+  with VGM to module and Compact module opened from the VGM Editor. The user asked for it on 2026-12-14, in place of one window
+  with nine views.
+- On a screen of its own, like FamiOS's (`SCREEN=OWN`, the default); the icon's tooltype `SCREEN=WB` keeps it on the Workbench.
 - The FamiOS contract: `PROGRAM`, `args_read` (`FILE,SCREEN/K,PAULA/S`, `-h`), `app_begin` (one copy; a second start
   hands its file to the running one), splash with loading steps, `menubar_attach` (File, Edit, View, Song, Play,
-  Instrument, Settings, Help with About and Ask Agent), the standard keys, tool bar icons with tooltips, every word
+  Instrument, Settings, Help with About), the standard keys, the panel with tooltips, every word
   button with a tooltip, `theme_begin` pens, `font_open`, `window_refresh_tag`, `core_offscreen` for the editor, the
   lists and the waveform, `core_list`, `core_control`, `core_scrollbar`, `core_inplace`, `params_ask`, `ask_yes`,
   `core_asl`, `core_saveas` + `save_whole`, `load_whole`, `core_clip`, `core_drop`, `core_undo`, `core_recent`,
-  `core_option` for the program's choices, `agent_ask`, `core_asio` for the sound.
+  `core_option` for the program's choices, `core_asio` for the sound.
+- No assistant: the user does not want Ask Agent nor the robot sign, so `menubar_attach` is given -1. The SDK's check counts
+  that as its one broken rule (`ask-agent`): expected, not to be worked round.
 - Songs: IlaMED projects (.ilmd) opened and saved; OctaMED MMD0-MMD3 imported with the core's report; ProTracker MOD
   imported; **SNES SPC** import; **VGM / VGZ** to module, plain or assisted (panel with
   tempo, speed, patterns, size; the .mod saved); the VGM is kept in the project; MOD export (M.K. with channel choice, or multichannel; dither) with the core's report of what was lost.
@@ -131,7 +137,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 ## What is missing (compared with the AmigaOS and desktop versions)
 
 - **Screen mode** and **screen font** (FamiOS chooses the screen; the editor's
-  letters are a setting), saved window positions, the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
+  letters are a setting), the `ASKMODE NOAUDIO LOG= SNAPSHOT= QUIT PLAYSTOP=` arguments.
 - MIDI controller definitions (31-3F), MIDI messages and an instrument's MIDI values are edited in the MIDI view but are
   not covered by Undo; the MIDI options are not kept between sessions.
 - Opening a project from a Workbench icon (only from the Shell, a drop, the requester or a second start).
@@ -150,14 +156,28 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 - RAmiga+Shift+C runs "Copy the track" through Intuition's own menu shortcut (it does not see Shift); Ctrl+Shift+C
   copies the block.
 
+## The windows: what to know before touching them
+
+- A view draws and listens through `app.window`, `app.rp` and `app.left`..`app.bottom`. `view_bind(view)` points them at its
+  window (NULL while closed), `view_unbind` puts back what was there. The shell binds before every event; a function of a view that
+  others call binds itself (`block_draw`, `mixer_draw`...). `VIEW_NONE` is the main window's shell.
+- Each window has its own port, all with one signal (a task has sixteen). `core_inplace` waits on its window's signal and may take it
+  while other windows have messages: `all_messages` looks again until no port has any.
+- FamiOS brings a covered window to the front when the button that clicked it is let go, so over a menu or a panel the press
+  opened: a press in a covered window acts at the release (`kept_press`).
+- `draw_view` draws the view at work; `views_draw` every window. What changed elsewhere is marked (`views_stale`) and drawn at the
+  end of the loop's pass; a view is never closed while it works (`view_close_ask`).
+- The menu strip is the main window's, shared: `views_menus(0)` before an item changes, `views_menus(1)` after.
+- `view_vgm.c` is three windows with one code: `page` comes from the view at work, and `vged_place()` runs at the start of every
+  handler because the buttons' table is one.
+
 ## What was tested, and how
 
 Run on this PC, with their real output:
 
 - `make` (Linux, the SDK's toolchain under wine): builds `build/IlaMED`, about 400 KB, no warnings shown (the build's
   `-w`), no errors, no undefined symbols.
-- `make conform` (the SDK's `tools/famios_conform.py --name IlaMED` on the nine front-end files):
-  `IlaMED: 0 rule(s) broken` / `1 program(s), 0 finding(s), 1 program(s) conforming`.
+- `make conform` (the SDK's `tools/famios_conform.py --name IlaMED`): one rule broken, `ask-agent`, on purpose (see above).
 - `make check-relocs`: `No R_68K_PC32, PC16 or PC8 relocation in build/IlaMED.elf`; `_start` is at address 0 and
   is the only `.text.unlikely` section.
 - `make lint` (the front end with `-Wall -Wextra -Wshadow`, minus unused parameters and sign comparisons): no
@@ -189,6 +209,11 @@ Run on FamiOS (a copy of an installation in a headless Amiberry, AmigaOS 3.x, AH
   wave and PCM chips: operator table, macros, 32-step waveform, Codec); SNES conversion with its progress window;
   the Paula/AHI switch and the filter item in Settings. Not run: MIDI with a device, Msg load/save/send, Chip Lab note
   keys and bar drawing, the Synth script keys, Resample's result;
+- on the user's A1200 (PiStorm, FamiOS on RTG, 2026-12-14), the version with its windows: the panel (New block, BPM edited in
+  place), every window opened by its key, its place and open state found again at the next start, Compact module resized, its Size... panel,
+  a compact and a plain conversion to the end, notes typed, F6 with the list following, the menu opened on a covered main
+  window, one window closed with Ctrl+W, quitting with changes and several windows open. Not run: the two editors' drawing with the mouse, MIDI,
+  dropped files, a small screen;
 - plugins (Stack 4096): PROGDIR:plugins/metronome.ilp loaded (a Plugins menu with Metronome), activated from the menu
   ("Metronome ON"), the song played with its tick hook running in the sound process; camdmidi.ilp, in the same folder,
   refused as designed. Not heard; no plugin with signals or put_note tried;
@@ -217,4 +242,4 @@ Not verified: the audible output; everything not listed. Still to try:
 5. Copy a track, paste it into a text editor and back; paste text that is not IlaMED's.
 6. Open a .ilmd made by the AmigaOS version, play it, save it, open it there again; import MED and MOD files; export.
 7. A second start from the Shell with a file; a file dropped from FamiFiles; `IlaMED -h`.
-8. Resizing the window small (620 x 380) and large; covering and uncovering it.
+8. A screen smaller than 1280 x 720 with several windows open.

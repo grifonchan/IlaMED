@@ -151,7 +151,7 @@ static void draw_buttons(void)
     }
 }
 
-void sequence_draw(void)
+static void draw_into_view(void)
 {
     Song *const s = app.song;
     char title[64];
@@ -171,6 +171,13 @@ void sequence_draw(void)
     listview_set_count(&block_list, s->num_blocks);
     listview_choose(&seq_list, app.window, app.cur_seq);
     listview_choose(&block_list, app.window, app.cur_block);
+}
+
+void sequence_draw(void)
+{
+    const int was = view_bind(VIEW_SEQUENCE);
+    draw_into_view();
+    view_unbind(was);
 }
 
 /* ---------------------------------------------------------------- what the buttons and the Song menu do */
@@ -240,8 +247,8 @@ static void blocks_changed(void)
 {
     history_changed(CHANGED_BLOCKS, 0);
     draw_info();
-    if (app.view == VIEW_SEQUENCE) sequence_draw();
-    else draw_view();
+    sequence_draw();
+    block_draw();
 }
 
 void block_new_asked(void)
@@ -273,7 +280,7 @@ void block_delete_asked(void)
     static char question[120];
     if (app.song->num_blocks <= 1) { say("A song keeps at least one block."); return; }
     add_text(add_padded(add_text(question, "Delete block "), (ULONG)app.cur_block, 3), "?\nThe positions that play it are taken out of the sequence.");
-    if (ask_yes(app.window, PROGRAM_NAME, question, "Delete|Cancel") != 1) return;
+    if (ask_yes(asking(), PROGRAM_NAME, question, "Delete|Cancel") != 1) return;
     audio_lock();
     song_delete_block(app.song, (int)app.cur_block);
     audio_unlock();
@@ -286,10 +293,15 @@ void block_delete_asked(void)
 
 void block_rename_asked(void)
 {
-    if (app.view != VIEW_SEQUENCE) set_view(VIEW_SEQUENCE);
+    int was;
+    set_view(VIEW_SEQUENCE);
+    was = view_bind(VIEW_SEQUENCE);
     focus = 1;
-    listview_rename(&block_list, app.window, app.cur_block);
-    draw_view();
+    if (app.window) {
+        listview_rename(&block_list, app.window, app.cur_block);
+        draw_view();
+    }
+    view_unbind(was);
 }
 
 /* ---------------------------------------------------------------- the mouse and the keys */

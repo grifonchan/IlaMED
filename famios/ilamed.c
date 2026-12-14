@@ -1,4 +1,4 @@
-/* IlaMED for FamiOS - the program's shell: start, window, menus, tool bar, keys and the event loop.
+/* IlaMED for FamiOS - the program's shell: start, main window, menus, keys and the event loop.
  *
  * IlaMED is an OctaMED SoundStudio-style tracker (GPL-2.0-or-later) with an AmigaOS 3.x version and a Linux and
  * Windows version over one portable core (core/). This is its FamiOS version: the same core, compiled unchanged,
@@ -6,8 +6,8 @@
  * NOTES.md says what is in this version and what is not; MANUALE.md what differs for the user.
  *
  * Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+E export MOD, Ctrl+W close, Ctrl+Q quit,
- * Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V cut, copy and paste a track (Ctrl+Shift+X/C a block), Ctrl+1 to Ctrl+4 the
- * views, F10 the menus; the tracker's own keys are OctaMED's (view_block.c).
+ * Ctrl+Z undo, Ctrl+Y redo, Ctrl+X/C/V cut, copy and paste a track (Ctrl+Shift+X/C a block), Ctrl+1 to Ctrl+9 the
+ * windows, F10 the menus; the tracker's own keys are OctaMED's (view_block.c).
  *
  * License: GPL-2.0-or-later */
 #include <exec/execbase.h>
@@ -19,8 +19,10 @@
 #include <libraries/gadtools.h>
 #include <devices/inputevent.h>
 #include <workbench/startup.h>
+#include <workbench/workbench.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/icon.h>
 #include <proto/graphics.h>
 #include <proto/intuition.h>
 #include "core/core.h"
@@ -38,6 +40,7 @@ struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
 struct Library *LayersBase;      /* drawing off the screen (core_offscreen) */
 struct Library *AslBase;         /* the file requester (core_asl, core_saveas) */
+struct Library *IconBase;        /* the tool types, only while choose_screen reads them */
 struct Library *DiskfontBase;    /* FamiMono.font from the disk (core_font) */
 
 struct App app;
@@ -50,7 +53,7 @@ static int quality = MIX_INTERP_SINC, text_size = 1, paula_only;
 /* The Amiga's low-pass filter after Paula is switched by the power LED bit of CIA-A (0 = LED bright = filter on),
  * whichever driver feeds Paula. It is given back as it was found when the program ends. */
 static int filter_found = -1;
-static int filter_get(void) { return (*(volatile UBYTE *)0xbfe001 & 2) == 0; }
+int filter_get(void) { return (*(volatile UBYTE *)0xbfe001 & 2) == 0; }
 static void filter_set(int on)
 {
     Disable();
@@ -91,246 +94,16 @@ void mono_text(struct RastPort *rp, LONG x, LONG y, const char *text, LONG lengt
     Move(rp, x, y + app.cell_base);
     Text(rp, (CONST_STRPTR)text, length);
 }
-/* The window's own letters for its words (the mono font may be set on the same port). */
-static void ui_text(struct RastPort *rp, const char *text, LONG left, LONG top, LONG tall, LONG room, ULONG pen)
-{
-    if (app.info && rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
-    SetDrMd(rp, JAM1);
-    draw_text(rp, text, left, top, tall, room, pen);
-}
-
-/* ---------------------------------------------------------------- layout */
-#define TOOL_TALL ui_tall(36)
-#define BUTTON_WIDE ui_wide(32)
-#define BUTTON_TALL ui_tall(24)
-#define GAP ui_gap(6)
-#define PAD ui_gap(10)
-#define INFO_TALL ui_tall(24)
-#define STATUS_TALL ui_tall(22)
-
-enum { B_NEW, B_OPEN, B_SAVE, B_UNDO, B_REDO, B_PLAY_SONG, B_PLAY_BLOCK, B_CONTINUE, B_STOP, B_EDIT,
-       B_VIEW_BLOCK, B_VIEW_SEQUENCE, B_VIEW_INSTRUMENTS, B_VIEW_MIXER, B_VIEW_VGM, B_VIEW_SAMPLE, B_VIEW_SYNTH, B_VIEW_MIDI, B_VIEW_CHIPLAB, BUTTONS };
-static const int glyphs[BUTTONS] = {GLYPH_PAGE_NEW, GLYPH_OPEN, GLYPH_SAVE, GLYPH_UNDO, GLYPH_REDO, GLYPH_PLAY, GLYPH_LOOP,
-                                    GLYPH_NEXT, GLYPH_HALT, GLYPH_RECORD, GLYPH_TABLE, GLYPH_LIST_NUMBERS, GLYPH_SPECTRUM,
-                                    GLYPH_MIXER, GLYPH_CONSOLE, GLYPH_SPECTRUM, GLYPH_EFFECTS, GLYPH_PLUG, GLYPH_BUILD};
-static const char *const tips[BUTTONS] = {
-    "New song (Ctrl+N)", "Open a song (Ctrl+O)", "Save the song (Ctrl+S)", "Undo (Ctrl+Z)", "Redo (Ctrl+Y)",
-    "Play the song from the current position (F6)", "Play the block in a loop (F7)", "Continue where it stopped (F8)",
-    "Stop (F9)", "Edit mode: the keys write notes (Space)", "Block editor (Ctrl+1)", "Sequence and blocks (Ctrl+2)",
-    "Instruments (Ctrl+3)", "Mixer (Ctrl+4)", "VGM editor and conversion (Ctrl+5)", "Sample editor (Ctrl+6)", "Synth editor (Ctrl+7)", "MIDI (Ctrl+8)", "Chip Sample Lab (Ctrl+9)"};
-/* A small gap after these buttons: the groups of the bar. */
-static const UBYTE group_end[BUTTONS] = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-static LONG button_left[BUTTONS], button_right[BUTTONS];
-static LONG inner_left, inner_top, inner_right, inner_bottom, info_top, status_top;
-
-static void lay_out(void)
-{
-    struct Window *const w = app.window;
-    LONG i, x;
-    inner_left = w->BorderLeft;
-    inner_top = w->BorderTop + MENUBAR_TALL;
-    inner_right = w->Width - w->BorderRight - 1;
-    inner_bottom = w->Height - w->BorderBottom - 1;
-    for (i = 0, x = inner_left + PAD; i < BUTTONS; ++i) {
-        button_left[i] = x;
-        button_right[i] = x + BUTTON_WIDE - 1;
-        x += BUTTON_WIDE + GAP + (group_end[i] ? 2 * GAP : 0);
-    }
-    info_top = inner_top + TOOL_TALL;
-    status_top = inner_bottom - STATUS_TALL + 1;
-    app.left = inner_left + ui_gap(4);
-    app.right = inner_right - ui_gap(4);
-    app.top = info_top + INFO_TALL + ui_gap(2);
-    app.bottom = status_top - ui_gap(3);
-    block_place();
-    sequence_place();
-    instruments_place();
-    mixer_place();
-    vged_place();
-    sample_place();
-    synth_place();
-    midi_place();
-    chiplab_place();
-}
-
-/* ---------------------------------------------------------------- drawing */
-static int button_style(LONG b)
-{
-    switch (b) {
-    case B_UNDO: return history_can_undo() || (app.view == VIEW_VGM && vged_can_undo()) ? TOOL_PLAIN : TOOL_OFF;
-    case B_REDO: return history_can_redo() || (app.view == VIEW_VGM && vged_can_redo()) ? TOOL_PLAIN : TOOL_OFF;
-    case B_PLAY_SONG: return playing() && app.player.mode == PLAY_SONG ? TOOL_STRONG : TOOL_PLAIN;
-    case B_PLAY_BLOCK: return playing() && app.player.mode == PLAY_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
-    case B_CONTINUE: return playing() ? TOOL_OFF : TOOL_PLAIN;
-    case B_EDIT: return app.edit_mode ? TOOL_STRONG : TOOL_PLAIN;
-    default:
-        if (b >= B_VIEW_BLOCK && b <= B_VIEW_CHIPLAB) return app.view == b - B_VIEW_BLOCK ? TOOL_STRONG : TOOL_PLAIN;
-        return TOOL_PLAIN;
-    }
-}
-
-void draw_tools(void)
-{
-    struct RastPort *const rp = app.rp;
-    const LONG top = inner_top + (TOOL_TALL - BUTTON_TALL) / 2;
-    LONG i;
-    if (!app.window) return;
-    draw_fill(rp, inner_left, inner_top, inner_right, info_top - 2, pen_back);
-    for (i = 0; i < BUTTONS; ++i) {
-        if (button_left[i] + BUTTON_WIDE > inner_right) break;
-        if (i == B_EDIT) glyph_button_signed(rp, glyphs[i], button_left[i], top, BUTTON_WIDE, BUTTON_TALL, button_style(i),
-                                             app.edit_mode ? theme_warning() : ~0UL);
-        else glyph_button(rp, glyphs[i], button_left[i], top, BUTTON_WIDE, BUTTON_TALL, button_style(i));
-    }
-    draw_rule(rp, inner_left, info_top - 1, inner_right, info_top - 1, pen_line);
-}
-
-/* The song's line: parts that open what they show when clicked. */
-enum { INFO_SONG, INFO_TEMPO, INFO_BLOCK, INFO_POSITION, INFO_KEYS, INFO_INSTRUMENT, INFO_PARTS };
-static LONG info_left[INFO_PARTS], info_right[INFO_PARTS];
-static const char *const info_tips[INFO_PARTS] = {
-    "The song's name: click to rename it", "Tempo and tracks: click to change them",
-    "The block in the editor: click for its rows (Ctrl+Up and Ctrl+Down go through the blocks)",
-    "The position in the playing sequence: click for the sequence", "Octave (F1 to F5) and step after each note",
-    "The current instrument: click for the instruments (Ctrl+Left and Ctrl+Right choose it)"};
-
-void draw_info(void)
-{
-    struct RastPort *const rp = app.rp;
-    Song *const s = app.song;
-    const Block *const b = cur_block();
-    const Instrument *const in = &s->instr[app.cur_instr];
-    static char part[INFO_PARTS][96];
-    char *p;
-    LONG i, x = inner_left + PAD;
-    if (!app.window) return;
-    p = part[INFO_SONG];
-    if (song_count(s) > 1) p = add_text(add_number(add_text(add_number(p, (ULONG)s->cur_song + 1), "/"), (ULONG)song_count(s)), " ");
-    p = add_text(add_text(add_text(p, "\""), s->name[0] ? s->name : "Untitled"), "\"");
-    p = add_text(add_number(add_text(part[INFO_TEMPO], "BPM "), (ULONG)s->bpm), "  TPL ");
-    p = add_text(add_number(p, (ULONG)s->tpl), "  Tracks ");
-    add_number(p, (ULONG)s->tracks);
-    p = add_padded(add_text(part[INFO_BLOCK], "Block "), (ULONG)app.cur_block, 3);
-    p = add_padded(add_text(p, "/"), (ULONG)(s->num_blocks - 1), 3);
-    p = add_text(add_number(add_text(p, "  "), b->rows), " rows");
-    if (b->name[0]) p = add_text(add_text(add_text(p, " \""), b->name), "\"");
-    p = add_padded(add_text(part[INFO_POSITION], "Pos "), (ULONG)app.cur_seq, 3);
-    add_padded(add_text(p, "/"), (ULONG)(s->seq_len > 0 ? s->seq_len - 1 : 0), 3);
-    p = add_number(add_text(part[INFO_KEYS], "Oct "), (ULONG)app.octave);
-    add_number(add_text(p, "  Step "), (ULONG)app.step);
-    p = add_hex(add_text(part[INFO_INSTRUMENT], "Ins "), (ULONG)app.cur_instr, 2);
-    add_text(add_text(add_text(p, " "), instrument_kind(in)), in->name[0] ? in->name : (in->type == INST_EMPTY ? "(empty)" : ""));
-    draw_fill(rp, inner_left, info_top, inner_right, info_top + INFO_TALL - 1, pen_back);
-    if (rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
-    for (i = 0; i < INFO_PARTS; ++i) {
-        const LONG wide = TextLength(rp, (CONST_STRPTR)part[i], text_length(part[i]));
-        info_left[i] = x;
-        info_right[i] = x + wide - 1;
-        if (x < inner_right - PAD) ui_text(rp, part[i], x, info_top, INFO_TALL, inner_right - PAD - x, i == INFO_SONG ? pen_accent : pen_text);
-        x += wide + ui_gap(20);
-    }
-    draw_rule(rp, inner_left, info_top + INFO_TALL - 1, inner_right, info_top + INFO_TALL - 1, pen_line);
-}
-
-static char status_words[SAY_BYTES];
-static void draw_status(void)
-{
-    struct RastPort *const rp = app.rp;
-    const char *const right = audio_words();
-    LONG wide;
-    if (!app.window) return;
-    if (rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
-    wide = TextLength(rp, (CONST_STRPTR)right, text_length(right));
-    draw_fill(rp, inner_left, status_top, inner_right, inner_bottom, pen_back);
-    draw_rule(rp, inner_left, status_top, inner_right, status_top, pen_line);
-    ui_text(rp, status_words, inner_left + PAD, status_top + 1, STATUS_TALL - 1, inner_right - inner_left - 3 * PAD - wide, pen_dim);
-    ui_text(rp, right, inner_right - PAD - wide, status_top + 1, STATUS_TALL - 1, wide + 1, pen_dim);
-}
-
-void say(const char *words)
-{
-    copy_text(status_words, words, sizeof status_words);
-    draw_status();
-}
-void say2(const char *first, const char *second)
-{
-    add_text_room(add_text_room(status_words, status_words + sizeof status_words, first), status_words + sizeof status_words, second);
-    draw_status();
-}
-
-void draw_view(void)
-{
-    if (!app.window) return;
-    draw_fill(app.rp, inner_left, info_top + INFO_TALL, inner_right, status_top - 1, pen_back);
-    switch (app.view) {
-    case VIEW_BLOCK: block_draw(); break;
-    case VIEW_SEQUENCE: sequence_draw(); break;
-    case VIEW_INSTRUMENTS: instruments_draw(); break;
-    case VIEW_MIXER: mixer_draw(); break;
-    case VIEW_VGM: vged_draw(); break;
-    case VIEW_SAMPLE: sample_draw(); break;
-    case VIEW_SYNTH: synth_draw(); break;
-    case VIEW_MIDI: midi_draw(); break;
-    case VIEW_CHIPLAB: chiplab_draw(); break;
-    }
-}
-
-static void draw_all(void)
-{
-    if (!app.window) return;
-    menubar_draw(app.window);
-    draw_tools();
-    draw_info();
-    draw_view();
-    draw_status();
-}
-
-static void refresh_window(void) { window_refresh(app.window, PROGRAM_NAME, draw_all); }
-
-/* The song's name edited where it is shown, in the song's line (core_inplace). */
-void rename_song_asked(void)
-{
-    static char name[64];
-    struct InPlace place;
-    LONG quote;
-    if (!app.window) return;
-    if (app.rp->Font != app.info->dri_Font) SetFont(app.rp, app.info->dri_Font);
-    quote = TextLength(app.rp, (CONST_STRPTR)"\"", 1);
-    copy_text(name, app.song->name, sizeof name);
-    bytes_fill(&place, 0, sizeof place);
-    place.left = info_left[INFO_SONG] + quote, place.right = info_right[INFO_SONG] - quote;
-    place.top = info_top, place.tall = INFO_TALL - 1;
-    place.low = inner_left + ui_gap(2), place.high = inner_right - ui_gap(2);
-    if (inplace_edit(app.window, &place, name, sizeof name, (LONG)text_length(name), refresh_window) != INPLACE_DONE ||
-        same_text(name, app.song->name)) {
-        draw_info();
-        return;
-    }
-    copy_text(app.song->name, name, sizeof app.song->name);
-    history_changed(CHANGED_SONG, 0);
-    title_now();
-    draw_info();
-    say("The song is renamed.");
-}
-
 void title_now(void)
 {
     static char shown[PATH_BYTES + 32];
     const char *const name = app.path[0] ? (const char *)FilePart((CONST_STRPTR)app.path) : (app.song->name[0] ? app.song->name : "Untitled");
     char *p = add_text(shown, app.modified ? "* " : "");
-    add_text(add_text(p, name), " - IlaMED");
-    if (app.window) SetWindowTitles(app.window, (CONST_STRPTR)shown, (CONST_STRPTR)~0);
-}
-
-void set_view(int view)
-{
-    if (view < 0 || view >= VIEWS) return;
-    if (view != app.view && app.view == VIEW_INSTRUMENTS) instruments_release();
-    if (view != app.view && app.view == VIEW_CHIPLAB) chiplab_leave();
-    app.view = view;
-    menus_now();
-    draw_tools();
-    draw_view();
+    p = add_text(p, name);
+    if (song_count(app.song) > 1)           /* which song of the project is open */
+        p = add_text(add_number(add_text(add_number(add_text(p, " - song "), (ULONG)app.song->cur_song + 1), "/"), (ULONG)song_count(app.song)), "");
+    add_text(p, " - IlaMED");
+    if (app.main) SetWindowTitles(app.main, (CONST_STRPTR)shown, (CONST_STRPTR)~0);
 }
 
 Block *cur_block(void)
@@ -347,22 +120,9 @@ void choose_instrument(LONG instr)
     if (instr > MAX_INSTR) instr = MAX_INSTR;
     app.cur_instr = instr;
     draw_info();
-    if (app.view == VIEW_INSTRUMENTS) instruments_draw();
 }
 
 /* ---------------------------------------------------------------- the menus */
-enum {
-    A_AGENT = 1, A_ABOUT, A_NEW, A_OPEN, A_VGM_BATCH, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_EXPORT_ILB, A_CLOSE,
-    A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
-    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
-    A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
-    A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
-    A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
-    A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
-    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER,
-    A_PLUGIN = 700,
-    A_QUIT = 900
-};
 static struct NewMenu menus[] = {
     {NM_TITLE, (STRPTR)"File", NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"New", (STRPTR)"N", 0, 0, (APTR)A_NEW},
@@ -393,15 +153,15 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"Insert a row (Return)", NULL, 0, 0, (APTR)A_INSERT_ROW},
     {NM_ITEM, (STRPTR)"Delete a row (Backspace)", NULL, 0, 0, (APTR)A_DELETE_ROW},
     {NM_TITLE, (STRPTR)"View", NULL, 0, 0, NULL},
-    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT, 0x1fe, (APTR)A_VIEW_BLOCK},
-    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT, 0x1fd, (APTR)A_VIEW_SEQUENCE},
-    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT, 0x1fb, (APTR)A_VIEW_INSTRUMENTS},
-    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT, 0x1f7, (APTR)A_VIEW_MIXER},
-    {NM_ITEM, (STRPTR)"VGM editor and conversion", (STRPTR)"5", CHECKIT, 0x1ef, (APTR)A_VIEW_VGM},
-    {NM_ITEM, (STRPTR)"Sample editor", (STRPTR)"6", CHECKIT, 0x1df, (APTR)A_VIEW_SAMPLE},
-    {NM_ITEM, (STRPTR)"Synth editor", (STRPTR)"7", CHECKIT, 0x1bf, (APTR)A_VIEW_SYNTH},
-    {NM_ITEM, (STRPTR)"MIDI", (STRPTR)"8", CHECKIT, 0x17f, (APTR)A_VIEW_MIDI},
-    {NM_ITEM, (STRPTR)"Chip sample lab", (STRPTR)"9", CHECKIT, 0xff, (APTR)A_VIEW_CHIPLAB},
+    {NM_ITEM, (STRPTR)"Block editor", (STRPTR)"1", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_BLOCK},
+    {NM_ITEM, (STRPTR)"Sequence and blocks", (STRPTR)"2", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_SEQUENCE},
+    {NM_ITEM, (STRPTR)"Instruments", (STRPTR)"3", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_INSTRUMENTS},
+    {NM_ITEM, (STRPTR)"Mixer", (STRPTR)"4", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_MIXER},
+    {NM_ITEM, (STRPTR)"VGM editor and conversion", (STRPTR)"5", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_VGM},
+    {NM_ITEM, (STRPTR)"Sample editor", (STRPTR)"6", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_SAMPLE},
+    {NM_ITEM, (STRPTR)"Synth editor", (STRPTR)"7", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_SYNTH},
+    {NM_ITEM, (STRPTR)"MIDI", (STRPTR)"8", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_MIDI},
+    {NM_ITEM, (STRPTR)"Chip sample lab", (STRPTR)"9", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_CHIPLAB},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Follow the song", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FOLLOW},
     {NM_ITEM, (STRPTR)"Second effect and volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_EXT_COLS},
@@ -475,7 +235,7 @@ static void menu_ticks_into_list(void)
         else if (a == A_EDIT_MODE) on = app.edit_mode;
         else if (a == A_PAULA) on = paula_only;
         else if (a == A_FILTER) on = filter_get();
-        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_CHIPLAB) on = app.view == a - A_VIEW_BLOCK;
+        else if (a >= A_VIEW_BLOCK && a <= A_VIEW_CHIPLAB) on = view_is_open((int)(a - A_VIEW_BLOCK));
         else if (a >= A_QUALITY_NEAREST && a <= A_QUALITY_SINC) on = quality == a - A_QUALITY_NEAREST;
         else if (a >= A_TEXT_SMALL && a <= A_TEXT_LARGE) on = text_size == a - A_TEXT_SMALL;
         if (on >= 0) menus[i].nm_Flags = on ? (UWORD)(menus[i].nm_Flags | CHECKED) : (UWORD)(menus[i].nm_Flags & ~CHECKED);
@@ -491,24 +251,29 @@ static void enable_item(LONG a, int on)
     on = on != 0;
     if (item_state[a][0] == on) return;
     item_state[a][0] = (UBYTE)on;
-    menubar_enable(app.window, a, on);
+    views_menus(0);
+    menubar_enable(app.main, a, on);
 }
 static void check_item(LONG a, int on)
 {
     on = on != 0;
     if (item_state[a][1] == on) return;
     item_state[a][1] = (UBYTE)on;
-    menubar_check(app.window, a, on);
+    views_menus(0);
+    menubar_check(app.main, a, on);
 }
+
+/* Undo and Redo are the VGM's while its windows are the ones used. */
+static int vgm_focus(void) { return app.focus == VIEW_VGM || app.focus == VIEW_MODULE || app.focus == VIEW_COMPACT; }
 
 void menus_now(void)
 {
     const Instrument *in;
     LONG a;
-    if (!app.window || !app.song) return;
+    if (!app.main || !app.song) return;
     in = &app.song->instr[app.cur_instr];
-    enable_item(A_UNDO, history_can_undo() || (app.view == VIEW_VGM && vged_can_undo()));
-    enable_item(A_REDO, history_can_redo() || (app.view == VIEW_VGM && vged_can_redo()));
+    enable_item(A_UNDO, history_can_undo() || (vgm_focus() && vged_can_undo()));
+    enable_item(A_REDO, history_can_redo() || (vgm_focus() && vged_can_redo()));
     enable_item(A_SAVE_SAMPLE, in->smp.data && in->smp.length);
     enable_item(A_SEQ_DELETE, app.song->seq_len > 1);
     enable_item(A_BLOCK_DELETE, app.song->num_blocks > 1);
@@ -517,9 +282,10 @@ void menus_now(void)
     check_item(A_EXT_COLS, app.ext_cols);
     check_item(A_PAULA, paula_only);
     check_item(A_FILTER, filter_get());
-    for (a = A_VIEW_BLOCK; a <= A_VIEW_CHIPLAB; ++a) check_item(a, app.view == a - A_VIEW_BLOCK);
+    for (a = A_VIEW_BLOCK; a <= A_VIEW_CHIPLAB; ++a) check_item(a, view_is_open((int)(a - A_VIEW_BLOCK)));
     for (a = A_QUALITY_NEAREST; a <= A_QUALITY_SINC; ++a) check_item(a, quality == a - A_QUALITY_NEAREST);
     for (a = A_TEXT_SMALL; a <= A_TEXT_LARGE; ++a) check_item(a, text_size == a - A_TEXT_SMALL);
+    views_menus(1);
 }
 
 void song_touched(void)
@@ -567,7 +333,7 @@ int may_lose_work(void)
     int choice;
     if (!app.modified) return 1;
     add_text(add_text(add_text(question, "The song \""), app.song->name[0] ? app.song->name : "Untitled"), "\" has changes that are not saved.");
-    choice = ask_yes(app.window, PROGRAM_NAME, question, "Save|Don't save|Cancel");
+    choice = ask_yes(asking(), PROGRAM_NAME, question, "Save|Don't save|Cancel");
     if (choice == 1) return save_song(0);
     return choice == 2;
 }
@@ -583,18 +349,7 @@ static void about(void)
                              "PSG cores: emu2149 and emu76489 by Mitsutaka Okazaki (MIT).\n"
                              "Sound: ");
     add_text(p, audio_words());
-    ask_yes(app.window, "About IlaMED", text, "OK");
-}
-
-static void ask_agent(void)
-{
-    static char draft[300];
-    char *p = add_text(draft, "About IlaMED, the tracker. The song is \"");
-    p = add_text(p, app.song->name[0] ? app.song->name : "Untitled");
-    p = add_text(add_number(add_text(p, "\", "), (ULONG)app.song->num_blocks), " blocks, ");
-    p = add_text(add_number(p, (ULONG)app.song->tracks), " tracks, ");
-    add_text(add_number(p, (ULONG)app.song->bpm), " BPM: ");
-    agent_ask(NULL, draft, NULL);
+    ask_yes(asking(), "About IlaMED", text, "OK");
 }
 
 static void quality_now(int q)
@@ -615,8 +370,8 @@ static void text_size_now(int size)
     option_set(PROGRAM_NAME, "TextSmall", size == 0);
     option_set(PROGRAM_NAME, "TextLarge", size == 2);
     menus_now();
-    lay_out();
-    draw_all();
+    views_place();
+    views_draw();
 }
 
 /* What an item, a button or a key does. False when the window is to close. */
@@ -631,7 +386,7 @@ static void song_arrived(void)
     menus_now();
     draw_tools();
     draw_info();
-    draw_view();
+    views_draw();
 }
 
 static void song_go(int idx)
@@ -659,7 +414,7 @@ static void song_add(void)
 static void song_remove_asked(void)
 {
     if (song_count(app.song) < 2) { say("The only song of the project cannot be removed."); return; }
-    if (ask_yes(app.window, "Remove the song", "Remove this song from the project? The instruments stay.", "Remove|Cancel") != 1) return;
+    if (ask_yes(asking(), "Remove the song", "Remove this song from the project? The instruments stay.", "Remove|Cancel") != 1) return;
     audio_lock();
     player_stop(&app.player);
     audio_unlock();
@@ -671,15 +426,16 @@ static void song_remove_asked(void)
     say("Song removed.");
 }
 
-static int act(LONG action)
+int act(LONG action)
 {
     switch (action) {
-    case A_CLOSE: return may_lose_work() ? app_close() : 1;
+    case A_CLOSE:                           /* Ctrl+W in a view's window closes that window, as its close gadget does */
+        if (app.view != VIEW_NONE) { view_close_ask(app.view); break; }
+        return may_lose_work() ? app_close() : 1;
     case A_QUIT: return !may_lose_work();
     case A_PLUGIN: case A_PLUGIN + 1: case A_PLUGIN + 2: case A_PLUGIN + 3: case A_PLUGIN + 4: case A_PLUGIN + 5: case A_PLUGIN + 6:
     case A_PLUGIN + 7: case A_PLUGIN + 8: case A_PLUGIN + 9: case A_PLUGIN + 10: case A_PLUGIN + 11: case A_PLUGIN + 12:
     case A_PLUGIN + 13: case A_PLUGIN + 14: case A_PLUGIN + 15: plugins_activate((int)(action - A_PLUGIN)); break;
-    case A_AGENT: ask_agent(); break;
     case A_ABOUT: about(); break;
     case A_NEW: if (may_lose_work()) new_song(); break;
     case A_OPEN: open_song_asked(); break;
@@ -691,10 +447,10 @@ static int act(LONG action)
     case A_EXPORT: export_mod_asked(); break;
     case A_EXPORT_MED: export_med_asked(); break;
     case A_EXPORT_ILB: export_ilb_asked(); break;
-    case A_UNDO: if (app.view == VIEW_VGM && vged_can_undo()) { vged_undo(); break; }
-        if (history_undo()) { say("Undone."); draw_all(); } else say("There is nothing to undo."); break;
-    case A_REDO: if (app.view == VIEW_VGM && vged_can_redo()) { vged_redo(); break; }
-        if (history_redo()) { say("Redone."); draw_all(); } else say("There is nothing to redo."); break;
+    case A_UNDO: if (vgm_focus() && vged_can_undo()) { vged_undo(); break; }
+        if (history_undo()) { say("Undone."); draw_info(); views_draw(); } else say("There is nothing to undo."); break;
+    case A_REDO: if (vgm_focus() && vged_can_redo()) { vged_redo(); break; }
+        if (history_redo()) { say("Redone."); draw_info(); views_draw(); } else say("There is nothing to redo."); break;
     case A_CUT: block_copy(0, 1); break;
     case A_COPY: block_copy(0, 0); break;
     case A_PASTE: block_paste(); break;
@@ -707,9 +463,9 @@ static int act(LONG action)
         say(app.edit_mode ? "Edit mode: the note keys write in the block." : "Edit mode off: the note keys only play.");
         menus_now();
         draw_tools();
-        if (app.view == VIEW_BLOCK) block_draw_rows();
+        block_draw_rows();
         break;
-    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: case A_VIEW_SAMPLE: case A_VIEW_SYNTH: case A_VIEW_MIDI: case A_VIEW_CHIPLAB: set_view((int)(action - A_VIEW_BLOCK)); break;
+    case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: case A_VIEW_SAMPLE: case A_VIEW_SYNTH: case A_VIEW_MIDI: case A_VIEW_CHIPLAB: view_toggle((int)(action - A_VIEW_BLOCK)); break;
     case A_FOLLOW:
         app.follow = !app.follow;
         option_set(PROGRAM_NAME, "Follow", app.follow);
@@ -721,7 +477,7 @@ static int act(LONG action)
         if (app.cur_col >= editor_columns()) app.cur_col = 0;
         menus_now();
         block_place();
-        if (app.view == VIEW_BLOCK) block_draw();
+        block_draw();
         break;
     case A_SONG_SETTINGS: song_settings_asked(); break;
     case A_RENAME_SONG: rename_song_asked(); break;
@@ -752,6 +508,7 @@ static int act(LONG action)
         option_set(PROGRAM_NAME, "FilterChosen", 1);
         option_set(PROGRAM_NAME, "Filter", filter_get());
         menus_now();
+        draw_tools();
         say(filter_get() ? "Amiga audio filter on." : "Amiga audio filter off.");
         break;
     case A_PAULA:
@@ -770,9 +527,6 @@ static int act(LONG action)
     return 1;
 }
 
-static const LONG button_actions[BUTTONS] = {A_NEW, A_OPEN, A_SAVE, A_UNDO, A_REDO, A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE,
-                                             A_STOP, A_EDIT_MODE, A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB};
-
 /* ---------------------------------------------------------------- the play position, the meters */
 static LONG shown_block = -1, shown_seq = -1;
 static void follow_play(void)
@@ -785,12 +539,11 @@ static void follow_play(void)
         app.cur_row = app.player.vis_row;
         if (block_changed || shown_block != app.cur_block || shown_seq != app.cur_seq) {
             shown_block = app.cur_block, shown_seq = app.cur_seq;
-            draw_info();
-            if (app.view == VIEW_BLOCK) block_draw();
-            else if (app.view == VIEW_SEQUENCE) sequence_draw();
-        } else if (app.view == VIEW_BLOCK) block_draw_rows();
-    } else if (app.view == VIEW_BLOCK) block_draw_rows();
-    if (app.view == VIEW_MIXER) mixer_meters();
+            draw_info();                    /* the editor and the sequence follow it */
+        }
+    }
+    block_draw_rows();
+    mixer_meters();
 }
 
 static void meters_tick(void)
@@ -806,8 +559,8 @@ static void meters_tick(void)
         app.mix.peak[i] = app.mix.peak[i] * 5 / 8;
     }
     if (!any) return;
-    if (app.view == VIEW_MIXER) mixer_meters();
-    else if (app.view == VIEW_BLOCK && !playing()) block_draw_rows();
+    mixer_meters();
+    if (!playing()) block_draw_rows();
 }
 
 /* ---------------------------------------------------------------- keys */
@@ -838,7 +591,7 @@ void jam_key_down(UWORD code, UWORD qualifier)
 static void key_up(UWORD code)
 {
     code &= (UWORD)~IECODE_UP_PREFIX;
-    if (app.view == VIEW_CHIPLAB) chiplab_key_up(code);
+    chiplab_key_up(code);                   /* also when it comes up in another window */
     if (jam_key >= 0 && code == jam_key) {
         if (!playing() || !app.edit_mode) jam_off(0);
         jam_key = -1;
@@ -869,156 +622,32 @@ static int common_key(UWORD code, UWORD qualifier)
     }
 }
 
-/* A raw key pressed. False when the window is to close. */
+/* A raw key pressed. False when the program is to end. */
 static int on_key(UWORD code, UWORD qualifier)
 {
     int r;
     if (code & IECODE_UP_PREFIX) { key_up(code); return 1; }
     tooltip_hide();
-    r = menubar_key(app.window, code, qualifier, act, draw_all);
+    r = menubar_key(app.main, code, qualifier, act, panel_draw);
     if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
     if (key_command(qualifier)) {
         const UWORD typed = key_plain(code, qualifier);
         if (typed >= '1' && typed <= '9') { set_view(typed - '1'); return 1; }
         if ((typed | 0x20) >= 'a' && (typed | 0x20) <= 'z') {
-            r = menubar_shortcut(app.window, typed, qualifier, act);
+            r = menubar_shortcut(app.main, typed, qualifier, act);
             if (r != MENUBAR_OUTSIDE) return r != MENUBAR_CLOSE;
             return 1;               /* Ctrl and a letter never write a note */
         }
     }
     if (common_key(code, qualifier)) return 1;
-    switch (app.view) {
-    case VIEW_BLOCK: if (block_key(code, qualifier)) return 1; break;
-    case VIEW_SEQUENCE: if (sequence_key(code, qualifier)) return 1; break;
-    case VIEW_INSTRUMENTS: if (instruments_key(code, qualifier)) return 1; break;
-    case VIEW_MIXER: if (mixer_key(code, qualifier)) return 1; break;
-    case VIEW_VGM: if (vged_key(code, qualifier)) return 1; break;
-    case VIEW_SAMPLE: if (sample_key(code, qualifier)) return 1; break;
-    case VIEW_SYNTH: if (synth_key(code, qualifier)) return 1; break;
-    case VIEW_MIDI: if (midi_key(code)) return 1; break;
-    case VIEW_CHIPLAB: if (chiplab_key(code, qualifier)) return 1; break;
+    if (app.view != VIEW_NONE) r = view_key(code, qualifier);
+    else {                                  /* the main window's keys are the block editor's */
+        view_bind(VIEW_BLOCK);
+        r = app.window && view_key(code, qualifier);
+        view_unbind(VIEW_NONE);
     }
-    if (!key_command(qualifier)) jam_key_down(code, qualifier);
+    if (!r && !key_command(qualifier)) jam_key_down(code, qualifier);
     return 1;
-}
-
-/* ---------------------------------------------------------------- the mouse */
-static int dragging;
-static const char *tip_at(LONG x, LONG y)
-{
-    const LONG top = inner_top + (TOOL_TALL - BUTTON_TALL) / 2;
-    LONG i;
-    if (y >= top && y < top + BUTTON_TALL) {
-        const LONG hit = button_hit(x, button_left, button_right, BUTTONS);
-        return hit >= 0 ? tips[hit] : NULL;
-    }
-    if (y >= info_top && y < info_top + INFO_TALL) {
-        for (i = 0; i < INFO_PARTS; ++i)
-            if (x >= info_left[i] && x <= info_right[i]) return info_tips[i];
-        return NULL;
-    }
-    if (y < app.top || y > app.bottom) return NULL;
-    switch (app.view) {
-    case VIEW_BLOCK: return block_tip(x, y);
-    case VIEW_SEQUENCE: return sequence_tip(x, y);
-    case VIEW_INSTRUMENTS: return instruments_tip(x, y);
-    case VIEW_MIXER: return mixer_tip(x, y);
-    case VIEW_VGM: return vged_tip(x, y);
-    case VIEW_SAMPLE: return sample_tip(x, y);
-    case VIEW_SYNTH: return synth_tip(x, y);
-    case VIEW_MIDI: return midi_tip(x, y);
-    case VIEW_CHIPLAB: return chiplab_tip(x, y);
-    }
-    return NULL;
-}
-
-static void on_info(LONG x)
-{
-    LONG i;
-    for (i = 0; i < INFO_PARTS; ++i)
-        if (x >= info_left[i] && x <= info_right[i]) break;
-    switch (i) {
-    case INFO_SONG: rename_song_asked(); break;
-    case INFO_TEMPO: song_settings_asked(); break;
-    case INFO_BLOCK: block_settings_asked(); break;
-    case INFO_POSITION: set_view(VIEW_SEQUENCE); break;
-    case INFO_INSTRUMENT: set_view(VIEW_INSTRUMENTS); break;
-    default: break;
-    }
-}
-
-static int on_press(LONG x, LONG y, UWORD qualifier)
-{
-    if (y >= inner_top && y < info_top) {
-        const LONG hit = button_hit(x, button_left, button_right, BUTTONS);
-        if (hit >= 0 && button_style(hit) != TOOL_OFF) return act(button_actions[hit]);
-        return 1;
-    }
-    if (y >= info_top && y < info_top + INFO_TALL) { on_info(x); return 1; }
-    if (y < app.top || y > app.bottom) return 1;
-    dragging = 1;
-    switch (app.view) {
-    case VIEW_BLOCK: block_press(x, y, qualifier); break;
-    case VIEW_SEQUENCE: sequence_press(x, y, qualifier); break;
-    case VIEW_INSTRUMENTS: instruments_press(x, y, qualifier); break;
-    case VIEW_MIXER: mixer_press(x, y, qualifier); break;
-    case VIEW_VGM: vged_press(x, y, qualifier); break;
-    case VIEW_SAMPLE: sample_press(x, y, qualifier); break;
-    case VIEW_SYNTH: synth_press(x, y, qualifier); break;
-    case VIEW_MIDI: midi_press(x, y, qualifier); break;
-    case VIEW_CHIPLAB: chiplab_press(x, y, qualifier); break;
-    }
-    return 1;
-}
-
-static void on_release(void)
-{
-    if (!dragging) return;
-    dragging = 0;
-    switch (app.view) {
-    case VIEW_BLOCK: block_release(); break;
-    case VIEW_SEQUENCE: sequence_release(); break;
-    case VIEW_INSTRUMENTS: instruments_release(); break;
-    case VIEW_MIXER: mixer_release(); break;
-    case VIEW_VGM: vged_release(); break;
-    case VIEW_SAMPLE: sample_release(); break;
-    case VIEW_SYNTH: synth_release(); break;
-    case VIEW_MIDI: midi_release(); break;
-    case VIEW_CHIPLAB: chiplab_release(); break;
-    default: break;
-    }
-}
-
-static void on_move(LONG x, LONG y)
-{
-    if (!dragging) return;
-    switch (app.view) {
-    case VIEW_BLOCK: block_move(x, y); break;
-    case VIEW_SEQUENCE: sequence_move(x, y); break;
-    case VIEW_INSTRUMENTS: instruments_move(x, y); break;
-    case VIEW_MIXER: mixer_move(x, y); break;
-    case VIEW_VGM: vged_move(x, y); break;
-    case VIEW_SAMPLE: sample_move(x, y); break;
-    case VIEW_SYNTH: synth_move(x, y); break;
-    case VIEW_MIDI: midi_move(x, y); break;
-    case VIEW_CHIPLAB: chiplab_move(x, y); break;
-    default: break;
-    }
-}
-
-static void on_wheel(int down)
-{
-    switch (app.view) {
-    case VIEW_BLOCK: block_wheel(down); break;
-    case VIEW_MIXER: mixer_wheel(down); break;
-    case VIEW_VGM: vged_wheel(down); break;
-    case VIEW_SAMPLE: sample_wheel(down); break;
-    case VIEW_SYNTH: synth_wheel(down); break;
-    case VIEW_MIDI: midi_wheel(down); break;
-    case VIEW_CHIPLAB: chiplab_wheel(down); break;
-    case VIEW_SEQUENCE: sequence_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
-    case VIEW_INSTRUMENTS: instruments_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); break;
-    }
 }
 
 /* ---------------------------------------------------------------- the loop */
@@ -1029,53 +658,127 @@ static void take_drops(void)
     while (drop_next(&dropped)) {
         LONG at = 0;
         if (dropped.kind == DROP_NONE) continue;
-        ActivateWindow(app.window);
+        ActivateWindow(app.main);
         if (drop_path(dropped.list, &at, path, sizeof path)) take_drop(path);
         if (drop_path(dropped.list, &at, path, sizeof path)) say("Only the first file dropped was opened: IlaMED opens one at a time.");
     }
 }
 
-static int window_messages(void)
+/* What goes on by itself, at each tick: only the window in use gets them, so every open one is served here. */
+static void ticks(ULONG seconds, ULONG micros)
 {
+    static const struct { int view; void (*tick)(ULONG seconds, ULONG micros); } each[] = {
+        {VIEW_VGM, vged_tick}, {VIEW_MIDI, midi_tick}, {VIEW_SEQUENCE, sequence_tick}, {VIEW_INSTRUMENTS, instruments_tick}};
+    ULONG i;
+    meters_tick();
+    for (i = 0; i < sizeof each / sizeof each[0]; ++i) {
+        const int was = view_bind(each[i].view);
+        if (app.window) each[i].tick(seconds, micros);
+        view_unbind(was);
+    }
+}
+
+/* The messages of one window: the main one (VIEW_NONE) or a view's, whose view is bound. False when the program is to end. */
+static int dragging = VIEW_NONE;
+
+/* FamiOS brings a covered window to the front when the button that clicked it is let go: over the menu, the panel or
+ * the question that the press had opened in the meantime. A press in a covered window is kept until then, and acts when
+ * the window is in front; or as soon as the mouse moves, which is a drag. */
+static struct { struct Window *window; LONG x, y; UWORD qualifier; } kept_press;
+static int covered(const struct Window *w)
+{
+    const struct Layer *l;
+    int is = 0;
+    ObtainSemaphore(&w->WScreen->LayerInfo.Lock);
+    for (l = w->WLayer->front; l && !is; l = l->front) {
+        const struct Window *const f = (const struct Window *)l->Window;
+        is = f && !(f->Flags & (WFLG_BORDERLESS | WFLG_BACKDROP));
+    }
+    ReleaseSemaphore(&w->WScreen->LayerInfo.Lock);
+    return is;
+}
+static void in_front(struct Window *w)
+{
+    LONG ticks;
+    for (ticks = 0; ticks < 8 && covered(w); ++ticks) Delay(1);
+    if (covered(w)) WindowToFront(w);       /* the click to front is off in FamiPrefs: done here */
+    Delay(1);
+}
+
+/* False when the program is to end. */
+static int press(struct Window *w, int view, LONG x, LONG y, UWORD qualifier)
+{
+    const int bar = menubar_click(w, x, y, act, panel_draw);
+    if (bar != MENUBAR_OUTSIDE) return bar != MENUBAR_CLOSE;
+    if (view == VIEW_NONE) return panel_press(x, y);
+    if (x >= app.left && x <= app.right && y >= app.top && y <= app.bottom) {
+        dragging = view;
+        view_press(x, y, qualifier);
+    }
+    return 1;
+}
+
+static int window_messages(int view)
+{
+    struct Window *const w = view == VIEW_NONE ? app.main : app.window;
     struct IntuiMessage *m;
     int open = 1, moved = 0;
     LONG move_x = 0, move_y = 0;
-    while (open && (m = (struct IntuiMessage *)GetMsg(app.window->UserPort))) {
+    while (open && (m = (struct IntuiMessage *)GetMsg(w->UserPort))) {
         const ULONG kind = m->Class;
         const UWORD code = m->Code, qualifier = m->Qualifier;
         const LONG x = m->MouseX, y = m->MouseY;
         const ULONG seconds = m->Seconds, micros = m->Micros;
-        int bar;
         ReplyMsg(&m->ExecMessage);
         if (kind == IDCMP_MOUSEBUTTONS || kind == IDCMP_RAWKEY || kind == IDCMP_INACTIVEWINDOW) tooltip_hide();
         if (kind == IDCMP_INACTIVEWINDOW && jam_key >= 0) {     /* its key will be let go elsewhere */
             jam_off(0);
             jam_key = -1;
         }
+        if (kind == IDCMP_INACTIVEWINDOW) button_let_go();      /* a window its action opened got the release */
         switch (kind) {
         case IDCMP_INTUITICKS:
-            tooltip_ticked(app.window, tip_at);
-            meters_tick();
-            if (app.view == VIEW_VGM) vged_tick(seconds, micros);
-            if (app.view == VIEW_MIDI) midi_tick(seconds, micros);
-            if (app.view == VIEW_SEQUENCE) sequence_tick(seconds, micros);
-            else if (app.view == VIEW_INSTRUMENTS) instruments_tick(seconds, micros);
+            tooltip_ticked(w, view == VIEW_NONE ? panel_tip : view_tip);
+            ticks(seconds, micros);
+            break;
+        case IDCMP_ACTIVEWINDOW:
+            if (view != VIEW_NONE && app.focus != view) {
+                app.focus = view;
+                menus_now();
+            }
             break;
         case IDCMP_CLOSEWINDOW: open = act(A_CLOSE); break;
-        case IDCMP_NEWSIZE: lay_out(); draw_all(); break;
-        case IDCMP_REFRESHWINDOW: window_refresh(app.window, PROGRAM_NAME, draw_all); break;
+        case IDCMP_NEWSIZE:
+            if (view != VIEW_NONE) { view_resized(view); break; }
+            /* The frame too: what was drawn with the old size while the window shrank (menubar_attach puts it back
+             * where it was, a moment later) lies over the new borders. */
+            panel_layout();
+            RefreshWindowFrame(w);
+            panel_draw();
+            break;
+        case IDCMP_REFRESHWINDOW:
+            if (view != VIEW_NONE) view_refresh(view);
+            else window_refresh(w, PROGRAM_NAME, panel_draw);
+            break;
         case IDCMP_MENUPICK: if (!menubar_picked(code, act)) open = 0; break;
         case IDCMP_RAWKEY:
-            if (code == RAW_WHEEL_UP || code == RAW_WHEEL_DOWN) on_wheel(code == RAW_WHEEL_DOWN);
-            else open = on_key(code, qualifier);
+            if (code != RAW_WHEEL_UP && code != RAW_WHEEL_DOWN) open = on_key(code, qualifier);
+            else if (view != VIEW_NONE) view_wheel(code == RAW_WHEEL_DOWN);
             break;
         case IDCMP_MOUSEBUTTONS:
             if (code == SELECTUP) {
+                if (kept_press.window == w) {
+                    kept_press.window = NULL;
+                    in_front(w);
+                    open = press(w, view, kept_press.x, kept_press.y, kept_press.qualifier);
+                }
                 button_let_go();
-                on_release();
+                if (view != VIEW_NONE && dragging == view) view_release();
+                dragging = VIEW_NONE;
             } else if (code == SELECTDOWN) {
-                if ((bar = menubar_click(app.window, x, y, act, draw_all)) != MENUBAR_OUTSIDE) open = bar != MENUBAR_CLOSE;
-                else open = on_press(x, y, qualifier);
+                kept_press.window = NULL;
+                if (covered(w)) kept_press.window = w, kept_press.x = x, kept_press.y = y, kept_press.qualifier = qualifier;
+                else open = press(w, view, x, y, qualifier);
             }
             break;
         case IDCMP_MOUSEMOVE:
@@ -1084,20 +787,49 @@ static int window_messages(void)
         default: break;
         }
     }
+    if (open && moved && kept_press.window == w &&
+        (move_x > kept_press.x + 4 || move_x < kept_press.x - 4 || move_y > kept_press.y + 4 || move_y < kept_press.y - 4)) {
+        kept_press.window = NULL;
+        open = press(w, view, kept_press.x, kept_press.y, kept_press.qualifier);
+    }
     if (open && moved) {
-        menubar_right_button(app.window, move_y >= inner_top);
-        on_move(move_x, move_y);
+        if (view == VIEW_NONE) menubar_right_button(w, 1);
+        else if (dragging == view) view_move(move_x, move_y);
     }
     return open;
 }
 
+/* Every window's messages. A name edited in place takes its window's signal for itself and may leave other windows'
+ * messages behind it: looked at again until none waits. */
+static int all_messages(void)
+{
+    int v, again;
+    do {
+        again = 0;
+        if (!window_messages(VIEW_NONE)) return 0;
+        for (v = 0; v < VIEWS; ++v) {
+            int was, open;
+            if (!view_is_open(v)) continue;
+            was = view_bind(v);
+            open = window_messages(v);
+            view_unbind(was);
+            if (!open) return 0;
+        }
+        views_settle();
+        for (v = 0; v < VIEWS; ++v)
+            if (view_is_open(v) && view_window(v)->UserPort->mp_MsgList.lh_Head->ln_Succ) again = 1;
+        if (app.main->UserPort->mp_MsgList.lh_Head->ln_Succ) again = 1;
+    } while (again);
+    return 1;
+}
+
 static void run(void)
 {
-    const ULONG window_signal = 1UL << app.window->UserPort->mp_SigBit, drop_signal = drop_begin(app.window);
+    const ULONG window_signal = 1UL << app.main->UserPort->mp_SigBit, drop_signal = drop_begin(app.main);
     const ULONG position_signal = audio_signal(), port_signal = app_signal(), midi_signal = midi_in_signal(), plugin_signals = plugins_signals();
-    int open = 1;
+    int open = all_messages();              /* what came while the windows opened */
     while (open) {
-        const ULONG got = Wait(window_signal | drop_signal | position_signal | port_signal | midi_signal | plugin_signals | SIGBREAKF_CTRL_C);
+        const ULONG got = Wait(window_signal | views_signal() | drop_signal | position_signal | port_signal | midi_signal | plugin_signals | SIGBREAKF_CTRL_C);
         if ((got & SIGBREAKF_CTRL_C) && may_lose_work()) open = 0;
         /* Started again: the running IlaMED comes to the front with the file given; QUIT as File > Quit. */
         if (open && (got & port_signal) && !app_commands(open_given) && may_lose_work()) open = 0;
@@ -1105,7 +837,7 @@ static void run(void)
         if (open && (got & position_signal)) follow_play();
         if (open && (got & midi_signal)) midi_in_handle();
         if (open && (got & plugin_signals)) plugins_signal(got & plugin_signals);
-        if (open && (got & window_signal)) open = window_messages();
+        if (open) open = all_messages();
     }
     drop_end();
 }
@@ -1114,7 +846,7 @@ static void run(void)
 static void start(const char *first, const char *why)
 {
     struct Screen *screen;
-    LONG top, bottom, wide, tall;
+    LONG top, wide, tall;
     if (!(screen = screen_begin(PROGRAM_NAME))) {
         splash_cancel();
         ask_yes(NULL, PROGRAM_NAME, "IlaMED found no screen to open its window on.", "OK");
@@ -1124,44 +856,47 @@ static void start(const char *first, const char *why)
     if ((app.info = GetScreenDrawInfo(screen))) {
         theme_begin(screen, app.info);
         splash_step(3, 5, "Opening the window");
+        /* Laid out as the AmigaOS version: the panel at the top left, as big as it needs; the editor under it. */
         top = screen_room_top(screen);
-        bottom = screen_room_bottom(screen);
-        wide = screen->Width > 1100 ? 1024 : screen->Width - 16;
-        tall = bottom - top - 8 > 768 ? 768 : bottom - top - 8;
-        app.window = OpenWindowTags(NULL, WA_Left, (screen->Width - wide) / 2, WA_Top, top + 4, WA_Width, wide, WA_Height, tall,
-                                    WA_Title, (ULONG)"IlaMED", WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
-                                    WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE, WA_MinWidth, 620, WA_MinHeight, 380,
-                                    WA_MaxWidth, -1, WA_MaxHeight, -1, WA_Activate, TRUE, WA_NewLookMenus, TRUE,
-                                    WA_ReportMouse, TRUE, window_refresh_tag(), TRUE, WA_PubScreen, (ULONG)screen,
-                                    WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
-                                        IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS | IDCMP_INACTIVEWINDOW | IDCMP_MENUPICK,
-                                    TAG_DONE);
-        if (!app.window) {
+        panel_size(&wide, &tall);
+        app.main = OpenWindowTags(NULL, WA_Left, (screen->Flags & SCREENTYPE) == WBENCHSCREEN ? ui_gap(16) : 0, WA_Top, top,
+                                  WA_InnerWidth, wide, WA_InnerHeight, tall,
+                                  WA_Title, (ULONG)"IlaMED", WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
+                                  WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE, WA_MaxWidth, -1, WA_MaxHeight, -1,
+                                  WA_Activate, TRUE, WA_NewLookMenus, TRUE, WA_AutoAdjust, TRUE,
+                                  WA_ReportMouse, TRUE, window_refresh_tag(), TRUE, WA_PubScreen, (ULONG)screen,
+                                  WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                                      IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | IDCMP_MENUPICK,
+                                  TAG_DONE);
+        if (!app.main) {
             splash_cancel();
-            ask_yes(NULL, PROGRAM_NAME, "IlaMED's window could not be opened: the screen may be too small\n(it needs 620 x 380) or memory short.", "OK");
+            ask_yes(NULL, PROGRAM_NAME, "IlaMED's window could not be opened: the screen may be too small\nor memory short.", "OK");
         } else {
-            app.rp = app.window->RPort;
-            window_keep_drawn(app.window, PROGRAM_NAME, draw_all);   /* also under requesters */
-            SetFont(app.rp, app.info->dri_Font);
-            SetDrMd(app.rp, JAM1);
+            WindowLimits(app.main, app.main->Width, app.main->Height, 0, 0);
+            window_keep_drawn(app.main, PROGRAM_NAME, panel_draw);   /* also under requesters */
+            SetFont(app.main->RPort, app.info->dri_Font);
+            SetDrMd(app.main->RPort, JAM1);
             if (!use_mono(text_size)) {     /* topaz 8 is in ROM: not expected */
                 app.mono = app.info->dri_Font;
                 app.cell_wide = app.mono->tf_XSize, app.cell_tall = app.mono->tf_YSize + 2, app.cell_base = app.mono->tf_Baseline + 1;
             }
             menu_ticks_into_list();
             menus_add_plugins();
-            lay_out();
+            panel_layout();
             splash_step(4, 5, first ? "Opening the song" : "Ready");
-            menubar_attach(app.window, menus, PROGRAM_NAME, A_AGENT, A_ABOUT);
-            app_window(app.window);
+            menubar_attach(app.main, menus, PROGRAM_NAME, -1, A_ABOUT);      /* -1: no assistant, as the user wants */
+            app_window(app.main);
             menu_states_unknown();
-            menus_now();
             title_now();
-            draw_all();
+            panel_draw();
+            views_open();
+            menus_now();
             say(why ? why : "Ready. F6 plays the song, Space turns edit mode on, Ctrl+O opens a song.");
             if (first) open_song_file(first);
             run();
             tooltip_hide();
+            view_unbind(VIEW_NONE);         /* Quit may have come from a view's window */
+            views_close();
             block_end();
             sequence_end();
             instruments_end();
@@ -1170,10 +905,10 @@ static void start(const char *first, const char *why)
             midi_end();
             sample_end();
             app_window(NULL);
-            menubar_detach(app.window);
-            window_keep_drawn(app.window, PROGRAM_NAME, NULL);
-            CloseWindow(app.window);
-            app.window = NULL;
+            menubar_detach(app.main);
+            window_keep_drawn(app.main, PROGRAM_NAME, NULL);
+            CloseWindow(app.main);
+            app.main = NULL;
             if (app.mono && app.mono != app.info->dri_Font) font_close(app.mono);
             app.mono = NULL;
         }
@@ -1188,10 +923,10 @@ static void start(const char *first, const char *why)
 /* ---------------------------------------------------------------- the Shell and the start */
 static const struct ArgHelp arg_help[] = {
     {"FILE", "the song to open: an IlaMED project (.ilmd), an OctaMED module (MMD0-MMD3)\nor a ProTracker module (.mod)"},
-    {"SCREEN", ARGS_SCREEN_HELP},
+    {"SCREEN", "where the window opens this time: OWN (a screen of its own, as it does without it),\nWB (the Workbench) or a public screen's name; the icon's tool type SCREEN= says the same"},
     {"PAULA", "the sound straight to Paula this time, without AHI"},
     {NULL, NULL}};
-static const char *const arg_examples[] = {"IlaMED Work:Music/song.ilmd", "IlaMED Work:Mods/mod.intro PAULA", "IlaMED SCREEN=OWN", NULL};
+static const char *const arg_examples[] = {"IlaMED Work:Music/song.ilmd", "IlaMED Work:Mods/mod.intro PAULA", "IlaMED SCREEN=WB", NULL};
 static const struct ArgSpec arg_spec = {PROGRAM_NAME, "an OctaMED SoundStudio-style tracker: blocks, sequence, samples, mixer.",
                                         "FILE,SCREEN/K,PAULA/S", arg_help, arg_examples};
 
@@ -1212,6 +947,31 @@ static int machine_lacks_fpu(struct WBStartup *startup)
     return 1;
 }
 
+/* Where the window opens: the Shell's SCREEN=, else the icon's tool type SCREEN= (read also when a Shell or the dock
+ * starts the program), else the screen kept for the program (SYS:FamiOS/IlaMED.screen), else a screen of its own.
+ * SCREEN=WB is how to stay on the Workbench. */
+static void choose_screen(const char *asked, struct WBStartup *startup)
+{
+    static char path[PATH_BYTES], name[110], type[80];
+    struct Library *const before = IconBase;
+    struct DiskObject *icon = NULL;
+    char *end;
+    if (asked && asked[0]) { args_screen(asked); return; }
+    end = add_text(path, "PROGDIR:");
+    if (startup && startup->sm_NumArgs > 0 && startup->sm_ArgList) copy_text(name, (const char *)startup->sm_ArgList[0].wa_Name, sizeof name);
+    else if (!GetProgramName((STRPTR)name, sizeof name)) name[0] = 0;
+    copy_text(end, name[0] ? (const char *)FilePart((STRPTR)name) : PROGRAM_NAME, sizeof path - 8);
+    if (!IconBase) IconBase = OpenLibrary((CONST_STRPTR)"icon.library", 37);
+    if (IconBase && (icon = GetDiskObject((STRPTR)path))) {
+        const char *value = (const char *)FindToolType((APTR)icon->do_ToolTypes, (STRPTR)"SCREEN");
+        if (value) copy_text(type, value, sizeof type);
+        FreeDiskObject(icon);
+    }
+    if (IconBase && !before) { CloseLibrary(IconBase); IconBase = NULL; }
+    if (type[0]) args_screen(type);
+    else if (screen_choice(PROGRAM_NAME, NULL, 0) == SCREEN_WORKBENCH) args_screen("OWN");
+}
+
 static int program(struct Process *self, struct WBStartup *startup)
 {
     static LONG arguments[3];
@@ -1227,7 +987,7 @@ static int program(struct Process *self, struct WBStartup *startup)
     read = startup ? NULL : args_read(&arg_spec, arguments, 3, &quit);
     if (quit) return 0;
     if (machine_lacks_fpu(startup)) { args_free(read); return 20; }
-    args_screen((const char *)arguments[1]);
+    choose_screen((const char *)arguments[1], startup);
     first = (const char *)arguments[0];
     if (!app_begin(PROGRAM_NAME, APP_NORMAL, first)) { args_free(read); app_end(); return 0; }
     splash_open(NULL, &splash);
@@ -1235,7 +995,7 @@ static int program(struct Process *self, struct WBStartup *startup)
     filter_found = filter_get();
     if (option_on(PROGRAM_NAME, "FilterChosen", 0)) filter_set(option_on(PROGRAM_NAME, "Filter", 0));
     if (arguments[2]) paula_only = 1;
-    app.octave = 2, app.step = 1, app.cur_instr = 1, app.view = VIEW_BLOCK;
+    app.octave = 2, app.step = 1, app.cur_instr = 1, app.view = VIEW_NONE, app.focus = VIEW_BLOCK;
     splash_step(1, 5, "Preparing the mixer");
     if (!ila_libc_begin() || !history_begin() || !(app.song = song_new())) {
         splash_cancel();

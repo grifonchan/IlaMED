@@ -1,8 +1,8 @@
 /* IlaMED for FamiOS - what the front end's files share.
  *
- * The FamiOS version is one window (FamiOS programs have one main window), with four views in place of the AmigaOS
- * version's windows: the Block editor, Sequence and blocks, Instruments and the Mixer. Everything below the shell is
- * IlaMED's portable core (core/), unchanged: the song model, the player, the mixer and the file formats.
+ * The FamiOS version is laid out as the AmigaOS one: the main window with the panel (panel.c) and a window for each
+ * view beside it (windows.c). Everything below the shell is IlaMED's portable core (core/), unchanged: the song model,
+ * the player, the mixer and the file formats.
  *
  * Threads: the core's sound process (core_asio) calls the player for every block of sound. Whatever the player reads
  * (the song, the player, the mixer) is changed only between audio_lock and audio_unlock, as the AmigaOS version does
@@ -34,8 +34,8 @@ struct TextFont;
 #define PROGRAM_NAME "IlaMED"
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
-/* The views of the window, in the order of the View menu and the tool bar. */
-enum { VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEW_CHIPLAB, VIEWS };
+/* The views, each with its window: the first nine in the order of the View menu; the last two open from the VGM Editor. */
+enum { VIEW_NONE = -1, VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEW_CHIPLAB, VIEW_MODULE, VIEW_COMPACT, VIEWS };
 
 struct App {
     Song *song;
@@ -43,11 +43,15 @@ struct App {
     Player player;
     /* The editor's place, with OctaMED's names. */
     LONG cur_block, cur_seq, cur_row, cur_track, cur_col, cur_instr, octave, step;
-    int edit_mode, follow, ext_cols, view, modified;
+    int edit_mode, follow, ext_cols, modified;
+    int view;                       /* the view at work, whose window is below; VIEW_NONE: the main window's shell */
+    int focus;                      /* the view whose window was used last: Undo is the VGM's when it was the VGM's */
+    int refreshing;                 /* inside a window's refresh: draw only, start no long work */
     char path[PATH_BYTES];          /* the song's file, "" when never saved */
-    /* The window. */
     struct Screen *screen;
     struct DrawInfo *info;
+    struct Window *main;            /* the main window: menus, panel, status line */
+    /* The window of the view at work (windows.c, view_bind), NULL while it is closed. */
     struct Window *window;
     struct RastPort *rp;
     struct TextFont *mono;          /* fixed-width letters of the editor and the lists */
@@ -57,15 +61,24 @@ struct App {
 extern struct App app;
 
 /* ---- ilamed.c: the shell ---- */
-void say(const char *words);                    /* the status line */
-void say2(const char *first, const char *second);
+/* What an item of the menus, a button or a key does; false when the program is to end. */
+enum {
+    A_ABOUT = 1, A_NEW, A_OPEN, A_VGM_BATCH, A_SAVE, A_SAVE_AS, A_IMPORT_SAMPLE, A_SAVE_SAMPLE, A_EXPORT, A_EXPORT_MED, A_EXPORT_ILB, A_CLOSE,
+    A_UNDO, A_REDO, A_CUT, A_COPY, A_PASTE, A_CUT_BLOCK, A_COPY_BLOCK, A_INSERT_ROW, A_DELETE_ROW, A_EDIT_MODE,
+    A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
+    A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
+    A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
+    A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
+    A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
+    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER,
+    A_PLUGIN = 700,
+    A_QUIT = 900
+};
+int  act(LONG action);
+int  filter_get(void);                          /* the Amiga's audio filter is on */
 void song_touched(void);                        /* the song changed: title, menus, tool bar */
 void title_now(void);
 void menus_now(void);
-void draw_info(void);                           /* the song's line under the tool bar */
-void draw_view(void);                           /* the view, whole */
-void draw_tools(void);
-void set_view(int view);
 int  may_lose_work(void);                       /* true when nothing unsaved would be lost, or the user agreed */
 Block *cur_block(void);                         /* the block in the editor, cur_block kept in range */
 void choose_instrument(LONG instr);             /* the current instrument */
@@ -74,6 +87,47 @@ char *add_padded(char *to, ULONG value, int digits);   /* decimal, with leading 
 void mono_text(struct RastPort *rp, LONG x, LONG y, const char *text, LONG length, ULONG pen, ULONG back);
 LONG piano_note(UWORD code);                    /* OctaMED's piano on the keys (raw codes): the note, or 0 */
 void jam_key_down(UWORD code, UWORD qualifier); /* a note key heard, not written, until let go */
+
+/* ---- panel.c: the main window's panel and status line ---- */
+void say(const char *words);                    /* the status line */
+void say2(const char *first, const char *second);
+void draw_info(void);                           /* the panel's values, where they changed; the windows that follow them */
+void draw_tools(void);                          /* the panel's buttons, where they changed */
+void panel_size(LONG *wide, LONG *tall);        /* what it needs inside the window's borders, the menus included */
+void panel_layout(void);
+void panel_draw(void);                          /* the main window, whole */
+int  panel_press(LONG x, LONG y);               /* false when the program is to end */
+const char *panel_tip(LONG x, LONG y);
+void rename_song_asked(void);                   /* the name edited where it is shown */
+
+/* ---- windows.c: a window for each view ---- */
+int  view_bind(int view);                       /* app.window, app.rp and the view's place are this view's; what they were */
+void view_unbind(int was);
+struct Window *asking(void);                    /* the window a requester belongs to: the one at work, or the main one */
+struct Window *view_window(int view);
+int  view_is_open(int view);
+void set_view(int view);                        /* its window opened, or brought to the front */
+void view_toggle(int view);
+void view_close_ask(int view);                  /* closed at the end of the loop's pass */
+void draw_view(void);                           /* the view at work, whole; every window when it is the shell */
+void views_draw(void);                          /* every open window */
+void views_place(void);
+void views_stale(ULONG views);                  /* drawn again at the end of the loop's pass (a bit for each view) */
+void views_changed(int what);                   /* the same, from what changed (CHANGED_CELLS...) */
+void views_follow(void);
+void views_settle(void);                        /* the end of the pass */
+void views_menus(int on);                       /* the menus given to every window, or taken off them */
+void views_open(void);
+void views_close(void);
+ULONG views_signal(void);
+void view_refresh(int view);
+void view_resized(int view);
+int  view_press(LONG x, LONG y, UWORD qualifier);   /* for the bound view */
+void view_move(LONG x, LONG y);
+void view_release(void);
+void view_wheel(int down);
+int  view_key(UWORD code, UWORD qualifier);
+const char *view_tip(LONG x, LONG y);
 
 /* ---- audio.c: the sound, through core_asio ---- */
 int  audio_begin(int paula_only, const char **why);
@@ -157,7 +211,8 @@ void block_settings_asked(void);
 void instrument_settings_asked(void);
 void mix_settings_asked(void);
 int  mod_options_asked(ModExportOpts *options);  /* the MOD export's choices; false when given up */
-void rename_song_asked(void);                   /* ilamed.c: the name edited where it is shown */
+void song_values_now(LONG tracks, LONG bpm, LONG tpl, LONG lpb);    /* set, with their Undo step */
+void block_values_now(LONG rows, LONG tracks);
 
 /* ---- view_block.c: the block editor ---- */
 void block_place(void);
@@ -294,7 +349,7 @@ void sample_wheel(int down);
 const char *sample_tip(LONG x, LONG y);
 void sample_end(void);
 
-/* ---- view_vgm.c: the VGM editor and the module page ---- */
+/* ---- view_vgm.c: the VGM Editor, VGM to module and Compact module windows ---- */
 void vged_place(void);
 void vged_draw(void);
 int  vged_press(LONG x, LONG y, UWORD qualifier);

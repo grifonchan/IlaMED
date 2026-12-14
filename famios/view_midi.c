@@ -125,7 +125,7 @@ static void add_message(void)
     LONG i, at;
     if (!AslBase) { say("Loading needs asl.library, which comes with AmigaOS."); return; }
     if (s->midi_nmsg >= MIDI_MSG_MAX) { say("A song holds 256 MIDI messages at most."); return; }
-    if (!asl_ask_file(app.window, "Add a MIDI message (.syx or raw bytes)", chosen, sizeof chosen, 0, NULL, drawer[0] ? drawer : NULL)) return;
+    if (!asl_ask_file(asking(), "Add a MIDI message (.syx or raw bytes)", chosen, sizeof chosen, 0, NULL, drawer[0] ? drawer : NULL)) return;
     if (!(file = read_file(chosen, &size))) return;
     if (!size || file[0] < 0x80) { FreeVec(file); say("That is not a MIDI message."); return; }
     fresh = ila_alloc(((ULONG)s->midi_nmsg + 1) * sizeof(MidiMsg));
@@ -169,7 +169,7 @@ static void save_message(void)
     kind.untitled = s->midi_msg[msgs.chosen].name;
     kind.drawer = drawer[0] ? drawer : NULL;
     path[0] = 0;
-    if (saveas_ask(app.window, &kind, path, sizeof path, write_message, &s->midi_msg[msgs.chosen]) == SAVEAS_SAVED) say("The message is saved.");
+    if (saveas_ask(asking(), &kind, path, sizeof path, write_message, &s->midi_msg[msgs.chosen]) == SAVEAS_SAVED) say("The message is saved.");
 }
 
 static void delete_message(void)
@@ -181,7 +181,7 @@ static void delete_message(void)
     LONG i;
     if (at < 0 || at >= s->midi_nmsg) { say("Choose a message first."); return; }
     add_text(add_hex(add_text(question, "Delete MIDI message "), (ULONG)at, 2), "?\nLater 10xx commands then send the next one.");
-    if (ask_yes(app.window, PROGRAM_NAME, question, "Delete|Cancel") != 1) return;
+    if (ask_yes(asking(), PROGRAM_NAME, question, "Delete|Cancel") != 1) return;
     midi_sync(1);
     audio_lock();
     gone = s->midi_msg[at].data;

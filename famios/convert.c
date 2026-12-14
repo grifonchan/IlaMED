@@ -28,7 +28,7 @@ static void tell_text(const char *title, const char *words)
     static char text[1400];
     copy_text(text, words, sizeof text);
     text_wrap(text, 64);
-    ask_yes(app.window, title, text, "OK");
+    ask_yes(asking(), title, text, "OK");
 }
 
 /* ---------------------------------------------------------------- SNES music */
@@ -205,14 +205,14 @@ static void save_module(const char *drawer)
     kind.untitled = "converted.mod";
     kind.drawer = drawer;
     path[0] = 0;
-    done = saveas_ask(app.window, &kind, path, sizeof path, write_module, NULL);
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_module, NULL);
     p = add_text_room(report_text, end, done == SAVEAS_SAVED ? "The module is saved.\n" :
                       done == SAVEAS_FAILED ? "The module could NOT be saved.\n" : "The module was not saved.\n");
     p = add_text_room(add_text_room(p, end, message), end, "\n");
     for (i = 0; i < warnings.count && i < MODEXP_MAX_WARN; ++i)
         p = add_text_room(add_text_room(add_text_room(p, end, "- "), end, warnings.msg[i]), end, "\n");
     text_wrap(report_text, 70);
-    ask_yes(app.window, "IlaMED - Assisted conversion", report_text, "OK");
+    ask_yes(asking(), "IlaMED - Assisted conversion", report_text, "OK");
 }
 
 /* The VGM the view holds, converted with the options the view set, plainly or assisted: the song given back (NULL:

@@ -1,6 +1,7 @@
 # IlaMED build
 #   make host    -> Linux tools + tests (build/host)
 #   make amiga   -> AmigaOS 3.x executable (build/amiga/IlaMED)
+#   make famios  -> FamiOS executable (famios/build/IlaMED; FAMIOS_SDK = the SDK's folder)
 #   make test    -> run host tests
 
 AMIGA_PREFIX ?= /opt/amiga
@@ -38,7 +39,7 @@ HOST_OBJS  = $(patsubst %.c,$(H)/%.o,$(CORE_C)) $(patsubst %.cpp,$(H)/%.o,$(CORE
 AMIGA_CORE = $(patsubst %.c,$(A)/%.o,$(CORE_C)) $(patsubst %.cpp,$(A)/%.o,$(CORE_CXX))
 AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 
-.PHONY: all host amiga test clean linux windows dist
+.PHONY: all host amiga famios test clean linux windows dist
 
 # distribution archives in dist/ (Windows zip, Linux tar.gz, Amiga lha)
 dist: amiga plugins linux windows
@@ -114,6 +115,11 @@ $(W)/SDL3.dll: $(WIN_SDL)/bin/SDL3.dll
 	cp $< $@
 
 amiga: $(A)/IlaMED
+
+# phony: there is a famios folder, and without this rule "make famios" did nothing and said so as if it were done
+FAMIOS_SDK ?= $(HOME)/.local/share/AmiMate/Dev/FamiOS_SDK
+famios:
+	$(MAKE) -C famios FAMIOS_SDK=$(FAMIOS_SDK)
 
 $(A)/IlaMED: $(patsubst %.c,$(A)/%.o,$(AMIGA_C)) $(A)/libilacore.a
 	$(AMIGA_CXX) $(AMIGA_LDFLAGS) -Wl,-u,___stkswap $^ -o $@

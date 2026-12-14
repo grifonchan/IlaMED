@@ -5,8 +5,7 @@ e formati dei file. Quindi un brano suona e si salva allo stesso modo. Cambia il
 tutti i programmi FamiOS: menu, tasti, aspetto, finestre e richieste. Il resto del manuale (`docs/MANUAL.md`) vale
 anche qui, salvo quanto scritto sotto.
 
-**Stato**: il programma è compilato e ha superato il controllo del contratto FamiOS, ma **non è mai stato provato**
-né su FamiOS, né su WinUAE, né su un Amiga vero (vedi `NOTES.md`).
+**Stato**: provato su FamiOS, in emulazione e su un Amiga 1200 con PiStorm; cosa è stato provato è scritto in `NOTES.md`.
 
 ## Requisiti
 
@@ -21,43 +20,53 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
 
 - `file`: un progetto `.ilmd`, un modulo OctaMED (MMD0-MMD3) o ProTracker. Un sample WAV o 8SVX finisce nello
   strumento corrente.
+- **Schermo**: IlaMED apre uno **schermo suo**, uguale a quello di FamiOS per dimensioni e colori. Per tenerlo invece sul
+  Workbench si aggiunge all'icona il tooltype `SCREEN=WB` (Workbench: *Icone → Informazioni*), oppure si avvia con
+  `IlaMED SCREEN=WB`. Vale anche il nome di uno schermo pubblico; l'argomento vince sul tooltype.
 - `PAULA`: l'audio va direttamente su Paula, senza AHI.
 - `IlaMED -h` stampa l'aiuto.
 - Se IlaMED è già aperto, quello in esecuzione viene in primo piano e apre il file. Prima chiede di salvare, se ci
   sono modifiche.
-- Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`: lo schermo lo sceglie FamiOS.
+- Non ci sono più `ASKMODE`, `NOAUDIO`, `LOG=`, `SNAPSHOT=`, `QUIT`.
 
-## Una finestra, nove viste
+## Il pannello e le finestre
 
-Le finestre della versione Amiga diventano **viste** della stessa finestra:
+Il programma è disposto come la versione Amiga: in alto a sinistra la **finestra principale** con il pannello, sotto il
+**Block Editor**, e una finestra per ognuna delle altre parti. Ogni finestra si sposta e si ridimensiona da sola; posizione,
+dimensioni e finestre aperte si ricordano per la volta dopo (tranne le due della conversione VGM, che si riaprono dal VGM Editor).
 
-| Vista | Tasto | Prima |
+| Finestra | Tasto | Amiga |
 |---|---|---|
-| Block editor | Ctrl+1 | Amiga-2 |
-| Sequence and blocks | Ctrl+2 | Amiga-6 |
+| Block Editor | Ctrl+1 | Amiga-2 |
+| Sequence & Blocks | Ctrl+2 | Amiga-6 |
 | Instruments | Ctrl+3 | Amiga-3 |
 | Mixer | Ctrl+4 | Amiga-7 |
-| VGM | Ctrl+5 | Amiga-5 |
+| VGM Editor | Ctrl+5 | Amiga-5 |
 | Sample Editor | Ctrl+6 | Amiga-8 |
 | Synth Editor | Ctrl+7 | Amiga-9 |
 | MIDI | Ctrl+8 | Amiga-0 |
 | Chip Sample Lab | Ctrl+9 | Amiga-4 |
+| VGM to module | – (**To module...** nel VGM Editor) | – |
+| Compact module | – (**Compact...** in VGM to module) | – |
 
-Le viste si scelgono anche dal menu **View** e con le ultime nove icone della barra.
+Il tasto apre la finestra o la porta davanti. Le voci del menu **View** hanno la spunta quando la finestra è aperta:
+sceglierle la apre o la chiude. **Ctrl+W** e il gadget di chiusura chiudono solo la finestra in cui si è; nella finestra principale
+chiudono il programma. I tasti dell'editor valgono anche quando è attiva la finestra principale, e il tasto destro del mouse
+dà gli stessi menu in tutte le finestre.
 
-Sotto la barra c'è la **riga del brano**: nome, tempo, blocco, posizione, ottava/step, strumento. Ogni parte si può
-cliccare:
+Il **pannello** ha, una riga per parte:
 
-| Parte | Clic |
+| Riga | Contenuto |
 |---|---|
-| Nome | Lo rinomina lì dove è scritto. |
-| Tempo | Apre le impostazioni del brano. |
-| Blocco | Apre il numero di righe. |
-| Posizione | Va alla sequenza. |
-| Strumento | Va agli strumenti. |
+| Trasporto | Play Song, Play Block, Cont, Stop, **Edit**, Oct, Step, **Filter** |
+| Song | nome, Trks, BPM, TPL, LPB |
+| Block | `<` `>`, New, Del, Rows, Trks (le tracce del blocco), Name |
+| Seq | `<` `>`, Blk (il blocco di quella posizione), Ins, Del |
+| Instr | `<` `>`, nome, Instruments... |
+| File | Load, Save, Save As, Export MOD, Block Editor, Chip Lab, VGM |
 
-Il pannello principale con i suoi campi numerici non c'è più. I valori si cambiano nei **pannelli dei parametri**
-di FamiOS, uno slider con il numero accanto:
+I valori nei riquadri scuri si cambiano **cliccandoli**: si scrive il numero o il nome e si preme Invio (Esc annulla). Fermando il puntatore
+su una voce compare la spiegazione. Gli stessi valori, e gli altri, stanno anche nei **pannelli dei parametri** di FamiOS:
 
 - **Song ▸ Song settings...**: Tracks, BPM, TPL, LPB.
 - **Song ▸ Mix settings...**: eco, profondità, ritardo, separazione, OctaMED mix, Halve.
@@ -72,7 +81,7 @@ Le scorciatoie sono **Ctrl+tasto**; Amiga destro + tasto fa lo stesso.
 |---|---|---|
 | Apri (Load) | Amiga-O | Ctrl+O (File ▸ Open...) |
 | Salva con nome | Amiga-A | **Ctrl+Shift+S** (File ▸ Save as...) |
-| Chiudi | – | Ctrl+W |
+| Chiudi la finestra | – | Ctrl+W |
 | Esci | Amiga-Q | Ctrl+Q |
 | Annulla / Ripeti | – | **Ctrl+Z / Ctrl+Y** |
 | Taglia / copia la traccia | Amiga-X / Amiga-C | Ctrl+X / Ctrl+C |
@@ -88,8 +97,8 @@ sezione 6 del manuale.
 
 ## Novità
 
-- **Più brani in un progetto**: menu Song > Next song / Previous song / Add a song / Remove this song. Il brano aperto è nella riga
-  in alto (`2/3 "Nome"`); gli strumenti sono di tutti i brani. Cambiando brano la riproduzione si ferma e Annulla riparte da zero.
+- **Più brani in un progetto**: menu Song > Next song / Previous song / Add a song / Remove this song. Quale brano è aperto è scritto nel
+  titolo della finestra principale (`song 2/3`); gli strumenti sono di tutti i brani. Cambiando brano la riproduzione si ferma e Annulla riparte da zero.
 - **Annulla e Ripeti** per tutto il brano: note, blocchi, sequenza, impostazioni, mixer, nomi, sample caricati o
   cancellati. Prima c'era solo nel Sample Editor.
 - **Appunti condivisi**: una traccia o un blocco copiati diventano testo, con la riga `IlaMED cells`. Si possono
@@ -113,7 +122,7 @@ se l'export normale ne perderebbe, il programma lo dice prima e lo propone. Vedi
 
 ## Sample Editor
 
-La vista **Sample** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un
+La finestra **Sample Editor** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un
 intervallo (Maiusc+clic lo allunga); la rotella e Zoom in/out/all/range cambiano lo zoom, la barra sotto scorre.
 Senza intervallo le operazioni valgono per tutto il sample. Pulsanti: Play, Play range, Stop, Cut, Copy, Paste,
 Delete (anche il tasto Canc), Crop, Reverse, Normalize, Fade in, Fade out, Silence, DC fix, Loop = range, Loop off,
@@ -121,7 +130,7 @@ Gain... (0-400 %), Resample..., To 8 bits, Instr -/+. Ogni modifica è un passo 
 
 ## Synth Editor
 
-La vista **Synth** (Ctrl+7) modifica gli strumenti synth e hybrid di OctaMED. I pulsanti Sample, Synth, Hybrid cambiano il
+La finestra **Synth Editor** (Ctrl+7) modifica gli strumenti synth e hybrid di OctaMED. I pulsanti Sample, Synth, Hybrid cambiano il
 tipo dello strumento. A sinistra la forma d'onda, che si disegna col mouse; a destra lo script, volume e forma d'onda
 affiancati, un byte per riga. Con **Edit** acceso i tasti modificano lo script (Su/Giù, Sinistra/Destra, Tab, cifre esadecimali
 per i livelli, lettere per i comandi, Invio inserisce, Canc cancella); spento, i tasti delle note suonano lo strumento.
@@ -130,15 +139,15 @@ Noise, Clear), Instr -/+. Ogni modifica è un passo di Annulla/Ripeti.
 
 ## Chip Sample Lab
 
-La vista **Chip Sample Lab** (Ctrl+9) crea strumenti dai chip delle schede arcade (FM, PSG, wavetable; per i chip PCM c'è
+La finestra **Chip Sample Lab** (Ctrl+9) crea strumenti dai chip delle schede arcade (FM, PSG, wavetable; per i chip PCM c'è
 il codec). Chip - / Chip + scelgono il chip (con la sua patch di partenza), Clock... il clock. Le celle dei parametri si
 cambiano trascinando su e giù, con la rotella o con le frecce (Maiusc: passi di 8); per l'FM c'è la tabella degli
 operatori, per WSG e SCC la forma d'onda di 32 passi, per PSG e wavetable le macro di volume e arpeggio, che si
-disegnano col mouse. Mentre la vista è aperta i tasti delle note suonano la patch dal vivo, a più voci.
+disegnano col mouse. In quella finestra i tasti delle note suonano la patch dal vivo, a più voci.
 **Render > Instr** (**Codec** sui chip PCM) mette il risultato nello strumento scelto, con Note -/+ e Render settings...
 (durata, rilascio, frequenza) che dicono come; è un passo di Annulla. Get instr prende la patch dello strumento, Default
 quella di partenza del chip, Load patch... e Save patch... (.ilpatch, .tfi per l'FM a 4 operatori) i file. Il nome
-della patch non si modifica qui: lo strumento prende il nome del chip, si rinomina nella vista Strumenti. La patch in
+della patch non si modifica qui: lo strumento prende il nome del chip, si rinomina nella finestra Instruments. La patch in
 corso di modifica non fa parte di Annulla.
 
 ## Plugin
@@ -151,11 +160,11 @@ porta un driver MIDI, come `camdmidi.ilp`, non viene caricato, per non aprire du
 
 Il MIDI passa per `camd.library` (qualunque driver CAMD: interfacce seriali, USB MIDI, schede audio), con la parte
 condivisa di FamiOS, `core_midi`. Senza `camd.library` il programma funziona come prima e gli strumenti MIDI restano muti;
-la riga in fondo alla vista dice perché. I cluster sono i soliti `in.0` e `out.0`, a meno che le variabili globali
+la riga in fondo alla finestra MIDI dice perché. I cluster sono i soliti `in.0` e `out.0`, a meno che le variabili globali
 `IlaMED.MidiIn` e `IlaMED.MidiOut` (`SetEnv`) ne nominino altri: si può collegare un cluster di un altro programma, o
 l'uscita all'ingresso, senza apparecchi.
 
-La vista **MIDI** (Ctrl+8) ha: Input Active, Read Volume, Read Key-Up's, Send Out Input, Kill: Bx 7B 00, Input channel...,
+La finestra **MIDI** (Ctrl+8) ha: Input Active, Read Volume, Read Key-Up's, Send Out Input, Kill: Bx 7B 00, Input channel...,
 Reset pitch, MIDI reset; il canale, il preset e i flag MIDI dello strumento scelto (Instr channel..., Instr preset..., No
 note off, Ext preset); i comandi controller 31-3F (Ctl type, Ctl number...); i messaggi inviati dai comandi 10xx (Msg
 load..., Msg save..., Msg rename, Msg delete, Msg send). Controller e messaggi non fanno parte di Annulla: le modifiche
@@ -164,15 +173,15 @@ e l'altra.
 
 ## Musica SNES e VGM
 
-Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` lo carica nella vista **VGM** (Ctrl+5), che ha due pagine.
+Aprendo un file `.spc` (musica SNES) IlaMED lo converte in un brano. Aprendo un `.vgm` o `.vgz` lo carica nella finestra **VGM Editor** (Ctrl+5).
 
 **Eventi**: l'elenco dei comandi del VGM (tempo, chip, registro, valore, canale, significato), filtrabile per chip e
 canale. Si può ascoltare (Play, Play here, Play A-B; Spazio avvia e ferma), con la lista che segue e i canali del chip
 silenziabili; si possono cambiare il valore (Value..., Sinistra/Destra), silenziare, duplicare o cancellare gli
-eventi, marcare un intervallo A-B, mettere il punto di loop, salvare il VGM (Save VGM...). Annulla e Ripeti, mentre
-questa vista è aperta, agiscono su queste modifiche. Il VGM modificato resta nel progetto `.ilmd`.
+eventi, marcare un intervallo A-B, mettere il punto di loop, salvare il VGM (Save VGM...). Annulla e Ripeti, quando
+l'ultima finestra usata è una di quelle del VGM, agiscono su queste modifiche. Il VGM modificato resta nel progetto `.ilmd`.
 
-**To module...** apre la pagina della conversione: i canali da usare (clic per sceglierli), Row and rate... (lunghezza
+**To module...** apre la finestra della conversione, **VGM to module**: i canali da usare (clic per sceglierli), Row and rate... (lunghezza
 della riga e frequenza dei sample), A-B only, Detect, e poi:
 
 - **Convert**: converte in brano;
@@ -185,10 +194,11 @@ Nel Mixer la casella **E** manda la traccia all'echo. Scegliendo l'echo **SNES**
 un secondo pannello chiede Level e Feedback.
 
 La ROM del DSP QSound (quella di MAME, non inclusa) si cerca come nelle altre versioni: `PROGDIR:roms/qsound.zip`,
-`PROGDIR:roms/dl-1425.bin`, `PROGDIR:qsound.zip`, `PROGDIR:dl-1425.bin`. Nella vista VGM la riga delle informazioni dice
+`PROGDIR:roms/dl-1425.bin`, `PROGDIR:qsound.zip`, `PROGDIR:dl-1425.bin`. Nel VGM Editor la riga delle informazioni dice
 se è stata trovata.
 
 ## Cosa non c'è in questa versione
 
-- Il tasto **Filter**, Screen mode, Screen font, posizioni delle finestre.
+- Screen mode e Screen font: lo schermo e i caratteri sono quelli di FamiOS.
+- L'assistente di FamiOS (*Ask Agent*): IlaMED non lo usa.
 - L'apertura di un progetto dalla sua icona sul Workbench.

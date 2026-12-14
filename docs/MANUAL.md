@@ -664,7 +664,7 @@ La riga **With these values** mostra quanti pattern verrebbero e quanto dura cia
 
 ### Compact module (modulo compatto per i giochi)
 
-Il bottone **Compact...** (su FamiOS nella pagina del modulo) trasforma il VGM in un modulo da **4 canali** piccolo e leggero, pensato per i giochi: le voci del chip che stanno sulla stessa **colonna** diventano **accordi già mescolati dentro i sample**, quindi Paula suona tutto da sola, senza mixare mentre il gioco gira (su un A500 il player usa in media il 4-5% della CPU).
+Il bottone **Compact...** (nella finestra VGM to module) trasforma il VGM in un modulo da **4 canali** piccolo e leggero, pensato per i giochi: le voci del chip che stanno sulla stessa **colonna** diventano **accordi già mescolati dentro i sample**, quindi Paula suona tutto da sola, senza mixare mentre il gioco gira (su un A500 il player usa in media il 4-5% della CPU).
 
 Il modulo contiene solo note che la musica suona davvero: un accordo che torna, anche trasposto (fino a un'ottava), usa lo stesso sample; un accordo diverso ne ha uno suo. Ogni sample è l'attacco e un breve loop; vibrato e tremolo dell'OPL2 vengono tolti, e le variazioni di volume le fa la colonna del volume.
 
@@ -1108,13 +1108,14 @@ Non c'è il tasto **Filter**: il filtro è un circuito dell'Amiga. Se però è i
 
 ## 20. Versione FamiOS
 
-La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) ha una finestra con nove viste:
-Block editor, Sequenza, Strumenti, Mixer, VGM, Sample Editor, Synth Editor, MIDI (via `camd.library`), Chip Sample Lab.
+La versione per FamiOS (cartella `famios/`, manuale in `famios/MANUALE.md`) è disposta come quella Amiga: il pannello
+principale, il Block Editor sotto e una finestra per ogni altra parte (Sequence & Blocks, Instruments, Mixer, VGM Editor, VGM to module,
+Compact module, Sample Editor, Synth Editor, MIDI via `camd.library`, Chip Sample Lab). Si apre su uno schermo suo; con il tooltype `SCREEN=WB` resta sul Workbench.
 
 **New**, **Open**, **Close** e **Quit** chiedono conferma se il brano è stato modificato, come sull'Amiga, su Linux e su Windows. **File → Import VGM files as songs...** converte più VGM insieme in brani del progetto (sezione 11, «Più file VGM in una volta»); le tracce di ogni blocco si cambiano in **Song → Block rows and tracks...** insieme alle righe.
 
 Oltre a progetti, MOD e MED, apre la musica SNES (`.spc`, convertita in brano) e i file VGM/VGZ, che si vedono, ascoltano e modificano
-nella vista VGM e si convertono (semplice o assistita; la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia
+nel VGM Editor e si convertono (semplice o assistita; la assistita salva il `.mod`). Nel Mixer la casella **E** manda la traccia
 all'echo; l'echo SNES si sceglie in Song > Mix settings..., che ne chiede anche Level e Feedback.
 
 I plugin `.ilp` si caricano come nella versione Amiga, tranne quelli che portano un driver MIDI (il MIDI è quello di FamiOS).
@@ -1126,8 +1127,8 @@ usato da due brani sta in memoria, e nel file, una volta sola.
 
 - **Amiga e desktop**: nel pannello principale il campo **Song** sceglie il brano (sull'Amiga il campo di testo accanto cambia il nome del brano; sul desktop il campo a destra dei bottoni), **Add song** ne aggiunge uno vuoto, **Remove song**
   toglie quello aperto (gli strumenti restano). Sul desktop sono i bottoni del pannello; sull'Amiga le voci **Next song**,
-  **Previous song**, **Add a song**, **Remove this song** del menu Project. **FamiOS**: menu Song (le stesse voci); nella riga di
-  stato il brano è `2/3 "Nome"`. Cambiando brano la riproduzione si ferma, il cursore torna all'inizio e Annulla riparte da zero.
+  **Previous song**, **Add a song**, **Remove this song** del menu Project. **FamiOS**: menu Song (le stesse voci); il brano
+  aperto è scritto nel titolo della finestra principale (`song 2/3`). Cambiando brano la riproduzione si ferma, il cursore torna all'inizio e Annulla riparte da zero.
 - **.ilmd**: i brani dopo il primo sono blocchi `SBSG`. I lettori vecchi li saltano e vedono solo il primo brano.
 - **MOD**: i brani stanno uno dopo l'altro nella stessa lista d'ordine, con gli stessi 31 strumenti, e **ogni brano finisce con un
   `Bxx` che torna al proprio inizio** (la convenzione dei giochi: il motore parte dalla posizione d'ordine di quel brano). Gli

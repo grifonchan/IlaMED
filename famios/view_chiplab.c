@@ -158,7 +158,7 @@ static void load_patch(void)
     UBYTE *file;
     ChipPatch p;
     if (!AslBase) { say("Loading needs asl.library, which comes with AmigaOS."); return; }
-    if (!asl_ask_file(app.window, "Load a chip patch", chosen, sizeof chosen, 0, NULL, drawer[0] ? drawer : NULL)) return;
+    if (!asl_ask_file(asking(), "Load a chip patch", chosen, sizeof chosen, 0, NULL, drawer[0] ? drawer : NULL)) return;
     if (!(file = read_file(chosen, &size))) return;
     if (patchfile_load(&p, file, size, lab.patch.chip, err, sizeof err)) {
         audio_lock();
@@ -191,7 +191,7 @@ static void save_patch(void)
     kind.untitled = lab.patch.name[0] ? lab.patch.name : chip_info(lab.patch.chip)->name;
     kind.drawer = drawer[0] ? drawer : NULL;
     path[0] = 0;
-    if (saveas_ask(app.window, &kind, path, sizeof path, write_patch, NULL) == SAVEAS_SAVED) say("The patch is saved.");
+    if (saveas_ask(asking(), &kind, path, sizeof path, write_patch, NULL) == SAVEAS_SAVED) say("The patch is saved.");
 }
 
 static void render_settings_asked(void)

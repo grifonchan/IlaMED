@@ -42,10 +42,9 @@ static LONG col_x(LONG c) { return app.ext_cols ? col_x_ext[c] : col_x_compact[c
 static LONG col_w(LONG c) { return c == 0 ? 3 : 1; }
 static LONG track_wide(void) { return (track_chars() + 1) * app.cell_wide; }
 
-void block_place(void)
+static void place(void)
 {
     LONG room;
-    if (!app.cell_tall) return;
     header_tall = app.cell_tall + 6;
     bar_tall = ui_tall(10);
     rows_top = app.top + header_tall;
@@ -57,6 +56,12 @@ void block_place(void)
     bar.left = app.left + GUTTER * app.cell_wide, bar.right = app.right;
     bar.top = app.bottom - bar_tall + 1, bar.bottom = app.bottom;
     bar.down = 0;
+}
+void block_place(void)
+{
+    const int was = view_bind(VIEW_BLOCK);
+    if (app.window && app.cell_tall) place();
+    view_unbind(was);
 }
 
 /* The first track in view keeps the cursor's track in view. */
@@ -186,8 +191,13 @@ static void draw_into_view(void)
     if (off) offscreen_show(&back, app.window, app.left, app.top, app.right, app.bottom);
 }
 
-void block_draw(void) { draw_into_view(); }
-void block_draw_rows(void) { draw_into_view(); }
+void block_draw(void)
+{
+    const int was = view_bind(VIEW_BLOCK);
+    draw_into_view();
+    view_unbind(was);
+}
+void block_draw_rows(void) { block_draw(); }
 
 void block_end(void) { offscreen_free(&back); }
 
@@ -224,7 +234,7 @@ void editor_go_block(LONG block)
     app.cur_block = block;
     app.cur_row = 0;
     draw_info();
-    if (app.view == VIEW_BLOCK) block_draw();
+    block_draw();
 }
 
 /* ---------------------------------------------------------------- editing */
@@ -546,7 +556,7 @@ void block_copy(int whole_block, int cut)
             for (t = 0; t < tracks; ++t) bytes_fill(block_cell(b, (int)r, (int)(t0 + t)), 0, sizeof(Cell));
         audio_unlock();
         history_changed(CHANGED_CELLS, app.cur_block);
-        if (app.view == VIEW_BLOCK) block_draw_rows();
+        block_draw_rows();
     }
     say(whole_block ? (cut ? "The block is cut, on the clipboard." : "The block is copied to the clipboard.")
                     : (cut ? "The track is cut, on the clipboard." : "The track is copied to the clipboard."));
@@ -638,7 +648,7 @@ void block_paste(void)
     audio_unlock();
     FreeVec(cells);
     history_changed(CHANGED_CELLS, app.cur_block);
-    if (app.view == VIEW_BLOCK) block_draw_rows();
+    block_draw_rows();
     if (rows > b->rows || t0 + tracks > block_tracks()) say("Pasted; what did not fit in the block was left out.");
     else say(tracks == 1 ? "The track is pasted." : "The block is pasted.");
     return;

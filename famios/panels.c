@@ -21,11 +21,52 @@ static int ask(struct ParamPanel *panel)
     return params_ask(app.screen, app.info, panel);
 }
 
+/* The song's values set, from the settings panel or the main window's fields. */
+void song_values_now(LONG tracks, LONG bpm, LONG tpl, LONG lpb)
+{
+    Song *const s = app.song;
+    int structure = 0, changed = 0;
+    if (tracks != s->tracks) {
+        if (tracks < s->tracks &&
+            ask_yes(asking(), PROGRAM_NAME, "Fewer tracks: the notes of the tracks taken away are lost in every block\n(Undo brings them back).", "Take them away|Cancel") != 1)
+            return;
+        audio_lock();
+        structure = song_set_tracks(s, (int)tracks);
+        audio_unlock();
+        if (!structure) {    /* some blocks may have changed: kept as a step all the same */
+            history_changed(CHANGED_BLOCKS, 0);
+            views_draw();
+            say("There is not enough memory for that many tracks.");
+            return;
+        }
+        if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
+        changed = 1;
+    }
+    audio_lock();
+    if (bpm != s->bpm) {
+        s->bpm = (int)bpm, s->bpm_frac = 0;
+        app.player.bpm = s->bpm, app.player.bpm_frac = 0;
+        changed = 1;
+    }
+    if (tpl != s->tpl) {
+        s->tpl = (int)tpl;
+        app.player.tpl = s->tpl;
+        changed = 1;
+    }
+    if (lpb != s->lpb) s->lpb = (int)lpb, changed = 1;
+    audio_unlock();
+    if (!changed) return;
+    history_changed(structure ? CHANGED_BLOCKS : CHANGED_SONG, 0);
+    block_place();
+    draw_info();
+    views_draw();
+    say("The song's settings are changed.");
+}
+
 void song_settings_asked(void)
 {
     static struct ParamPanel panel;
-    Song *const s = app.song;
-    int structure = 0, changed = 0;
+    const Song *const s = app.song;
     bytes_fill(&panel, 0, sizeof panel);
     panel.title = "Song settings";
     panel.intro = "The song's tracks and tempo. A row lasts 2.5 x TPL / BPM seconds.";
@@ -35,49 +76,30 @@ void song_settings_asked(void)
     field(&panel.fields[2], "Speed", "TPL", "Ticks per line: the effects act on each tick", 1, 32, 6, s->tpl);
     field(&panel.fields[3], "Lines per beat", "LPB", "Only to mark the beats in the editor", 1, 32, 4, s->lpb);
     panel.count = 4;
-    if (!ask(&panel)) return;
-    if (panel.fields[0].value != s->tracks) {
-        if (panel.fields[0].value < s->tracks &&
-            ask_yes(app.window, PROGRAM_NAME, "Fewer tracks: the notes of the tracks taken away are lost in every block\n(Undo brings them back).", "Take them away|Cancel") != 1)
-            return;
-        audio_lock();
-        structure = song_set_tracks(s, (int)panel.fields[0].value);
-        audio_unlock();
-        if (!structure) {    /* some blocks may have changed: kept as a step all the same */
-            history_changed(CHANGED_BLOCKS, 0);
-            draw_view();
-            say("There is not enough memory for that many tracks.");
-            return;
-        }
-        if (app.cur_track >= s->tracks) app.cur_track = s->tracks - 1;
-        changed = 1;
-    }
+    if (ask(&panel)) song_values_now(panel.fields[0].value, panel.fields[1].value, panel.fields[2].value, panel.fields[3].value);
+}
+
+void block_values_now(LONG rows, LONG tracks)
+{
+    Block *const b = cur_block();
+    int ok;
+    if (rows == b->rows && tracks == block_width(b)) return;
     audio_lock();
-    if (panel.fields[1].value != s->bpm) {
-        s->bpm = (int)panel.fields[1].value, s->bpm_frac = 0;
-        app.player.bpm = s->bpm, app.player.bpm_frac = 0;
-        changed = 1;
-    }
-    if (panel.fields[2].value != s->tpl) {
-        s->tpl = (int)panel.fields[2].value;
-        app.player.tpl = s->tpl;
-        changed = 1;
-    }
-    if (panel.fields[3].value != s->lpb) s->lpb = (int)panel.fields[3].value, changed = 1;
+    ok = block_resize(b, (int)rows);
+    if (ok) block_set_width(b, (int)tracks);
     audio_unlock();
-    if (!changed) return;
-    history_changed(structure ? CHANGED_BLOCKS : CHANGED_SONG, 0);
-    block_place();
+    if (!ok) { say("There is not enough memory for that many rows."); return; }
+    if (app.cur_row >= b->rows) app.cur_row = b->rows - 1;
+    if (app.cur_track >= block_width(b)) app.cur_track = block_width(b) - 1;
+    history_changed(CHANGED_CELLS, app.cur_block);
     draw_info();
-    draw_view();
-    say("The song's settings are changed.");
+    views_draw();
 }
 
 void block_settings_asked(void)
 {
     static struct ParamPanel panel;
-    Block *const b = cur_block();
-    int ok;
+    const Block *const b = cur_block();
     bytes_fill(&panel, 0, sizeof panel);
     panel.title = "Block rows and tracks";
     panel.intro = "How many rows and tracks the block in the editor has (the tracks from the first; the song can have more)."
@@ -86,17 +108,7 @@ void block_settings_asked(void)
     field(&panel.fields[0], "Rows", NULL, "From 1 to 256", 1, MAX_ROWS, 64, b->rows);
     field(&panel.fields[1], "Tracks", NULL, "From 1 to the song's tracks", 1, app.song->tracks, app.song->tracks, block_width(b));
     panel.count = 2;
-    if (!ask(&panel) || (panel.fields[0].value == b->rows && panel.fields[1].value == block_width(b))) return;
-    audio_lock();
-    ok = block_resize(b, (int)panel.fields[0].value);
-    if (ok) block_set_width(b, (int)panel.fields[1].value);
-    audio_unlock();
-    if (!ok) { say("There is not enough memory for that many rows."); return; }
-    if (app.cur_row >= b->rows) app.cur_row = b->rows - 1;
-    if (app.cur_track >= block_width(b)) app.cur_track = block_width(b) - 1;
-    history_changed(CHANGED_CELLS, app.cur_block);
-    draw_info();
-    draw_view();
+    if (ask(&panel)) block_values_now(panel.fields[0].value, panel.fields[1].value);
 }
 
 void instrument_settings_asked(void)
@@ -138,7 +150,7 @@ void instrument_settings_asked(void)
     audio_unlock();
     history_changed(CHANGED_INSTRUMENT, app.cur_instr);
     draw_info();
-    draw_view();
+    views_draw();
 }
 
 /* What the SNES echo has of its own (the other versions' Level and Fb beside the echo): asked after the mix when

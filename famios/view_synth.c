@@ -62,9 +62,9 @@ static void set_type(int type)
     int ok;
     if (type == syned_type(in)) return;
     if (type == SYNED_SYNTH && in->smp.data && !in->synth &&
-        ask_yes(app.window, PROGRAM_NAME, "The sample becomes waveform 0 of a new synth.\nReplace it?", "Replace|Cancel") != 1)
+        ask_yes(asking(), PROGRAM_NAME, "The sample becomes waveform 0 of a new synth.\nReplace it?", "Replace|Cancel") != 1)
         return;
-    if (type == SYNED_SAMPLE && ask_yes(app.window, PROGRAM_NAME, "Drop the synth tables and waveforms?", "Drop|Cancel") != 1) return;
+    if (type == SYNED_SAMPLE && ask_yes(asking(), PROGRAM_NAME, "Drop the synth tables and waveforms?", "Drop|Cancel") != 1) return;
     if (!begin_edit()) return;
     ok = syned_set_type(in, type);
     end_edit();

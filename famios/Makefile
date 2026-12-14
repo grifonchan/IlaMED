@@ -69,7 +69,7 @@ ILA_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips -I$(ROOT)/third_party/emu2149
 CORE_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips
 
 # The program's own files: the one with PROGRAM() first.
-APP_SRC := ilamed.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c
+APP_SRC := ilamed.c windows.c panel.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c
 # Every header the core and the third-party code can include: a change in any of them recompiles every file (coarse, but
 # make cannot know the real includes of a file compiled to assembly; this is what once left the version number stale).
 CORE_HDR := $(wildcard $(ROOT)/core/*.h $(ROOT)/core/*/*.h $(ROOT)/third_party/emu2149/*.h $(ROOT)/third_party/emu76489/*.h \

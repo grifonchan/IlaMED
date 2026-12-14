@@ -139,9 +139,10 @@ static void draw_meter(struct RastPort *rp, LONG k)
 
 void mixer_meters(void)
 {
+    const int was = view_bind(VIEW_MIXER);
     LONG k;
-    if (!app.window || app.view != VIEW_MIXER) return;
-    for (k = 0; k < rows_shown; ++k) draw_meter(app.rp, k);
+    if (app.window) for (k = 0; k < rows_shown; ++k) draw_meter(app.rp, k);
+    view_unbind(was);
 }
 
 static void draw_row(struct RastPort *rp, LONG k)
@@ -198,7 +199,7 @@ static void draw_globals(struct RastPort *rp)
     draw_rule(rp, app.left, rows_top - 2, app.right, rows_top - 2, pen_line);
 }
 
-void mixer_draw(void)
+static void draw_into_view(void)
 {
     struct RastPort *const rp = app.rp;
     LONG k;
@@ -212,6 +213,13 @@ void mixer_draw(void)
     bar.total = (ULONG)tracks_now(), bar.shown = (ULONG)rows_shown, bar.first = (ULONG)first_row;
     draw_fill(rp, bar.left, bar.top, bar.right, bar.bottom, pen_back);
     scrollbar_draw(rp, &bar);
+}
+
+void mixer_draw(void)
+{
+    const int was = view_bind(VIEW_MIXER);
+    draw_into_view();
+    view_unbind(was);
 }
 
 /* ---------------------------------------------------------------- the values */

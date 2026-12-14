@@ -64,7 +64,7 @@ static int h_put_note(int row, int track, int note, int instr, int cmd, int arg)
     return 1;
 }
 
-static void h_refresh(void) { draw_view(); }
+static void h_refresh(void) { views_draw(); }
 static void h_play(int song) { play(song ? PLAY_SONG : PLAY_BLOCK); }
 static void h_stop(void) { play_stop(); }
 static void h_midi_in(const unsigned char *msg, int len) { (void)msg, (void)len; }   /* MIDI in is core_midi's */

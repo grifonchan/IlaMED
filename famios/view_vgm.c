@@ -27,7 +27,9 @@
 
 static VgmFile vf;
 static VgmPlayer vp;
-static int loaded, player_on, dirty, follow = 1, hide_waits, page;      /* page 0 the events, 1 the module, 2 the compact module */
+static int loaded, player_on, dirty, follow = 1, hide_waits;
+/* Three windows: the events (page 0), the VGM to module (1), the compact module (2); which one is the view at work. */
+#define page (app.view == VIEW_COMPACT ? 2 : app.view == VIEW_MODULE ? 1 : 0)
 static char vname[PATH_BYTES], vdrawer[PATH_BYTES];
 
 enum { MAX_FILT = 24 };
@@ -37,7 +39,8 @@ static int nfilt, fsel, chsel;                 /* 0 = all */
 static ULONG *vis, nvis, vis_cap;
 static LONG mark_a = -1, mark_b = -1;
 static ULONG last_play_idx = (ULONG)-1;
-static struct CoreList events, chans;
+static struct CoreList events, page_chans[2];
+#define chans (page_chans[page == 2])       /* each window's own list of channels */
 static int begun, keep_next;
 
 /* the module page */
@@ -171,6 +174,7 @@ static void player_close(void)
     player_on = 0;
 }
 
+static int looked, proposed;             /* the VGM was looked at for the module, for the compact module */
 static void vgm_close_all(void)
 {
     player_close();
@@ -178,7 +182,8 @@ static void vgm_close_all(void)
     loaded = 0, dirty = 0;
     if (src_data) ila_free(src_data);
     src_data = NULL, src_size = 0, src_path[0] = 0, src_edited = 0;
-    nvis = 0, mark_a = mark_b = -1, fsel = chsel = 0, page = 0, rep.nchan = co_rep.nchan = 0, row_ms10 = 0;
+    nvis = 0, mark_a = mark_b = -1, fsel = chsel = 0, rep.nchan = co_rep.nchan = 0, row_ms10 = 0;
+    looked = proposed = 0;
     events.chosen = -1;
     steps_clear();
 }
@@ -270,7 +275,7 @@ static void delete_events(void)
     if (count > 1) {
         static char q[64];
         add_text(add_number(add_text(q, "Delete "), count), " events?\n(Undo brings them back.)");
-        if (ask_yes(app.window, PROGRAM_NAME, q, "Delete|Cancel") != 1) return;
+        if (ask_yes(asking(), PROGRAM_NAME, q, "Delete|Cancel") != 1) return;
     }
     undo_push();
     audio_lock();
@@ -383,6 +388,13 @@ static void swap_in(struct Step *from, struct Step *keep_in)
 int vged_can_undo(void) { return loaded && n_undo > 0; }
 int vged_can_redo(void) { return loaded && n_redo > 0; }
 
+static void draw_events(void)
+{
+    const int was = view_bind(VIEW_VGM);
+    if (app.window) draw_view();
+    view_unbind(was);
+}
+
 int vged_undo(void)
 {
     if (!vged_can_undo() || n_redo >= STEPS) return 0;
@@ -390,7 +402,7 @@ int vged_undo(void)
     if (!undo_s[n_undo - 1].ev) { ++n_redo; --n_undo; }
     dirty = 1, src_edited = 1;
     build_vis();
-    draw_view();
+    draw_events();
     say("Undone (the VGM).");
     return 1;
 }
@@ -402,7 +414,7 @@ int vged_redo(void)
     if (!redo_s[n_redo - 1].ev) { ++n_undo; --n_redo; }
     dirty = 1, src_edited = 1;
     build_vis();
-    draw_view();
+    draw_events();
     say("Redone (the VGM).");
     return 1;
 }
@@ -461,13 +473,13 @@ int vged_load(const char *path, const UBYTE *d, ULONG size)
     err[0] = 0;
     load_qsound_rom();
     if (loaded && dirty &&
-        ask_yes(app.window, PROGRAM_NAME, "The VGM in the editor was changed.\nOpen the other one and lose the changes?", "Open|Cancel") != 1)
+        ask_yes(asking(), PROGRAM_NAME, "The VGM in the editor was changed.\nOpen the other one and lose the changes?", "Open|Cancel") != 1)
         return 0;
     bytes_fill(&fresh, 0, sizeof fresh);
     if (!vgm_parse(&fresh, d, size, err, sizeof err)) {
         static char text[240];
         add_text(add_text(add_text(text, "This VGM cannot be read: "), err[0] ? err : "it is damaged"), ".");
-        ask_yes(app.window, PROGRAM_NAME, text, "OK");
+        ask_yes(asking(), PROGRAM_NAME, text, "OK");
         return 0;
     }
     vgm_close_all();
@@ -484,8 +496,9 @@ int vged_load(const char *path, const UBYTE *d, ULONG size)
     }
     copy_text(vdrawer, path, sizeof vdrawer);
     *(char *)PathPart((CONST_STRPTR)vdrawer) = 0;
-    rep.nchan = 0;
+    rep.nchan = co_rep.nchan = 0, looked = proposed = 0;
     filters_reset();
+    views_stale(1UL << VIEW_VGM | 1UL << VIEW_MODULE | 1UL << VIEW_COMPACT);
     set_view(VIEW_VGM);
     say2("VGM: ", vf.title[0] ? vf.title : (const char *)FilePart((CONST_STRPTR)path));
     return 1;
@@ -544,7 +557,7 @@ static void save_vgm_asked(void)
     kind.untitled = untitled;
     kind.drawer = vdrawer[0] ? vdrawer : NULL;
     path[0] = 0;
-    done = saveas_ask(app.window, &kind, path, sizeof path, write_vgm, NULL);
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_vgm, NULL);
     if (done == SAVEAS_FAILED) say("The VGM could not be saved: the disk may be full or write-protected.");
     else if (done == SAVEAS_SAVED) say2("VGM saved: ", (const char *)FilePart((CONST_STRPTR)path));
     else say("Not saved.");
@@ -579,6 +592,7 @@ static void analyse(int keep_grid)
 {
     int i, k;
     if (!loaded) { rep.nchan = 0; copy_text(cinfo, "No VGM loaded", sizeof cinfo); return; }
+    looked = 1;
     v2s_defaults(&aj.o);
     if (ab_only) marks(&aj.o.start, &aj.o.end);
     if (keep_grid && row_ms10 > 0) aj.o.row_samples = row_of_field();
@@ -697,12 +711,14 @@ static void compact_options(V2SOptions *o)
 static void compact_propose(void)
 {
     if (!loaded) return;
+    proposed = 1;
+    if (!looked) analyse(0);                /* its grid is the compact module's start */
     compact_options(&cj.o);
     bytes_fill(&co, 0, sizeof co);
     say("Looking for the fewest chords...");
     if (worker_run(compact_propose_job, NULL, 4 * WORKER_STACK, 0) == 1) copy_text(co_info, "A proposal: the fewest chords. Change it by ear. Paula 4 is lent to the effects.", sizeof co_info);
     else copy_text(co_info, co_rep.msg[0] ? co_rep.msg : "The proposal could not be made: memory may be short.", sizeof co_info);
-    chans.chosen = co_rep.nchan ? 0 : -1;
+    page_chans[1].chosen = co_rep.nchan ? 0 : -1;
     say("Ready.");
 }
 
@@ -715,7 +731,7 @@ static void compact_channel_asked(void)
     panel.title = "Compact module: channel";
     panel.intro = co_rep.chan[c].name;
     panel.button = "Set";
-    panel.fields[0].name = "Column", panel.fields[0].unit = "|Paula 1|Paula 2|Paula 3|Paula 4|Out", panel.fields[0].help = "Channels on the same column become chords, mixed in their samples. Paula 4 is lent to the effects";
+    panel.fields[0].name = "Column", panel.fields[0].unit = "|Paula 1|Paula 2|Paula 3|Paula 4|Out", panel.fields[0].help = "Channels on one column become chords. Paula 4 is lent to the effects";
     panel.fields[0].least = 0, panel.fields[0].most = 4, panel.fields[0].value = panel.fields[0].first = co.col[c] < 4 ? co.col[c] : 4;
     panel.fields[1].name = "Level", panel.fields[1].unit = "dB", panel.fields[1].help = "Softer or louder than in the VGM";
     panel.fields[1].least = -24, panel.fields[1].most = 12, panel.fields[1].first = 0, panel.fields[1].value = co.db[c];
@@ -761,8 +777,8 @@ static void compact_now(void)
 enum {
     B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
     B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE, B_SIDSONG,
-    B_EVENTS, B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST,
-    B_COMPACT, B_CHANNELS, B_PROPOSE, B_COLUMN, B_LIMITS, B_MAKE, BUTTON_KINDS
+    B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST,
+    B_COMPACT, B_PROPOSE, B_COLUMN, B_LIMITS, B_MAKE, BUTTON_KINDS
 };
 static const char *const tips[BUTTON_KINDS] = {
     "Play the VGM from the start", "Play from the chosen event", "Play the range A-B in a loop", "Stop the VGM",
@@ -773,10 +789,10 @@ static const char *const tips[BUTTON_KINDS] = {
     "No range", "The loop point of the VGM is the chosen event", "Mute or unmute the chosen event (the player skips it)",
     "Duplicate the chosen event (Return)", "Delete the chosen event, or the range A-B (Delete)", "Set the chosen event's value (Left and Right: -1 and +1)",
     "SID music: the song of the file and how long it is played",
-    "Back to the events", "Look at the VGM again: the channels and the row it would use", "The row length and the sample rate",
+    "Look at the VGM again: the channels and the row it would use", "The row length and the sample rate",
     "Only the range A-B is converted", "Convert with these choices", "Say what would be used, set limits, and save a .mod",
     "A small module for games: the channels on Paula's four, whole chords as samples",
-    "Back to the channels", "The columns with the fewest different chords", "The chosen channel: its column, its level, its sound whole", "The largest size, and the order of the columns",
+    "The columns with the fewest different chords", "The chosen channel: its column, its level, its sound whole", "The largest size, and the order of the columns",
     "Make the module with these columns"};
 enum { BUTTONS_MOST = 20 };
 static struct { UBYTE kind; const char *label; LONG left, right, top; int style; } btn[BUTTONS_MOST];
@@ -801,7 +817,7 @@ static void add_button(int kind, const char *label, LONG *x, LONG *y)
     case B_PLAYAB: if (mark_a < 0 || mark_b < mark_a) style = TOOL_OFF; break;
     default: break;
     }
-    if (!loaded && kind != B_EVENTS) style = TOOL_OFF;
+    if (!loaded) style = TOOL_OFF;
     btn[nbtn].kind = (UBYTE)kind, btn[nbtn].label = label, btn[nbtn].left = *x, btn[nbtn].right = *x + wide - 1;
     btn[nbtn].top = *y, btn[nbtn].style = style;
     ++nbtn;
@@ -841,13 +857,11 @@ static void layout(void)
         add_button(B_VALUE, "Value...", &x, &y);
         if (loaded && vf.sid) add_button(B_SIDSONG, "SID song...", &x, &y);
     } else if (page == 2) {
-        add_button(B_CHANNELS, "Back", &x, &y);
         add_button(B_PROPOSE, "Propose", &x, &y);
         add_button(B_COLUMN, "Channel...", &x, &y);
         add_button(B_LIMITS, "Size...", &x, &y);
         add_button(B_MAKE, "Make compact module", &x, &y);
     } else {
-        add_button(B_EVENTS, "Events", &x, &y);
         add_button(B_DETECT, "Detect", &x, &y);
         add_button(B_OPTIONS, "Row and rate...", &x, &y);
         add_button(B_ABONLY, "A-B only", &x, &y);
@@ -940,10 +954,11 @@ static void begin(void)
     if (begun) return;
     begun = 1;
     listview_begin(&events);
-    listview_begin(&chans);
+    listview_begin(&page_chans[0]);
+    listview_begin(&page_chans[1]);
     events.text = event_text, events.draw = event_row_draw;
-    chans.text = chan_text, chans.draw = channel_row_draw;
-    events.chosen = -1, chans.chosen = -1;
+    page_chans[0].text = page_chans[1].text = chan_text, page_chans[0].draw = page_chans[1].draw = channel_row_draw;
+    events.chosen = page_chans[0].chosen = page_chans[1].chosen = -1;
 }
 
 void vged_place(void)
@@ -951,10 +966,12 @@ void vged_place(void)
     if (!app.window) return;
     begin();
     layout();
-    events.font = chans.font = app.mono;
-    events.row_tall = chans.row_tall = app.cell_tall + 2;
-    listview_place(&events, app.left, list_top, app.right, check_top - ui_gap(3));
-    listview_place(&chans, app.left, list_top, app.right, app.bottom);
+    {
+        struct CoreList *const list = page ? &chans : &events;
+        list->font = app.mono;
+        list->row_tall = app.cell_tall + 2;
+        listview_place(list, app.left, list_top, app.right, page ? app.bottom : check_top - ui_gap(3));
+    }
 }
 
 static void draw_info_line(void)
@@ -1012,13 +1029,18 @@ static void draw_mutes(void)
 void vged_draw(void)
 {
     LONG i;
-    if (!app.window || app.view != VIEW_VGM) return;
+    if (!app.window) return;
     begin();
+    /* First: the buttons and the line of words tell what it found. Not inside a refresh, which holds the screen. */
+    if (loaded && !app.refreshing) {
+        if (page == 1 && !looked) analyse(0);
+        if (page == 2 && !proposed) compact_propose();
+    }
     vged_place();
     {
-        static LONG before;                    /* the other page may have had more rows of buttons */
-        draw_fill(app.rp, app.left, app.top, app.right, (before > list_top ? before : list_top) - 1, pen_back);
-        before = list_top;
+        static LONG before[3];                 /* there may have been more rows of buttons */
+        draw_fill(app.rp, app.left, app.top, app.right, (before[page] > list_top ? before[page] : list_top) - 1, pen_back);
+        before[page] = list_top;
     }
     for (i = 0; i < nbtn; ++i)
         tool_button(app.rp, btn[i].label, btn[i].left, btn[i].top, btn[i].right - btn[i].left + 1, buttons_tall, ui_gap(8), btn[i].style);
@@ -1029,7 +1051,6 @@ void vged_draw(void)
         listview_choose(&events, app.window, nvis ? (events.chosen < 0 ? 0 : events.chosen) : -1);
     } else {
         draw_fill(app.rp, app.left, check_top, app.right, app.bottom, pen_back);
-        if (loaded && !rep.nchan) analyse(0);
         listview_set_count(&chans, page == 2 ? co_rep.nchan : rep.nchan);
         listview_choose(&chans, app.window, chans.chosen);
     }
@@ -1045,7 +1066,7 @@ static void act_button(int kind)
     case B_PLAYAB: play_from_time(0, 1); break;
     case B_STOP: vgm_stop(); break;
     case B_FOLLOW: follow = !follow; break;
-    case B_TOMOD: page = 1; break;
+    case B_TOMOD: set_view(VIEW_MODULE); return;
     case B_SAVE: save_vgm_asked(); break;
     case B_CHIP: fsel = (fsel + 1) % (nfilt + 1), chsel = 0; build_vis(); events.chosen = nvis ? 0 : -1; events.first = 0; break;
     case B_CH: { const int n = sel_channels(); chsel = (chsel + 1) % (n + 1); build_vis(); events.chosen = nvis ? 0 : -1; events.first = 0; break; }
@@ -1059,14 +1080,12 @@ static void act_button(int kind)
     case B_DEL: delete_events(); break;
     case B_VALUE: value_asked(); break;
     case B_SIDSONG: sid_song_asked(); break;
-    case B_EVENTS: page = 0; break;
     case B_DETECT: row_ms10 = 0; analyse(0); break;
     case B_OPTIONS: options_asked(); break;
     case B_ABONLY: ab_only = !ab_only; analyse(0); break;
     case B_CONVERT: convert_now(0); return;
     case B_ASSIST: convert_now(1); return;
-    case B_COMPACT: page = 2; if (!co_rep.nchan) compact_propose(); break;
-    case B_CHANNELS: page = 1; break;
+    case B_COMPACT: set_view(VIEW_COMPACT); return;
     case B_PROPOSE: compact_propose(); break;
     case B_COLUMN: compact_channel_asked(); break;
     case B_LIMITS: compact_limits_asked(); break;
@@ -1079,7 +1098,7 @@ int vged_press(LONG x, LONG y, UWORD qualifier)
 {
     LONG i;
     (void)qualifier;
-    begin();
+    vged_place();                           /* the buttons and the lists are this window's */
     for (i = 0; i < nbtn; ++i)
         if (y >= btn[i].top && y < btn[i].top + buttons_tall && x >= btn[i].left && x <= btn[i].right) {
             if (btn[i].style != TOOL_OFF) act_button(btn[i].kind);
@@ -1122,7 +1141,8 @@ void vged_move(LONG x, LONG y)
 void vged_release(void)
 {
     listview_release(&events);
-    listview_release(&chans);
+    listview_release(&page_chans[0]);
+    listview_release(&page_chans[1]);
 }
 
 void vged_wheel(int down) { vged_key(down ? RAW_WHEEL_DOWN : RAW_WHEEL_UP, 0); }
@@ -1131,7 +1151,7 @@ int vged_key(UWORD code, UWORD qualifier)
 {
     const int shift = (qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
     const LONG cur = cursor();
-    begin();
+    vged_place();
     if (page == 2 && code == RAW_RETURN) { act_button(B_COLUMN); return 1; }
     if (page != 0) {
         const int r = listview_key(&chans, app.window, code);
@@ -1162,7 +1182,7 @@ int vged_key(UWORD code, UWORD qualifier)
 void vged_tick(ULONG seconds, ULONG micros)
 {
     (void)seconds, (void)micros;
-    if (!loaded || page != 0) return;
+    if (!loaded || !app.window) return;
     if (player_on && vp.playing && follow && nvis && vp.idx != last_play_idx) {
         ULONG lo = 0, hi = nvis;
         const ULONG target = vp.idx ? vp.idx - 1 : 0;
@@ -1181,6 +1201,7 @@ void vged_tick(ULONG seconds, ULONG micros)
 const char *vged_tip(LONG x, LONG y)
 {
     LONG i;
+    vged_place();
     for (i = 0; i < nbtn; ++i)
         if (y >= btn[i].top && y < btn[i].top + buttons_tall && x >= btn[i].left && x <= btn[i].right) return tips[btn[i].kind];
     if (page == 0 && y >= check_top) return "Mute a channel of this chip while the VGM plays (for listening)";

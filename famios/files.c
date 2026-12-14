@@ -45,7 +45,7 @@ static void tell(const char *first, const char *second, const char *third)
     char *const end = text + sizeof text;
     add_text_room(add_text_room(add_text_room(text, end, first), end, second ? second : ""), end, third ? third : "");
     text_wrap(text, 64);
-    ask_yes(app.window, PROGRAM_NAME, text, "OK");
+    ask_yes(asking(), PROGRAM_NAME, text, "OK");
 }
 
 /* ---------------------------------------------------------------- the song in the window */
@@ -65,7 +65,7 @@ void set_song(Song *song)
     menus_now();
     draw_tools();
     draw_info();
-    draw_view();
+    views_draw();
 }
 
 void new_song(void)
@@ -123,7 +123,7 @@ static int open_song_bytes(const char *path, const UBYTE *d, ULONG size, int kin
     say2(kind == FILE_ILMD ? "Opened " : "Imported (Save keeps it as an IlaMED project): ", file_part(path));
     if (reported) {
         text_wrap(report_text, 64);
-        ask_yes(app.window, "IlaMED - OctaMED import", report_text, "OK");
+        ask_yes(asking(), "IlaMED - OctaMED import", report_text, "OK");
     }
     return 1;
 }
@@ -217,7 +217,7 @@ void open_song_asked(void)
     static char chosen[PATH_BYTES];
     if (!may_lose_work()) return;
     if (!AslBase) { say("Opening needs asl.library, which comes with AmigaOS: a song can also be dropped on the window."); return; }
-    if (asl_ask_file(app.window, "Open a song, a VGM or an SPC", chosen, sizeof chosen, 0, NULL, song_drawer[0] ? song_drawer : NULL))
+    if (asl_ask_file(asking(), "Open a song, a VGM or an SPC", chosen, sizeof chosen, 0, NULL, song_drawer[0] ? song_drawer : NULL))
         open_song_file(chosen);
     else if (asl_failed()) say("The file requester could not be opened: memory may be short.");
 }
@@ -233,7 +233,7 @@ void import_vgm_files_asked(void)
     int n = 0;
     LONG i;
     if (!AslBase) { say("Importing needs asl.library, which comes with AmigaOS."); return; }
-    tags[1].ti_Data = (ULONG)app.window;
+    tags[1].ti_Data = (ULONG)asking();
     if (song_drawer[0]) tags[6].ti_Data = (ULONG)song_drawer; else tags[6].ti_Tag = TAG_IGNORE;
     request = AllocAslRequest(ASL_FileRequest, tags);
     if (!request) { say("The file requester could not be opened: memory may be short."); return; }
@@ -293,7 +293,7 @@ int save_song(int ask_name)
     static char path[PATH_BYTES], untitled[80];
     int done;
     solo_forget();     /* the song's own mutes are saved, not solo's */
-    if (app.view == VIEW_MIXER) draw_view();
+    mixer_draw();
     if (!AslBase && (ask_name || !app.path[0])) { say("Saving needs asl.library, which comes with AmigaOS."); return 0; }
     safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 6);
     add_text(untitled + text_length(untitled), ".ilmd");
@@ -301,8 +301,8 @@ int save_song(int ask_name)
     kind.drawer = song_drawer[0] ? song_drawer : NULL;
     copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
     say("Saving the song...");
-    done = ask_name || !app.path[0] ? saveas_ask(app.window, &kind, path, sizeof path, write_song, NULL)
-                                    : saveas_save(app.window, &kind, path, sizeof path, write_song, NULL);
+    done = ask_name || !app.path[0] ? saveas_ask(asking(), &kind, path, sizeof path, write_song, NULL)
+                                    : saveas_save(asking(), &kind, path, sizeof path, write_song, NULL);
     if (done == SAVEAS_FAILED) {
         tell("The song could not be saved as ", path,
              ": the disk may be full or write-protected, or memory short. A file that was there is as it was.");
@@ -344,7 +344,7 @@ static void load_sample_bytes(const char *path, const UBYTE *d, ULONG size)
     history_changed(CHANGED_SAMPLE, i);
     drawer_of(path, sample_drawer);
     draw_info();
-    draw_view();
+    views_draw();
     {
         char words[120];
         char *p = add_hex(add_text(words, "Instrument "), (ULONG)i, 2);
@@ -360,7 +360,7 @@ void load_sample_asked(void)
     UBYTE *d;
     if (!AslBase) { say("Loading needs asl.library, which comes with AmigaOS: a sample can also be dropped on the window."); return; }
     add_hex(add_text(title, "Load a sample into instrument "), (ULONG)app.cur_instr, 2);
-    if (!asl_ask_file(app.window, title, chosen, sizeof chosen, 0, NULL, sample_drawer[0] ? sample_drawer : NULL)) {
+    if (!asl_ask_file(asking(), title, chosen, sizeof chosen, 0, NULL, sample_drawer[0] ? sample_drawer : NULL)) {
         if (asl_failed()) say("The file requester could not be opened: memory may be short.");
         return;
     }
@@ -389,7 +389,7 @@ void save_sample_asked(void)
     kind.untitled = untitled;
     kind.drawer = sample_drawer[0] ? sample_drawer : NULL;
     sample_path[0] = 0;
-    done = saveas_ask(app.window, &kind, sample_path, sizeof sample_path, write_sample, in);
+    done = saveas_ask(asking(), &kind, sample_path, sizeof sample_path, write_sample, in);
     if (done == SAVEAS_FAILED) tell("The sample could not be saved as ", sample_path, ": the disk may be full or write-protected.");
     else if (done == SAVEAS_SAVED) {
         drawer_of(sample_path, sample_drawer);
@@ -439,7 +439,7 @@ void export_mod_asked(void)
         audio_unlock();
         if (n) {
             LONG r;
-            r = ask_yes(app.window, "Export ProTracker MOD", question, "One row per tick|Leave them out|Cancel");
+            r = ask_yes(asking(), "Export ProTracker MOD", question, "One row per tick|Leave them out|Cancel");
             if (!r) return;
             if (r == 1) export_options.format = MODEXP_TICK;
         }
@@ -451,7 +451,7 @@ void export_mod_asked(void)
     copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
     say("Exporting...");
     exported = 0, made = 1;
-    done = saveas_ask(app.window, &kind, path, sizeof path, write_mod, NULL);
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_mod, NULL);
     if (done == SAVEAS_FAILED) {
         if (!made && export_options.format == MODEXP_TICK && warnings.count) { tell("The module was not exported. ", warnings.msg[0], NULL); return; }
         tell("The module could not be exported to ", path, exported ? ": the disk may be full or write-protected." : ": memory may be short.");
@@ -466,7 +466,7 @@ void export_mod_asked(void)
     for (i = 0; i < warnings.count && i < MODEXP_MAX_WARN; ++i) p = add_text_room(add_text_room(add_text_room(p, end, "- "), end, warnings.msg[i]), end, "\n");
     text_wrap(report, 70);
     say2("Exported: ", file_part(path));
-    ask_yes(app.window, "Export ProTracker MOD", report, "OK");
+    ask_yes(asking(), "Export ProTracker MOD", report, "OK");
 }
 
 /* ---------------------------------------------------------------- the OctaMED export (MMD3, MMD2, MMD1) */
@@ -497,13 +497,13 @@ void export_med_asked(void)
     static char path[PATH_BYTES], untitled[80], report[2400];
     int choice, done;
     if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
-    choice = ask_yes(app.window, "Export OctaMED module",
+    choice = ask_yes(asking(), "Export OctaMED module",
                      "MMD3: OctaMED SoundStudio (Mix mode, pan, echo).\nMMD2: OctaMED 5.\nMMD1: OctaMED 4 (hardware mode, no echo or pan).\nEvery song of the project becomes a module.",
                      "MMD3|MMD2|MMD1|Cancel");
     if (choice < 1 || choice > 3) return;
     med_version = 4 - choice;
     if (med_version >= 2 && med_export_has_hw58(app.song)) {
-        choice = ask_yes(app.window, "Export OctaMED module",
+        choice = ask_yes(asking(), "Export OctaMED module",
                          "Some songs are in hardware mode with 5-8 tracks.\nMix: exact tempo (slides on the frequency, mixed in software).\nHardware 8 channels: Paula sound, but only ten tempos (98-178 BPM).",
                          "Mix|Hardware 8 channels|Cancel");
         if (choice < 1 || choice > 2) return;
@@ -517,7 +517,7 @@ void export_med_asked(void)
     copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
     say("Exporting...");
     med_exported = 0;
-    done = saveas_ask(app.window, &kind, path, sizeof path, write_med, NULL);
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_med, NULL);
     if (done == SAVEAS_FAILED) {
         tell("The module could not be exported to ", path, med_exported ? ": the disk may be full or write-protected." : ": memory may be short.");
         return;
@@ -531,7 +531,7 @@ void export_med_asked(void)
     }
     text_wrap(report, 70);
     say2("Exported: ", file_part(path));
-    ask_yes(app.window, "Export OctaMED module", report, "OK");
+    ask_yes(asking(), "Export OctaMED module", report, "OK");
 }
 
 /* ILBK, the file the game player (player/) reads: every song of the project */
@@ -550,7 +550,7 @@ static int write_ilb(const char *path, void *data)
     ok = ilb_made = bake_project(app.song, &d, &n, ilb_report, sizeof ilb_report);
     audio_unlock();
     ok = ok && save_whole(path, d, n, NULL);
-    free(d);
+    ila_free(d);
     return ok;
 }
 
@@ -569,7 +569,7 @@ void export_ilb_asked(void)
     say("Exporting...");
     ilb_made = 1;
     ilb_report[0] = 0;
-    done = saveas_ask(app.window, &kind, path, sizeof path, write_ilb, NULL);
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_ilb, NULL);
     if (done == SAVEAS_FAILED) {
         if (ilb_made) tell("The music could not be exported to ", path, ": the disk may be full or write-protected.");
         else tell("The music was not exported. ", ilb_report, NULL);
@@ -578,5 +578,5 @@ void export_ilb_asked(void)
     if (done != SAVEAS_SAVED) { say("Not exported."); return; }
     text_wrap(ilb_report, 70);
     say2("Exported: ", file_part(path));
-    ask_yes(app.window, "Export ILBK for games", ilb_report, "OK");
+    ask_yes(asking(), "Export ILBK for games", ilb_report, "OK");
 }

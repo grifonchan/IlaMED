@@ -362,6 +362,7 @@ void history_changed(int what, LONG index)
     forget(what, index);
     undo_changed(&undo);
     song_touched();
+    views_changed(what);
 }
 
 void history_settle(int what, LONG index)

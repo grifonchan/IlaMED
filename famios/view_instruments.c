@@ -238,7 +238,7 @@ static void draw_buttons(void)
     }
 }
 
-void instruments_draw(void)
+static void draw_into_view(void)
 {
     if (!app.window || app.view != VIEW_INSTRUMENTS) return;
     draw_fill(app.rp, list_right + 1, app.top, app.right, buttons_top + buttons_tall + ui_gap(8) - 1, pen_back);
@@ -249,6 +249,13 @@ void instruments_draw(void)
     listview_choose(&list, app.window, app.cur_instr - 1);
 }
 
+void instruments_draw(void)
+{
+    const int was = view_bind(VIEW_INSTRUMENTS);
+    draw_into_view();
+    view_unbind(was);
+}
+
 /* ---------------------------------------------------------------- the Instrument menu */
 void instrument_clear_asked(void)
 {
@@ -256,7 +263,7 @@ void instrument_clear_asked(void)
     const LONG i = app.cur_instr;
     Instrument *const in = &app.song->instr[i];
     add_text(add_hex(add_text(question, "Clear instrument "), (ULONG)i, 2), "?\nIts sample and its values go (Undo brings them back).");
-    if (ask_yes(app.window, PROGRAM_NAME, question, "Clear|Cancel") != 1) return;
+    if (ask_yes(asking(), PROGRAM_NAME, question, "Clear|Cancel") != 1) return;
     history_drop_sample(i);
     audio_lock();
     instrument_silence(i);
@@ -298,9 +305,9 @@ void instrument_resample_asked(void)
     rate = panel.fields[0].value;
     if (in->type == INST_SAMPLE && in->src.vgm) {
         v = v2s_source_load(app.song, in->src.vgm, app.path, &n);
-        if (!v && AslBase && ask_yes(app.window, PROGRAM_NAME, "The VGM this sample came from was not found.\nShow where it is?",
+        if (!v && AslBase && ask_yes(asking(), PROGRAM_NAME, "The VGM this sample came from was not found.\nShow where it is?",
                                      "Show|From its sample") == 1
-            && asl_ask_file(app.window, "Where is the VGM?", chosen, sizeof chosen, 0, NULL, NULL)) {
+            && asl_ask_file(asking(), "Where is the VGM?", chosen, sizeof chosen, 0, NULL, NULL)) {
             if (v2s_source_relink(app.song, in->src.vgm, chosen)) v = v2s_source_load(app.song, in->src.vgm, app.path, &n);
             else say("That is not the same VGM file: its size or CRC differ.");
         }
@@ -318,9 +325,12 @@ void instrument_resample_asked(void)
 
 void instrument_rename_asked(void)
 {
-    if (app.view != VIEW_INSTRUMENTS) set_view(VIEW_INSTRUMENTS);
-    if (listview_rename(&list, app.window, app.cur_instr - 1) == LIST_NOTHING) say("This instrument cannot be renamed now.");
-    draw_view();
+    int was;
+    set_view(VIEW_INSTRUMENTS);
+    was = view_bind(VIEW_INSTRUMENTS);
+    if (!app.window || listview_rename(&list, app.window, app.cur_instr - 1) == LIST_NOTHING) say("This instrument cannot be renamed now.");
+    if (app.window) draw_view();
+    view_unbind(was);
 }
 
 /* ---------------------------------------------------------------- the mouse and the keys */

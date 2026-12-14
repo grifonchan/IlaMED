@@ -4,7 +4,8 @@ DiskObject, readable by every AmigaOS from 1.3 to 3.2) with the name IlaMED.
 
 Colours are the standard Workbench 2/3 pens: 0 grey (background), 1 black,
 2 white, 3 blue. The selected image swaps black/white for the "pressed" look.
-usage: mkicon.py [out.info] [preview.png]
+usage: mkicon.py [out.info] [preview.png] [tool type...]
+famios/IlaMED.info is made with the tool type "(SCREEN=WB)": off while it is in brackets.
 License: GPL-2.0-or-later
 """
 import struct, sys
@@ -105,7 +106,7 @@ def image_struct(px):
     return struct.pack('>hhhhhIBBI', 0, 0, W, H, 2, 1, 3, 0, 0) + planes(px)
 
 
-def info(normal, sel):
+def info(normal, sel, types=()):
     gadget = struct.pack('>IhhhhHHHIIIIIHI',
                          0, 0, 0, W, H + 1,
                          0x0006,            # GFLG_GADGIMAGE | GFLG_GADGHIMAGE (second image)
@@ -115,10 +116,16 @@ def info(normal, sel):
                          0, 1)              # GadgetID, UserData = 1 (OS 2.x icon revision)
     disk = struct.pack('>HH', 0xE310, 1) + gadget + struct.pack('>BBIIiiIII',
                        3, 0,                # WBTOOL
-                       0, 0,                # no default tool, no tool types
+                       0, 1 if types else 0,    # no default tool; tool types after the images
                        -0x80000000, -0x80000000,   # NO_ICON_POSITION
                        0, 0, 200000)        # drawer data, tool window, stack
-    return disk + image_struct(normal) + image_struct(sel)
+    tail = b''
+    if types:
+        tail = struct.pack('>I', 4 * (len(types) + 1))
+        for t in types:
+            t = t.encode('latin-1') + b'\0'
+            tail += struct.pack('>I', len(t)) + t
+    return disk + image_struct(normal) + image_struct(sel) + tail
 
 
 def preview(px, path, scale=6):
@@ -136,7 +143,7 @@ if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else 'amiga/IlaMED.info'
     n = draw()
     s = selected(n)
-    open(out, 'wb').write(info(n, s))
-    if len(sys.argv) > 2:
+    open(out, 'wb').write(info(n, s, sys.argv[3:]))
+    if len(sys.argv) > 2 and sys.argv[2]:
         preview(n, sys.argv[2])
         preview(s, sys.argv[2].replace('.png', '_sel.png'))
