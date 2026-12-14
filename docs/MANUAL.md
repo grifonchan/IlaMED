@@ -695,6 +695,12 @@ Per metterlo in un gioco: **Export ILBK** (sezione 22).
 
 **Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note). L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
 
+**Da 5 a 8 colonne (solo da riga di comando)**: il brano ha altrettante tracce e il player dei giochi le mixa mentre suona. È per
+i giochi su macchine più veloci di un A500, per esempio un A1200. La colonna 5 suona sullo stesso canale Paula della 1, la 6 della
+2, la 7 della 3, la 8 della 4. Con **7 colonne al massimo** la quarta resta sola sul suo canale, e il gioco può prestarlo agli
+effetti. Esempio: `ilarender compact brano.vgm uscita.ilmd "3;7,8;4;2-7;6;1;5" 0`. Qui le colonne restano nell'ordine dato. Attenzione: le tracce
+mixate hanno un fruscio di fondo che le 4 colonne normali non hanno; per Pocket Gal sono state provate e scartate.
+
 ### Non vengono convertiti
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;

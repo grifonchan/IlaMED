@@ -17,7 +17,7 @@ def rd(p):
 
 def starts(ilb, bpm, tpl):
     N, V, total, back, odd = ticks(open(ilb, 'rb').read(), int(tpl)); k = 2.5 / float(bpm)
-    E = sorted((t * k, c + 1) for c in range(4) for t, n, s in N[c])
+    E = sorted((t * k, c + 1) for c in range(len(N)) for t, n, s in N[c])
     L = [(round(a[0], 2), a[1], b[1]) for i, a in enumerate(E) for b in E[i + 1:i + 5] if 1e-6 < b[0] - a[0] < .03 and a[1] != b[1]]
     print(len(E), 'starts,', len(L), 'split', L[:12])
 

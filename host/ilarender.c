@@ -14,7 +14,9 @@
  *   ilarender compact <in.vgm> <out.ilmd> [columns] [KB]   a 4-channel module for games, its samples whole chords.
  *                                                columns: "3;8,7,6;5;2" = the chip's channels on Paula 1-4, from 1
  *                                                (the first three are arranged to balance left and right); after a
- *                                                channel -7 = dB, * = kept whole; "name:ch" for another chip
+ *                                                channel -7 = dB, * = kept whole; "name:ch" for another chip.
+ *                                                Five to eight columns = as many tracks, mixed by the player (AGA
+ *                                                machines): 5 plays on Paula 1 with column 1, 6 on 2, 7 on 3, 8 on 4
  *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
  *
  * License: GPL-2.0-or-later
@@ -270,8 +272,9 @@ static int cmd_compact(const char *in, const char *out, const char *cols, int kb
         if (sscanf(cols, "%15[^:;,]:%d%n", name, &ch, &l) != 2) { name[0] = 0; if (sscanf(cols, "%d%n", &ch, &l) != 1) break; }
         for (i = 0; i < r.nchan && found < 0; i++) if (r.chan[i].ch == ch - 1 && (name[0] ? !strcmp(name, vgm_chip_name(r.chan[i].chip)) : (int)r.chan[i].chip == mchip)) found = i;
         cols += l;
-        if (found < 0 || col > 3) { fprintf(stderr, "no channel %s%s%d, or more than four columns\n", name, name[0] ? ":" : "", ch); vgm_free(&v); return 1; }
+        if (found < 0 || col >= V2C_COLS) { fprintf(stderr, "no channel %s%s%d, or more than eight columns\n", name, name[0] ? ":" : "", ch); vgm_free(&v); return 1; }
         c.col[found] = (uint8_t)col;
+        if (col >= c.ncol) c.ncol = col + 1;
         if (*cols == '-') { char *e; c.db[found] = (int8_t)strtol(cols, &e, 10); cols = e; }
         if (*cols == '*') { c.whole[found] = 1; cols++; }
     }

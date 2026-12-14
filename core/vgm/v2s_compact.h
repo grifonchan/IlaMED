@@ -17,14 +17,18 @@ extern "C" {
 #endif
 
 #define V2C_OUT 0xFF                      /* a channel left out */
+#define V2C_COLS 8                        /* the most columns */
 
 typedef struct V2COptions {
-    uint8_t col[V2S_MAX_CHAN];            /* the column of each channel of the report, 0-3 or V2C_OUT. Column 3 is
-                                           * Paula channel 4, the one a game lends to its effects */
+    uint8_t col[V2S_MAX_CHAN];            /* the column of each channel of the report, 0 to ncol - 1, or V2C_OUT. Column 3
+                                           * is Paula channel 4, the one a game lends to its effects */
+    int     ncol;                         /* the columns: 0 or 4 = one for each Paula channel, nothing mixed while it plays;
+                                           * 5 to 8 = that many tracks, column 4 on the channel of column 0 and so on: the player
+                                           * mixes them. With 7 at most column 3 stays alone on its channel */
     int8_t  db[V2S_MAX_CHAN];             /* louder or softer, dB */
     uint8_t whole[V2S_MAX_CHAN];          /* 1: a timbre that moves: its mixes are kept as the chip plays them, no loop */
     int     max_bytes;                    /* the ILBK file's limit, 0 = none */
-    int     keep_order;                   /* 1: the columns are Paula channels 1-4 as given; 0: the first three are
+    int     keep_order;                   /* 1: the columns are Paula channels 1-4 as given (always, over 4 columns); 0: the first three are
                                            * arranged so that left (1, 4) and right (2, 3) are about as loud */
 } V2COptions;
 

@@ -37,10 +37,10 @@ def cells(d):
 
 def ticks(d, tpl):
     """per channel: notes [(tick, note, ins)] and the volume at every tick; total ticks, tick the song goes back to"""
-    seq, B = cells(d); pos = row = t = 0; seen = {}; N = [[] for _ in range(4)]; V = [[] for _ in range(4)]; vol = [0] * 4; odd = collections.Counter()
+    seq, B = cells(d); pos = row = t = 0; seen = {}; nt = max([4] + [len(r) for b in B.values() for r in b]); N = [[] for _ in range(nt)]; V = [[] for _ in range(nt)]; vol = [0] * nt; odd = collections.Counter()
     while (pos, row) not in seen:
-        seen[pos, row] = t; C = B[seq[pos]][row]; brk = jmp = None; sl = [0] * 4
-        for c, x in enumerate(C[:4]):
+        seen[pos, row] = t; C = B[seq[pos]][row]; brk = jmp = None; sl = [0] * nt
+        for c, x in enumerate(C):
             if x['note'] and x['note'] < 128: N[c].append((t, x['note'], x['ins']))
             elif x['note']: odd['note %d' % x['note']] += 1
             if x['v'] >= 0: vol[c] = x['v']
@@ -52,7 +52,7 @@ def ticks(d, tpl):
                 elif f == 0x0d: sl[c] = (a >> 4) - (a & 15) if not (a >> 4 and a & 15) else a >> 4
                 else: odd['%02X%02X' % (f, a)] += 1
         for k in range(tpl):
-            for c in range(4):
+            for c in range(nt):
                 if k: vol[c] = min(64, max(0, vol[c] + sl[c]))
                 V[c].append(vol[c])
         t += tpl

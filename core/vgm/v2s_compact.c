@@ -51,11 +51,12 @@ static const Lim lims[] = {
     {  7000,  8000,  8000, .060, .0480, .015, .060 } };
 #define NLIM ((int)(sizeof lims / sizeof lims[0]))
 #define TOP_RATE 16800.0
+#define LOOPMIX 256                       /* the shortest loop of a mixed track, samples */
 
 typedef struct {
     const V2SOptions *o;
     const V2COptions *c;
-    int nch, nn, ne, ns, no, col[V2S_MAX_CHAN], rows, tpl;
+    int nch, nn, ne, ns, no, col[V2S_MAX_CHAN], rows, tpl, nc;      /* nc: the columns, the song's tracks */
     int16_t *st[V2S_MAX_CHAN];            /* the stems */
     uint8_t psg[V2S_MAX_CHAN];            /* a PSG voice: switched off, it leaves a step that dies away slowly */
     double *cs[V2S_MAX_CHAN];             /* running sum of their weighted energy */
@@ -384,7 +385,7 @@ static int make_events(Cx *x, int *lost)
     free(x->ev); x->ne = 0;
     x->ev = (Ev *)calloc((size_t)x->nn + 1, sizeof *x->ev);
     if (!ix || !x->ev) { free(ix); return 0; }
-    for (g = 0; g < 4; g++) {
+    for (g = 0; g < x->nc; g++) {
         int m = 0, held[V2S_MAX_CHAN];
         for (i = 0; i < x->nn; i++) if (x->col[x->n[i].chan] == g) ix[m++] = i;
         for (i = 0; i < V2S_MAX_CHAN; i++) held[i] = -1;
@@ -1035,6 +1036,9 @@ static int make_levels(Cx *x)
             } else if (u < s->len) sy = dsqrt((cy[u + q < s->len ? u + q : s->len] - cy[u]) / q);
             e->lev[k] = sy > .03 ? t[k] / sy : k && t[k] > .03 ? e->lev[k - 1] : 0;
         }
+        /* a scrap of a note (the next one starts at once, or the song ends): too short to measure, its level came out many
+         * times the real one, and the whole song was turned down for it */
+        if (n < RATE / 100 && e->lev[0] > s->amp) e->lev[0] = s->amp;
         for (psg = 1, k = 0; k < e->nv; k++) psg &= x->psg[x->n[e->v[k]].chan];
         for (k = 1; k < e->rows; k++) if (k * x->row >= off - x->row * .3) {           /* its notes are let go */
             double a = sounding(m + (off > 1800 ? off - 1800 : 0), off > n ? 0 : off > 1800 ? 1800 : off, psg), z;
@@ -1076,19 +1080,19 @@ static int early_ok(const Cx *x, int i)
  * on its own, two columns could start a tick apart, a knock and then the rest. What starts together there does so here */
 static int *start_ticks(const Cx *x)
 {
-    int i, n = x->ne, c, *tk = (int *)malloc(((size_t)n + 1) * sizeof *tk), at[4], end[4];
+    int i, n = x->ne, c, *tk = (int *)malloc(((size_t)n + 1) * sizeof *tk), at[V2C_COLS], end[V2C_COLS];
     double tick = x->row / x->tpl;
     if (!tk) return NULL;
     for (i = 0; i < n; i++) tk[i] = iround((x->ev[i].t - x->s0) / tick);
-    for (c = 0; c < 4; c++) at[c] = end[c] = 0;           /* each column's events, in order of time */
+    for (c = 0; c < x->nc; c++) at[c] = end[c] = 0;           /* each column's events, in order of time */
     for (i = 0; i < n; i++) { if (!end[x->ev[i].col]) at[x->ev[i].col] = i; end[x->ev[i].col] = i + 1; }
     for (;;) {
         uint32_t t0 = 0xFFFFFFFFu;
-        int in[4], lo = 0x7FFFFFFF, hi = -1, m = 0, T;
+        int in[V2C_COLS], lo = 0x7FFFFFFF, hi = -1, m = 0, T;
         double sum = 0;
-        for (c = 0; c < 4; c++) if (at[c] < end[c] && x->ev[at[c]].t < t0) t0 = x->ev[at[c]].t;
+        for (c = 0; c < x->nc; c++) if (at[c] < end[c] && x->ev[at[c]].t < t0) t0 = x->ev[at[c]].t;
         if (t0 == 0xFFFFFFFFu) break;
-        for (c = 0; c < 4; c++) {
+        for (c = 0; c < x->nc; c++) {
             in[c] = at[c] < end[c] && x->ev[at[c]].t - t0 < RATE * 16 / 1000;
             if (!in[c]) continue;
             i = x->ev[at[c]].row; sum += x->ev[at[c]].t; m++;
@@ -1096,10 +1100,10 @@ static int *start_ticks(const Cx *x)
             if (i > hi) hi = i;
         }
         T = iround((sum / m - x->s0) / tick);
-        for (c = 0; c < 4; c++) if (in[c] && T < x->ev[at[c]].row * x->tpl && !early_ok(x, at[c])) T = x->ev[at[c]].row * x->tpl;
+        for (c = 0; c < x->nc; c++) if (in[c] && T < x->ev[at[c]].row * x->tpl && !early_ok(x, at[c])) T = x->ev[at[c]].row * x->tpl;
         if (T > lo * x->tpl + x->tpl - 1) T = lo * x->tpl + x->tpl - 1;       /* on a row all of them can reach */
         if (hi > 0 && T < (hi - 1) * x->tpl) T = (hi - 1) * x->tpl;
-        for (c = 0; c < 4; c++) if (in[c]) { if (hi != lo || m > 1) tk[at[c]] = T; at[c]++; }
+        for (c = 0; c < x->nc; c++) if (in[c]) { if (hi != lo || m > 1) tk[at[c]] = T; at[c]++; }
     }
     return tk;
 }
@@ -1107,11 +1111,11 @@ static int *start_ticks(const Cx *x)
 static int write_song(Cx *x, Song *song, const VgmFile *v)
 {
     double top = 1e-9, G, bpm;
-    int again[4] = { 0, 0, 0, 0 };        /* the note just before the row the song comes back to belongs to the last row too */
-    Out *out = (Out *)calloc((size_t)x->rows * 4, sizeof *out);
-    int *tk = start_ticks(x), i, k, r, g, n = 0, sp, ok = 0, lr = x->again && x->back ? iround((x->back - x->s0) / x->row) : 0, lb = 0;
+    int again[V2C_COLS] = { 0 }, nc = x->nc;        /* the note just before the row the song comes back to belongs to the last row too */
+    Out *out = (Out *)calloc((size_t)x->rows * (size_t)nc, sizeof *out);
+    int *tk = start_ticks(x), i, k, r, g, more, n = 0, sp, ok = 0, lr = x->again && x->back ? iround((x->back - x->s0) / x->row) : 0, lb = 0;
     if (!out || !tk) { free(out); free(tk); return 0; }
-    for (i = 0; i < x->rows * 4; i++) out[i].vol = -1;
+    for (i = 0; i < x->rows * nc; i++) out[i].vol = -1;
     for (i = 0; i < x->ns; i++) x->snd[i].top = 0;
     for (i = 0; i < x->ne; i++) { Snd *s = &x->snd[x->ev[i].snd]; if (x->ev[i].lev[0] > s->top) s->top = x->ev[i].lev[0]; }
     for (i = 0; i < x->ns; i++) if (x->snd[i].top > top) top = x->snd[i].top;
@@ -1119,7 +1123,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
     song_clear(song);
     snprintf(song->name, sizeof song->name, "%s", v->title[0] ? v->title : "VGM conversion");
     snprintf(song->author, sizeof song->author, "%s", v->author);
-    if (!song_set_tracks(song, 4)) goto done;
+    if (!song_set_tracks(song, nc)) goto done;
     bpm = 2.5 * RATE * x->tpl / x->row + .005;
     song->bpm = (int)bpm; song->bpm_frac = (int)((bpm - song->bpm) * 100);
     song->tpl = x->tpl;
@@ -1133,11 +1137,16 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         instr_clear(in);
         in->type = INST_SAMPLE; in->volume = 64;
         snprintf(in->name, sizeof in->name, "ch%d %d voice%s x%d", x->ev[s->ex].col + 1, x->ev[s->ex].nv, x->ev[s->ex].nv > 1 ? "s" : "", s->uses);
-        in->smp.data = (int16_t *)malloc(((size_t)s->len + 1) * 2);
+        /* a track the player mixes: going round a loop of a few samples costs it more than the samples. The cycle is
+         * written out until it is LOOPMIX long */
+        more = 0; k = x->ev[s->ex].col;
+        if (s->llen && s->llen < LOOPMIX && (k + 4 < nc || k >= 4)) more = (LOOPMIX - 1) / s->llen * s->llen;
+        in->smp.data = (int16_t *)malloc(((size_t)s->len + (size_t)more + 1) * 2);
         if (!in->smp.data) goto done;
         for (k = 0; k < s->len; k++) { int q = iround(s->y[k] / s->amp * 127 * s->sc); in->smp.data[k] = (int16_t)((q < -128 ? -128 : q > 127 ? 127 : q) * 256); }
-        in->smp.length = (uint32_t)s->len; in->smp.bits = 8;
-        in->smp.loop_start = (uint32_t)s->loop; in->smp.loop_len = (uint32_t)s->llen;
+        for (k = s->len; k < s->len + more; k++) in->smp.data[k] = in->smp.data[k - s->llen];
+        in->smp.length = (uint32_t)(s->len + more); in->smp.bits = 8;
+        in->smp.loop_start = (uint32_t)s->loop; in->smp.loop_len = (uint32_t)(s->llen + more);
         in->smp.base_rate = (uint32_t)iround(s->fs * ila_pow2_semis(-(s->note - 13)));
     }
     for (i = 0; i < x->ne; i++) {
@@ -1151,7 +1160,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         for (k = 0; k < e->rows && e->row + k < x->rows; k++) {
             double tv = LV(k), nx = k + 1 < e->rows ? LV(k + 1) : tv * .8, d;
             int vol = -1, cmd = 0, arg = 0, next;
-            Out *c = &out[(e->row + k) * 4 + e->col];
+            Out *c = &out[(e->row + k) * nc + e->col];
             if (e->cut == k + 1) nx = tv;                                  /* no slide towards the cut */
             if (e->cut == k) vol = cur = iround(tv);
             if (k && ila_fabs(cur - tv) > (tv * .15 > 1.5 ? tv * .15 : 1.5)) vol = cur = iround(tv);
@@ -1167,7 +1176,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
             if (!k) {                     /* off its row: later by ticks, from the row before if it comes early */
                 int dl = tk[i] - e->row * x->tpl;
                 if (dl < 0) {
-                    if (early_ok(x, i)) { Out *p = c - 4; memset(p, 0, sizeof *p); dl += x->tpl; if (dl < 0) dl = 0;
+                    if (early_ok(x, i)) { Out *p = c - nc; memset(p, 0, sizeof *p); dl += x->tpl; if (dl < 0) dl = 0;
                         p->note = (uint8_t)(s->note + e->root - x->ev[s->ex].root); p->ins = (uint8_t)(e->snd + 1); p->vol = (int8_t)vol; p->dly = (uint8_t)dl;
                         if (e->row == lr) again[e->col] = 1;
                         cur = next; continue; }
@@ -1180,17 +1189,17 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         }
         if (e->stop) {
             int at = iround((e->t + (double)e->stop - x->s0) / (x->row / x->tpl)), q2 = at / x->tpl;
-            if (q2 == e->row + e->rows - 1 && q2 < x->rows && at % x->tpl > out[q2 * 4 + e->col].dly) out[q2 * 4 + e->col].stop = (uint8_t)(at % x->tpl);
+            if (q2 == e->row + e->rows - 1 && q2 < x->rows && at % x->tpl > out[q2 * nc + e->col].dly) out[q2 * nc + e->col].stop = (uint8_t)(at % x->tpl);
         }
 #undef LV
     }
-    for (k = 0; k < 4 && lr && x->rows > lr + 1; k++) {
-        const Out *p = &out[(lr - 1) * 4 + k];
-        if (again[k] && p->note && p->dly && !out[(x->rows - 1) * 4 + k].note) out[(x->rows - 1) * 4 + k] = *p;
+    for (k = 0; k < nc && lr && x->rows > lr + 1; k++) {
+        const Out *p = &out[(lr - 1) * nc + k];
+        if (again[k] && p->note && p->dly && !out[(x->rows - 1) * nc + k].note) out[(x->rows - 1) * nc + k] = *p;
     }
     /* a note off its row cuts the row in two, with the speed (09) changed on the way: the game players have no note delay */
     for (r = 0, sp = 0; r < x->rows; r++) {                /* sp 0: the speed is written, for who comes back here */
-        Out *c = &out[r * 4];
+        Out *c = &out[r * nc];
         int t, a = 0;
         if (r && r == lr) {
             if (n & 63) { Cell *q = block_cell(song->blocks[(n - 1) / 64], (n - 1) & 63, 1); q->cmd2 = 0x0F; q->arg2 = 0; n = (n + 63) & ~63; }
@@ -1200,7 +1209,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         while (a < x->tpl) {
             int b = x->tpl, blk = n / 64, ln;
             Cell *q;
-            for (g = 0; g < 4; g++) {
+            for (g = 0; g < nc; g++) {
                 if (c[g].note && c[g].dly > a && c[g].dly < b) b = c[g].dly;
                 if (c[g].stop > a && c[g].stop < b) b = c[g].stop;
             }
@@ -1209,7 +1218,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
             if (blk >= song->num_blocks && song_add_block(song, 64) < 0) goto done;
             if (song->blocks[blk]->rows != 64) goto done;
             song->seq[blk] = (uint16_t)blk; song->seq_len = blk + 1;
-            for (t = 0; t < 4; t++) {
+            for (t = 0; t < nc; t++) {
                 q = block_cell(song->blocks[blk], n & 63, t);
                 if ((c[t].note ? c[t].dly : 0) == a) {
                     q->note = c[t].note; q->instr = c[t].ins; q->vol = (uint8_t)(c[t].vol + 1); q->cmd = c[t].cmd; q->arg = c[t].arg;
@@ -1299,7 +1308,7 @@ int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2C
     if (!v2s_notes(v, o, r, &q)) return 0;
     x = (Cx *)calloc(1, sizeof *x);
     if (!x) { v2s_notes_free(&q); return 0; }
-    x->o = o; x->c = c; x->nch = r->nchan; x->len = q.end; x->percent = 100; x->ref = 1;
+    x->o = o; x->c = c; x->nc = 4; x->nch = r->nchan; x->len = q.end; x->percent = 100; x->ref = 1;
     set_loop(x, v);
     if (!make_notes(x, &q)) goto done;
     choose_row(x, q.row, o->row_samples != 0);
@@ -1381,15 +1390,15 @@ int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song
     if (!v2s_notes(v, o, r, &q)) return 0;
     x = (Cx *)calloc(1, sizeof *x);
     if (!x) { v2s_notes_free(&q); return 0; }
-    x->o = o; x->c = c; x->nch = r->nchan; x->len = q.end; x->percent = -1;
+    x->o = o; x->c = c; x->nc = c->ncol > 4 ? c->ncol < V2C_COLS ? c->ncol : V2C_COLS : 4; x->nch = r->nchan; x->len = q.end; x->percent = -1;
     set_loop(x, v);
-    for (i = 0; i < x->nch; i++) { x->col[i] = c->col[i] < 4 && r->chan[i].notes ? c->col[i] : V2C_OUT; r->chan[i].track = -1; }
+    for (i = 0; i < x->nch; i++) { x->col[i] = c->col[i] < x->nc && r->chan[i].notes ? c->col[i] : V2C_OUT; r->chan[i].track = -1; }
     snprintf(r->msg, sizeof r->msg, "Out of memory");
     report(x, 2);
     if (!sinc_init()) goto done;
     if (!make_notes(x, &q)) { snprintf(r->msg, sizeof r->msg, "No notes in the chosen channels"); goto done; }
     if (!make_stems(x, v, r)) goto done;
-    if (!c->keep_order) arrange(x);
+    if (!c->keep_order && x->nc == 4) arrange(x);
     for (i = 0; i < x->nch; i++) if (x->col[i] != V2C_OUT) { double l = level(x, i, 0, x->len); r->chan[i].track = x->col[i]; if (l > x->ref) x->ref = l; }
     x->ref += 1e-9;
     choose_row(x, q.row, o->row_samples != 0);
@@ -1423,5 +1432,5 @@ void v2s_compact_label(const V2SReport *r, const V2COptions *c, int i, char *buf
 {
     char db[12] = "";
     if (c->db[i]) snprintf(db, sizeof db, "%+d dB", c->db[i]);
-    snprintf(buf, (size_t)n, "[%c] %-18s %5d notes  %-6s %s", c->col[i] < 4 ? '1' + c->col[i] : ' ', r->chan[i].name, r->chan[i].notes, db, c->whole[i] ? "whole" : "");
+    snprintf(buf, (size_t)n, "[%c] %-18s %5d notes  %-6s %s", c->col[i] < V2C_COLS ? '1' + c->col[i] : ' ', r->chan[i].name, r->chan[i].notes, db, c->whole[i] ? "whole" : "");
 }

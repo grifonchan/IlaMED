@@ -6,8 +6,9 @@ o misurato. Le lezioni nuove si aggiungono qui.
 
 ## 1. Prima di iniziare: quattro domande
 
-1. **Su che macchina gira?** A500 (68000): 4 canali Paula, accordi premixati, 50-130 KB a brano. AGA: 8 tracce, 150-200 KB. Mixare
-   8 tracce con un 68000 costa l'84-107% della CPU; un modulo compatto a 4 canali il 4-5%.
+1. **Su che macchina gira?** A500 (68000): 4 canali Paula, accordi premixati, 50-130 KB a brano. AGA: lo stesso
+   modulo a 4 canali; le 5-7 tracce mixate dal player sono state provate e bocciate (sezione 2b). Mixare 8 tracce con un
+   68000 costa l'84-107% della CPU; un modulo compatto a 4 canali il 4-5%.
 2. **Quanta memoria c'è davvero?** Conta il *gruppo* di brani che il gioco tiene insieme (livello, inizio, fine, riepilogo), con
    l'arrotondamento e il margine del suo caricatore, non il singolo file.
 3. **Il gioco usa un canale per gli effetti?** Su quello va la parte che torna più presto, spesso il basso.
@@ -35,6 +36,31 @@ Ricette approvate, come esempio (Pocket Gal, YM3812):
 | Livello 4 | `1,2,3;4,5;7-7;6,8` | 134 | 133 KB, 84 s |
 | Finale | `1,2;9-7;3,4;5,7,8` | 0 | 87 KB, 54 s |
 
+## 2b. Da 5 a 7 tracce, per macchine AGA
+
+Stessa ricetta con più colonne: `ilarender compact` ne accetta fino a 8 e il player 68000 mixa quelle che cadono sullo stesso canale
+(la 5 con la 1, la 6 con la 2, la 7 con la 3). **Sette è il massimo se il gioco usa il canale 4 per gli effetti**: un canale mixato
+non si può prestare. Fatto per Pocket Gal (**BOCCIATO all'ascolto il 14-12-2026: usare il modulo a 4 canali anche su AGA**):
+
+- **Perché suona peggio: frigge.** Il mixer prende il campione più vicino, senza interpolare: fondo di rumore fino a 14 dB sopra
+  quello del modulo a 4 canali, dove ogni nota la suona Paula alla sua frequenza e con il suo volume. Con l'interpolazione (simulata
+  sul PC) frigge meno, ma nei livelli 1 e 2 restano circa 8 dB in più (due voci in 8 bit): ancora peggio delle 4 tracce.
+- **Le misure di spettro per bande e i buchi non vedono il fruscio** e davano le due versioni pari. Va misurato il fondo tra le
+  armoniche, rispetto allo stesso modulo suonato pulito (`ilarender render`), prima di dare un file mixato.
+- Con una voce per colonna spariscono i campioni degli accordi: il brano diventa **più piccolo** del modulo a 4 canali, senza ridurre
+  i campioni (cinque brani: 399 KB contro 522). La conversione normale (`vgm2ilmd`) invece ne chiede da 2 a 7 volte tanti.
+- Le voci da unire per scendere a 7: provare tutte le coppie e tenere la più piccola; di solito sono due che suonano sempre insieme.
+- Sul canale 4 la stessa parte scelta per il modulo a 4 canali. Le altre in modo che sinistra (1, 4) e destra (2, 3) si equivalgano.
+- **Cicli corti**: il mixer paga ogni ritorno a capo. Un ciclo di 8-22 campioni portava il tick peggiore al 54% di un 68020; il
+  costruttore ora lo scrive per esteso fino a 256 campioni (`LOOPMIX`) e tutti i brani restano sotto il 20%, con il 3-7% di byte in più.
+- **Livello**: con due voci per canale il player dimezza tutto. La musica esce più bassa anche di 5-6 dB e gli effetti del gioco
+  no: pareggiare i brani fra loro con il volume del gioco, e gli ascolti di confronto sempre allo stesso volume.
+- Frequenza di mixaggio: 11 kHz bastano, a 16 kHz lo spettro è lo stesso e costa il 25% in più.
+- **Nel gioco**: anelli in chip (2 KB a canale) e 16 KB di tabella dei volumi; il tick va lasciato interrompere dal vblank in partita,
+  ma non mentre si ridisegna una schermata nera (un frame di 70 ms lo fermerebbe a metà).
+- **Banco di prova**: il timer B deve valere esattamente `latch x 5` cicli colore. Con lo 0,18% di errore il mixer scorre rispetto a
+  Paula e sembra un difetto del gioco. E l'allineamento si controlla sulle note del file: una battuta ripetuta inganna.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |
@@ -48,6 +74,7 @@ Ricette approvate, come esempio (Pocket Gal, YM3812):
 | Note sbagliate | accordi rari sostituiti con simili | mai: solo un sottoinsieme delle note vere, o silenzio |
 | Attacco mancante dal secondo giro | nota appena prima del punto di ripetizione | ripeterla nell'ultima riga |
 | Fischi stonati negli acuti | campione abbassato di frequenza senza filtro | `core/resample.c`, sempre |
+| Tutto il brano troppo piano | un frammento di nota di 0-7 ms con un livello assurdo: la normalizzazione si regola su quello | un frammento non supera la sua ampiezza (corretto in `make_levels`) |
 | Scatti di volume | tremolo scritto come 07xy con 3 tick per riga | colonna del volume e slide 0D |
 | Pausa tra le note riempita | stop della nota perso | rispettare lo stop al tick |
 
@@ -107,5 +134,5 @@ melodia raddoppiata presa dal chip. I battimenti fra melodia e accordo quasi all
 
 ## 8. Da fare
 
-Versioni AGA a 8 tracce dei brani di Pocket Gal; OPL: un key-off che azzera anche il blocco abbassa l'altezza del rilascio sul chip e
+OPL: un key-off che azzera anche il blocco abbassa l'altezza del rilascio sul chip e
 non nel modulo; RSID.
