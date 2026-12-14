@@ -319,6 +319,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (getenv("ILA_V2S_NOPAN")) o.no_pan = 1;
     if (getenv("ILA_V2S_BEAT")) o.beat_rows = 1;
     if (getenv("ILA_V2S_LOOPS")) sscanf(getenv("ILA_V2S_LOOPS"), "%d,%d,%d", &o.loop_ms, &o.loop_rate, &o.max_bytes);
+    if (getenv("ILA_V2S_REL")) o.rel_ms = atoi(getenv("ILA_V2S_REL"));
     if (getenv("ILA_TAIL_DB")) o.tail_floor_db = atoi(getenv("ILA_TAIL_DB"));
     s = song_new();
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;
@@ -540,6 +541,7 @@ static int gamehq_song(const char *in, const char *stem, const char *out, double
     v2s_defaults(&o);
     o.quality = 0;
     o.render_rate = RATE;
+    if (getenv("ILA_V2S_REL")) o.rel_ms = atoi(getenv("ILA_V2S_REL"));       /* longer FM releases, for a tune that needs them */
     o.src_vgm = 1;
     if (o.max_tracks > ILB_MAX_TRACKS) o.max_tracks = ILB_MAX_TRACKS;
     s = song_new();

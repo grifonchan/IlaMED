@@ -1163,7 +1163,7 @@ Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`)
   Per sentire sul PC cosa suonerà un A500: `ilarender a500 brano.ilb prova.wav [brano] [secondi] [periodo] [canali]`.
 
 **Tutta la musica di un gioco in una volta** (giochi RTG o FamiOS, che mixano da sé): `ilarender gamehq cartella_vgm cartella_nuova`
-converte ogni VGM alla qualità massima (44100 Hz, senza modulo compatto) e scrive per ognuno il progetto `.ilmd` e il file `.ilb`. Alla
+converte ogni VGM alla qualità massima (44100 Hz, senza modulo compatto; rilasci FM di 0,6 secondi, `ILA_V2S_REL=ms` per allungarli, anche con `vgm2ilmd`) e scrive per ognuno il progetto `.ilmd` e il file `.ilb`. Alla
 fine una tabella con tracce, KB, livello rispetto all'originale e picco, e se basta un volume unico per tutti i brani. La cartella
 d'uscita non deve esistere già. `ILA_LINEAR=1 ilarender ilbplay brano.ilb prova.wav` fa sentire il player con l'interpolazione.
 

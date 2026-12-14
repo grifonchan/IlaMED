@@ -3246,7 +3246,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                     }
                     in->chip_hold_ms = (uint16_t)ms;
                 }
-                in->chip_rel_ms = 600;
+                in->chip_rel_ms = (uint16_t)(o->rel_ms > 0 && o->rel_ms <= 8000 ? o->rel_ms : 600);
                 if (in->patch.chip == CHIP_SID) {   /* the SID's release times (ms to silence), at most 3 s */
                     in->chip_rel_ms = sid_rel_ms[in->patch.u.sid.sr & 15] + 20;
                 }

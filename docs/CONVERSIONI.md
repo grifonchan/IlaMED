@@ -81,10 +81,13 @@ limite di peso, una voce per traccia. Per ognuno scrive il progetto `.ilmd` e il
 - **Interpolazione** (`ilb_set_linear`): non è più vicina all'originale in tutto. Toglie rumore, ma sopra gli 11 kHz perde 2,5-3 dB, dove il
   mixer di serie è pari. Costa 6-8 volte tanto. **All'ascolto (14-12-2026) l'interpolazione è migliore**: usarla dove la CPU c'è. `gamehq` misura il livello con l'interpolazione accesa.
 - **Altezze**: a 44100 Hz i periodi sono piccoli e quelli interi spostano le note: 2 cent di solito, 7-10 al massimo (Pocket Gal). Basta a
-  far perdere la fase fra le voci rispetto all'editor. Il rimedio vero sono periodi con una frazione nel player e nel formato (da fare).
+  far perdere la fase fra le voci rispetto all'editor. Con periodi a frazione (provati il 14-12-2026, altro
+  resto uguale) la differenza **si sente pochissimo**: formato e player restano come sono, anche per gli 8 bit usati per intero.
   Pocket Gal lo aggira nel suo mixer con periodi e orologio per 16: va bene solo per i brani nati da VGM, che non usano 01-04.
-- **Code**: il rilascio di una voce FM si ferma a 0,6 s (`chip_rel_ms`). Se l'arcade sfuma più a lungo, il finale diventa silenzio: "Inizio
-  livello 2" tace da 5,8 s, l'arcade fino a 7,5 s sfuma 20-30 dB sotto la musica. `ILA_TAIL_DB` non c'entra.
+- **Code**: il rilascio di una voce FM si ferma a 0,6 s (`ILA_V2S_REL=ms` lo cambia, in `gamehq` e `vgm2ilmd`). Provati 3 s il 14-12-2026:
+  **all'ascolto no**, sul brano 26 di Pocket Gal l'originale finisce prima e 0,6 s è la più vicina. La coda che le misure a banda intera
+  davano all'arcade (fino a 7,5 s) è quasi solo sotto i 150 Hz e non si sente: **le code si misurano fra 150 Hz e 5 kHz**, e decide
+  l'orecchio. `ILA_TAIL_DB` non c'entra.
 - Un colpo isolato in fondo al render dell'editor può essere solo il brano che ricomincia (3 ms di troppo in fondo al file).
 - **16 bit: non servono.** All'ascolto (14-12-2026, quattro brani) 16 bit e 8 bit usati per intero sono uguali; gli 8 bit pieni sono un po' meno
   rumorosi di quelli di oggi. Prima di cambiare formato guardare **quanti degli 8 bit si usano**. I campioni FM convertiti arrivano a ±16 su 127 (5 bit):

@@ -40,6 +40,7 @@ typedef struct {
     uint32_t render_rate;     /* sample rate for chip instruments, default 22050 */
     int      bpm, tpl;        /* 0 = chosen by the converter; both set = the rows follow them */
     uint32_t start, end;      /* time range in samples (0,0 = whole file, up to the loop end) */
+    int   rel_ms;        /* how long an FM voice may fade after its key-off, ms (0 = 600; a voice that is silent sooner is cut there) */
     int      tail_floor_db;   /* condensing: a sample's tail below this level (dB, < 0; 0 = -54) may be cut by the next note */
     int      keep_tracks;     /* 1 = one track per chip channel; 0 (default) = condensed into as few tracks as possible */
     int      old_grid;        /* 1: the detected row even when it moves the notes by more than 5 ms (comparisons) */
