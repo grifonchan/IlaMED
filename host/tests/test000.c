@@ -7,6 +7,7 @@
 #include <string.h>
 #include "../../player/ilb000.h"
 #include "../../player/ilb000_ref.h"
+#include "../../player/test_inv.h"
 
 /* the context's layout, from the assembler's listing (ilb000_check.sh passes them) */
 #ifndef V_SIZE
@@ -89,8 +90,14 @@ int main(int argc, char **argv)
         m0_buffers(&m, mbuf, mbuf + chip);
     }
     for (c = 0; c < 4; c++) ring[c] = rd32(cx + C_RING + 4 * c);
+    if (!inv_begin(filebuf, song)) { fprintf(stderr, "no memory\n"); return 2; }
     for (t = 0; t < ticks; t++) {
-        uint32_t ta = ilb0_tick(ctx) & 0xFFFF, tm = m0_tick(&m), x;
+        uint32_t ta, tm, x;
+        inv_turn(filebuf, song, 0);
+        ta = ilb0_tick(ctx) & 0xFFFF;
+        inv_turn(filebuf, song, 1);
+        tm = m0_tick(&m);
+        if (!inv_same(filebuf, song)) { fprintf(stderr, "DIFFERENT at tick %lu: the inverted loops\n", t); return 1; }
         if (ta != tm) { fprintf(stderr, "DIFFERENT at tick %lu: timer assembler %u, C %u\n", t, (unsigned)ta, (unsigned)tm); return 1; }
         if (cmp_voices(t)) return 1;
         for (c = 0; c < 4; c++)
@@ -124,6 +131,6 @@ int main(int argc, char **argv)
         ilb0_setloop(ctx); m0_setloop(&m);
         if (cmp_hw("ilb0_setloop", t)) return 1;
     }
-    fprintf(stderr, "identical over %lu ticks (loops %u)\n", ticks, (unsigned)rd16(cx + ILB0_LOOPS_OFF));
+    fprintf(stderr, "identical over %lu ticks (%lu bytes of loops that change, loops %u)\n", ticks, inv_total, (unsigned)rd16(cx + ILB0_LOOPS_OFF));
     return 0;
 }

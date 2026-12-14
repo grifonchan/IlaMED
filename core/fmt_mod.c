@@ -68,7 +68,7 @@ static void pt_to_med(int fx, int par, uint8_t *cmd, uint8_t *arg)
         int x = par >> 4, y = par & 15;
         switch (x) {
         case 0x0: *cmd = 0x0F; *arg = y & 1 ? 0xF8 : 0xF9; break;           /* the Amiga's filter: E01 off, E00 on */
-        case 0x3: case 0x4: case 0x7: *cmd = 0x23; *arg = (uint8_t)par; break;   /* glissando, waveforms */
+        case 0x3: case 0x4: case 0x7: case 0xF: *cmd = 0x23; *arg = (uint8_t)par; break;   /* glissando, waveforms, invert loop */
         case 0x1: *cmd = 0x11; *arg = (uint8_t)y; break;
         case 0x2: *cmd = 0x12; *arg = (uint8_t)y; break;
         case 0x5: *cmd = 0x15; *arg = (uint8_t)(y > 7 ? y - 16 : y); break;
@@ -202,7 +202,7 @@ int mod_import_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errl
     memcpy(s->name, d, 20); s->name[20] = 0;
     s->tracks = ch;
     s->bpm = 125; s->tpl = 6;
-    s->flags |= SONGF_PT_SWAP;
+    s->flags |= SONGF_PT_SWAP | (ch == 4 ? SONGF_PT_START : 0);
     for (i = 0; i < MAX_TRACKS; i++) s->track[i].pan = (int8_t)(((i & 3) == 0 || (i & 3) == 3) ? -16 : 16);
 
     for (p = 0; p < npat; p++) {
@@ -359,7 +359,7 @@ static int med_to_pt(int cmd, int arg, int *fx, int *par)
         if (arg >> 4) { *fx = 0xE; *par = 0xD0 | (arg >> 4); return 1; }
         *fx = 0xE; *par = 0x90 | (arg & 15); return 1;
     case 0x23:
-        if (arg >> 4 != 3 && arg >> 4 != 4 && arg >> 4 != 7) return 0;
+        if (arg >> 4 != 3 && arg >> 4 != 4 && arg >> 4 != 7 && arg >> 4 != 15) return 0;
         *fx = 0xE; *par = arg; return 1;
     case 0x2B: *fx = 0xF; *par = arg > 15 ? 0xFF : 240 + arg; return 1;      /* above 255 BPM: as fast as PT goes */
     case 0x2C: {                                      /* OctaMED SPD tempo */

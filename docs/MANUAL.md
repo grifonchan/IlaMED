@@ -300,7 +300,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 15 xx | Finetune di questa nota, da F8 (-8) a 07. |
 | 16 xx | Loop: 00 = inizio del loop, xx = ripeti xx volte. |
 | 18 xx | Taglia la nota al tick xx. |
-| 19 xx | Fa partire il sample dall'offset xx×256. |
+| 19 xx | Fa partire il sample dall'offset xx×256. Nei MOD di ProTracker a 4 canali sposta anche l'inizio per le note dopo: vedi sezione 22. |
 | 1A xx / 1B xx | Volume fine su / giù. |
 | 1D xx | Va alla riga xx del blocco successivo. |
 | 1E xx | Ripete la riga xx volte. |
@@ -308,7 +308,7 @@ Numerazione OctaMED, da 00 a 1F più alcuni comandi di OctaMED SoundStudio (20-2
 | 20 00 | Suona la nota **al contrario**, dalla fine del sample (con il loop, gira all'indietro dentro il loop). Vale solo sulla riga con la nota. |
 | 20 xx | Sposta la posizione del sample che sta suonando di xx×256 byte, in avanti (01-7F) o indietro (80-FF = da -128 a -1). A differenza di 19, è relativo alla posizione corrente: si usa sulle righe dopo la nota. Se la nuova posizione cadrebbe prima dell'inizio o dopo la fine del sample, il comando viene ignorato (come in OctaMED). |
 | 21 xx / 22 xx | Slide di pitch su / giù "a velocità fissa": a ogni tick, anche il primo, la frequenza viene moltiplicata per (1 ± xx/2048), quindi la velocità in semitoni è la stessa a qualsiasi altezza. 00 non fa niente (nessuna memoria). |
-| 23 xy | I comandi E3, E4 ed E7 di ProTracker, con le stesse cifre; valgono per la traccia finché non cambiano. **2331** = glissando: il portamento (03, 05) si sente a semitoni interi, **2330** = di nuovo continuo. **234y** = forma d'onda del vibrato, **237y** = del tremolo: 0 sinusoide, 1 rampa, 2 (e 3) quadra; con 4 in più (4, 5, 6) una nota nuova non la fa ripartire da capo. |
+| 23 xy | I comandi E3, E4 ed E7 di ProTracker, con le stesse cifre; valgono per la traccia finché non cambiano. **2331** = glissando: il portamento (03, 05) si sente a semitoni interi, **2330** = di nuovo continuo. **234y** = forma d'onda del vibrato, **237y** = del tremolo: 0 sinusoide, 1 rampa, 2 (e 3) quadra; con 4 in più (4, 5, 6) una nota nuova non la fa ripartire da capo. **23Fy** = **invert loop** (EFy): il loop dello strumento cambia timbro mentre suona, un byte alla volta, tanto più in fretta quanto più y è alto (F = un byte per tick); **23F0** = si ferma, e il loop resta com'è arrivato. Il cambiamento vale per tutte le tracce che usano lo strumento e dura fino allo stop: IlaMED lavora su una copia, il campione del brano non cambia. Se aggiungi il comando mentre il brano suona, si sente dalla prossima volta che lo fai partire; lo stesso se intanto modifichi lo strumento. |
 | 2B xx | Tempo sopra i 240 BPM: BPM = 240 + xx (fino a 495). |
 | 2C xx | Tempo "SPD" di OctaMED: BPM = xx / 0,264 (xx da 08 in su), con i decimali. Lo scrive l'import MED. |
 | 2D xx | Tempo della modalità a 8 canali di OctaMED, xx da 01 a 0A: BPM = 1953,125 / (10 + xx), con i decimali (01 = 177,6 … 0A = 97,7; un tick dura 1,28 ms × (10 + xx), misurato su OctaMED). Lo scrive l'import dei MED a 8 canali; l'export OctaMED lo riscrive come tempo 1-10 nella modalità a 8 canali, altrimenti come BPM. |
@@ -1171,9 +1171,17 @@ usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia 
 OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 20 e 2F, né 0FF1, 0FF4 e 0FF5 (il report li elenca); nei moduli OctaMED un hold prolungato da uno strumento senza nota, a cavallo di una
 ripetizione (16, 1E), può scartare di un passo di volume.
 
-**MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F e da E0 a EE (tranne E8).
-IlaMED non legge, e quindi non passa al player: **E8**, **EF** (invert loop), e 8xx nei MOD a 4 canali. Questi, non essendo letti, non
+**MOD di ProTracker**: un MOD fatto altrove si converte direttamente, con i comandi 0-F e da E0 a EF (tranne E8).
+IlaMED non legge, e quindi non passa al player: **E8** e 8xx nei MOD a 4 canali. Questi, non essendo letti, non
 compaiono nel report.
+L'**invert loop** (EFx, qui 23Fx) cambia i campioni mentre il brano suona, come in ProTracker: il file `.ilb` di un brano che lo usa deve
+stare in RAM scrivibile (gli altri vengono solo letti). Ogni volta che il brano parte il player rimette i loop com'erano; la copia per
+farlo occupa nel file quanto i loop interessati. Serve il player della **0.66**, e il report dice quante volte compare. L'export
+**One row per tick** non lo può scrivere e lo dice.
+Dopo un **9xx** il campione resta spostato: una nota **senza numero di strumento**, o un retrigger (E9x), riparte da lì e non dall'inizio,
+e un altro 9xx si somma, finché non arriva un numero di strumento. Lo fa ProTracker, e dalla 0.66 anche l'editor e il player; un player
+più vecchio riparte dall'inizio, e il report dice quante note sono. Vale per i MOD a 4 canali importati con la 0.66 (l'indicazione
+resta nel `.ilmd`): i progetti importati prima vanno reimportati, e nei MOD a più canali, fatti con altri tracker, non succede.
 Il **cambio di strumento senza nota** suona come in ProTracker: il volume cambia subito, e il suono in corso, arrivato in fondo (o
 alla fine del giro di loop), lascia il posto al loop del nuovo strumento; se questo non ha loop, segue il silenzio. Vale anche per
 uno strumento con portamento (3xx, 5xx). Il player deve essere quello di IlaMED **0.63** o più recente: uno più vecchio cambia solo

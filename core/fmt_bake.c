@@ -47,7 +47,7 @@ static int fx_ok(int cmd, int arg)
     case 0x00: return arg != 0;
     case 0x08: case 0x15: case 0x19: case 0x2E: return 1;
     case 0x1F: return arg != 0;
-    case 0x23: return arg >> 4 == 3 || arg >> 4 == 4 || arg >> 4 == 7;
+    case 0x23: return arg >> 4 == 3 || arg >> 4 == 4 || arg >> 4 == 7 || arg >> 4 == 15;
     case 0x2B: return 1;
     case 0x2C: return arg >= 8;
     case 0x2D: return arg >= 1;
@@ -72,6 +72,8 @@ typedef struct {
     uint32_t unsure;                  /* pattern loops whose start is in another pattern, or left by a jump */
     uint32_t unrolled, bad_jumps;     /* rows added by pattern loops and delays; jumps to a row that two patterns disagree on */
     int pt;                           /* the song is a ProTracker one: instruments without a note change the sound (cell mask 0x20) */
+    uint32_t inverts;                 /* 23Fy */
+    int again;                        /* the song has 23Fy: its repeated rows are marked (cell mask 0x80, Cell.pad here) */
     uint32_t swaps, retrigs;          /* retrigs: E9y without a note, which also plays on tick 0 (cell mask 0x40) */
     int mix;                          /* the song is an OctaMED Mix one: its tremolo is a quarter as deep */
     uint8_t half[MAX_INSTR + 1];      /* Paula songs: the sample is stored at half its rate */
@@ -88,7 +90,8 @@ static uint32_t pack_cell_fx(Bk *b, const Cell *c, int *cmd, int *arg, int k)
         if (!d) return 0;
         ar = (ar & 0xF0) | d;
     }
-    if (cm == 0x23 || cm == 0x2B || (cm == 0x1F && ar >> 4) || (cm == 0x0F && (ar == 0xF8 || ar == 0xF9))) b->later++;
+    if (cm == 0x23 && ar >= 0xF0) b->inverts++;
+    else if (cm == 0x23 || cm == 0x2B || (cm == 0x1F && ar >> 4) || (cm == 0x0F && (ar == 0xF8 || ar == 0xF9))) b->later++;
     *cmd = cm; *arg = ar;
     return 1;
 }
@@ -115,6 +118,7 @@ static uint32_t pack_row(Bk *b, const Block *bl, int row, int tracks, const Inst
         }
         if (b->pt && c->instr && cell_pt_swap(c, &ins[c->instr])) m |= 0x20;
         if (b->pt && cell_pt_retrig(c)) { m |= 0x40; b->retrigs++; }
+        if (b->again && c->pad) m |= 0x80;
         cellb[0] = (uint8_t)m;
         memcpy(dst + len, cellb, l); len += l; last = (uint32_t)t + 1;
         continue;
@@ -191,7 +195,7 @@ static int jump_row(const Block *bl, int row, int t, int k, int pt)
     return held && k && !cmd && c->cmd == 0x0B ? 1 : -1;
 }
 
-static int unroll_block(const Block *bl, Unrolled *u, int pt)
+static int unroll_block(const Block *bl, Unrolled *u, int pt, int moves)
 {
     int t, k, n = 0, cur = 0, r, more = 0, lrow[MAX_TRACKS], lcnt[MAX_TRACKS];
     uint8_t *again;
@@ -235,6 +239,11 @@ static int unroll_block(const Block *bl, Unrolled *u, int pt)
             Cell *ce = &u->b->cells[(size_t)r * bl->tracks + t];
             *ce = bl->cells[(size_t)u->src[r] * bl->tracks + t];
             if (again[r] & 1) { ce->note = ce->note && (ce->cmd == 0x1F || ce->cmd2 == 0x1F) ? NOTE_HELD : 0; ce->instr = ce->vol = 0; }
+            ce->pad = again[r] & 1;
+            if (moves && (again[r] & 1)) {                  /* ProTracker's 9xx moves the sample's start: not again */
+                if (ce->cmd == 0x19) ce->cmd = ce->arg = 0;
+                if (ce->cmd2 == 0x19) ce->cmd2 = ce->arg2 = 0;
+            }
             if (ce->cmd == 0x16 || ce->cmd == 0x1E || ((again[r] & 2) && is_break(ce->cmd, ce->arg))) ce->cmd = ce->arg = 0;
             if (again[r] == 1 || again[r] == 0)      /* the jump that happens */
                 for (k = 0; k < 2; k++) {
@@ -254,7 +263,7 @@ static void unroll_song(Bk *b, SubSong *s, Unrolled *u)
     Block *old[MAX_BLOCKS];
     uint8_t far[MAX_TRACKS];
     memcpy(old, s->blocks, sizeof old);
-    for (i = 0; i < s->num_blocks; i++) if (old[i] && unroll_block(old[i], &u[i], (s->flags & SONGF_PT_SWAP) != 0)) { any = 1; b->unrolled += (uint32_t)(u[i].b->rows - old[i]->rows); }
+    for (i = 0; i < s->num_blocks; i++) if (old[i] && unroll_block(old[i], &u[i], (s->flags & SONGF_PT_SWAP) != 0, (s->flags & SONGF_PT_START) != 0)) { any = 1; b->unrolled += (uint32_t)(u[i].b->rows - old[i]->rows); }
     if (!any) return;
     memset(far, 0, sizeof far);
     for (i = 0; i < s->num_blocks; i++)
@@ -301,16 +310,35 @@ static void unroll_song(Bk *b, SubSong *s, Unrolled *u)
     for (i = 0; i < s->num_blocks; i++) if (u[i].b) s->blocks[i] = u[i].b;
 }
 
+/* ProTracker's 9xx also moves the start of the notes without an instrument number, and of the retriggers, that follow on the track:
+ * how many there are in the block (those after a 9xx in another block are not seen). *nine: the block has a 9xx at all */
+static int moved_notes(const Block *bl, int *nine)
+{
+    int t, r, n = 0;
+    for (t = 0; t < bl->tracks; t++) {
+        int on = 0;
+        for (r = 0; r < bl->rows; r++) {
+            const Cell *c = &bl->cells[(size_t)r * bl->tracks + t];
+            if (c->instr) on = 0;
+            if (on && ((c->note && c->note < 0x7F) || (c->cmd == 0x1F && (c->arg & 15)))) n++;
+            if (c->cmd == 0x19 || c->cmd2 == 0x19) on = *nine = 1;
+        }
+    }
+    return n;
+}
+
 int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rlen)
 {
     Bk b;
     int nsongs = song_count(s), i, k, highest = 0, ninst = 0, ok = 0;
     SubSong *scratch = (SubSong *)malloc(sizeof *scratch);
     const SubSong *sv[MAX_SONGS];
-    uint8_t used[MAX_INSTR + 1];
+    uint8_t used[MAX_INSTR + 1], inv[MAX_INSTR + 1];
+    uint8_t invs[MAX_SONGS];
+    int moves = 0;                    /* notes and retriggers that start where a 9xx before them left the sample */
     double pc2[MAX_INSTR + 1];
     uint32_t song_rec[MAX_SONGS], inst_tab, song_tab, inst_rec_off[MAX_INSTR + 1], data_off[MAX_INSTR + 1], data_len[MAX_INSTR + 1];
-    uint32_t sample_start[MAX_INSTR + 1];
+    uint32_t sample_start[MAX_INSTR + 1], loop_at[MAX_INSTR + 1], loop_n[MAX_INSTR + 1], ninv = 0;
     int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0, echo_songs = 0, pt = 0;
     /* identical blocks are written once, over all the songs */
     uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
@@ -323,6 +351,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     if (nsongs > 255) nsongs = 255;
     memset(used, 0, sizeof used);
     memset(pc2, 0, sizeof pc2);
+    memset(inv, 0, sizeof inv);
     /* the songs and the instruments they use */
     for (i = 0; i < nsongs; i++) {
         const SubSong *u = song_view(s, i, i == s->cur_song ? scratch : scratch);
@@ -340,6 +369,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         uint8_t last[MAX_TRACKS];
         memset(last, 0, sizeof last);
         if (sv[i]->flags & SONGF_PT_SWAP) pt = 1;
+        invs[i] = (uint8_t)(blocks_invert(sv[i]->blocks, sv[i]->num_blocks, inv) > 0 && un != NULL);
         for (k = 0; k < sv[i]->seq_len; k++) {
             const Block *bl = sv[i]->blocks[sv[i]->seq[k] < sv[i]->num_blocks ? sv[i]->seq[k] : 0];
             int r, t;
@@ -398,10 +428,11 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         uint32_t rec, seq_at, blktab_at, trk_at;
         uint16_t map[MAX_BLOCKS];
         uint32_t map_off[MAX_BLOCKS];
-        int nb = 0, bi;
+        int nb = 0, bi, nine = 0;
         memset(map, 0xFF, sizeof map);
         b.mix = (u->flags & SONGF_MED_MIX) != 0;
         b.pt = (u->flags & SONGF_PT_SWAP) != 0;
+        b.again = invs[i];
         align2(&b.o);
         rec = b.o.n; song_rec[i] = rec;
         o16(&b.o, 0); o16(&b.o, (uint32_t)u->seq_len); ob(&b.o, (uint32_t)u->tracks); ob(&b.o, (uint32_t)u->tpl);
@@ -431,6 +462,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             uint8_t mute[MAX_TRACKS];
             if (map[bi] == 0xFFFF) continue;
             bl = u->blocks[bi];
+            if (u->flags & SONGF_PT_START) moves += moved_notes(bl, &nine);
             for (k = 0; k < MAX_TRACKS; k++) mute[k] = (uint8_t)(u->track[k].mute != 0);
             tmpb = (uint8_t *)malloc(2 + (size_t)bl->rows * 2 + (size_t)bl->rows * (1 + (size_t)u->tracks * 8) + 8);
             if (!tmpb) goto done;
@@ -463,6 +495,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             }
             free(tmpb);
         }
+        if (nine && !b.o.bad) b.o.d[rec + 26] = 1;
         for (bi = 0; bi < nb; bi++) put32(&b.o, blktab_at + 4 * (uint32_t)bi, map_off[bi]);
         b.o.d[rec] = (uint8_t)(nb >> 8); b.o.d[rec + 1] = (uint8_t)nb;
         put32(&b.o, rec + 12, seq_at); put32(&b.o, rec + 16, blktab_at); put32(&b.o, rec + 20, trk_at);
@@ -492,8 +525,9 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (len & 1) buf[len++] = 0;
         ls &= ~1u; ll &= ~1u; if (ll < 4) ll = 0;
         if (ls + ll > len) ll = 0;
+        if (!ll) inv[i] = 0;
         for (j = 1; j < (uint32_t)i; j++)
-            if (used[j] && data_len[j] == len && !memcmp(b.o.d + data_off[j], buf, len)) { found = data_off[j]; break; }
+            if (used[j] && !inv[i] && !inv[j] && data_len[j] == len && !memcmp(b.o.d + data_off[j], buf, len)) { found = data_off[j]; break; }
         data_len[i] = len;
         if (found != 0xFFFFFFFFu) { data_off[i] = found; b.shared_samples++; }
         else {
@@ -503,6 +537,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             b.sample_bytes += len;
         }
         free(buf);
+        if (inv[i]) { loop_at[i] = ls; loop_n[i] = ll; inv[i] = (uint8_t)(1 + (!b.half[i] && sample_loop_twin(&in->smp) && ls == in->smp.loop_start && ll == in->smp.loop_len)); ninv++; }
         sample_start[i] = data_off[i];
         put32(&b.o, inst_rec_off[i], data_off[i]); put32(&b.o, inst_rec_off[i] + 4, len);
         put32(&b.o, inst_rec_off[i] + 8, ls); put32(&b.o, inst_rec_off[i] + 12, ll);
@@ -528,6 +563,20 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             b.o.d[inst_rec_off[i] + 25] = (uint8_t)(at[h][f] >> 16); b.o.d[inst_rec_off[i] + 26] = (uint8_t)(at[h][f] >> 8); b.o.d[inst_rec_off[i] + 27] = (uint8_t)at[h][f];
         }
     }
+    if (b.inverts && ninv && !b.o.bad) {     /* 23Fy changes these loops: how they were, for the next start (a word-aligned list, then the copies) */
+        uint32_t at, e, j;
+        align2(&b.o);
+        at = e = b.o.n;
+        for (j = 0; j < ninv * 16 + 16; j++) ob(&b.o, 0);
+        for (i = 1; i <= highest; i++) {
+            if (!used[i] || !inv[i]) continue;
+            put32(&b.o, e, data_off[i] + loop_at[i]); put32(&b.o, e + 4, b.o.n); put32(&b.o, e + 8, loop_n[i]);
+            if (inv[i] == 2) put32(&b.o, e + 12, data_off[i]);
+            e += 16;
+            for (j = 0; j < loop_n[i] && !b.o.bad; j++) ob(&b.o, b.o.d[data_off[i] + loop_at[i] + j]);
+        }
+        for (i = 0; i < nsongs; i++) put32(&b.o, song_rec[i] + 28, at);
+    }
     align2(&b.o); ob(&b.o, 0); ob(&b.o, 0);                 /* the last word: silence for Paula's loops (always zero) */
     if (b.o.bad) goto done;
     ok = 1;
@@ -550,6 +599,8 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (b.later) { nw = snprintf(w, (size_t)left, "- %u commands (note delay, tempo from 240 BPM, filter, glissando, waveforms) need the game player of IlaMED 0.62 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.swaps) { nw = snprintf(w, (size_t)left, "- %u instruments without a note change the sound that plays (ProTracker): they need the game player of IlaMED 0.63 or later\n", b.swaps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.retrigs) { nw = snprintf(w, (size_t)left, "- %u retriggers on a row without a note start at once (ProTracker's E9x): they need the game player of IlaMED 0.64 or later\n", b.retrigs); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (b.inverts) { nw = snprintf(w, (size_t)left, "- %u invert loop commands (ProTracker's EFx) need the game player of IlaMED 0.66 or later, and the file in RAM that can be written\n", b.inverts); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (moves) { nw = snprintf(w, (size_t)left, "- %d notes or retriggers start where a 9xx before them left the sample (ProTracker): they need the game player of IlaMED 0.66 or later\n", moves); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.bad_jumps) { nw = snprintf(w, (size_t)left, "- %u jumps to a row land on another one (pattern loops and delays there)\n", b.bad_jumps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.dropped_cells) { nw = snprintf(w, (size_t)left, "- %u cells of muted tracks left out\n", b.dropped_cells); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (synth_dropped) { nw = snprintf(w, (size_t)left, "- %d synth instruments play only their first waveform\n", synth_dropped); if (nw > 0 && nw < left) { w += nw; left -= nw; } }

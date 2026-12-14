@@ -1,7 +1,7 @@
 # Player ILBK – musica IlaMED nei giochi
 
-Un brano IlaMED (anche più brani con gli strumenti condivisi) si converte sul PC in un file **ILBK**: compatto, di sola lettura,
-senza niente da decomprimere. Il player lo suona com'è.
+Un brano IlaMED (anche più brani con gli strumenti condivisi) si converte sul PC in un file **ILBK**: compatto, di sola lettura
+(salvo i brani con 23Fy, sotto), senza niente da decomprimere. Il player lo suona com'è.
 
 ```
 ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che IlaMED legge
@@ -23,7 +23,7 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 ## Come si usa
 
 ```c
-static Ilb p;                                   // 6.4 KB (in asm: ILB_CTX_SIZE)
+static Ilb p;                                   // circa 7 KB (in asm: ILB_CTX_SIZE)
 ilb_open(&p, file, size);                       // file: il .ilb in memoria (a indirizzo pari). Ritorna i brani, 0 = non valido
 ilb_start(&p, 0, 1 /*loop*/, 44100);            // brano 0, rate del mixer
 ...
@@ -51,7 +51,7 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
 - Note, strumenti, colonna volume, due colonne effetto (numeri OctaMED): 00 arpeggio, 01/02 slide, 03 portamento, 04/14 vibrato,
   05/06 con slide di volume, 07 tremolo, 08 hold/decay, 09 velocità, 0A/0D volume, 0B salto, 0C volume, 0F tempo/pausa/stop/voce spenta,
   0FFD cambio di altezza senza ripartire, 11/12 slide fini, 15 finetune della nota, 18 note cut, 19 sample offset,
-  1A/1B volume fine, 1D salto a riga, 1Fxy ritardo della nota (x) e retrigger (y), 23xy glissando e forme d'onda di vibrato e tremolo (E3y, E4y, E7y di ProTracker), 0FF8/0FF9 filtro spento/acceso, 2B tempo da 240 BPM in su, 2C tempo fine, 2D tempo a 8 canali OctaMED, 2E pan. Gli altri vengono tolti dal convertitore, che li elenca.
+  1A/1B volume fine, 1D salto a riga, 1Fxy ritardo della nota (x) e retrigger (y), 23xy glissando e forme d'onda di vibrato e tremolo (E3y, E4y, E7y di ProTracker), invert loop (23Fy, EFy), 0FF8/0FF9 filtro spento/acceso, 2B tempo da 240 BPM in su, 2C tempo fine, 2D tempo a 8 canali OctaMED, 2E pan. Gli altri vengono tolti dal convertitore, che li elenca.
 - Ripetizione di un pezzo di blocco (16, E6x di ProTracker) e pausa (1E, EEx): le scrive per esteso il convertitore (due byte per
   ogni riga ripetuta), quindi funzionano anche con un player già dentro un gioco. Il ritardo della nota (1Fx0, EDx), 2B, 23xy e
   0FF8/0FF9 chiedono invece il player di IlaMED 0.62: uno più vecchio suona la nota subito e ignora gli altri.
@@ -68,6 +68,11 @@ Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
   perdevano circa l'1% delle note dopo un suono lento. Sotto periodo 1000 circa ora non se ne perde nessuna; più in basso può ancora succedere. Controllo su una macchina vera:
   `test_paula.c` (lo compila `host/tests/paula_build.sh`) + `host/tests/paula_log.py`. Con il driver 68000 controlla anche i canali mixati.
   Le note perse si contano con `make_slow_mod.py` (1359 ripartenze lente) + `paula_restarts.py`.
+- **Invert loop** (23Fy, EFy di ProTracker): il player cambia i byte del loop **dentro il file**, un po' a ogni tick. Un brano che lo usa
+  (parola lunga a 28 del record del brano diversa da 0) deve quindi stare in RAM scrivibile, e non può essere suonato da due player
+  insieme; `ilb_start` e `ilb0_init` rimettono i loop com'erano. Chiede il player di IlaMED 0.66: uno più vecchio ignora il comando.
+- **9xx di ProTracker** (byte 26 del record del brano = 1): l'offset sposta l'inizio del campione anche per le note senza strumento e i
+  retrigger che seguono, fino al prossimo numero di strumento. Anche questo è del player 0.66.
 - **Filtro** (0FF8/0FF9): `ilb_paula_update` e `ilb0_hw` scrivono il bit del LED (CIA-A, $BFE001 bit 1) solo quando il brano lo
   chiede, e non lo rimettono mai com'era: lo fa il gioco, se serve. Con il solo mixer software (`ilb_mix`) la richiesta resta in
   `p.filter` (1 spento, 2 acceso): la esegue chi manda il suono all'hardware, e poi la azzera.
@@ -123,7 +128,7 @@ Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i
 non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
 dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
 
-Memoria: codice 7,5 KB (6,9 KB senza eco `-DILB0_NOECHO=1`, 6,3 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1470 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Memoria: codice 7,8 KB (7,2 KB senza eco `-DILB0_NOECHO=1`, 6,7 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1558 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,

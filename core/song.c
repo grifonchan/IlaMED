@@ -585,3 +585,30 @@ int cell_pt_retrig(const Cell *c)
 {
     return !c->note && ((c->cmd == 0x1F && c->arg && c->arg < 16) || (c->cmd2 == 0x1F && c->arg2 && c->arg2 < 16));
 }
+
+const uint8_t invert_speed[16] = { 0, 5, 6, 7, 8, 10, 11, 13, 16, 19, 22, 26, 32, 43, 64, 128 };
+
+int blocks_invert(Block *const *blocks, int num_blocks, uint8_t mark[MAX_INSTR + 1])
+{
+    uint8_t has[MAX_TRACKS];
+    int i, t, n = 0;
+    size_t k;
+    memset(has, 0, sizeof has);
+    for (i = 0; i < num_blocks; i++)
+        for (k = 0; blocks[i] && k < (size_t)blocks[i]->rows * blocks[i]->tracks; k++) {
+            const Cell *c = &blocks[i]->cells[k];
+            if ((c->cmd == 0x23 && c->arg > 0xF0) || (c->cmd2 == 0x23 && c->arg2 > 0xF0)) { n++; t = (int)(k % blocks[i]->tracks); if (t < MAX_TRACKS) has[t] = 1; }
+        }
+    for (i = 0; n && i < num_blocks; i++)
+        for (k = 0; blocks[i] && k < (size_t)blocks[i]->rows * blocks[i]->tracks; k++) {
+            t = (int)(k % blocks[i]->tracks);
+            if (t < MAX_TRACKS && has[t] && blocks[i]->cells[k].instr) mark[blocks[i]->cells[k].instr] = 1;
+        }
+    return n;
+}
+
+int sample_loop_twin(const Sample *s)
+{
+    return s->data && s->loop_len > 2 && s->loop_start > s->loop_len && s->loop_start + s->loop_len == s->length &&
+           !memcmp(s->data, s->data + s->loop_start, s->loop_len * sizeof *s->data);
+}

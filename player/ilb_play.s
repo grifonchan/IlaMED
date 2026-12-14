@@ -60,11 +60,13 @@ c_eon           rs.b 1
 c_efb           rs.b 1
 c_pass          rs.b 1
 c_efir          rs.b 8
-c_epad          rs.b 2
+c_ptstart       rs.b 1          ; 19xx moves the start of the sample (ProTracker)
+c_epad          rs.b 1
 c_ebuf          rs.l 1
 c_ecap          rs.l 1
 c_elen          rs.l 1
 c_epos          rs.l 1
+c_invtab        rs.l 1          ; the loops that 23Fy changes (0 = none)
 c_voices        rs.b 0
 
         rsreset
@@ -109,7 +111,10 @@ v_dinst         rs.b 1
 v_dvol          rs.b 1
 v_swap          rs.b 1          ; the instrument whose loop follows at the end of the sample or of the loop (0 = none)
 v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
-v_pad           rs.b 3
+v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
+v_invcnt        rs.b 1
+v_invpos        rs.l 1          ; the byte of the loop inverted last
+v_start         rs.l 1          ; where the instrument's sample starts (ProTracker's 9xx moves it), -1 = past its end
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
@@ -476,6 +481,73 @@ take_swap:
         clr.l   v_llen(a2)
         rts
 
+; 23Fy, once per tick but the first of a row: the next byte of the loop is inverted when the speeds added up reach 128. a2 = voice. uses d0, d1, a0, a1
+invert_loop:
+        moveq   #0,d0
+        move.b  v_inv(a2),d0
+        beq   .r
+        lea     inv_add(pc),a0
+        move.b  (a0,d0.w),d0
+        add.b   d0,v_invcnt(a2)
+        bpl   .r
+        clr.b   v_invcnt(a2)
+        tst.l   c_invtab(a5)
+        beq   .r
+        moveq   #0,d0
+        move.b  v_inst(a2),d0
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .r
+        move.l  (a0),d0
+        add.l   8(a0),d0                ; the loop
+        move.l  c_invtab(a5),a0
+.l:     move.l  (a0),d1
+        beq   .r
+        cmp.l   d0,d1
+        beq   .f
+        lea     16(a0),a0
+        bra   .l
+.f:     move.l  v_invpos(a2),d1
+        addq.l  #1,d1
+        cmp.l   8(a0),d1
+        blo   .p
+        moveq   #0,d1
+.p:     move.l  d1,v_invpos(a2)
+        move.l  c_file(a5),a1
+        add.l   d1,a1
+        not.b   (a1,d0.l)
+        move.l  12(a0),d0               ; its twin
+        beq   .r
+        not.b   (a1,d0.l)
+.r:     rts
+inv_add: dc.b    0,5,6,7,8,10,11,13,16,19,22,26,32,43,64,128
+
+; ProTracker's 9xx: the start of the sample moves on from where it is. a2 = voice. uses d0, d1, a0, a1
+move_start:
+        move.l  v_start(a2),d0
+        moveq   #-1,d1
+        cmp.l   d1,d0
+        beq   .r
+        tst.l   v_lastoff(a2)
+        beq   .r
+        moveq   #0,d0
+        move.b  v_inst(a2),d0
+        bsr     inst_rec
+        move.l  a0,d0
+        beq   .past
+        move.l  12(a0),d1               ; its end: the loop's, or the sample's
+        beq   .nl
+        add.l   8(a0),d1
+        bra   .c
+.nl:    move.l  4(a0),d1
+.c:     move.l  v_start(a2),d0
+        add.l   v_lastoff(a2),d0
+        cmp.l   d1,d0
+        blo   .s
+.past:  moveq   #-1,d0
+.s:     move.l  d0,v_start(a2)
+.r:     rts
+
 ; a2 = voice, d0 = volume slide argument
 volslide:
         move.l  d0,d1
@@ -718,6 +790,8 @@ row_fx:
 .f23:   move.b  d1,d0                   ; ProTracker's E3y, E4y, E7y
         lsr.b   #4,d0
         and.b   #15,d1
+        cmp.b   #15,d0
+        beq   .w15
         cmp.b   #3,d0
         beq   .w3
         and.b   #7,d1
@@ -732,6 +806,8 @@ row_fx:
 .w4:    and.b   #$f8,v_wave(a2)
         or.b    d1,v_wave(a2)
         rts
+.w15:   move.b  d1,v_inv(a2)            ; EFy
+        bra     invert_loop
 .w3:    bclr    #3,v_wave(a2)
         tst.b   d1
         beq   .ret3
@@ -848,6 +924,8 @@ set_inst:
         move.b  v_dinst(a2),d0
         beq   .e
         move.b  d0,v_inst(a2)
+        clr.l   v_start(a2)
+        clr.l   v_invpos(a2)
         bsr     inst_rec
         move.l  a0,d0
         beq   .e
@@ -985,6 +1063,9 @@ do_row:
         beq   .o00
         move.l  d0,v_lastoff(a2)
 .o00:   move.l  v_lastoff(a2),d2
+        tst.b   c_ptstart(a5)
+        beq   .o2
+        bset    #16,d5
         bra   .o2
 .o1:    cmp.b   #$1f,(a0)
         bne   .o2
@@ -1009,7 +1090,20 @@ do_row:
         bsr     next_smp
 .nt:    clr.b   v_retrig(a2)
         clr.b   v_cut(a2)               ; a cut past the row's end never comes
-        bsr     note_on
+        tst.b   d5                      ; a repeated row: 23Fy works on its first tick too
+        bpl   .ni
+        bsr     invert_loop
+.ni:    tst.b   c_ptstart(a5)
+        beq   .np
+        btst    #16,d5
+        beq   .ns
+        tst.b   d4
+        beq   .ns
+        cmp.b   #$80,d4
+        beq   .ns
+        bsr     move_start
+.ns:    move.l  v_start(a2),d2
+.np:    bsr     note_on
 .vc:    tst.b   d3
         beq   .fx
         moveq   #0,d0
@@ -1025,11 +1119,14 @@ do_row:
         moveq   #0,d1
         move.b  v_arg1(a2),d1
         bsr     row_fx
-        btst    #6,d5                   ; ProTracker's E9y without a note: the sample starts again now
+        btst    #16,d5
+        beq   .nm
+        bsr     move_start
+.nm:    btst    #6,d5                   ; ProTracker's E9y without a note: the sample starts again now
         beq   .nr
         tst.b   v_inst(a2)
         beq   .nr
-        moveq   #0,d1
+        move.l  v_start(a2),d1
         bsr     trigger
 .nr:    move.l  v_base(a2),v_period(a2)
         bsr     hold_peek
@@ -1111,6 +1208,7 @@ tick_fx:
         movem.l (sp)+,d3-d7
         rts
 tick_fx1:
+        bsr     invert_loop
         moveq   #0,d6                   ; vibrato
         moveq   #0,d7                   ; arpeggio
         moveq   #0,d5                   ; k
@@ -1127,7 +1225,7 @@ tick_fx1:
         beq   .d1
         bset    #1,d5
 .d1:    move.b  v_dnote(a2),d4
-        moveq   #0,d2
+        move.l  v_start(a2),d2
         bsr     note_on
         moveq   #0,d5
         moveq   #0,d0
@@ -1288,7 +1386,7 @@ tick_fx1:
         bne   .nr
         tst.b   v_inst(a2)
         beq   .nr
-        moveq   #0,d1
+        move.l  v_start(a2),d1
         bsr     trigger
 .nr:    tst.w   v_hold(a2)
         blt   .nh
@@ -1522,6 +1620,33 @@ ilb_start:
         bge   .sp2
         moveq   #0,d0
 .sp2:   move.b  d0,c_sep(a5)
+        moveq   #1,d0
+        and.b   26(a1),d0
+        move.b  d0,c_ptstart(a5)
+        clr.l   c_invtab(a5)
+        move.l  28(a1),d0
+        beq   .niv
+        move.l  c_file(a5),a0           ; the loops that 23Fy changes, as they were
+        lea     (a0,d0.l),a4
+        move.l  a4,c_invtab(a5)
+.iv:    move.l  (a4),d0
+        beq   .niv
+        lea     (a0,d0.l),a3
+        move.l  a3,a6
+        move.l  4(a4),d0
+        lea     (a0,d0.l),a2
+        move.l  12(a4),d0
+        beq   .iv1
+        lea     (a0,d0.l),a6
+.iv1:   move.l  8(a4),d1
+.iv2:   move.b  (a2)+,d0
+        move.b  d0,(a3)+
+        move.b  d0,(a6)+
+        subq.l  #1,d1
+        bgt   .iv2
+        lea     16(a4),a4
+        bra   .iv
+.niv:
         move.b  32(a1),c_etype(a5)      ; the echo of the song
         move.b  33(a1),c_edepth(a5)
         move.b  36(a1),c_elevel(a5)

@@ -11,11 +11,26 @@
 #include <string.h>
 
 enum { TICKS = 6000 };
-typedef struct { int tick, row, per[4], base[4], wave[4], snap[4], going[4], vol[4], ins[4]; uint32_t bpm; int filter; } St;
+typedef struct { int tick, row, per[4], base[4], wave[4], snap[4], going[4], vol[4], ins[4]; uint32_t bpm; int filter; uint32_t start[4], ipos[4], sum; int inv[4]; } St;
 static St ed[TICKS + 1];
 static int ned;
 static Player pl;
 static Mixer mx;
+
+/* the loops as they are now, in one number: the editor's copies, the player's file */
+static uint32_t ed_sum(void)
+{
+    uint32_t h = 1, j; int i;
+    for (i = 1; i <= 4; i++) { const Sample *s = &pl.song->instr[i].smp; const int16_t *d = pl.inv[i] ? pl.inv[i] : s->data; if (s->loop_len) for (j = 0; j < s->loop_start + s->loop_len; j++) h = h * 31 + (uint8_t)(d[j] >> 8); }
+    return h;
+}
+static uint32_t rd(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
+static uint32_t loops_sum(const Ilb *p)
+{
+    uint32_t h = 1, j; int i;
+    for (i = 1; i <= 4 && i <= p->file[7]; i++) { const uint8_t *in = p->file + rd(p->file + rd(p->file + 12) + 4 * i); if (rd(in + 12)) for (j = 0; j < rd(in + 8) + rd(in + 12); j++) h = h * 31 + p->file[rd(in) + j]; }
+    return h;
+}
 
 static void hook(void *ud, int tick, int row)
 {
@@ -26,8 +41,10 @@ static void hook(void *ud, int tick, int row)
         int v = k->vol + k->trem_out;
         ed[ned - 1].base[t] = k->period; ed[ned - 1].wave[t] = k->wave; ed[ned - 1].going[t] = k->porta_target != 0; ed[ned - 1].snap[t] = (k->wave & 8) && k->arp_out;
         ed[ned - 1].per[t] = k->period + k->vib_out + k->arp_out; if (ed[ned - 1].per[t] < 113 * 8) ed[ned - 1].per[t] = 113 * 8;     /* its lowest */ ed[ned - 1].vol[t] = v < 0 ? 0 : v > 64 ? 64 : v; ed[ned - 1].ins[t] = k->instr;
+        ed[ned - 1].start[t] = k->start; ed[ned - 1].inv[t] = k->inv | k->inv_cnt << 8; ed[ned - 1].ipos[t] = k->inv_pos;
         ed[ned - 1].bpm = (uint32_t)pl.bpm; ed[ned - 1].filter = pl.filter;
     }
+    if (ned) ed[ned - 1].sum = ed_sum();
     if (ned <= TICKS - 1) { ed[ned].tick = tick; ed[ned].row = row; ned++; }
 }
 
@@ -45,11 +62,13 @@ static Song *make(int nsong)
         int16_t d[4000];
         int len = 500 * i + 900;
         for (j = 0; j < len; j++) d[j] = (int16_t)((j * (2 * i + 1) % 64 - 32) * 400);
+        if (i == 3 && nsong % 3 == 0) memcpy(d + len - 400, d, 400 * sizeof *d);      /* how a MOD's loop from 0 is kept: twice */
         instr_set_sample(in, d, (uint32_t)len, 8287);
-        if (i & 1) { in->smp.loop_start = 100; in->smp.loop_len = 400; }
+        if (i & 1) { in->smp.loop_start = i == 3 && nsong % 3 == 0 ? (uint32_t)len - 400 : 100; in->smp.loop_len = 400; }
         if (i == 3) { in->hold = 7; in->decay = 2; }
         in->volume = (uint8_t)(20 + 10 * i); in->finetune = (int8_t)(i == 2 ? 3 : i == 4 ? -5 : 0);
     }
+    if (nsong % 3 != 1) s->flags |= SONGF_PT_SWAP | SONGF_PT_START;          /* two songs of three are ProTracker's: 9xx moves the sample's start */
     s->tpl = 3 + rnd(6); s->bpm = 125;
     while (s->num_blocks < 4) song_add_block(s, 64);
     for (b = 0; b < 4; b++) {
@@ -83,10 +102,10 @@ static Song *make(int nsong)
         }
         for (r = 0; r < 64; r++) for (t = 0; t < 4; t++) {       /* portamento, vibrato, tremolo and what changes them, over blocks */
             Cell *c = block_cell(bl, r, t);
-            static const uint8_t arg[10] = { 0x30, 0x31, 0x35, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46 };
+            static const uint8_t arg[10] = { 0x30, 0x31, 0x35, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46 }, inv[6] = { 0xFF, 0xFF, 0xFE, 0xF8, 0xF3, 0xF0 };
             if (c->cmd || c->arg || rnd(2)) continue;
             switch (rnd(9)) {                /* (a note with 03 sustains a hold: see below about repeated rows) */
-                case 0: case 1: c->cmd = 0x23; c->arg = arg[rnd(10)]; if (c->arg >= 0x40 && rnd(2)) c->arg += 0x30; break;
+                case 0: case 1: c->cmd = 0x23; c->arg = arg[rnd(10)]; if (c->arg >= 0x40 && rnd(2)) c->arg += 0x30; else if (rnd(3) == 0) c->arg = inv[rnd(6)]; break;
                 case 2: case 3: if (!(nsong % 2) && c->note) break; c->cmd = 0x03; c->arg = (uint8_t)(rnd(3) ? 1 + rnd(20) : 0); break;
                 case 4: c->cmd = (uint8_t)(rnd(3) ? 0x04 : 0x14); c->arg = (uint8_t)rnd(256); break;
                 case 5: c->cmd = 0x05; c->arg = (uint8_t)(1 + rnd(4)); break;
@@ -124,7 +143,7 @@ static Song *make(int nsong)
 
 int main(int argc, char **argv)
 {
-    int first = argc > 1 ? atoi(argv[1]) : 1, n = argc > 2 ? atoi(argv[2]) : 40, q, fails = 0, edges = 0, gliss = 0, parted = 0;
+    int first = argc > 1 ? atoi(argv[1]) : 1, n = argc > 2 ? atoi(argv[2]) : 40, q, fails = 0, edges = 0, gliss = 0, parted = 0, changed = 0;
     static int16_t out[4096 * 2];
     static Ilb p;
     for (q = first; q < first + n; q++) {
@@ -151,15 +170,23 @@ int main(int argc, char **argv)
                  * after the next note goes on to the old pitch). The song is left; they must be few */
                 if (ed[i].going[t] != (p.v[t].target != 0) && e >= -1 && e <= 1 && d >= -2 && d <= 2) apart[t]++; else apart[t] = 0;
                 if (apart[t] > 4) { parted++; i = ned; break; }
-                /* glissando: pitches a rounding apart (one period) may stand on the two sides of a semitone; counted, they must be few */
-                if ((d < -2 || d > 2) && e >= -1 && e <= 1 && (ed[i].wave[t] & 8) && d * 100 < 7 * (int)p.v[t].period && -d * 100 < 7 * (int)p.v[t].period) { edges++; d = 0; }
+                /* glissando: pitches a rounding apart (two periods, with a 15xx) may stand on the two sides of a semitone; counted, they must be few */
+                if ((d < -2 || d > 2) && e >= -2 && e <= 2 && (ed[i].wave[t] & 8) && d * 100 < 7 * (int)p.v[t].period && -d * 100 < 7 * (int)p.v[t].period) { edges++; d = 0; }
                 gliss += ed[i].snap[t];
                 if (ed[i].wave[t] != p.v[t].wave || e < -2 || e > 2 || d < -2 || d > 2 || ed[i].vol[t] != p.v[t].vout || ed[i].ins[t] != p.v[t].inst || ed[i].bpm != p.bpm) {
                     printf("FAIL: seed %d, tick %d (row %d, tick %d), track %d: editor period %d vol %d ins %d bpm %u, player %d %d %d %u (pitch %d / %d, waveforms %02x / %02x)\n", q, i, ed[i].row, ed[i].tick, t,
                            (ed[i].per[t] + 8) / 16, ed[i].vol[t], ed[i].ins[t], (unsigned)ed[i].bpm, (int)p.v[t].period, (int)p.v[t].vout, p.v[t].inst, p.bpm, (ed[i].base[t] + 8) / 16, (int)p.v[t].base, ed[i].wave[t], p.v[t].wave);
                     bad = 1; break;
                 }
+                /* the sample: where its next note starts, what 23Fy has done (and the loops themselves, below) */
+                if (ed[i].start[t] != p.v[t].start || ed[i].inv[t] != (p.v[t].inv | p.v[t].inv_cnt << 8) || ed[i].ipos[t] != p.v[t].inv_pos) {
+                    printf("FAIL: seed %d, tick %d (row %d, tick %d), track %d: the sample starts at %u, player %u; invert loop %04x at %u, player %02x%02x at %u\n", q, i, ed[i].row, ed[i].tick, t,
+                           (unsigned)ed[i].start[t], (unsigned)p.v[t].start, ed[i].inv[t], (unsigned)ed[i].ipos[t], p.v[t].inv_cnt, p.v[t].inv, (unsigned)p.v[t].inv_pos);
+                    bad = 1; break;
+                }
             }
+            if (!bad && i < ned && ed[i].sum != loops_sum(&p)) { printf("FAIL: seed %d, tick %d (row %d): the inverted loops differ\n", q, i, ed[i].row); bad = 1; }
+            if (i < ned) changed += ed[i].sum != ed[0].sum;
         }
         fails += bad;
         free(img); mixer_free(&mx); song_free(s);
@@ -184,6 +211,8 @@ int main(int argc, char **argv)
     }
     if (parted * 20 > n + 20) { printf("FAIL: %d songs with a portamento that ends apart\n", parted); fails++; }
     if (edges * 20 > gliss) { printf("FAIL: the glissando is a semitone apart on %d ticks of %d\n", edges, gliss); fails++; }
+    if (n > 20 && changed < 1000) { printf("FAIL: the loops changed on %d ticks only\n", changed); fails++; }
+    printf("ptcmd: %d ticks with changed loops\n", changed);
     printf("ptcmd: %d songs, %d wrong (glissando: %d ticks of %d on the two sides of a semitone; %d songs left at a portamento a period apart)\n", n, fails, edges, gliss, parted);
     return fails != 0;
 }

@@ -108,7 +108,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
     Hit *h = NULL;
     Snd *s = NULL;
     Slot sl[31];
-    int nh = 0, cap = 0, ns = 0, nsl = 0, total = 0, back = -1, i, j, c, k, ok = 0, moved = 0, last[4], late = 0, worst = 0, lost = 0, over = 0, nb, odd_bpm = 0, nrows, npat, home, minbpm = 255, ended = 0, swaps = 0, sounding[4] = { 0, 0, 0, 0 };
+    int nh = 0, cap = 0, ns = 0, nsl = 0, total = 0, back = -1, i, j, c, k, ok = 0, moved = 0, last[4], late = 0, worst = 0, lost = 0, over = 0, nb, odd_bpm = 0, nrows, npat, home, minbpm = 255, ended = 0, swaps = 0, inverts = 0, sounding[4] = { 0, 0, 0, 0 };
     double tick;
     char rep[1200], msg[96];
     buf_init(b);
@@ -120,6 +120,8 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
     s = (Snd *)calloc(MAX_SND, sizeof *s);
     if (!p || !vol || !bpm || !flt || !seen || !s) { note(w, "Not enough memory"); goto done; }
     if (!ilb_open(p, d, dsize) || !ilb_start(p, song->cur_song, 1, 0)) { note(w, "The song is empty"); goto done; }
+
+    p->invtab = NULL;                        /* 23Fy would change the samples written below: left out, and said */
 
     /* ---- play it: the notes, and the volume at every tick, until it comes back to a row it has played ---- */
     for (c = 0; c < 4; c++) last[c] = -1;
@@ -146,6 +148,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
             int vo = c < p->tracks && v->smp ? (v->vout * v->tvol) >> 6 : 0, per = v->period < 113 ? 113 : v->period > 65535 ? 65535 : (int)v->period;
             vol[total * 4 + c] = (uint8_t)(vo > 64 ? 64 : vo);
             if (c >= p->tracks) continue;
+            if (v->inv) inverts = 1;
             if (v->swap) { if (v->swap != sounding[c]) swaps++; sounding[c] = v->swap; v->swap = 0; }       /* (a driver takes it) */
             if (v->trig) sounding[c] = v->inst;
             if (v->trig && v->smp) {
@@ -168,6 +171,7 @@ int modtick_export(Song *song, IlaBuf *b, ModWarnings *w)
         note(w, msg); goto done;
     }
     if (swaps) { snprintf(msg, sizeof msg, "%d instruments without a note do not change the sound here: M.K. keeps them", swaps); note(w, msg); }
+    if (inverts) note(w, "The invert loop commands (23Fx, EFx) are left out here: M.K. keeps them");
     if (!nh) { note(w, "The song has no notes"); goto done; }
     if (back < 0) { back = total; ended = 1; memset(vol + total * 4, 0, 4); bpm[total] = bpm[total - 1]; total++; }        /* it stops: silence, again and again */
     tick = 2.5 / minbpm;

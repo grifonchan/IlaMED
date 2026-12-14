@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 P=${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc
 V=${VAMOS:-vamos}
 O=build/ilb000check; mkdir -p $O
-if [ ! -x $O/test000 ] || [ -n "$(find player/ilb_play000.s player/ilb.c player/ilb.h player/ilb000.h player/ilb000_ref.c player/ilb000_ref.h host/tests/test000.c -newer $O/test000)" ]; then
+if [ ! -x $O/test000 ] || [ -n "$(find player/ilb_play000.s player/ilb.c player/ilb.h player/ilb000.h player/ilb000_ref.c player/ilb000_ref.h player/test_inv.h host/tests/test000.c -newer $O/test000)" ]; then
     vasmm68k_mot -Fhunk -m68000 -L $O/ilb_play000.lst -o $O/ilb_play000.o player/ilb_play000.s >/dev/null
     # the context's layout from the listing
     D=$(awk '$2 ~ /^E:/ { v = $2; sub("E:", "", v); n[$1] = v } END {

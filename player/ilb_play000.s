@@ -96,7 +96,8 @@ c_rows          rs.w 1
 c_nextseq       rs.w 1
 c_nextrow       rs.w 1
 c_loops         rs.w 1
-c_off           rs.w 1
+c_ptstart       rs.b 1          ; 19xx moves the start of the sample (ProTracker)
+c_nine          rs.b 1          ; ... and this cell has one
 c_tick          rs.b 1
 c_tpl           rs.b 1
 c_master        rs.b 1
@@ -119,6 +120,8 @@ c_trigmask      rs.b 1          ; hardware channels whose sample starts again at
 c_lent          rs.b 1          ; low 4 bits: hardware channels lent to the game; high 4: not back until their next note
 c_chvp          rs.l 16         ; the voices of each channel (as c_chlist)
 c_padd          rs.w 1          ; mix_pair: 0 sets the ring, 1 adds to it
+c_off           rs.l 1          ; where the cell's note starts in the sample
+c_invtab        rs.l 1          ; the loops that 23Fy changes (0 = none)
         ifeq    ILB0_NOECHO
 c_t1            rs.b 256        ; echo: what the delayed sample adds to the output
 c_t2            rs.b 256        ; SNES: what it adds to the delay line
@@ -171,6 +174,10 @@ v_dinst         rs.b 1
 v_dvol          rs.b 1
 v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
 v_swap          rs.b 1          ; the instrument whose loop follows at the end of the sample or of the loop (0 = none)
+v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
+v_invcnt        rs.b 1
+v_invpos        rs.l 1          ; the byte of the loop inverted last
+v_start         rs.l 1          ; where the instrument's sample starts (ProTracker's 9xx moves it), -1 = past its end
 v_size          rs.b 0
 
 ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
@@ -288,6 +295,30 @@ ilb0_init:
         move.l  16(a2),d4
         add.l   a3,d4
         move.l  d4,c_blktab(a5)
+        moveq   #1,d4
+        and.b   26(a2),d4
+        move.b  d4,c_ptstart(a5)
+        move.l  28(a2),d4
+        beq     .niv
+        lea     0(a3,d4.l),a4           ; the loops that 23Fy changes, as they were
+        move.l  a4,c_invtab(a5)
+.iv:    move.l  (a4),d4
+        beq     .niv
+        lea     0(a3,d4.l),a0
+        move.l  a0,a6
+        move.l  4(a4),d4
+        lea     0(a3,d4.l),a1
+        move.l  12(a4),d4
+        beq     .iv1
+        lea     0(a3,d4.l),a6
+.iv1:   move.l  8(a4),d4
+.iv2:   move.b  (a1),(a0)+
+        move.b  (a1)+,(a6)+
+        subq.l  #1,d4
+        bne     .iv2
+        lea     16(a4),a4
+        bra     .iv
+.niv:
         move.l  20(a2),d4
         lea     0(a3,d4.l),a0           ; the track table
         lea     c_voices(a5),a4
@@ -1011,6 +1042,68 @@ take_swap:
 .no:    clr.l   v_llen(a4)
         rts
 
+; 23Fy, once per tick but the first of a row: the next byte of the loop is inverted when the speeds added up reach 128. uses d0, d1, a0, a1
+invert_loop:
+        moveq   #0,d0
+        move.b  v_inv(a4),d0
+        beq     .r
+        lea     inv_add(pc),a0
+        move.b  0(a0,d0.w),d0
+        add.b   d0,v_invcnt(a4)
+        bpl     .r
+        clr.b   v_invcnt(a4)
+        tst.l   c_invtab(a5)
+        beq     .r
+        move.b  v_inst(a4),d0
+        bsr     inst_rec
+        beq     .r
+        move.l  (a1),d0
+        add.l   8(a1),d0                ; the loop
+        move.l  c_invtab(a5),a0
+.l:     move.l  (a0),d1
+        beq     .r
+        cmp.l   d0,d1
+        beq     .f
+        lea     16(a0),a0
+        bra     .l
+.f:     move.l  v_invpos(a4),d1
+        addq.l  #1,d1
+        cmp.l   8(a0),d1
+        bcs     .p
+        moveq   #0,d1
+.p:     move.l  d1,v_invpos(a4)
+        lea     0(a3,d1.l),a1
+        not.b   0(a1,d0.l)
+        move.l  12(a0),d0               ; its twin
+        beq     .r
+        not.b   0(a1,d0.l)
+.r:     rts
+inv_add: dc.b    0,5,6,7,8,10,11,13,16,19,22,26,32,43,64,128
+
+; ProTracker's 9xx: the start of the sample moves on from where it is. uses d0, d1, a1
+move_start:
+        moveq   #-1,d0
+        cmp.l   v_start(a4),d0
+        beq     .r
+        tst.w   v_lastoff(a4)
+        beq     .r
+        move.b  v_inst(a4),d0
+        bsr     inst_rec
+        beq     .past
+        move.l  12(a1),d1               ; its end: the loop's, or the sample's
+        beq     .nl
+        add.l   8(a1),d1
+        bra     .c
+.nl:    move.l  4(a1),d1
+.c:     moveq   #0,d0
+        move.w  v_lastoff(a4),d0
+        add.l   v_start(a4),d0
+        cmp.l   d1,d0
+        bcs     .s
+.past:  moveq   #-1,d0
+.s:     move.l  d0,v_start(a4)
+.r:     rts
+
 ; OctaMED hold and decay, once a tick
 hold_tick:
         tst.w   v_hold(a4)
@@ -1097,6 +1190,8 @@ set_inst:
         move.b  v_dinst(a4),d0
         beq     .r
         move.b  d0,v_inst(a4)
+        clr.l   v_start(a4)
+        clr.l   v_invpos(a4)
         bsr     inst_rec
         beq     .r
         moveq   #0,d0
@@ -1164,8 +1259,7 @@ note_on:
         clr.b   v_tpos(a4)
 .tr2:
         move.l  a1,-(sp)
-        moveq   #0,d2
-        move.w  c_off(a5),d2
+        move.l  c_off(a5),d2
         bsr     trigger_in
         move.l  (sp)+,a1
         btst    #1,c_mask(a5)
@@ -1235,7 +1329,8 @@ do_row:
 .nocell:
         move.b  d5,c_vcol(a5)
         ; sample offset? note delay?
-        clr.w   c_off(a5)
+        clr.l   c_off(a5)
+        clr.b   c_nine(a5)
         lea     v_cmd0(a4),a0
         moveq   #1,d2
 .k1:    move.b  (a0)+,d0
@@ -1246,7 +1341,8 @@ do_row:
         beq     .k25
         move.b  d1,v_lastoff(a4)
         clr.b   v_lastoff+1(a4)
-.k25:   move.w  v_lastoff(a4),c_off(a5)
+.k25:   move.w  v_lastoff(a4),c_off+2(a5)
+        move.b  c_ptstart(a5),c_nine(a5)
         bra     .k3
 .k2:    cmp.b   #$1f,d0
         bne     .k3
@@ -1266,13 +1362,28 @@ do_row:
         moveq   #0,d4
         bclr    #1,d3
         move.b  d3,c_mask(a5)
+        bpl     .vc
+        bsr     invert_loop
         bra     .vc
 .now:   move.b  d3,c_mask(a5)
         bsr     set_inst
         btst    #5,d3
         beq     .nq
         bsr     next_smp
-.nq:    tst.b   d4
+.nq:    tst.b   c_mask(a5)              ; a repeated row: 23Fy works on its first tick too
+        bpl     .ni
+        bsr     invert_loop
+.ni:    tst.b   c_ptstart(a5)
+        beq     .np
+        tst.b   c_nine(a5)
+        beq     .ns
+        tst.b   d4
+        beq     .ns
+        cmp.b   #$80,d4
+        beq     .ns
+        bsr     move_start
+.ns:    move.l  v_start(a4),c_off(a5)
+.np:    tst.b   d4
         beq     .vc
         bsr     note_on
 .vc:    move.b  d4,c_note(a5)
@@ -1291,11 +1402,14 @@ do_row:
         move.b  v_cmd1(a4),d0
         move.b  v_arg1(a4),d1
         bsr     rowfx
-        btst    #6,c_mask(a5)           ; ProTracker's E9y without a note: the sample starts again now
+        tst.b   c_nine(a5)
+        beq     .nm
+        bsr     move_start
+.nm:    btst    #6,c_mask(a5)           ; ProTracker's E9y without a note: the sample starts again now
         beq     .nrt
         tst.b   v_inst(a4)
         beq     .nrt
-        moveq   #0,d0
+        move.l  v_start(a4),d0
         bsr     trigger
 .nrt:   move.l  v_base(a4),v_period(a4)
         bsr     hold_peek
@@ -1451,6 +1565,8 @@ fx2d:   tst.w   d1
 fx23:   moveq   #15,d0                  ; ProTracker's E3y, E4y, E7y
         and.w   d1,d0
         lsr.w   #4,d1
+        cmp.w   #15,d1
+        beq     .iv
         move.b  v_wave(a4),d2
         subq.w  #3,d1
         beq     .gl
@@ -1462,6 +1578,8 @@ fx23:   moveq   #15,d0                  ; ProTracker's E3y, E4y, E7y
         lsl.w   #4,d0
         and.b   #$8f,d2
         bra     .s
+.iv:    move.b  d0,v_inv(a4)            ; EFy
+        bra     invert_loop
 .gl:    bclr    #3,d2
         tst.w   d0
         beq     .s
@@ -1488,13 +1606,16 @@ fx2c:   cmp.w   #8,d1
 
 ; the effects of the other ticks, one voice
 tick_fx:
-        move.b  v_delay(a4),d0
+        tst.b   v_inv(a4)
+        beq     .ni
+        bsr     invert_loop
+.ni:    move.b  v_delay(a4),d0
         beq     .nd
         cmp.b   c_tick(a5),d0
         bne     .nd
         clr.b   v_delay(a4)             ; the cell that waited
-        clr.w   c_off(a5)
         bsr     set_inst
+        move.l  v_start(a4),c_off(a5)
         clr.b   c_mask(a5)
         tst.b   v_dinst(a4)
         beq     .d1
@@ -1539,7 +1660,7 @@ tick_fx:
         swap    d1
         tst.w   d1
         bne     .nr
-        moveq   #0,d0
+        move.l  v_start(a4),d0
         bsr     trigger
 .nr:    tst.w   v_hold(a4)
         bmi     .nh

@@ -42,6 +42,9 @@ extern "C" {
 #define SONGF_PT_SWAP    0x08   /* a ProTracker song: an instrument number without a note also changes the sound that
                                    plays, when it comes to its end or to the end of its loop (cell_pt_swap); E9y without
                                    a note also plays on tick 0 (cell_pt_retrig); the periods are Paula's whole ones */
+#define SONGF_PT_START   0x10   /* a ProTracker song of 4 channels (not the MODs of other trackers): a 9xx moves the start of the
+                                   instrument's sample on from where it is, also for the notes without an instrument number and
+                                   the retriggers after it, until the next instrument number */
 
 typedef struct {
     uint8_t note;       /* 0, 1..96, NOTE_OFF */
@@ -273,6 +276,12 @@ extern const uint16_t pt_periods[16][36];
 int cell_pt_swap(const Cell *c, const Instrument *in);
 /* the same songs: does the sample start again on the row's first tick? (1F0y = E9y on a row without a note) */
 int cell_pt_retrig(const Cell *c);
+/* 23Fx (ProTracker's EFx, invert loop): how much each speed adds at every tick, at 128 a byte of the loop is inverted */
+extern const uint8_t invert_speed[16];
+/* marks the instruments on the tracks that have a 23Fx (their loops may change while the song plays); returns how many 23Fx there are */
+int  blocks_invert(Block *const *blocks, int num_blocks, uint8_t mark[MAX_INSTR + 1]);
+/* the loop is a copy of the sample's first bytes (how a MOD's loop from 0 is kept): 23Fx inverts both */
+int  sample_loop_twin(const Sample *smp);
 
 #ifdef __cplusplus
 }

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ilb.h"
+#include "test_inv.h"
 
 extern int  a_open(void *, const uint8_t *, uint32_t) __asm__("ilb_open");
 extern int  a_start(void *, int, int, uint32_t) __asm__("ilb_start");
@@ -37,15 +38,19 @@ int main(int argc, char **argv)
         a_set_echo(ctxbuf, echo_a, ECHO_FRAMES);
     }
     if (!ilb_start(&c, song, 1, 44100) || !a_start(ctxbuf, song, 1, 44100)) { fprintf(stderr, "no such song\n"); return 2; }
+    if (!inv_begin(filebuf, song)) { fprintf(stderr, "no memory\n"); return 2; }
     while (total < frames) {
         uint32_t k = 777, i;                                    /* an odd chunk: the ticks fall anywhere */
         if (k > frames - total) k = frames - total;
+        inv_turn(filebuf, song, 0);
         ilb_mix(&c, oc, k);
+        inv_turn(filebuf, song, 1);
         a_mix(ctxbuf, oa, k);
+        if (!inv_same(filebuf, song)) { fprintf(stderr, "DIFFERENT before frame %u: the inverted loops\n", (unsigned)(total + k)); return 1; }
         for (i = 0; i < k * 2; i++)
             if (oc[i] != oa[i]) { fprintf(stderr, "DIFFERENT at frame %u: C %d, assembler %d\n", total + i / 2, oc[i], oa[i]); return 1; }
         total += k;
     }
-    fprintf(stderr, "identical over %u frames\n", total);
+    fprintf(stderr, "identical over %u frames (%lu bytes of loops that change)\n", total, inv_total);
     return 0;
 }

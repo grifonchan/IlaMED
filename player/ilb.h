@@ -18,6 +18,10 @@
  *            256 = the editor's level of a song at 100%. 0 = the old rule, 512 >> headroom shift by track count)
  *            24 s8 OctaMED stereo separation -4..4 (the editor's: L -= R >> (5 - |sep|), R -= L >> (5 - |sep|); + when negative)
  *            32 u8 echo type (0 none, 1 echo, 2 cross echo, 3 SNES echo)  33 u8 depth (each repeat is 1/2^depth)  34 u16 delay in ms
+ *            26 u8 1 = ProTracker's 9xx: every 19xx moves the start of the instrument's sample on from where it is, before the row's
+ *            note and once more after it, until the next instrument number (files before IlaMED 0.66: 0)
+ *            28 u32 the loops that 23Fy changes (0 = none): records of 16 bytes, u32 loop offset in the file (0 = the list ends),
+ *            u32 offset of its copy, u32 length, u32 offset of its twin (0 = none: a loop from 0 is kept twice, both change)
  *            36 u8 level (SNES)  37 s8 feedback (SNES)  38 s8[8] FIR taps (SNES)   (the record is 48 bytes)
  *            The track table's volume byte: bit 7 = the track is not sent to the echo.
  *            12 u32 sequence (u16 per position: the block number)  16 u32 blocktab (blocks x u32)
@@ -31,6 +35,7 @@
  *              loop when it comes to its end or to the end of its own loop (players before IlaMED 0.63 ignore it)
  *              0x40 (no field) ProTracker's E9y without a note: the sample also starts again on this row's first tick
  *              (players before IlaMED 0.64 ignore it)
+ *              0x80 (no field) the row is a repetition (1E, ProTracker's EEx): 23Fy works on its first tick too
  *   instrument (28 bytes)  0 u32 sample data offset  4 u32 length in bytes (even)  8 u32 loop start  12 u32 loop length
  *            (0 = no loop; both even)  16 u16 Paula period of note C-2 (transposition and fine tune are in it), 22 u8 its fraction (1/256)
  *            18 u8 volume 0..64  19 s8 fine tune (-8..7, already in the period of C-2; 15xx replaces it)  20 u8 hold (ticks, 0 = none)  21 u8 decay (volume per tick)  22 u8 period fraction  23 u8 lowest period the instrument may play (0 = 16; 1 = a rendered chip
@@ -39,6 +44,8 @@
  *            the notes 1..36 (after transposition), ProTracker's own table; 0 = none, the period of C-2 is used (players before 0.64 always do)
  *            The sample data is signed 8-bit, 2-byte aligned.
  *
+ *   A song with 23Fy changes its samples while it plays, as in ProTracker: such a file must be in RAM that can be written (the
+ *   others are only read). ilb_start() puts the loops back as they were.
  *   The last 2 bytes of the file are zero: Paula plays them where a sample has no loop. The file must start at an even
  *   address (in chip RAM for the hardware player).
  *
@@ -46,7 +53,7 @@
  * 03 tone portamento, 04 vibrato, 08 hold/decay, 05 portamento + volume slide, 06 vibrato + volume slide, 07 tremolo, 09 ticks per line,
  * 0A/0D volume slide, 0B position jump, 0C volume, 0F tempo (01..F0 BPM) / pattern break (00) / stop (FE) / voice off (FF),
  * 11/12 fine slide up/down, 19 sample offset, 1F0y retrigger, 2C fine tempo, 2D OctaMED 8-channel tempo (1..10), 2E pan, 14 fine vibrato, 18 note cut, 1A/1B fine volume up/down, 1D break to row,
- * 15 fine tune of this note (-8..7, 1/8 semitone), 0FFD new pitch without striking the sample again.
+ * 23Fy invert loop (speed y, 0 off), 15 fine tune of this note (-8..7, 1/8 semitone), 0FFD new pitch without striking the sample again.
  */
 #ifndef ILB_H
 #define ILB_H
@@ -82,6 +89,9 @@ typedef struct IlbVoice {
     uint8_t  swap;                 /* the instrument whose loop follows at the end of the sample or of the loop (0 = none) */
     uint8_t  wave;                 /* 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform */
     uint8_t  delay, dnote, dinst, dvol;   /* 1Fx0: the cell's note, instrument and volume wait for tick x (0 = none) */
+    uint8_t  inv, inv_cnt;         /* 23Fy: speed, and what it has added up */
+    uint32_t inv_pos;              /* the byte of the loop inverted last */
+    uint32_t start;                /* where the instrument's sample starts (ProTracker's 9xx moves it), 0xFFFFFFFF = past its end */
 } IlbVoice;
 
 typedef struct Ilb {
@@ -104,6 +114,8 @@ typedef struct Ilb {
     uint32_t       rate, tick_len, tick_left;   /* mixer: output rate, frames per tick (24.8), left in this tick (24.8) */
     uint32_t       kstep;                       /* (PAL clock << 16) / rate */
     uint32_t       loops;                       /* how many times the song came to its end */
+    const uint8_t *invtab;                      /* the loops that 23Fy changes (NULL = none) */
+    uint8_t        ptstart;                     /* 19xx moves the start of the sample (ProTracker) */
     uint8_t        stopped;
     uint8_t        filter;                      /* 0FF8 / 0FF9 asked for the Amiga's filter: 1 off, 2 on; the Paula driver does it and clears it */
     IlbVoice       v[ILB_MAX_TRACKS];

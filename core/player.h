@@ -19,7 +19,8 @@
  *  2FE1-E6 echo depth (E1 = 1/64 .. E6 = 1/2, as OctaMED)   2FD0-D4/DC-DF OctaMED stereo separation
  *  0FF8 / 0FF9 the Amiga's filter off / on
  *  23xy ProTracker's Exy: 33y glissando (0 off), 34y / 37y waveform of vibrato / tremolo (0 sine, 1 ramp, 2 square, +4: a note
- *       does not restart it), that is 233y, 234y, 237y
+ *       does not restart it), that is 233y, 234y, 237y; 23Fy invert loop: the bytes of the instrument's loop are inverted one after
+ *       the other, y = speed (0 off); it works on copies made when the song starts, the song's samples stay as they are
  *  2Bxx tempo 240+xx BPM  2Cxx OctaMED SPD tempo (xx/0.264 BPM)
  *  2Dxx OctaMED 8-channel tempo xx = 1..10 (BPM 1953.125/(10+xx): a tick of 1.28 ms x (10+xx))
  * 2Exx track pan (signed: F0 left .. 00 .. 10 right)
@@ -70,6 +71,10 @@ typedef struct {
     int      vib_out, trem_out;
     int      arp_out;        /* arpeggio: temporary period offset (1/16 units) */
     uint32_t last_offset;    /* 19xx / 9xx memory (19 00 reuses it) */
+    uint32_t start;          /* ProTracker songs: where the instrument's sample starts now. A 9xx moves it on, for the notes without an
+                                instrument number and the retriggers that follow too; PT_PAST = past the end */
+    uint8_t  inv, inv_cnt;   /* 23Fy: speed, and what it has added up */
+    uint32_t inv_pos;        /* the byte of the loop inverted last */
     int      pan, pan_set;   /* 2E: pan -16..16 overrides the track pan */
     MedSynState syn;         /* OctaMED synth / hybrid instrument state */
     int      hold, decay;    /* OctaMED hold/decay of samples: hold ticks left (-1 off), decay per tick */
@@ -132,6 +137,11 @@ typedef struct {
     uint8_t    midi_ctl[16];     /* 05xx controller number */
     uint16_t   midi_preset[MAX_INSTR + 1];   /* 1Cxx: the instruments' presets while playing */
     int8_t     jam_midi[4][2];   /* keyboard preview on MIDI: channel, note (-1 none) */
+    /* 23Fy: the copies of the samples whose loops it changes, made by player_start() and freed by player_stop() */
+    int16_t   *inv[MAX_INSTR + 1];
+    const int16_t *inv_src[MAX_INSTR + 1];       /* what each is a copy of: an instrument edited meanwhile plays as it is */
+    uint32_t   inv_len[MAX_INSTR + 1];
+    uint8_t    inv_twin[MAX_INSTR + 1];
 } Player;
 
 void player_init(Player *p, Song *s, Mixer *m);

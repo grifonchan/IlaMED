@@ -29,6 +29,16 @@ int ilb_open(Ilb *p, const uint8_t *f, uint32_t size)
         nb = be16(f + so); sl = be16(f + so + 2);
         if (be32(f + so + 12) + 2 * sl > size || be32(f + so + 16) + 4 * nb > size || be32(f + so + 20) + 2u * f[so + 4] > size) return 0;
         for (j = 0; j < nb; j++) { uint32_t bo = be32(f + be32(f + so + 16) + 4 * j); if (bo + 2 > size || bo + 2 + 2 * be16(f + bo) > size) return 0; }
+        if (so + 32 <= size && be32(f + so + 28)) {      /* the loops that change, and their copies */
+            uint32_t e = be32(f + so + 28), n;
+            for (;; e += 16) {
+                if (e < so || e > size - 16) return 0;
+                if (!be32(f + e)) break;
+                n = be32(f + e + 8);
+                if (!n || n > size) return 0;
+                for (j = 0; j < 3; j++) if (j != 2 || be32(f + e + 12)) if (be32(f + e + (j == 2 ? 12 : 4 * j)) > size - n) return 0;
+            }
+        }
         for (j = 0; j < sl; j++) if (be16(f + be32(f + so + 12) + 2 * j) >= nb) return 0;
     }
     for (i = 1; i <= f[7]; i++) {                /* every instrument and its data */
@@ -98,6 +108,17 @@ int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
         if (len <= p->echo_cap) {
             p->echo_len = len; p->echo_on = 1;
             for (i = 0; i < len * 2; i++) p->echo_buf[i] = 0;
+        }
+    }
+    p->ptstart = p->song[26] & 1;
+    p->invtab = be32(p->song + 28) ? p->file + be32(p->song + 28) : 0;
+    if (p->invtab) {                             /* the loops as they were */
+        const uint8_t *e;
+        for (e = p->invtab; be32(e); e += 16) {
+            uint8_t *a = (uint8_t *)p->file + be32(e), *b = be32(e + 12) ? (uint8_t *)p->file + be32(e + 12) : a;
+            const uint8_t *c = p->file + be32(e + 4);
+            uint32_t n = be32(e + 8);
+            while (n--) *a++ = *b++ = *c++;
         }
     }
     p->sep = (int8_t)p->song[24];
@@ -190,6 +211,40 @@ static void next_smp(Ilb *p, IlbVoice *v)
     else if (v->len) trigger(p, v, 0xFFFFFFFFu);
 }
 
+/* 23Fy, once per tick but the first of a row (there only where the cell says so: a repeated row): the next byte of the loop is inverted when the speeds added up reach 128 */
+static const uint8_t inv_add[16] = { 0, 5, 6, 7, 8, 10, 11, 13, 16, 19, 22, 26, 32, 43, 64, 128 };
+static void invert_loop(Ilb *p, IlbVoice *v)
+{
+    const uint8_t *in, *e = p->invtab;
+    uint32_t lp;
+    if (!v->inv) return;
+    v->inv_cnt = (uint8_t)(v->inv_cnt + inv_add[v->inv]);
+    if (v->inv_cnt < 128) return;
+    v->inv_cnt = 0;
+    in = inst_rec(p, v->inst);
+    if (!in || !e) return;
+    lp = be32(in) + be32(in + 8);
+    for (; be32(e); e += 16) {
+        uint8_t *f = (uint8_t *)p->file;
+        if (be32(e) != lp) continue;
+        if (++v->inv_pos >= be32(e + 8)) v->inv_pos = 0;
+        f[lp + v->inv_pos] ^= 0xFF;
+        if (be32(e + 12)) f[be32(e + 12) + v->inv_pos] ^= 0xFF;
+        return;
+    }
+}
+
+/* ProTracker's 9xx: the start of the sample moves on from where it is */
+static void move_start(Ilb *p, IlbVoice *v)
+{
+    const uint8_t *in = inst_rec(p, v->inst);
+    uint32_t end = 0;
+    if (v->start == 0xFFFFFFFFu || !v->last_offset) return;
+    if (in) end = be32(in + 12) ? be32(in + 8) + be32(in + 12) : be32(in + 4);
+    v->start += v->last_offset;
+    if (v->start >= end) v->start = 0xFFFFFFFFu;
+}
+
 static int vclamp(int x) { return x < 0 ? 0 : x > 64 ? 64 : x; }
 
 static void volslide(IlbVoice *v, int arg)
@@ -248,6 +303,7 @@ static void set_inst(Ilb *p, IlbVoice *v, uint8_t inst)
     const uint8_t *in;
     v->inst = inst;
     in = inst_rec(p, inst);
+    v->start = 0; v->inv_pos = 0;
     if (in) v->vol = in[18];
 }
 
@@ -288,7 +344,7 @@ static void do_row(Ilb *p)
     for (t = 0; t < p->tracks; t++) {
         IlbVoice *v = &p->v[t];
         uint8_t mask = 0, note = 0, inst = 0, vcol = 0;
-        int k;
+        int k, nine = 0;
         uint32_t off = 0;
         v->cmd[0] = v->cmd[1] = 0; v->arg[0] = v->arg[1] = 0;
         if (t < n) {
@@ -302,13 +358,18 @@ static void do_row(Ilb *p)
         v->delay = 0; v->cut = 0;             /* a cut past the row's end never comes */
         for (k = 0; k < 2; k++) {
             if (v->cmd[k] == 0x1F && v->arg[k] >> 4) v->delay = v->arg[k] >> 4;
-            if (v->cmd[k] == 0x19) { if (v->arg[k]) v->last_offset = (uint32_t)v->arg[k] * 256; off = v->last_offset; }
+            if (v->cmd[k] == 0x19) { if (v->arg[k]) v->last_offset = (uint32_t)v->arg[k] * 256; off = v->last_offset; nine = p->ptstart; }
         }
         if (mask & 0x20) v->delay = 0;
         if (v->delay) { v->dnote = note; v->dinst = inst; v->dvol = vcol; note = inst = 0; mask &= (uint8_t)~2; }
         if (inst) set_inst(p, v, inst);
         if (mask & 0x20) next_smp(p, v);
         v->retrig = 0;
+        if (mask & 0x80) invert_loop(p, v);
+        if (p->ptstart) {
+            if (nine && note && note != NOTE_OFF) move_start(p, v);
+            off = v->start;
+        }
         if (note) note_on(p, v, note, (mask & 2) != 0, off);
         if (vcol) v->vol = vclamp(vcol - 1);
         for (k = 0; k < 2; k++) {
@@ -341,6 +402,7 @@ static void do_row(Ilb *p)
                 if (arg >> 4 == 3) v->wave = (uint8_t)((v->wave & ~8) | (arg & 15 ? 8 : 0));
                 else if (arg >> 4 == 4) v->wave = (uint8_t)((v->wave & ~7) | (arg & 7));
                 else if (arg >> 4 == 7) v->wave = (uint8_t)((v->wave & ~0x70) | (arg & 7) << 4);
+                else if (arg >> 4 == 15) { v->inv = (uint8_t)(arg & 15); invert_loop(p, v); }
                 break;
             case 0x2B: p->bpm = (uint16_t)(240 + arg); p->bpm100 = (uint32_t)p->bpm * 100; calc_tick_len(p); break;
             case 0x2D: if (arg) { uint32_t t = 10u + (arg > 10 ? 10 : arg); p->bpm100 = (390625u + t) / (2u * t); p->bpm = (uint16_t)(p->bpm100 / 100); calc_tick_len(p); } break;
@@ -354,7 +416,8 @@ static void do_row(Ilb *p)
             case 0x1D: p->next_row = (int16_t)arg; if (p->next_seq < 0) p->next_seq = (int16_t)(p->seq_pos + 1); break;
             }
         }
-        if ((mask & 0x40) && v->inst) trigger(p, v, 0);
+        if (nine) move_start(p, v);
+        if ((mask & 0x40) && v->inst) trigger(p, v, v->start);
         v->period = v->base;
         hold_peek(p, t);
         if (v->hold >= 0) hold_tick(v);
@@ -403,10 +466,11 @@ static void tick_fx(Ilb *p, IlbVoice *v)
 {
     int k;
     int32_t vib = 0, arp = 0, trem = 0;
+    invert_loop(p, v);
     if (v->delay && p->tick == v->delay) {
         v->delay = 0;
         if (v->dinst) set_inst(p, v, v->dinst);
-        if (v->dnote) note_on(p, v, v->dnote, v->dinst != 0, 0);
+        if (v->dnote) note_on(p, v, v->dnote, v->dinst != 0, v->start);
         if (v->dvol) v->vol = vclamp(v->dvol - 1);
     }
     for (k = 0; k < 2; k++) {
@@ -440,7 +504,7 @@ static void tick_fx(Ilb *p, IlbVoice *v)
         }
     }
     if (v->cut && p->tick == v->cut) { v->vol = 0; v->cut = 0; }
-    if (v->retrig && p->tick % v->retrig == 0 && v->inst) trigger(p, v, 0);
+    if (v->retrig && p->tick % v->retrig == 0 && v->inst) trigger(p, v, v->start);
     if (v->hold >= 0) hold_tick(v);
     v->period = clamp_period(v, v->base + vib + arp);
     v->vout = vclamp(v->vol + trem);
