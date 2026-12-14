@@ -261,6 +261,7 @@ static int cmd_compact(const char *in, const char *out, const char *cols, int kb
     vgm_analyse(&v, &o, &r);
     memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col);
     c.max_bytes = kb * 1000; c.keep_order = getenv("ILA_V2C_ORDER") != NULL;
+    c.both_sides = getenv("ILA_V2C_BOTH") != NULL;
     if (!cols || !strcmp(cols, "auto")) {  /* the proposal */
         cols = "";
         if (!v2s_compact_propose(&v, &o, &r, &c)) { fprintf(stderr, "%s\n", r.msg); vgm_free(&v); return 1; }

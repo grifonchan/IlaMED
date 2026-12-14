@@ -123,11 +123,40 @@ il player dà FM e PCM a guadagno 1,00; nei moduli il PCM è allineato con `chan
 - Compatto, voce PCM da sola: il campione si ferma a 0,5 s anche se il chip continua (limite di prima, vale per tutti i chip a
   campioni). Con `*` sulla colonna (`K007232:2*`) resta intero: su 83 un po' più vicino all'arcade, 26 KB in più.
 
+## 2f. Fedeltà contro il chip: che cosa è andato storto il 14-12-2026
+
+Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'ascolto su Pocket Gal. Regole che ne vengono:
+
+- **Passa-alto sui campioni solo per le voci PSG.** Sull'OPL (mezze sinusoidi, con una continua che cambia) spostava il punto in cui
+  una nota "finisce": lead tagliato a 70,0 s, lasciando scoperta la cassa. L'orecchio: "c'è un ponk". Il difetto vero era il
+  **silenzio**, non un colpo: cercare anche ciò che manca.
+- **Raddoppio della voce sola (`both_sides`): spento di serie.** La versione che copiava anche a metà nota perdeva note (11 su
+  Pocket Gal: la copia scriveva sopra la nota successiva, anticipata sulla riga prima), mandava volumi sul campione sbagliato e
+  produceva scalini. Ora, se richiesto, copia solo note intere su una traccia che non ha niente da fare. I moduli approvati non ce
+  l'hanno. Anche così un lato può restare solo: il controllo "silent alone: never" di `ponk.py` i file approvati non lo passano.
+- **`tools/premix/fidelity.py`**: ogni canale di Paula contro le voci del chip della sua colonna (accoppiamento, ritardo e guadagno
+  trovati da sé, tutti e due in alternata). Elenca tagli di colpo, colpi sotto i 200 Hz, scalini, livelli a ±6 dB, spettro.
+  Anche i file approvati hanno tagli (casse che finiscono prima): si giudica **contro il modulo approvato**, `--ref`, ed esce con 1
+  se c'è un taglio o un colpo che quello non ha. I moduli bocciati escono con 1 (21: 70,0 s).
+- Una modifica al convertitore si confronta **byte per byte** con i moduli approvati; dove cambia, `fidelity.py --ref` e un WAV.
+- Il riferimento per la continua è l'uscita in alternata: il chip emulato ha anch'esso i suoi scalini quando le voci si fermano.
+- Vibrato: la fase di 04 parte verso il basso, quella del chip verso l'alto (approvato così all'ascolto su Psychic 5).
+- Il tempo oltre 255 BPM va bene per i player ILBK (68000, C, assembler: provati a 384 BPM), non per un MOD: l'export si ferma a 255.
+- Difetto noto, non corretto: una riga divisa con `09` (note in ritardo) fa uno slide in meno per ogni taglio; con 2 tick per riga
+  una coda può non scendere più.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |
 |---|---|---|
 | Mancano parti intere di un accordo, con "0 note perse" (giochi con campioni PCM) | nel premix il loop chiudeva ogni voce non in loop dopo l'attacco (0,12 s), e un campione già iniziato veniva ricostruito dall'inizio della nota: silenzio | una voce di chip a campioni si prende da quello che il chip suona in quel momento, e un accordo con un campione lungo non va in loop (14-12-2026, Chequered Flag 82; Pocket Gal invariato, byte per byte) |
+| Un PONK a ogni inizio o taglio di nota (voci PSG) | il campione porta una componente continua: onde PSG da 0 in su | passa-alto a 20 Hz a fase nulla **solo sulle voci PSG** (vedi 2f) |
+| Il lead si azzittisce di colpo e resta un PONK di cassa (Pocket Gal 21, 70 s) | passa-alto anche sulle voci OPL: senza la continua il rilascio sembrava finito e la nota veniva tagliata | niente passa-alto fuori dal PSG (2f) |
+| La musica è tutta da un lato per un tratto | su Paula ogni traccia sta tutta da un lato | colonne scelte bene; a richiesta (`ILA_V2C_BOTH=1`) la nota rimasta sola si raddoppia (2f) |
+| La nota legata resta all'altezza di prima, il brano è "povero" | il vibrato del driver non sta mai fermo 45 ms: il cambio di nota sotto non si vedeva, e il vibrato veniva buttato | `make_notes` cerca prima i vibrati e li toglie dai campioni; il modulo li rifà con 04 / 06 / 14 |
+| Un colpo isolato 7-8 dB troppo forte | due note della stessa colonna accavallate di pochi ms diventavano un accordo | una nota che continua meno di 20 ms nel tempo dell'altra è finita |
+| Slide e vibrato non lavorano (righe di 26-40 ms) | 1-2 tick per riga | sotto i 40 ms per riga quanti tick dà un tempo di 400 BPM |
+| Una nota fino a 6 dB troppo forte | nota anticipata: il volume risultava impostato senza essere mai scritto | `cur` cambia solo dove si scrive una cella |
 | Un "bonk" isolato dopo un silenzio, poi il resto | attacchi divisi: due colonne partono a un tick (20 ms) di distanza, perché il driver scrive le note di uno stesso istante in circa 15 ms | quello che parte entro 16 ms va sullo stesso tick (`start_ticks`) |
 | Strumento che "distorce", accordo stonato | loop di 30-47 ms: ogni voce arrotondata a cicli interi, fino a 62 centesimi | loop che chiude tutte le voci, fino a 150 ms; il limite di KB non lo accorcia |
 | Piatto che diventa un "ponk" | campione a 8 kHz, o preso da un'altezza rara | fino a 16,8 kHz se è corto e ripetuto; altezza più suonata, se vicina e altrettanto lunga |
@@ -168,6 +197,9 @@ il player dà FM e PCM a guadagno 1,00; nei moduli il PCM è allineato con `chan
 Nessuno basta da solo. Vanno rifatti su **tutti** i brani dopo ogni modifica alle regole.
 
 1. Suonare quello che suona la macchina: `ilarender a500` (68000) o `ilbplay`, non il render dell'editor, che nasconde i difetti.
+1b. **`python3 tools/premix/ponk.py build/host/ilarender brano.ilb SECONDI`** su ogni modulo, prima di ogni ascolto: deve uscire con 0
+   ; "silent alone" dice quando un lato tace da solo. Poi `fidelity.py`
+   con `--ref` sul modulo approvato (2f).
 2. `tools/premix/check.py starts`: attacchi divisi, 0 o quanti ne ha l'originale.
 3. `tools/premix/check.py loop`: secondo giro uguale al primo (WAV lungo due giri).
 4. `holes.py` (buchi da 25 ms, ogni canale contro le sue voci; attenzione all'ordine dei canali) e `worst.py` (quarti di secondo).

@@ -30,6 +30,7 @@ typedef struct V2COptions {
     int     max_bytes;                    /* the ILBK file's limit, 0 = none */
     int     keep_order;                   /* 1: the columns are Paula channels 1-4 as given (always, over 4 columns); 0: the first three are
                                            * arranged so that left (1, 4) and right (2, 3) are about as loud */
+    int     both_sides;                   /* 1: a note that plays while the other side is silent is doubled there, half each */
 } V2COptions;
 
 typedef struct {
@@ -38,6 +39,8 @@ typedef struct {
     int      fits;                        /* 0: too big even so (the song is the smallest there is) */
     int      notes, lost;                 /* notes of the chosen channels, and those that could not be played */
     int      sounds, mixes;
+    double   row, s0;                     /* the grid: a row in 44.1 kHz samples, and where the first one is */
+    double   gain;                        /* volume 64 with a full sample = 127 x 64 / gain of the chip's level */
 } V2CReport;
 
 /* channels and notes: first vgm_analyse(), then the columns. Converts into an empty song. o: range, row_samples */

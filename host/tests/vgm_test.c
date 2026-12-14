@@ -423,6 +423,12 @@ static int compact_test(void)
     printf("compact: %s\n", r.msg);
     if (s->tracks != 4 || cr.notes != 60 || cr.lost || cr.mixes != 1 || cr.sounds != 2 || !cr.fits) { printf("compact FAIL: %d tracks, %d notes, %d lost, %d chords, %d sounds\n", s->tracks, cr.notes, cr.lost, cr.mixes, cr.sounds); fails++; }
     for (i = 1; i <= cr.sounds; i++) loop += s->instr[i].smp.loop_len > 0;
+    for (i = 1; i <= cr.sounds; i++) {   /* a square swings from 0 up: a sample that keeps that level thumps at every cut */
+        const Sample *m = &s->instr[i].smp;
+        double sum = 0, peak = 1;
+        for (k = 0; k < (int)m->length; k++) { double v = m->data[k]; sum += v; if (fabs(v) > peak) peak = fabs(v); }
+        if (m->length && fabs(sum / m->length) > .1 * peak) { printf("compact offset FAIL: sample %d sits at %.0f of peak %.0f\n", i, sum / m->length, peak); fails++; }
+    }
     if (loop != 2) { printf("compact FAIL: %d sounds of 2 with a loop\n", loop); fails++; }
     for (i = 0; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) { const Cell *q = block_cell(s->blocks[i], k / 4, k & 3); if (q->cmd2 == 0x0B) jump = q->arg2; }
     if (jump != 1) { printf("compact FAIL: goes back to block %d, not 1\n", jump); fails++; }
@@ -478,10 +484,83 @@ static int compact_loop_test(void)
     memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col); c.keep_order = 1;
     memset(&r, 0, sizeof r);
     if (!v2s_compact_propose(&v, &o, &r, &c)) { printf("compact loop propose FAIL: %s\n", r.msg); return 1; }
+    c.both_sides = 1;
     if (!v2s_compact(&v, &o, &c, s, &r, &cr)) { printf("compact loop FAIL: %s\n", r.msg); return 1; }
     for (i = 0; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) { const Cell *q = block_cell(s->blocks[i], k / 4, k & 3); if (q->cmd2 == 0x0B) jump = q->arg2; }
-    for (i = jump; i < s->num_blocks; i++) for (k = 0; k < 4 * s->blocks[i]->rows; k++) notes += block_cell(s->blocks[i], k / 4, k & 3)->note > 0;
+    /* one voice alone: it is doubled on the other side (tracks 1 and 4 left, 2 and 3 right), else one ear is mute */
+    for (i = jump; i < s->num_blocks; i++) for (k = 0; k < s->blocks[i]->rows; k++) {
+        int l = block_cell(s->blocks[i], k, 0)->note || block_cell(s->blocks[i], k, 3)->note;
+        int r = block_cell(s->blocks[i], k, 1)->note || block_cell(s->blocks[i], k, 2)->note;
+        notes += l || r;
+        if (l != r) { printf("compact sides FAIL: block %d row %d plays on one side only\n", i, k); fails++; k = s->blocks[i]->rows - 1; }
+    }
     if (jump != 1 || notes != 32) { printf("compact loop FAIL: back to block %d, %d notes of 32 from there to the end\n", jump, notes); fails++; }
+    song_free(s); vgm_free(&v); buf_free(&b);
+    return fails;
+}
+
+/* A driver's vibrato with a note slurred under it (no key on), and a scrap of a note that ends 2 ms into the next one
+ * of its column: the slurred note must be there, the swing played by an effect, the scrap not made into a chord; a row
+ * of 31 ms gets 4 ticks (up to 400 BPM) */
+static void opn_freq(IlaBuf *b, int c, double semis)           /* a YM2612 at 7670453 Hz, block 4: semitones over A4 */
+{
+    int f = (int)(440 * pow(2, semis / 12) * 144 * (1 << 20) / 7670453 / 8 + .5);
+    opn_w(b, 0, 0xA4 + c, 4 << 3 | f >> 8); opn_w(b, 0, 0xA0 + c, f & 255);
+}
+static int compact_driver_test(void)
+{
+    static V2SReport r;
+    IlaBuf b;
+    VgmFile v;
+    V2SOptions o;
+    V2COptions c;
+    V2CReport cr;
+    Song *s = song_new();
+    char err[96];
+    int i, k, fails = 0, vib = 0;
+    uint32_t t = 0;
+    Mixer mx;
+    Player p;
+    int16_t *out;
+    double f1, f2;
+    buf_init(&b);
+    buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+    wr_le32(b.data + 0x08, 0x171); wr_le32(b.data + 0x2C, 7670453); wr_le32(b.data + 0x34, 0x100 - 0x34);
+    opn_voice(&b, 0); opn_voice(&b, 1); opn_voice(&b, 2);
+    opn_freq(&b, 0, 0); opn_w(&b, 0, 0x28, 0xF0);
+    for (i = 0; i < 90; i++) {                          /* 13 ms a step, a swing of +-0.3 semitones every 12; +4 from step 45 */
+        opn_freq(&b, 0, (i < 45 ? 0 : 4) + .3 * sin(i * 6.283185307 / 12));
+        wait_n(&b, 576); t += 576;
+    }
+    opn_w(&b, 0, 0x28, 0); wait_n(&b, 4410);
+    opn_freq(&b, 1, 7); opn_w(&b, 0, 0x28, 0xF1); wait_n(&b, 8000);          /* a note that goes on 13 ms ... */
+    opn_freq(&b, 2, -5); opn_w(&b, 0, 0x28, 0xF2); wait_n(&b, 600);          /* ... into the next one */
+    opn_w(&b, 0, 0x28, 1); wait_n(&b, 8820); opn_w(&b, 0, 0x28, 2); wait_n(&b, 4410);
+    opn_freq(&b, 1, 7); opn_w(&b, 0, 0x28, 0xF1); wait_n(&b, 200);           /* a scrap on the same row as the next */
+    opn_freq(&b, 2, -5); opn_w(&b, 0, 0x28, 0xF2); wait_n(&b, 88);
+    opn_w(&b, 0, 0x28, 1); wait_n(&b, 8820); opn_w(&b, 0, 0x28, 2); wait_n(&b, 4410);
+    t += 4410 + 8000 + 600 + 8820 + 4410 + 200 + 88 + 8820 + 4410;
+    buf_u8(&b, 0x66);
+    wr_le32(b.data + 0x04, b.size - 4); wr_le32(b.data + 0x18, t);
+    if (!vgm_parse(&v, b.data, b.size, err, sizeof err)) { printf("compact driver parse FAIL: %s\n", err); return 1; }
+    v2s_defaults(&o); o.row_samples = 1364;
+    memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col); c.keep_order = 1;
+    memset(&r, 0, sizeof r);
+    vgm_analyse(&v, &o, &r);
+    for (i = 0; i < r.nchan; i++) if (r.chan[i].ch < 3) c.col[i] = r.chan[i].ch ? 1 : 0;
+    if (!v2s_compact(&v, &o, &c, s, &r, &cr)) { printf("compact driver FAIL: %s\n", r.msg); return 1; }
+    for (i = 0; i < s->num_blocks; i++) for (k = 0; k < s->blocks[i]->rows; k++) {
+        const Cell *q = block_cell(s->blocks[i], k, 0);
+        vib += q->cmd == 0x04 || q->cmd == 0x14 || q->cmd == 0x06;
+    }
+    out = (int16_t *)malloc(44100 * 2 * 4);
+    mixer_init(&mx, 44100, 1024); player_init(&p, s, &mx); player_start(&p, PLAY_SONG, 0, 0, 0); player_render(&p, out, 44100 * 2);
+    f1 = pitch(out + 8000 * 2, 14000, 44100); f2 = pitch(out + 34000 * 2, 14000, 44100);
+    if (fabs(12 * log(f2 / (f1 + 1e-9) + 1e-9) / log(2) - 4) > .8) { printf("compact legato FAIL: %.1f then %.1f Hz, the note slurred 4 semitones up under a vibrato is not there\n", f1, f2); fails++; }
+    player_stop(&p); mixer_free(&mx); free(out);
+    if (vib < 20) { printf("compact vibrato FAIL: %d rows with a vibrato\n", vib); fails++; }
+    if (cr.mixes) { printf("compact overlap FAIL: %d chords made of notes that only run into each other\n", cr.mixes); fails++; }
+    if (s->tpl != 4 || s->bpm <= 255 || s->bpm > 400) { printf("compact ticks FAIL: %d ticks a row, %d BPM\n", s->tpl, s->bpm); fails++; }
     song_free(s); vgm_free(&v); buf_free(&b);
     return fails;
 }
@@ -491,7 +570,7 @@ int main(int argc, char **argv)
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test();
+        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test() + compact_driver_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

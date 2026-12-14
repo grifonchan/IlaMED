@@ -700,6 +700,12 @@ Per metterlo in un gioco: **Export ILBK** (sezione 22).
 
 **Chip a campioni** (K007232, QSound, OKI, SegaPCM): conviene mettere `*` (*whole*) sulle loro voci. Senza, un suono da solo si ferma a mezzo secondo anche se il chip continua. Costa qualche decina di KB.
 
+**Vibrato e legati**: il vibrato che il driver suona riscrivendo la frequenza viene riconosciuto, tolto dai campioni e rifatto con i comandi **04**, **06** (con lo slide di volume) o **14** (se è piccolo); le note legate sotto il vibrato suonano alla loro altezza. Se due note della stessa colonna si accavallano per meno di 20 ms, la prima finisce lì invece di formare un accordo.
+
+**Righe corte e tempo**: con righe di 40 ms o meno il modulo usa più tick per riga, fino a un tempo di 400 BPM. I player dei giochi e l'editor lo suonano; l'export in **MOD si ferma a 255 BPM**, quindi un modulo così non va esportato in MOD.
+
+**Voce sola su un lato**: su Paula ogni traccia sta da un lato. Con `ILA_V2C_BOTH=1` (solo da riga di comando) una nota che suona mentre l'altro lato tace viene raddoppiata su una traccia libera di quel lato, a metà volume per parte; solo note intere e solo dove la traccia non ha altro da fare. Di serie è spento.
+
 **Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note); con due chip uguali `K007232#2:1` indica il primo canale del secondo. L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
 
 **Da 5 a 8 colonne (solo da riga di comando)**: il brano ha altrettante tracce e il player dei giochi le mixa mentre suona. È per
