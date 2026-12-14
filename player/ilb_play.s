@@ -8,6 +8,7 @@
 ;   ilb_stop(ctx)    ilb_set_master(ctx, vol)    ilb_tick_hz100(ctx) -> d0 = ticks per second x 100
 ;   ilb_tick(ctx)                      one tick of the song
 ;   ilb_mix(ctx, out, frames)          frames of 16-bit stereo (L, R, L, R...) from the software mixer
+;   ilb_set_linear(ctx, on)            1 = the mixer interpolates between two samples (after ilb_open, which sets 0)
 ;   ilb_paula_update(ctx)              after ilb_tick(): sends the first 4 voices to the hardware (file in chip RAM)
 ;   ilb_paula_init()  ilb_paula_off()
 ; Paula timing is not here: the CIA-B timer interrupt exists only in C (ilb_cia.c; link it, or write the same in asm:
@@ -70,6 +71,13 @@ c_pr2           rs.w 1
 c_puse          rs.l 1          ; the packed sums of the voice being mixed
 c_ptstart       rs.b 1          ; 19xx moves the start of the sample (ProTracker)
 c_wide          rs.b 1          ; the 32-bit sums of this chunk are in use
+c_lin           rs.b 1          ; the mixer interpolates
+                rs.b 3
+c_lv            rs.w 1          ; the gains of the voice being interpolated
+c_rv            rs.w 1
+        ifne    c_lv&3
+        fail    "c_lv is not on a long word"
+        endc
 c_ebuf          rs.l 1
 c_ecap          rs.l 1
 c_elen          rs.l 1
@@ -134,9 +142,9 @@ ILB_CTX_SIZE    equ c_vtab+ILB_VTABS*256*4
 ILB_CTX_PAULA   equ c_acc                       ; enough when only Paula plays (ilb_start with rate 0, no ilb_mix)
 
         xdef    ILB_CTX_SIZE,ILB_CTX_PAULA
-        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_echo_frames,_ilb_set_echo_buffer
+        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_set_linear,_ilb_echo_frames,_ilb_set_echo_buffer
         xdef    _ilb_paula_init,_ilb_paula_update,_ilb_paula_off
-        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_echo_frames,ilb_set_echo_buffer
+        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_set_linear,ilb_echo_frames,ilb_set_echo_buffer
         xdef    ilb_paula_init,ilb_paula_update,ilb_paula_off
 
         section ilb_code,code
@@ -1542,6 +1550,7 @@ ilb_open:
         bhi   .bad
         move.l  a0,c_file(a1)
         move.l  d1,c_size(a1)
+        clr.b   c_lin(a1)
         move.b  #1,c_stopped(a1)
         rts
 .bad:   moveq   #0,d0
@@ -1750,6 +1759,16 @@ ilb_start:
 .out:   movem.l (sp)+,REGS
         rts
 
+; ilb_set_linear(ctx, on)
+_ilb_set_linear:
+ilb_set_linear:
+        move.l  4(sp),a0
+        tst.l   8(sp)
+        sne     d0
+        neg.b   d0
+        move.b  d0,c_lin(a0)
+        rts
+
 ; ---- the software mixer -----------------------------------------------------------------------------------
 ; The result is ilb.c's, sample for sample, without its two multiplications a sample: a voice's samples go through a table of its two
 ; gains (256 longs, left << 16 + right), so that one read and one add do both sides. The packed sums are exact as long as the gains in
@@ -1819,6 +1838,9 @@ ilb_mix:
         clr.l   c_pl2(a5)
         clr.b   c_wide(a5)
         clr.b   c_pass(a5)
+        tst.b   c_lin(a5)
+        beq   .pass
+        bsr     packflush               ; interpolating, only the 32-bit sums are used: they start from 0
 .pass:  lea     c_voices(a5),a2         ; pass 0: the voices sent to the echo (all of them when there is none), pass 1: the dry ones
         moveq   #0,d4
 .vo:    cmp.b   c_tracks(a5),d4
@@ -1842,8 +1864,14 @@ ilb_mix:
         tst.b   c_eon(a5)
         beq   .out
         bsr     packflush
+        tst.b   c_lin(a5)
+        beq   .ec
+        bsr     lindown
         bsr     echo
-        move.b  #1,c_pass(a5)
+        bsr     linup
+        bra   .ecd
+.ec:    bsr     echo
+.ecd:   move.b  #1,c_pass(a5)
         bra   .pass
 .out:   tst.b   c_wide(a5)
         bne   .gen
@@ -1909,7 +1937,10 @@ ilb_mix:
         rts
 .cpos:  move.w  #32767,d0
         rts
-.gen:   bsr     packflush
+.gen:   tst.b   c_lin(a5)
+        beq   .gen1
+        bsr     lindown
+.gen1:  bsr     packflush
         move.b  c_sep(a5),d0
         beq   .nosep
         ext.w   d0
@@ -2217,6 +2248,39 @@ echo_snes:
         movem.l (sp)+,d2-d7/a0-a4/a6
         rts
 
+; interpolating, the sums have 8 bits of fraction: taken away (rounded) and given back, d6 = frames. uses d0-d3, a0
+lindown:
+        lea     c_acc(a5),a0
+        move.l  #128,d2
+        move.l  d6,d3
+        subq.l  #1,d3
+.l:     move.l  (a0),d0
+        move.l  4(a0),d1
+        add.l   d2,d0
+        add.l   d2,d1
+        asr.l   #8,d0
+        asr.l   #8,d1
+        move.l  d0,(a0)+
+        move.l  d1,(a0)+
+        dbra    d3,.l
+        rts
+linup:
+        lea     c_acc(a5),a0
+        move.l  d6,d3
+        add.l   d3,d3
+        subq.l  #1,d3
+.l:     move.l  (a0),d0
+        cmp.l   #$7fffff,d0
+        ble   .a
+        move.l  #$7fffff,d0
+.a:     cmp.l   #-$7fffff,d0
+        bge   .b
+        move.l  #-$7fffff,d0
+.b:     lsl.l   #8,d0
+        move.l  d0,(a0)+
+        dbra    d3,.l
+        rts
+
 ; a0 = packed sums, d6 = frames: they start from $8000 (the right side never borrows from the left one). uses d0, d1
 packfill:
         move.l  a0,-(sp)
@@ -2325,6 +2389,8 @@ mixvoice:
         mulu.w  c_gain(a5),d1
         lsr.l   #8,d1
         move.l  d1,d7                   ; right gain
+        tst.b   c_lin(a5)
+        bne     mixline
         cmp.l   #256,d3
         bhi     mixwide
         cmp.l   #256,d7
@@ -2548,6 +2614,147 @@ mixwide:
         add.l   a6,a3
         move.l  v_smp(a2),a1
         bra   .in
+.end:   clr.l   v_smp(a2)
+.save:  move.l  d2,v_pos(a2)
+        and.l   #$ffff,d5
+        move.l  d5,v_frac(a2)
+        movem.l (sp)+,d4/d6/d7/a3/a4/a6
+        rts
+
+; a voice with a straight line between its samples (gains d3, d7): ilb.c's mix_linear, bit for bit. The multiplications are done once for
+; each sample of the source, then an output frame is four additions. mixvoice's registers are on the stack
+mixline:
+        move.w  d3,c_lv(a5)
+        move.w  d7,c_rv(a5)
+        lea     c_acc(a5),a0
+        move.l  d6,d7
+        subq.l  #1,d7                   ; frames left - 1
+        move.l  v_pos(a2),d2
+        move.l  v_frac(a2),d5
+        move.l  v_step(a2),d4
+        moveq   #0,d6
+        move.w  d4,d6                   ; fraction of the step
+        clr.w   d4
+        swap    d4                      ; whole bytes of the step
+        move.l  v_llen(a2),a6
+        move.l  a6,d0
+        beq   .nl
+        move.l  v_lstart(a2),a3
+        add.l   a6,a3                   ; end of the loop
+        bra   .le
+.nl:    move.l  v_len(a2),a3
+.le:    move.l  v_smp(a2),a1
+        tst.l   d4
+        bne     .fast
+.seg:   cmp.l   a3,d2                   ; slower than the output: several frames between a sample and the next one
+        bhs     .wrap
+.in:    bsr     .pair
+        move.w  d6,d4
+        lsr.w   #1,d4
+        muls.w  d1,d4
+        asr.l   #8,d4                   ; what a frame adds, before the gains
+        move.w  d5,d0
+        lsr.w   #1,d0
+        muls.w  d1,d0
+        asr.l   #7,d0
+        add.l   d3,d0                   ; where this frame is
+        move.w  c_lv(a5),d1
+        cmp.w   c_rv(a5),d1
+        bne   .two
+        muls.w  d1,d0                   ; in the middle: both sides are the same
+        muls.w  d1,d4
+        add.l   d4,d4
+.m:     add.l   d0,(a0)+
+        add.l   d0,(a0)+
+        add.l   d4,d0
+        add.w   d6,d5
+        dbcs    d7,.m
+        bcc     .save                   ; no more frames
+        addq.l  #1,d2
+        dbra    d7,.seg
+        bra     .save
+.two:   move.l  d0,d1
+        move.l  d4,d3
+        muls.w  c_lv(a5),d0
+        muls.w  c_rv(a5),d1
+        muls.w  c_lv(a5),d3
+        muls.w  c_rv(a5),d4
+        add.l   d3,d3
+        add.l   d4,d4
+.t:     add.l   d0,(a0)+
+        add.l   d1,(a0)+
+        add.l   d3,d0
+        add.l   d4,d1
+        add.w   d6,d5
+        dbcs    d7,.t
+        bcc     .save
+        addq.l  #1,d2
+        dbra    d7,.seg
+        bra     .save
+
+.fast:  cmp.l   a3,d2                   ; faster: every frame has its own two samples
+        bhs     .wrap
+.fin:   bsr     .pair
+        move.w  d5,d0
+        lsr.w   #1,d0
+        muls.w  d1,d0
+        asr.l   #7,d0
+        add.l   d3,d0
+        move.w  d0,d1
+        muls.w  c_lv(a5),d0
+        muls.w  c_rv(a5),d1
+        add.l   d0,(a0)+
+        add.l   d1,(a0)+
+        add.w   d6,d5
+        addx.l  d4,d2
+        dbra    d7,.fast
+        bra     .save
+
+; d3 = the sample at d2 * 256, d1 = the next one - this one. uses d0, a4
+.pair:  move.b  (a1,d2.l),d3
+        extb.l  d3
+        move.l  d2,d0
+        addq.l  #1,d0
+        cmp.l   a3,d0
+        bhs   .last
+        move.b  (a1,d0.l),d1
+        extb.l  d1
+.pd:    sub.l   d3,d1
+        lsl.l   #8,d3
+        rts
+.last:  moveq   #0,d1                   ; after the sound: silence
+        tst.b   v_swap(a2)
+        bne   .same
+        move.l  a6,d0
+        beq   .pd
+        move.l  v_lstart(a2),a4
+        move.b  (a1,a4.l),d1            ; after the loop's end: its start
+        extb.l  d1
+        bra   .pd
+.same:  move.l  d3,d1
+        bra   .pd
+
+.wrap:  tst.b   v_swap(a2)
+        bne   .sw
+        move.l  a6,d0
+        beq     .end                    ; no loop: the sample is over
+        sub.l   a6,d2
+        bra   .back
+.sw:    sub.l   a3,d2                   ; another sound follows, from its loop
+        bsr     take_swap
+        beq     .end
+        move.l  v_llen(a2),a6
+.sl:    cmp.l   a6,d2
+        blo   .sd
+        sub.l   a6,d2
+        bra   .sl
+.sd:    move.l  v_lstart(a2),a3
+        add.l   a3,d2
+        add.l   a6,a3
+        move.l  v_smp(a2),a1
+.back:  tst.w   v_step(a2)              ; (the whole bytes of the step)
+        bne     .fin
+        bra     .in
 .end:   clr.l   v_smp(a2)
 .save:  move.l  d2,v_pos(a2)
         and.l   #$ffff,d5

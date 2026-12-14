@@ -117,6 +117,7 @@ typedef struct Ilb {
     const uint8_t *invtab;                      /* the loops that 23Fy changes (NULL = none) */
     uint8_t        ptstart;                     /* 19xx moves the start of the sample (ProTracker) */
     uint8_t        stopped;
+    uint8_t        linear;                      /* the mixer interpolates: ilb_set_linear() */
     uint8_t        filter;                      /* 0FF8 / 0FF9 asked for the Amiga's filter: 1 off, 2 on; the Paula driver does it and clears it */
     IlbVoice       v[ILB_MAX_TRACKS];
     int32_t        acc[ILB_CHUNK * 2];          /* the mixer's sums (a chunk of frames) */
@@ -139,6 +140,9 @@ void ilb_tick(Ilb *p);
  * next loop of the channel. Returns 0 when what follows is silence */
 int  ilb_take_swap(const Ilb *p, IlbVoice *v);
 uint32_t ilb_tick_hz100(const Ilb *p);       /* ticks per second x 100 (BPM * 2 / 5) */
+/* the mixer's way between two samples: 0 = the nearest one, as Paula (ilb_open sets it), 1 = a straight line between them: less noise,
+ * more CPU. For machines that mix everything (RTG, AHI), with samples at a high rate. After ilb_open(); it stays for every song */
+void ilb_set_linear(Ilb *p, int on);
 /* software mixer: frames of 16-bit stereo (L, R interleaved) */
 void ilb_mix(Ilb *p, int16_t *out, uint32_t frames);
 

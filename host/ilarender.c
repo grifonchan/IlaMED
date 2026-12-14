@@ -17,6 +17,10 @@
  *                                                channel -7 = dB, * = kept whole; "name:ch" for another chip.
  *                                                Five to eight columns = as many tracks, mixed by the player (AGA
  *                                                machines): 5 plays on Paula 1 with column 1, 6 on 2, 7 on 3, 8 on 4
+ *   (ILA_LINEAR=1 ilarender ilbplay ...: the player's mixer that interpolates, ilb_set_linear)
+ *   ilarender gamehq <folder of VGMs> <new folder>   a whole game for machines that mix in software (RTG, FamiOS): every
+ *                                                VGM converted in full at 44100 Hz (.ilmd and .ilb), then a table: tracks,
+ *                                                KB, level against the original, peak
  *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
  *
  * License: GPL-2.0-or-later
@@ -37,6 +41,9 @@
 #include "fmt_medexp.h"
 #include "../core/spc/spc.h"
 #include <stdio.h>
+#include <dirent.h>
+#include <math.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
@@ -498,6 +505,160 @@ static int cmd_bake(const char *in, const char *out, uint32_t a500_hz)
     return ok ? 0 : 1;
 }
 
+/* ---- gamehq: the music of a game for machines that mix in software (docs/CONVERSIONI.md, section 2c) ---- */
+static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int is_vgm_name(const char *n)
+{
+    const char *e = strrchr(n, '.');
+    return n[0] != '.' && e && (e[1] | 32) == 'v' && (e[2] | 32) == 'g' && ((e[3] | 32) == 'm' || (e[3] | 32) == 'z') && !e[4];
+}
+static double level_db(const int16_t *s, uint32_t frames)
+{
+    double e = 0;
+    uint32_t i;
+    for (i = 0; i < frames * 2; i++) e += (double)s[i] * s[i];
+    return e > 0 ? 10 * log10(e / (frames * 2.0) / (32768.0 * 32768.0)) : -120;
+}
+
+/* one song: 1 = done. The table's line is printed, its level against the original given back */
+static int gamehq_song(const char *in, const char *stem, const char *out, double *diff, uint32_t *bytes)
+{
+    uint32_t n, size = 0, frames, pos = 0, i, clipped = 0;
+    uint8_t *d = ila_load_file(in, &n), *img = NULL;
+    VgmFile v;
+    VgmPlayer vp;
+    V2SOptions o;
+    static V2SReport r;
+    static char rep[4096];
+    Song *s;
+    Ilb *p = NULL;
+    int16_t *a = NULL, *b = NULL;
+    char err[96], path[4096];
+    const char *w;
+    int ok, peak = 0, tracks = 0;
+    if (!d || !vgm_parse(&v, d, n, err, sizeof err)) { printf("%-28s cannot be read: %s\n", stem, d ? err : "no such file"); free(d); return 0; }
+    v2s_defaults(&o);
+    o.quality = 0;
+    o.render_rate = RATE;
+    o.src_vgm = 1;
+    if (o.max_tracks > ILB_MAX_TRACKS) o.max_tracks = ILB_MAX_TRACKS;
+    s = song_new();
+    ok = vgm_to_song(&v, &o, s, &r);
+    if (!ok) printf("%-28s cannot be converted: %s\n", stem, r.msg);
+    else {
+        char full[4096];
+#if defined(__unix__) || defined(__APPLE__)
+        if (!realpath(in, full))
+#endif
+            snprintf(full, sizeof full, "%s", in);
+        v2s_source_add(s, full, d, n, 0);
+        song_check_sources(s);
+        tracks = s->tracks;
+        snprintf(path, sizeof path, "%s/%s.ilmd", out, stem);
+        ok = ilmd_save(s, path);
+        if (!ok) printf("%-28s cannot write %s\n", stem, path);
+    }
+    free(d);
+    if (ok) {
+        ok = bake_project(s, &img, &size, rep, sizeof rep);
+        if (!ok) printf("%-28s %s\n", stem, rep);
+    }
+    if (ok) {
+        snprintf(path, sizeof path, "%s/%s.ilb", out, stem);
+        ok = ila_save_file(path, img, size);
+        if (!ok) printf("%-28s cannot write %s\n", stem, path);
+    }
+    if (ok) {               /* the original and what the game will play, over the same time */
+        frames = v.total_samples;
+        a = (int16_t *)calloc(frames + 1, 4);
+        b = (int16_t *)calloc(frames + 1, 4);
+        p = (Ilb *)calloc(1, sizeof *p);
+        ok = a && b && p && vgmplay_open(&vp, &v, RATE);
+        if (ok) {
+            vgmplay_start(&vp, 0, 0);
+            vgmplay_render(&vp, a, frames);
+            vgmplay_close(&vp);
+            ok = ilb_open(p, img, size) > 0;
+            if (ok) { ilb_set_linear(p, 1); ok = ilb_start(p, 0, 0, RATE); }
+        }
+        if (!ok) printf("%-28s converted, but it cannot be played for the check\n", stem);
+        while (ok && pos < frames) {
+            uint32_t k = frames - pos > 1024 ? 1024 : frames - pos;
+            ilb_mix(p, b + (size_t)pos * 2, k);
+            pos += k;
+        }
+        for (i = 0; ok && i < frames * 2; i++) {
+            int x = b[i] < 0 ? -b[i] : b[i];
+            if (x > peak) peak = x;
+            clipped += x >= 32767;
+        }
+        if (ok) {
+            *diff = level_db(b, frames) - level_db(a, frames);
+            *bytes = size;
+            printf("%-28s %4.0f s  %2d tracks  %5u KB  level %+5.1f dB  peak %5.1f dB", stem, frames / (double)RATE, tracks, (unsigned)((size + 1023) / 1024), *diff, peak ? 20 * log10(peak / 32768.0) : -120.0);
+            if (clipped) printf("  CLIPPED: %u samples", (unsigned)clipped);
+            if (r.notes_dropped) printf("  %d NOTES LOST", r.notes_dropped);
+            printf("\n");
+            for (w = strchr(rep, '\n'); w && w[1]; w = strchr(w + 1, '\n'))       /* what the bake left out (not how other machines play it) */
+                if (!strncmp(w + 1, "- ", 2) && strncmp(w + 3, "Amiga 500", 9) && strncmp(w + 3, "more than 4 tracks", 18) && strncmp(w + 3, "4 tracks or fewer", 17)) {
+                    const char *e = strchr(w + 1, '\n');
+                    printf("    %.*s\n", e ? (int)(e - w - 1) : (int)strlen(w + 1), w + 1);
+                }
+        }
+    }
+    free(a); free(b); free(p); free(img);
+    song_free(s);
+    vgm_free(&v);
+    fflush(stdout);
+    return ok;
+}
+
+static int cmd_gamehq(const char *in, const char *out)
+{
+    DIR *dir = opendir(in);
+    struct dirent *e;
+    char **name = NULL, path[4096], stem[256];
+    int n = 0, i, done = 0, bad = 0;
+    double lo = 1e9, hi = -1e9, diff;
+    uint32_t total = 0, bytes;
+    if (!dir) { fprintf(stderr, "cannot read the folder %s\n", in); return 1; }
+    while ((e = readdir(dir))) {
+        char **more;
+        if (!is_vgm_name(e->d_name) || strlen(e->d_name) >= sizeof stem) continue;
+        more = (char **)realloc(name, (size_t)(n + 1) * sizeof *name);
+        if (!more || !(more[n] = (char *)malloc(strlen(e->d_name) + 1))) { fprintf(stderr, "out of memory\n"); return 1; }
+        name = more;
+        strcpy(name[n++], e->d_name);
+    }
+    closedir(dir);
+    if (!n) { fprintf(stderr, "no .vgm or .vgz in %s\n", in); return 1; }
+    if (mkdir(out, 0777)) {     /* always a new folder: files already heard and approved are never written over */
+        fprintf(stderr, "%s cannot be made, or it is already there: give a new folder\n", out);
+        return 1;
+    }
+    qsort(name, (size_t)n, sizeof *name, by_name);
+    for (i = 0; i < n; i++) {
+        int k;
+        strcpy(stem, name[i]);
+        *strrchr(stem, '.') = 0;
+        for (k = 0; k < i; k++) if (strlen(name[k]) == strlen(name[i]) && !strncmp(name[k], stem, strlen(stem)) && name[k][strlen(stem)] == '.') break;
+        if (k < i) strcpy(stem, name[i]);      /* a.vgm and a.vgz: both */
+        snprintf(path, sizeof path, "%s/%s", in, name[i]);
+        if (!gamehq_song(path, stem, out, &diff, &bytes)) { bad++; continue; }
+        done++;
+        total += bytes;
+        if (diff < lo) lo = diff;
+        if (diff > hi) hi = diff;
+    }
+    for (i = 0; i < n; i++) free(name[i]);
+    free(name);
+    printf("%d songs, %u KB", done, (unsigned)((total + 1023) / 1024));
+    if (done) printf(", levels against the originals from %+.1f to %+.1f dB%s", lo, hi, hi - lo <= 3 ? ": one volume for all is enough" : ": more than 3 dB apart, set them song by song");
+    printf("\n");
+    if (bad) printf("%d files FAILED\n", bad);
+    return bad ? 1 : 0;
+}
+
 /* plays a baked file with the C player (software mixer) into a WAV: the check of the converter and the player */
 static int cmd_ilbplay(const char *in, const char *out, int song, int maxsec, int rate)
 {
@@ -513,6 +674,7 @@ static int cmd_ilbplay(const char *in, const char *out, int song, int maxsec, in
     if (fread(d, 1, (size_t)n, f) != (size_t)n) return 1;
     fclose(f);
     if (!ilb_open(p, d, (uint32_t)n)) { fprintf(stderr, "not an ILBK file\n"); return 1; }
+    ilb_set_linear(p, getenv("ILA_LINEAR") != NULL);      /* the mixer that interpolates */
     if (!getenv("ILA_NOECHO")) {                 /* the song's echo, if it has one */
         uint32_t fr = ilb_echo_frames(p, song, (uint32_t)rate);
         if (fr) ilb_set_echo_buffer(p, (int32_t *)calloc(fr * 2, sizeof(int32_t)), fr);
@@ -720,6 +882,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc >= 4 && !strcmp(argv[1], "ilbplay")) return cmd_ilbplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, 44100);
+    if (argc >= 4 && !strcmp(argv[1], "gamehq")) return cmd_gamehq(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
     if (argc >= 4 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 40);
@@ -730,6 +893,6 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
-    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|ilbplay|a500 ...\n");
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|gamehq|ilbplay|a500 ...\n");
     return 2;
 }

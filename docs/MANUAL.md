@@ -1152,6 +1152,7 @@ compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti con
 Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`) ha tre uscite:
 
 - **mixer software** (`ilb_mix`): qualunque numero di tracce (fino a 32), 68020 o più;
+  `ilb_set_linear` accende l'**interpolazione lineare**: meno rumore, acuti un po' più morbidi, 6-8 volte la CPU (per PiStorm);
 - **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare,
   pilotato da un timer CIA (`ilb_cia.c`, in C) che segue il tempo del brano;
 - **Amiga 500** (`ilb_play000.s`, 68000): brani di **8 tracce o meno**. Una traccia da sola su un canale Paula suona in hardware;
@@ -1160,6 +1161,11 @@ Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`)
   (Normal e Cross come l'editor, SNES senza il filtro); se il brano non ce l'ha, quel codice non gira. Non fa pan, separazione
   stereo e guadagno del brano. Il report del bake ha una riga "Amiga 500" con quanti brani può suonare e quanti canali mixa.
   Per sentire sul PC cosa suonerà un A500: `ilarender a500 brano.ilb prova.wav [brano] [secondi] [periodo] [canali]`.
+
+**Tutta la musica di un gioco in una volta** (giochi RTG o FamiOS, che mixano da sé): `ilarender gamehq cartella_vgm cartella_nuova`
+converte ogni VGM alla qualità massima (44100 Hz, senza modulo compatto) e scrive per ognuno il progetto `.ilmd` e il file `.ilb`. Alla
+fine una tabella con tracce, KB, livello rispetto all'originale e picco, e se basta un volume unico per tutti i brani. La cartella
+d'uscita non deve esistere già. `ILA_LINEAR=1 ilarender ilbplay brano.ilb prova.wav` fa sentire il player con l'interpolazione.
 
 **Cosa segue dell'editor**: tempo (anche frazionario e i cambi di tempo), livello del mix (volume adjust e master, il dimezzamento
 "halve" di OctaMED), pan, separazione stereo, **eco** (Normal, Cross e SNES con il suo filtro; vuole un buffer di RAM dato dal
@@ -1174,7 +1180,7 @@ sotto vamos (anche con eco). Sui brani SNES (SPC) il baked segue l'editor con co
 provati; sui brani OctaMED con eco o con molte tracce 0,90-0,997.
 
 **Differenze che restano** (nei MOD di ProTracker le altezze sono invece le stesse): l'altezza è quantizzata al periodo intero di Paula (fino a circa 0,5% sulle note molto acute, 9 cent), l'editor
-usa periodi frazionari; il mixer è "come Paula", senza interpolazione (energia in più sopra gli 8 kHz); gli strumenti synth/hybrid di
+usa periodi frazionari; il mixer, se non si chiede l'interpolazione, è "come Paula" (energia in più sopra gli 8 kHz); gli strumenti synth/hybrid di
 OctaMED suonano solo la prima forma d'onda; non ci sono gli effetti 20 e 2F, né 0FF1, 0FF4 e 0FF5 (il report li elenca); nei moduli OctaMED un hold prolungato da uno strumento senza nota, a cavallo di una
 ripetizione (16, 1E), può scartare di un passo di volume.
 

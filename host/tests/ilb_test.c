@@ -2,6 +2,7 @@
 #include "song.h"
 #include "fmt_bake.h"
 #include "../../player/ilb.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -163,6 +164,57 @@ int main(int argc, char **argv)
             CHECK(seen14, "1482: the period moves");
         }
         if (argc > 1) { FILE *f = fopen(argv[1], "wb"); CHECK(f && fwrite(im, 1, sz, f) == sz, "write the file for the assembler checks"); if (f) fclose(f); }
+        free(im);
+        for (k = 1; k <= 3 && argc > 2; k++) {       /* with an echo of each kind, the stereo separation, a high level and some tracks dry */
+            char name[512]; FILE *f;
+            c->echo_type = (uint8_t)k; c->echo_depth = 2; c->echo_ms = 90; c->echo_level = 70; c->echo_fb = -40;
+            for (t = 0; t < 8; t++) c->echo_fir[t] = (int8_t)(60 - t * 13);
+            c->mix_gain = (uint16_t)(k == 1 ? 100 : 350); c->med_sep = (int8_t)(k == 1 ? 3 : -2);
+            for (t = 0; t < 8; t++) { c->track[t].pan = (int8_t)(t * 4 - 13); c->track[t].no_echo = (uint8_t)(t & 1); }
+            CHECK(bake_project(c, &im, &sz, rep, sizeof rep), "bake the echo songs");
+            snprintf(name, sizeof name, "%s%d.ilb", argv[2], k);
+            f = fopen(name, "wb"); CHECK(f && fwrite(im, 1, sz, f) == sz, "write an echo song"); if (f) fclose(f);
+            free(im);
+        }
+        song_free(c);
+    }
+    {   /* the mixer that interpolates: a slow sine is a sine again, at the same level; asked for, not by itself */
+        Song *c = song_new();
+        uint8_t *im = NULL; uint32_t sz = 0;
+        static Ilb q;
+        static int16_t o[2][22050 * 2];
+        int16_t d[32];
+        double e[2];
+        int k, i;
+        song_set_tracks(c, 4);
+        for (i = 0; i < 32; i++) d[i] = (int16_t)(30000 * sin(i * 6.283185307 / 32));
+        instr_clear(&c->instr[1]); instr_set_sample(&c->instr[1], d, 32, 8287);
+        c->instr[1].smp.loop_start = 0; c->instr[1].smp.loop_len = 32;
+        put(c, 0, 0, 13, 1, 0, 0);
+        CHECK(bake_project(c, &im, &sz, rep, sizeof rep) && ilb_open(&q, im, sz), "bake a sine");
+        for (k = 0; k < 2; k++) {
+            uint32_t pos, frac;
+            double g = 0, n = 0;
+            CHECK(ilb_start(&q, 0, 1, 44100) && !q.linear == !k, "ilb_start keeps the choice");
+            ilb_mix(&q, o[k], 512);
+            CHECK(q.v[0].smp != 0, "the sine plays");
+            for (i = 0, pos = frac = 0; i < 512; i++) {      /* against the exact one, at the same places */
+                double x = sin((pos + frac / 65536.0) * 6.283185307 / 32), y = o[k][i * 2];
+                g += x * y; n += x * x;
+                frac += q.v[0].step; pos = (pos + (frac >> 16)) & 31; frac &= 0xFFFF;
+            }
+            g /= n;
+            for (i = 0, e[k] = 0, pos = frac = 0; i < 512; i++) {
+                double x = g * sin((pos + frac / 65536.0) * 6.283185307 / 32) - o[k][i * 2];
+                e[k] += x * x;
+                frac += q.v[0].step; pos = (pos + (frac >> 16)) & 31; frac &= 0xFFFF;
+            }
+            e[k] = sqrt(e[k] / n) / g;
+            ilb_set_linear(&q, 1);
+        }
+        printf("noise of a 32-byte sine: %.1f dB, %.1f dB with interpolation\n", 20 * log10(e[0]), 20 * log10(e[1]));
+        CHECK(e[1] * 8 < e[0], "the interpolation takes away at least 18 dB of noise");
+        CHECK(ilb_open(&q, im, sz) && !q.linear, "ilb_open sets the plain mixer");
         free(im); song_free(c);
     }
     song_free(a); song_free(b);

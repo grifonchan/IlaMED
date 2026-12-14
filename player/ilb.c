@@ -47,6 +47,7 @@ int ilb_open(Ilb *p, const uint8_t *f, uint32_t size)
     }
     p->file = f;
     p->size = size;
+    p->linear = 0;
     p->stopped = 1;
     return f[6];
 }
@@ -644,6 +645,61 @@ static void mix_voice(Ilb *p, IlbVoice *v, uint32_t n)
     v->pos = pos; v->frac = frac;
 }
 
+void ilb_set_linear(Ilb *p, int on) { p->linear = on != 0; }
+
+/* The same with a straight line between two samples. The sums have 8 more bits (a fraction). The multiplications are done once
+ * for each sample of the source; from there to the next one the two sides only add. (ilb_play.s does the same, bit for bit.) */
+static void mix_linear(Ilb *p, IlbVoice *v, uint32_t n)
+{
+    int32_t vol, lv, rv;
+    uint32_t pos, frac, end, sint, sfrac;
+    int32_t *o = p->acc;
+    if (!v->smp || !v->step) return;
+    vol = (v->vout * v->tvol * p->master) >> 12;
+    lv = ((vol * (16 - v->pan) >> 4) * (int32_t)p->gain) >> 8;
+    rv = ((vol * (16 + v->pan) >> 4) * (int32_t)p->gain) >> 8;
+    pos = v->pos; frac = v->frac;
+    sint = v->step >> 16; sfrac = v->step & 0xFFFF;
+    end = v->llen ? v->lstart + v->llen : v->len;
+    while (n) {
+        int32_t s, d, xl, xr;
+        if (pos >= end) {
+            if (v->swap) {
+                pos -= end;
+                if (!ilb_take_swap(p, v)) { v->smp = 0; break; }
+                while (pos >= v->llen) pos -= v->llen;
+                pos += v->lstart; end = v->lstart + v->llen;
+            } else if (v->llen) pos -= v->llen;
+            else { v->smp = 0; break; }
+        }
+        s = v->smp[pos];                              /* the next one: after a loop's end its start, after the sound silence */
+        d = (pos + 1 < end ? v->smp[pos + 1] : v->swap ? s : v->llen ? v->smp[v->lstart] : 0) - s;
+        s = s * 256 + ((d * (int32_t)(frac >> 1)) >> 7);
+        xl = s * lv; xr = s * rv;
+        if (!sint) {
+            int32_t il, ir;
+            d = (d * (int32_t)(sfrac >> 1)) >> 8;
+            il = d * lv * 2; ir = d * rv * 2;
+            do {
+                o[0] += xl; o[1] += xr; o += 2;
+                xl += il; xr += ir;
+                frac += sfrac;
+            } while (--n && frac < 0x10000);
+            pos += frac >> 16;
+        } else {
+            o[0] += xl; o[1] += xr; o += 2;
+            n--;
+            frac += sfrac;
+            pos += sint + (frac >> 16);
+        }
+        frac &= 0xFFFF;
+    }
+    v->pos = pos; v->frac = frac;
+}
+/* the sums without their fraction, and back */
+static void linear_down(Ilb *p, uint32_t n) { uint32_t i; for (i = 0; i < n * 2; i++) p->acc[i] = (p->acc[i] + 128) >> 8; }
+static void linear_up(Ilb *p, uint32_t n) { uint32_t i; for (i = 0; i < n * 2; i++) p->acc[i] = eclip(p->acc[i], 0x7fffff) * 256; }
+
 void ilb_mix(Ilb *p, int16_t *out, uint32_t frames)
 {
     while (frames) {
@@ -671,10 +727,13 @@ void ilb_mix(Ilb *p, int16_t *out, uint32_t frames)
             int pass;
             for (pass = 0; pass < 2; pass++) {
                 for (t = 0; t < p->tracks; t++)
-                    if ((p->echo_on ? p->v[t].dry : 0) == pass) mix_voice(p, &p->v[t], n);
+                    if ((p->echo_on ? p->v[t].dry : 0) == pass) { if (p->linear) mix_linear(p, &p->v[t], n); else mix_voice(p, &p->v[t], n); }
                 if (pass || !p->echo_on) break;
+                if (p->linear) linear_down(p, n);
                 if (p->echo_type == 3) echo_snes(p, n); else echo_plain(p, n);
+                if (p->linear) linear_up(p, n);
             }
+            if (p->linear) linear_down(p, n);
         }
         if (p->sep) {
             int sh = 5 - (p->sep > 0 ? p->sep : -p->sep);

@@ -42,7 +42,7 @@ Stessa ricetta con più colonne: `ilarender compact` ne accetta fino a 8 e il pl
 (la 5 con la 1, la 6 con la 2, la 7 con la 3). **Sette è il massimo se il gioco usa il canale 4 per gli effetti**: un canale mixato
 non si può prestare. Fatto per Pocket Gal (**BOCCIATO all'ascolto il 14-12-2026: usare il modulo a 4 canali anche su AGA**):
 
-- **Perché suona peggio: frigge.** Il mixer prende il campione più vicino, senza interpolare: fondo di rumore fino a 14 dB sopra
+- **Perché suona peggio: frigge.** Il mixer (quello 68000; `ilb_mix` ora può interpolare, sezione 2c) prende il campione più vicino, senza interpolare: fondo di rumore fino a 14 dB sopra
   quello del modulo a 4 canali, dove ogni nota la suona Paula alla sua frequenza e con il suo volume. Con l'interpolazione (simulata
   sul PC) frigge meno, ma nei livelli 1 e 2 restano circa 8 dB in più (due voci in 8 bit): ancora peggio delle 4 tracce.
 - **Le misure di spettro per bande e i buchi non vedono il fruscio** e davano le due versioni pari. Va misurato il fondo tra le
@@ -60,6 +60,36 @@ non si può prestare. Fatto per Pocket Gal (**BOCCIATO all'ascolto il 14-12-2026
   ma non mentre si ridisegna una schermata nera (un frame di 70 ms lo fermerebbe a metà).
 - **Banco di prova**: il timer B deve valere esattamente `latch x 5` cicli colore. Con lo 0,18% di errore il mixer scorre rispetto a
   Paula e sembra un difetto del gioco. E l'allineamento si controlla sulle note del file: una battuta ripetuta inganna.
+
+## 2c. Giochi RTG / FamiOS: tutto mixato in fast RAM
+
+Macchine PiStorm, con il suono mixato dal programma e centinaia di MB di RAM. Qui il modulo compatto **non** serve: si converte tutto.
+
+```
+ilarender gamehq CARTELLA_VGM CARTELLA_NUOVA
+```
+
+Converte ogni `.vgm`/`.vgz` della cartella in ordine alfabetico: qualità Faithful, campioni a 44100 Hz, niente accordi premiscelati, niente
+limite di peso, una voce per traccia. Per ognuno scrive il progetto `.ilmd` e il file `.ilb` per il gioco, e stampa durata, tracce, KB,
+**livello rispetto all'originale** e **picco**. La cartella d'uscita deve essere nuova, così i file già approvati non si toccano.
+
+- **Livello**: se i brani stanno entro 3 dB fra loro basta un volume unico per tutta la musica (lo dice l'ultima riga). Pocket Gal:
+  16 brani fra +0,9 e +2,2 dB, 5-10 tracce, 8,6 MB in tutto.
+- **Picco**: quanto resta prima della distorsione; `CLIPPED` = il brano satura da solo, va abbassato il gain nel progetto.
+- **NOTES LOST**: due note sulla stessa riga della stessa traccia, resta la seconda. Poche sono normali (livello 4: 3), molte no.
+- I brani nascono separati: i campioni uguali fra brani si ripetono. Se pesa troppo, `vgmbatch` li mette in un solo progetto.
+- **Interpolazione** (`ilb_set_linear`): non è più vicina all'originale in tutto. Toglie rumore, ma sopra gli 11 kHz perde 2,5-3 dB, dove il
+  mixer di serie è pari. Costa 6-8 volte tanto. **All'ascolto (14-12-2026) l'interpolazione è migliore**: usarla dove la CPU c'è. `gamehq` misura il livello con l'interpolazione accesa.
+- **Altezze**: a 44100 Hz i periodi sono piccoli e quelli interi spostano le note: 2 cent di solito, 7-10 al massimo (Pocket Gal). Basta a
+  far perdere la fase fra le voci rispetto all'editor. Il rimedio vero sono periodi con una frazione nel player e nel formato (da fare).
+  Pocket Gal lo aggira nel suo mixer con periodi e orologio per 16: va bene solo per i brani nati da VGM, che non usano 01-04.
+- **Code**: il rilascio di una voce FM si ferma a 0,6 s (`chip_rel_ms`). Se l'arcade sfuma più a lungo, il finale diventa silenzio: "Inizio
+  livello 2" tace da 5,8 s, l'arcade fino a 7,5 s sfuma 20-30 dB sotto la musica. `ILA_TAIL_DB` non c'entra.
+- Un colpo isolato in fondo al render dell'editor può essere solo il brano che ricomincia (3 ms di troppo in fondo al file).
+- **16 bit: non servono.** All'ascolto (14-12-2026, quattro brani) 16 bit e 8 bit usati per intero sono uguali; gli 8 bit pieni sono un po' meno
+  rumorosi di quelli di oggi. Prima di cambiare formato guardare **quanti degli 8 bit si usano**. I campioni FM convertiti arrivano a ±16 su 127 (5 bit):
+  il rumore è solo 23-27 dB sotto la musica. Gli stessi 8 bit usati per intero darebbero 43-44 dB (simulato), con lo stesso peso.
+  Serve però più precisione nei volumi del mixer: il guadagno del brano scenderebbe a circa 20-60 su 256, e i volumi andrebbero a gradini.
 
 ## 3. Cosa si sente e da cosa viene
 

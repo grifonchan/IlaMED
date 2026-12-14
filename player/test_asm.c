@@ -1,6 +1,6 @@
 /* 68k check of ilb_play.s: the assembler player against the C player on the same file, mixing a few seconds: the two
  * outputs must be identical (they are the same algorithm in integers). Run on the 68k (vamos or a real Amiga):
- *   host/tests/ilb_asm_check.sh song.ilb [song [rate]] */
+ *   host/tests/ilb_asm_check.sh song.ilb [song [rate]]      LINEAR=1: the mixer that interpolates (ilb_set_linear) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +12,7 @@ extern int  a_start(void *, int, int, uint32_t) __asm__("ilb_start");
 extern void a_tick(void *) __asm__("ilb_tick");
 extern void a_mix(void *, int16_t *, uint32_t) __asm__("ilb_mix");
 
+extern void a_linear(void *, int) __asm__("ilb_set_linear");
 extern uint32_t a_echo_frames(void *, int, uint32_t) __asm__("ilb_echo_frames");
 extern void a_set_echo(void *, int32_t *, uint32_t) __asm__("ilb_set_echo_buffer");
 #define ECHO_FRAMES 40000                                       /* 0.9 s at 44100: enough for the songs checked */
@@ -27,11 +28,12 @@ int main(int argc, char **argv)
     FILE *f;
     long n = 0;
     uint32_t total = 0, rate = argc > 3 ? (uint32_t)atoi(argv[3]) : 44100, frames = rate * 20, odd = 1;
-    int song = argc > 2 ? atoi(argv[2]) : 0;
+    int song = argc > 2 ? atoi(argv[2]) : 0, linear = argc > 4;
     if (argc < 2 || !(f = fopen(argv[1], "rb"))) { fprintf(stderr, "usage: test_asm song.ilb [song [rate]]\n"); return 2; }
     for (;;) { size_t got = fread(filebuf + n, 1, 4096, f); if (!got) break; n += (long)got; if ((size_t)n + 4096 > sizeof filebuf) break; }
     fclose(f);
     if (!ilb_open(&c, filebuf, (uint32_t)n) || !a_open(ctxbuf, filebuf, (uint32_t)n)) { fprintf(stderr, "not an ILBK file (or over %u bytes)\n", (unsigned)sizeof filebuf); return 2; }
+    if (linear) { ilb_set_linear(&c, 1); a_linear(ctxbuf, 1); fprintf(stderr, "with interpolation\n"); }
     {   /* the song's echo: each player gets a delay line of its own */
         uint32_t fr = ilb_echo_frames(&c, song, rate), fa = a_echo_frames(ctxbuf, song, rate);
         if (fr != fa) { fprintf(stderr, "echo frames differ: C %u, assembler %u\n", (unsigned)fr, (unsigned)fa); return 1; }

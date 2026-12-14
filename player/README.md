@@ -62,6 +62,21 @@ di più):
 | 7 tracce | 70-73% | 25-31% |
 | 9-11 tracce | 91-108% | 29-44% |
 
+**Interpolazione lineare** (a scelta, solo mixer software): `ilb_set_linear(&p, 1)` dopo `ilb_open` (che la spegne); resta per tutti i
+brani, e si può cambiare mentre il brano suona. Invece del campione più vicino il mixer prende il punto sulla retta fra due campioni;
+alla fine di un loop il campione dopo è l'inizio del loop. Toglie rumore (un seno di 32 byte: da -19 a -43 dB) ma **smorza gli acuti**:
+su tre brani a 44100 Hz mancano 1 dB fra 6 e 11 kHz e 2,5-3 dB sopra, dove il mixer di serie è pari all'originale. Le moltiplicazioni
+si fanno una volta per campione di partenza, poi solo somme; C e assembler danno lo stesso risultato. Costa comunque molto di più.
+Cicli contati su un 68020 emulato senza attese (`host/tests/cyc020.py`), brani Pocket Gal completi a 44100 Hz stereo:
+
+| | Di serie | Con interpolazione |
+|---|---|---|
+| Livello 1 (8 tracce) | 7,8 milioni al secondo | 65 |
+| Livello 3 (8 tracce) | 8,9 | 58 |
+| Finale (10 tracce) | 11,9 | 74 |
+
+È per PiStorm e schede veloci, non per un 68020 o 68030 di serie.
+
 ## Cosa fa e non fa
 
 - Note, strumenti, colonna volume, due colonne effetto (numeri OctaMED): 00 arpeggio, 01/02 slide, 03 portamento, 04/14 vibrato,
@@ -102,7 +117,7 @@ di più):
   frame vuole il brano (0 = niente eco); si dà il buffer con `ilb_set_echo_buffer(&p, buf, frames)` **prima** di `ilb_start`. Senza buffer
   il brano suona asciutto. Solo con il mixer software (con Paula non c'è eco).
 - Strumenti: campioni a 8 bit, loop; gli strumenti sintetici (synth/hybrid OctaMED) suonano solo la prima forma d'onda.
-- Il mixer è "come Paula": niente interpolazione, un campione per passo, periodi interi: l'altezza può differire dall'editor fino a
+- Il mixer di serie è "come Paula": un campione per passo (l'interpolazione si chiede, vedi sopra), periodi interi: l'altezza può differire dall'editor fino a
   circa 0,5% sulle note molto acute.
 - Loop del brano: `loop = 1` ricomincia; `p.loops` conta le volte che è arrivato in fondo.
 - Il formato è alla versione 2 (record strumento da 28 byte, record brano da 48): i file della versione 1 vanno rifatti con `bake`.

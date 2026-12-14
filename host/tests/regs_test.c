@@ -6,7 +6,7 @@
 #include <string.h>
 extern long keeps(void *fn, long *regs, long a, long b, long c, long d);
 #define F(n) extern char n __asm__(#n);
-F(ilb_open) F(ilb_start) F(ilb_stop) F(ilb_set_master) F(ilb_tick_hz100) F(ilb_tick) F(ilb_mix) F(ilb_echo_frames) F(ilb_set_echo_buffer)
+F(ilb_open) F(ilb_start) F(ilb_stop) F(ilb_set_master) F(ilb_tick_hz100) F(ilb_tick) F(ilb_mix) F(ilb_set_linear) F(ilb_echo_frames) F(ilb_set_echo_buffer)
 F(ilb0_init) F(ilb0_mem) F(ilb0_buffers) F(ilb0_tick) F(ilb0_hw) F(ilb0_dmaon) F(ilb0_setloop) F(ilb0_hwstart) F(ilb0_off) F(ilb0_stop) F(ilb0_lend) F(ilb0_master)
 long playable(void *ctx __asm("a0"), const void *file __asm("a1"), unsigned long size __asm("d0"), long song __asm("d1"), long flags __asm("d2"), long per __asm("d3")) __asm__("ilb0_init");
 static long file[300000], ctx[9000], echo[200000], chip[20000], hw[256]; static short out[4000];
@@ -24,7 +24,8 @@ int main(int argc, char **argv)
     is("ilb_open", C20(ilb_open, ctx, file, n, 0)); is("ilb_echo_frames", C20(ilb_echo_frames, ctx, 0, 11374, 0)); is("ilb_set_echo_buffer", C20(ilb_set_echo_buffer, ctx, echo, 100000, 0));
     is("ilb_start", C20(ilb_start, ctx, 0, 1, 11374)); is("ilb_tick_hz100", C20(ilb_tick_hz100, ctx, 0, 0, 0)); is("ilb_set_master", C20(ilb_set_master, ctx, 50, 0, 0));
     for (m = i = 0; i < 800; i++) m |= C20(ilb_mix, ctx, out, 1 + i % 900, 0);
-    is("ilb_mix", m); for (m = i = 0; i < 800; i++) m |= C20(ilb_tick, ctx, 0, 0, 0);
+    is("ilb_mix", m); is("ilb_set_linear", C20(ilb_set_linear, ctx, 1, 0, 0)); for (m = i = 0; i < 800; i++) m |= C20(ilb_mix, ctx, out, 1 + i % 900, 0);
+    is("ilb_mix, linear", m); for (m = i = 0; i < 800; i++) m |= C20(ilb_tick, ctx, 0, 0, 0);
     is("ilb_tick", m); is("ilb_stop", C20(ilb_stop, ctx, 0, 0, 0)); is("ilb_open (not a file)", C20(ilb_open, ctx, out, n, 0)); is("ilb_open (too short)", C20(ilb_open, ctx, file, 20, 0));
     memset(ctx, 0, sizeof ctx);
     is("ilb0_init", C00(ilb0_init, n, 0, 1, 0, file, 0));
