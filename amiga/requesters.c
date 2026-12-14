@@ -17,6 +17,42 @@ static struct Window *ref_window(void)
     return NULL;
 }
 
+/* a saved drawer that is gone would make a save requester ask to create it: give "" then, and no "insert volume" either */
+static const char *usable_drawer(const char *dir)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    struct FileInfoBlock *fib;
+    BPTR lock;
+    BOOL ok = FALSE;
+    if (!dir || !dir[0]) return "";
+    me->pr_WindowPtr = (APTR)-1;
+    lock = Lock((CONST_STRPTR)dir, ACCESS_READ);
+    if (lock) {
+        fib = (struct FileInfoBlock *)AllocDosObject(DOS_FIB, NULL);
+        if (fib) {
+            ok = Examine(lock, fib) && fib->fib_DirEntryType > 0;
+            FreeDosObject(DOS_FIB, fib);
+        }
+        UnLock(lock);
+    }
+    me->pr_WindowPtr = old;
+    return ok ? dir : "";
+}
+
+/* the drawer to remember (256 bytes), as a full path: a relative one means nothing at the next start */
+static void keep_drawer(char *dir, const char *drawer)
+{
+    char full[256];
+    BPTR lock = Lock((CONST_STRPTR)drawer, ACCESS_READ);
+    if (lock) {
+        if (NameFromLock(lock, (STRPTR)full, sizeof(full))) drawer = full;
+        UnLock(lock);
+    }
+    strncpy(dir, drawer, 255);
+    dir[255] = 0;
+}
+
 BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, BOOL save, char *dir)
 {
     struct FileRequester *fr;
@@ -29,7 +65,7 @@ BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, B
             ASLFR_TitleText, (ULONG)title,
             ASLFR_Screen, (ULONG)app.scr,
             ASLFR_Window, (ULONG)ref_window(),
-            ASLFR_InitialDrawer, (ULONG)(dir && dir[0] ? dir : ""),
+            ASLFR_InitialDrawer, (ULONG)usable_drawer(dir),
             ASLFR_InitialFile, (ULONG)file,
             ASLFR_InitialPattern, (ULONG)(pattern ? pattern : "#?"),
             ASLFR_DoPatterns, pattern != NULL,
@@ -40,7 +76,7 @@ BOOL req_file(const char *title, char *path, int pathlen, const char *pattern, B
     if (AslRequest(fr, NULL)) {
         strncpy(path, (const char *)fr->fr_Drawer, (size_t)pathlen - 1);
         path[pathlen - 1] = 0;
-        if (dir) { strncpy(dir, (const char *)fr->fr_Drawer, 255); dir[255] = 0; }
+        if (dir) keep_drawer(dir, (const char *)fr->fr_Drawer);
         AddPart((STRPTR)path, fr->fr_File, (ULONG)pathlen);
         ok = fr->fr_File[0] != 0;
     }
@@ -58,7 +94,7 @@ int req_files(const char *title, char **out, int max, const char *pattern, char 
             ASLFR_TitleText, (ULONG)title,
             ASLFR_Screen, (ULONG)app.scr,
             ASLFR_Window, (ULONG)ref_window(),
-            ASLFR_InitialDrawer, (ULONG)(dir && dir[0] ? dir : ""),
+            ASLFR_InitialDrawer, (ULONG)usable_drawer(dir),
             ASLFR_InitialPattern, (ULONG)(pattern ? pattern : "#?"),
             ASLFR_DoPatterns, pattern != NULL,
             ASLFR_DoMultiSelect, TRUE,
@@ -66,7 +102,7 @@ int req_files(const char *title, char **out, int max, const char *pattern, char 
             TAG_END);
     if (!fr) return 0;
     if (AslRequest(fr, NULL)) {
-        if (dir) { strncpy(dir, (const char *)fr->fr_Drawer, 255); dir[255] = 0; }
+        if (dir) keep_drawer(dir, (const char *)fr->fr_Drawer);
         if (fr->fr_NumArgs > 0) {
             for (i = 0; i < fr->fr_NumArgs && n < max; i++) {
                 char *p = (char *)malloc(512);
