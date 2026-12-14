@@ -83,6 +83,7 @@ di più):
   perdevano circa l'1% delle note dopo un suono lento. Sotto periodo 1000 circa ora non se ne perde nessuna; più in basso può ancora succedere. Controllo su una macchina vera:
   `test_paula.c` (lo compila `host/tests/paula_build.sh`) + `host/tests/paula_log.py`. Con il driver 68000 controlla anche i canali mixati.
   Le note perse si contano con `make_slow_mod.py` (1359 ripartenze lente) + `paula_restarts.py`.
+  I byte cambiati da 23Fy si controllano con `inv_ticks.c` sullo stesso registro.
 - **Invert loop** (23Fy, EFy di ProTracker): il player cambia i byte del loop **dentro il file**, un po' a ogni tick. Un brano che lo usa
   (parola lunga a 28 del record del brano diversa da 0) deve quindi stare in RAM scrivibile, e non può essere suonato da due player
   insieme; `ilb_start` e `ilb0_init` rimettono i loop com'erano. Chiede il player di IlaMED 0.66: uno più vecchio ignora il comando.

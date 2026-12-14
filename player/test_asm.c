@@ -1,6 +1,6 @@
 /* 68k check of ilb_play.s: the assembler player against the C player on the same file, mixing a few seconds: the two
  * outputs must be identical (they are the same algorithm in integers). Run on the 68k (vamos or a real Amiga):
- *   host/tests/ilb_asm_check.sh song.ilb [song] */
+ *   host/tests/ilb_asm_check.sh song.ilb [song [rate]] */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,23 +24,24 @@ int main(int argc, char **argv)
 {
     FILE *f;
     long n = 0;
-    uint32_t total = 0, frames = 44100 * 20;
+    uint32_t total = 0, rate = argc > 3 ? (uint32_t)atoi(argv[3]) : 44100, frames = rate * 20, odd = 1;
     int song = argc > 2 ? atoi(argv[2]) : 0;
-    if (argc < 2 || !(f = fopen(argv[1], "rb"))) { fprintf(stderr, "usage: test_asm song.ilb [song]\n"); return 2; }
+    if (argc < 2 || !(f = fopen(argv[1], "rb"))) { fprintf(stderr, "usage: test_asm song.ilb [song [rate]]\n"); return 2; }
     for (;;) { size_t got = fread(filebuf + n, 1, 4096, f); if (!got) break; n += (long)got; if ((size_t)n + 4096 > sizeof filebuf) break; }
     fclose(f);
     if (!ilb_open(&c, filebuf, (uint32_t)n) || !a_open(ctxbuf, filebuf, (uint32_t)n)) { fprintf(stderr, "not an ILBK file (or over %u bytes)\n", (unsigned)sizeof filebuf); return 2; }
     {   /* the song's echo: each player gets a delay line of its own */
-        uint32_t fr = ilb_echo_frames(&c, song, 44100), fa = a_echo_frames(ctxbuf, song, 44100);
+        uint32_t fr = ilb_echo_frames(&c, song, rate), fa = a_echo_frames(ctxbuf, song, rate);
         if (fr != fa) { fprintf(stderr, "echo frames differ: C %u, assembler %u\n", (unsigned)fr, (unsigned)fa); return 1; }
         if (fr) fprintf(stderr, "echo: %u frames\n", (unsigned)fr);
         ilb_set_echo_buffer(&c, echo_c, ECHO_FRAMES);
         a_set_echo(ctxbuf, echo_a, ECHO_FRAMES);
     }
-    if (!ilb_start(&c, song, 1, 44100) || !a_start(ctxbuf, song, 1, 44100)) { fprintf(stderr, "no such song\n"); return 2; }
+    if (!ilb_start(&c, song, 1, rate) || !a_start(ctxbuf, song, 1, rate)) { fprintf(stderr, "no such song\n"); return 2; }
     if (!inv_begin(filebuf, song)) { fprintf(stderr, "no memory\n"); return 2; }
     while (total < frames) {
         uint32_t k = 777, i;                                    /* an odd chunk: the ticks fall anywhere */
+        if (argc > 3) { odd = odd * 1103515245 + 12345; k = 1 + (odd >> 16) % 1000; }       /* (with a rate given: any length) */
         if (k > frames - total) k = frames - total;
         inv_turn(filebuf, song, 0);
         ilb_mix(&c, oc, k);

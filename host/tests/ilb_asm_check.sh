@@ -1,6 +1,6 @@
 #!/bin/sh
 # The assembler player (player/ilb_play.s) against the C player, on the 68k under vamos (amitools):
-#   host/tests/ilb_asm_check.sh song.ilb [song]      VAMOS=/path/to/vamos if it is not in the PATH
+#   host/tests/ilb_asm_check.sh song.ilb [song [rate]]      VAMOS=/path/to/vamos if it is not in the PATH
 # Needs m68k-amigaos-gcc (AMIGA_PREFIX, default /opt/amiga) and vasmm68k_mot. Exit 0 when the outputs are identical.
 set -e
 cd "$(dirname "$0")/../.."
@@ -13,5 +13,5 @@ $P -noixemul -m68020 -O2 $R -Iplayer -c player/test_asm.c -o $O/test_asm.o
 vasmm68k_mot -Fhunk -m68020 -opt-branch -o $O/ilb_play.o player/ilb_play.s >/dev/null
 $P -noixemul -m68020 $O/test_asm.o $O/ilb_c.o $O/ilb_play.o -o $O/test_asm
 cp "$1" $O/song.ilb
-$V -C 68040 -m 12000 -s 512 -V work:$PWD/$O --cwd work: work:test_asm song.ilb ${2:-0} 2>&1 | grep -a -E 'identical|DIFFERENT|not an ILBK|usage|no such' | tee $O/result.txt
+$V -C 68040 -m 12000 -s 512 -V work:$PWD/$O --cwd work: work:test_asm song.ilb ${2:-0} $3 2>&1 | grep -a -E 'identical|DIFFERENT|not an ILBK|usage|no such' | tee $O/result.txt
 grep -q identical $O/result.txt

@@ -84,6 +84,9 @@ static int start(Ilb *p)
 #define WPOS 0
 #endif
 
+/* 23Fy changes the loops inside the file: host/tests/inv_ticks.c says after which tick the file has this checksum */
+static ULONG file_sum(const UBYTE *d, LONG n) { ULONG h = n; while (n--) h = h * 31 + *d++; return h; }
+
 int main(int argc, char **argv)
 {
     static UBYTE all[1] = { 15 };
@@ -93,6 +96,7 @@ int main(int argc, char **argv)
     struct EClockVal t0, t;
     ULONG hz, n = 0, secs, i;
     LONG size;
+    ULONG played, again;
     ULONG seen = 0, gap = 0;                     /* the longest time without listening */
     UBYTE *data, led, was;
     BPTR f;
@@ -138,8 +142,16 @@ int main(int argc, char **argv)
     SetTaskPri(FindTask(0), 0);
     ilb_cia_stop();
     ilb_paula_off();
+    CacheClearU();
+    played = file_sum(data, size);
     if (was) CIAAPRA |= 2; else CIAAPRA &= (UBYTE)~2;
     CloseDevice((struct IORequest *)io);
+#ifdef TEST000
+    ilb0_init((Ilb *)player, data, (uint32_t)size, 0, ILB0_LOOP, 0);       /* a new start puts the loops back */
+#else
+    ilb_start((Ilb *)player, 0, 1, 0);
+#endif
+    again = file_sum(data, size);
     o = fopen(argv[3], "w");
     fprintf(o, "hz %lu ticks %lu events %lu\n", (unsigned long)hz, (unsigned long)ilb_cia_ticks, (unsigned long)n);
     for (i = 0; i < n; i++) {
@@ -149,6 +161,7 @@ int main(int argc, char **argv)
 #ifdef TEST000
     for (i = 0; i < ncs; i++) fprintf(o, "%lu %lu\n", (unsigned long)cs[2 * i] + 20, (unsigned long)cs[2 * i + 1]);                /* 20 + channel: a block's checksum */
 #endif
+    fprintf(o, "50 %lu\n51 %lu\n52 %lu\n", (unsigned long)ilb_cia_ticks, (unsigned long)played, (unsigned long)again);       /* for inv_ticks.c */
     fclose(o);
 #ifdef TEST000
     FreeVec(cs); FreeVec(bufs[0]); FreeVec(bufs[1]);
