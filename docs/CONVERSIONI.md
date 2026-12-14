@@ -98,6 +98,7 @@ limite di peso, una voce per traccia. Per ognuno scrive il progetto `.ilmd` e il
 
 | Si sente | Causa | Cura |
 |---|---|---|
+| Mancano parti intere di un accordo, con "0 note perse" (giochi con campioni PCM) | nel premix il loop chiudeva ogni voce non in loop dopo l'attacco (0,12 s), e un campione già iniziato veniva ricostruito dall'inizio della nota: silenzio | una voce di chip a campioni si prende da quello che il chip suona in quel momento, e un accordo con un campione lungo non va in loop (14-12-2026, Chequered Flag 82; Pocket Gal invariato, byte per byte) |
 | Un "bonk" isolato dopo un silenzio, poi il resto | attacchi divisi: due colonne partono a un tick (20 ms) di distanza, perché il driver scrive le note di uno stesso istante in circa 15 ms | quello che parte entro 16 ms va sullo stesso tick (`start_ticks`) |
 | Strumento che "distorce", accordo stonato | loop di 30-47 ms: ogni voce arrotondata a cicli interi, fino a 62 centesimi | loop che chiude tutte le voci, fino a 150 ms; il limite di KB non lo accorcia |
 | Piatto che diventa un "ponk" | campione a 8 kHz, o preso da un'altezza rara | fino a 16,8 kHz se è corto e ripetuto; altezza più suonata, se vicina e altrettanto lunga |

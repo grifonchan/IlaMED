@@ -806,6 +806,8 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
     }
     if (A > lm->amax) A = lm->amax;
     looped = nh > 0 && dur > A + .08;
+    for (k = 0; k < ex->nv; k++)           /* a loop ends everything else at the attack: not a sample that goes on (drum loops, voices) */
+        if (x->n[ex->v[k]].ins < 0 && ends[k] > A + .15) looped = 0;
     if (looped) {                         /* the length that every held note closes best in. Over 5 cents off, longer is worth its bytes: a short loop
                                            * put the notes of a chord up to 60 cents apart. So this has the same limit at every step down */
         double best = 1e30;
@@ -835,6 +837,21 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
         int w = (int)(.06 * F);
         double rel[NREL + 1];
         if (w > m * 4) w = m * 4;
+        if (n->ins < 0) {
+            /* a sample chip's voice is what the chip plays from this moment: it may be far into a long sample, and no
+             * cycle of it could be looped. So it is taken as it is, not built again from the start of its note */
+            const int16_t *st = x->st[n->chan];
+            double end = (double)(ex->te - ex->t) / 44100.0;
+            for (i = 0; i < m * 4; i++) {
+                double t = i / F, p = (double)ex->t + t * 44100.0, u;
+                uint32_t a0 = (uint32_t)p;
+                if (t >= end || a0 + 1 >= x->len) break;
+                u = looped ? ((double)a / fs - t) / .012 : 1;
+                if (u <= 0) break;
+                y[i] += (st[a0] + (st[a0 + 1] - st[a0]) * (p - a0)) * (u < 1 ? u : 1);
+            }
+            continue;
+        }
         if (!looped) release_of(x, (int)(s - x->snd), k, rel);
         rel[NREL] = 0;
 #define ENV(t) (!o->lp || (t) * rt < o->att ? 1.0 : o->e[(int)((t) * 100) < o->ne ? (int)((t) * 100) : o->ne - 1])
