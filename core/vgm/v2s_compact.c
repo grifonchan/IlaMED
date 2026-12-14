@@ -913,6 +913,19 @@ static int sample_at(Cx *x, Snd *s, const Lim *lm, double fmax, double *more)
     if (n > 4 * RATE) n = 4 * RATE;
     m = mix_of(x, ex, ex->t, n);
     if (!m) return 0;
+    for (k = 0; k < ex->nv && x->n[ex->v[k]].ins < 0; k++) ;
+    if (whole && k == ex->nv && (int)need > n && n < 4 * RATE) {
+        /* a sample chip's voices, whole: where another of the sound's events lasts longer than the one chosen, its end
+         * is taken from there, or that event would end in silence */
+        int l = need > 4 * RATE ? 4 * RATE : (int)need;
+        for (i = 0; i < x->ne; i++) if (x->ev[i].snd == (int)(s - x->snd) && x->ev[i].te - x->ev[i].t == need) break;
+        if (i < x->ne) {
+            double *tail = mix_of(x, &x->ev[i], x->ev[i].t + (uint32_t)n, l - n), *all = (double *)realloc(m, ((size_t)l + 8) * sizeof *all);
+            if (all) m = all;
+            if (tail && all) { memcpy(m + n, tail, (size_t)(l - n) * sizeof *m); n = l; }
+            free(tail);
+        }
+    }
     bw = bandwidth(m, n);
     fs = bw * 2.3;
     if (fs < lm->fmin / up) fs = lm->fmin / up;

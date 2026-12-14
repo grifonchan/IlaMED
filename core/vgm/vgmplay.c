@@ -46,6 +46,7 @@ static void load_blocks(VgmPlayer *p)
         case 0x83: vc = VC_YM2610; rt = CHIPROM_ADPCM_B; break;
         case 0x8B: vc = VC_OKIM6295; break;
         case 0x8F: vc = VC_QSOUND; break;
+        case 0x94: vc = VC_K007232; break;
         default: break;
         }
         if (vc != VC_NONE && size >= 8 && p->chip[vc][inst].core)
@@ -84,6 +85,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* K051649  */ {  63, 0x100, 0x100 },     /* libvgm: 0xA0 * 8/5 */
     /* QSound   */ { 256, 0x100, 0x100 },
     /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
+    /* K007232  */ { 256, 0x100, 0x100 },     /* and the extra header's volume (gain_of) */
 };
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
@@ -121,14 +123,42 @@ static double overall_factor(const VgmFile *v)
     return f;
 }
 
-static int gain_of(const VgmFile *v, int c, double norm)
+/* The chip volume the extra header (VGM 1.70) gives instance inst of chip id, as written (bit 15: relative,
+ * 0x100 = 1; else absolute, on the chip's own scale), -1 = none. Only read for the K007232: the other chips
+ * play as they always have. */
+static int header_volume(const VgmFile *v, int id, int inst)
 {
-    return (int)(chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1) + 0.5);
+    const uint8_t *h = v->header;
+    uint32_t len = v->header_len, ext, at, vo, k, n;
+    if (v->version < 0x170 || len < 0xC0 || !rd_le32(h + 0xBC)) return -1;
+    ext = 0xBC + rd_le32(h + 0xBC);
+    if (ext > len || len - ext < 12 || rd_le32(h + ext) < 12) return -1;
+    vo = rd_le32(h + ext + 8);
+    if (!vo || vo > len) return -1;
+    at = ext + 8 + vo;
+    if (at >= len) return -1;
+    for (n = h[at], k = 0, at++; k < n && at + 4 <= len; k++, at += 4)
+        if (h[at] == id && (h[at + 1] & 1) == inst) return h[at + 2] | (h[at + 3] << 8);
+    return -1;
+}
+
+static int gain_of(const VgmFile *v, int c, int inst, double norm)
+{
+    double g = chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1);
+    /* K007232, extra header (chip 0x2A). A relative volume is the board's level of each chip against the full
+     * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
+     * YM2151. An absolute one replaces the chip's 0x100 */
+    if (c == VC_K007232) {
+        int hv = header_volume(v, 0x2A, inst);
+        if (hv >= 0 && (hv & 0x8000)) g = chip_lvl[c].base * norm * (hv & 0x7FFF) / 256.0;
+        else if (hv >= 0) g = g * hv / 256.0;
+    }
+    return (int)(g + 0.5);
 }
 
 int vgmplay_chip_gain(const VgmFile *v, VgmChip c)
 {
-    return c < VC_COUNT ? gain_of(v, c, overall_factor(v)) : 256;
+    return c < VC_COUNT ? gain_of(v, c, 0, overall_factor(v)) : 256;
 }
 
 int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
@@ -154,7 +184,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
-            pc->gain = gain_of(v, c, norm);
+            pc->gain = gain_of(v, c, i, norm);
             chip_setup(p, (VgmChip)c, i);
         }
     }

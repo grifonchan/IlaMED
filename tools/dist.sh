@@ -26,7 +26,7 @@ git archive --format=tar --prefix="IlaMED-$VER-src/" HEAD | gzip -9 > "$OUT/$SRC
 docs() {   # $1 = destination folder
     mkdir -p "$1/docs" "$1/source"
     cp README.md COPYING "$1/"
-    cp docs/MANUAL.md docs/PLUGINS.md "$1/docs/"
+    cp docs/MANUAL.md docs/PLUGINS.md docs/chip_supportati.md "$1/docs/"
     cp "$OUT/$SRC" "$1/source/"
 }
 

@@ -21,9 +21,11 @@ same windows, drawn in the same style (see the manual, section 19).
   - ProTracker export offers M.K. with 4 channels or multichannel (6CHN … 32CH), with a report of what was lost in the conversion.
 - **Chip Sample Lab**: chip patches can be edited and played live, then frozen into samples.
   - Yamaha FM: YM2151, YM2612, YM2203, YM2610, YM3812.
+  - SID 6581/8580 (played, no editor).
   - PSG: AY-3-8910, SN76489.
   - Wavetable: Namco WSG, Konami SCC.
-  - PCM: OKI MSM6295, SegaPCM, QSound.
+  - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232.
+  - The full list is in `docs/chip_supportati.md`, written by the build.
   - Patches are saved as `.ilpatch`; TFI files can be imported and exported.
 - **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores.
   - Unmodified files are saved byte-identical.

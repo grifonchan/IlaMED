@@ -94,6 +94,35 @@ limite di peso, una voce per traccia. Per ognuno scrive il progetto `.ilmd` e il
   il rumore è solo 23-27 dB sotto la musica. Gli stessi 8 bit usati per intero darebbero 43-44 dB (simulato), con lo stesso peso.
   Serve però più precisione nei volumi del mixer: il guadagno del brano scenderebbe a circa 20-60 su 256, e i volumi andrebbero a gradini.
 
+## 2d. Konami K007232 (Chequered Flag, due chip accanto allo YM2151)
+
+Si convertono i VGM originali, senza il travestimento da QSound. Misurato contro MAME (150 Hz - 5 kHz, tutti i suoni del gioco):
+il player dà FM e PCM a guadagno 1,00; nei moduli il PCM è allineato con `channel_gain` +6,0 dB.
+
+- Il byte con il bit 7 **si suona** per un passo, poi loop o stop; l'indirizzo di loop è quello nei registri di inizio *in quel
+  momento* (il driver lo scrive subito dopo il key-on): il convertitore legge avanti le scritture fino alla fine del campione.
+- Alcuni effetti scrivono il periodo un tick **dopo** il key-on: la nota prende l'ultimo periodo scritto entro 600 campioni.
+  Prima, il motore e due effetti uscivano con altezza e spettro sbagliati (correlazione 0,6-0,9 invece di 0,99).
+- Un loop di pochi byte (il bip 40 20 40 E0) nel campione è scritto per esteso fino ad almeno 64: stessa altezza.
+- I VGM di VGMRips danno il key-on come **lettura** del registro 5 o 11 (scritta come registro 0x1F con valore 5 o 11): senza,
+  interi giochi (Bottom of the Ninth, Fast Lane) non avevano una nota.
+- Questi driver accorciano i suoni scrivendo volume 0 (50 ms dopo il key-on): è un cambio di volume, non il volume della nota.
+- Volume dall'intestazione estesa: relativo = per chip, senza dimezzare quando sono due; senza, come libvgm (diviso fra i due).
+- Provati i VGM di 8 giochi di VGMRips: tutti si leggono e si convertono; non hanno un riferimento arcade qui.
+- **Volume 0 senza ritorno = la nota è finita** (solo voci senza loop). Lasciata aperta, il modulo compatto prendeva il campione
+  da un colpo seguito dal silenzio e gli altri colpi avevano un buco: su Chequered Flag 83 (primi 10 s) l'utente lo ha sentito
+  peggio di quello vecchio. Si vede solo nello spettrogramma colonna per colonna (righe nere nelle percussioni), non nelle medie.
+- **Accordi FM ricostruiti e unisoni**: il campione in loop somma le note una per una, con fasi qualsiasi; nel chip le voci
+  all'unisono si cancellano in parte. CF 83, canali 3 e 4 (algoritmo 6, timbro da organo): parziali a +4..+7 dB (fino a +10
+  su singole frequenze) fra 36 e 56 s. Con `*` su quei canali l'accordo è preso dal chip e torna entro 2 dB; costa 114 KB.
+  Resta una scelta di ricetta.
+- Campione a voce PCM con `*` preso da un evento più corto di altri: quelli lunghi finivano in silenzio (CF 83, 62,4 e 67,4 s);
+  ora la coda viene presa dall'evento più lungo.
+- Bilanciamento del chip contro MAME: FM e PCM a 1,00 su tutte e due le bande; gli errori di volume di un modulo compatto nascono
+  nel modulo. Restano circa 1 dB fra le colonne.
+- Compatto, voce PCM da sola: il campione si ferma a 0,5 s anche se il chip continua (limite di prima, vale per tutti i chip a
+  campioni). Con `*` sulla colonna (`K007232:2*`) resta intero: su 83 un po' più vicino all'arcade, 26 KB in più.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |

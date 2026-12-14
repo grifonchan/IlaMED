@@ -39,16 +39,16 @@ HOST_OBJS  = $(patsubst %.c,$(H)/%.o,$(CORE_C)) $(patsubst %.cpp,$(H)/%.o,$(CORE
 AMIGA_CORE = $(patsubst %.c,$(A)/%.o,$(CORE_C)) $(patsubst %.cpp,$(A)/%.o,$(CORE_CXX))
 AMIGA_OBJS = $(AMIGA_CORE) $(patsubst %.c,$(A)/%.o,$(AMIGA_C))
 
-.PHONY: all host amiga famios test clean linux windows dist
+.PHONY: all host amiga famios test clean linux windows dist chipdoc
 
 # distribution archives in dist/ (Windows zip, Linux tar.gz, Amiga lha)
-dist: amiga plugins linux windows
+dist: chipdoc amiga plugins linux windows
 	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
 DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/menu.c desktop/font_data.c
 L = build/linux
-linux: $(L)/ilamed $(L)/plugins/metronome.so $(L)/plugins/hostmidi.so
+linux: chipdoc $(L)/ilamed $(L)/plugins/metronome.so $(L)/plugins/hostmidi.so
 
 $(L)/plugins/hostmidi.so: plugins/hostmidi.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
@@ -74,7 +74,7 @@ WIN_SDL ?= deps/sdl3-mingw/SDL3-3.4.20/x86_64-w64-mingw32
 WIN_FLAGS = -O2 -Wall -Wno-unused-function -MMD -MP
 W = build/windows
 WIN_CORE = $(patsubst %.c,$(W)/%.o,$(CORE_C)) $(patsubst %.cpp,$(W)/%.o,$(CORE_CXX))
-windows: $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll $(W)/plugins/metronome.dll $(W)/plugins/hostmidi.dll
+windows: chipdoc $(W)/IlaMED.exe $(W)/SDL3.dll $(W)/libwinpthread-1.dll $(W)/plugins/metronome.dll $(W)/plugins/hostmidi.dll
 
 $(W)/plugins/hostmidi.dll: plugins/hostmidi.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
@@ -114,7 +114,7 @@ $(W)/SDL3.dll: $(WIN_SDL)/bin/SDL3.dll
 	@mkdir -p $(dir $@)
 	cp $< $@
 
-amiga: $(A)/IlaMED
+amiga: chipdoc $(A)/IlaMED
 
 # phony: there is a famios folder, and without this rule "make famios" did nothing and said so as if it were done
 FAMIOS_SDK ?= $(HOME)/.local/share/AmiMate/Dev/FamiOS_SDK
@@ -133,7 +133,12 @@ $(W)/third_party/resid/%.o: WIN_FLAGS += -fno-strict-aliasing
 
 all: host
 
-host: $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/ptcmd_test $(H)/sid_test
+# docs/chip_supportati.md, from the code and tools/chipdoc.ini: every build keeps it up to date
+PYTHON ?= python3
+chipdoc:
+	$(PYTHON) tools/chipdoc.py
+
+host: chipdoc $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/ptcmd_test $(H)/sid_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)

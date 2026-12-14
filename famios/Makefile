@@ -105,8 +105,12 @@ CXX_ASM := $(foreach f,$(CXX_SRC),$(call asm_name,cxx,$(f))) $(A)/cxx_run.s
 SDK_ASM := $(foreach f,$(SDK_CORE),$(A)/sdk_$(notdir $(basename $(f))).s)
 ALL_ASM := $(APP_ASM) $(RUNTIME_ASM) $(ILA_ASM) $(CXX_ASM) $(SDK_ASM)
 
-.PHONY: all conform check-relocs lint clean distclean
-all: $(B)/$(PROGRAM)
+.PHONY: all conform check-relocs lint clean distclean chipdoc
+all: chipdoc $(B)/$(PROGRAM)
+
+# docs/chip_supportati.md (see ../tools/chipdoc.py); in a sandbox where only famios/ is writable it is only checked
+chipdoc:
+	$(PYTHON) $(ROOT)/tools/chipdoc.py --readonly-ok
 
 $(A) $(B)/wine-run:
 	@mkdir -p $@

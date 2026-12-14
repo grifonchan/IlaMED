@@ -10,6 +10,12 @@
  *    rate = clock / 128
  *  QSound HLE (VGM 0xC4 mm ll rr -> chip_write(0, rr, mmll))
  *    rate = clock / 166
+ *  Konami K007232 (VGM 0x41 aa dd -> chip_write(0, aa, dd); bit 7 of aa = 2nd chip)
+ *    reg 0-5 voice A, 6-11 voice B: period lo, period hi / mode, start (17 bits, 3 bytes), key on
+ *    0x1F: the board read register 'dd' (a read of 5 or 11 is a key on too)
+ *    0x0D loop (bit 0 A, bit 1 B); 0x10-0x13 volume A left / right, B left / right; 0x14 / 0x15 bank of A / B
+ *    (0x10 up are the boards' glue, as in VGM files). rate = clock / 128
+ *    Behaviour from MAME's k007232.cpp and libvgm's (BSD-3-Clause; no code taken)
  *
  * License: GPL-2.0-or-later
  */
@@ -569,6 +575,100 @@ static void qs_mute(void *p, uint32_t m) { ((QsImpl *)p)->mute = m; }
 static void qs_destroy(void *p) { chiprom_free(&((QsImpl *)p)->rom); free(p); }
 static const ChipVTable qs_vt = { qs_destroy, qs_reset, qs_write, qs_render, qs_rom, qs_mute };
 
+/* ================= Konami K007232 ================= */
+typedef struct {
+    uint32_t addr, frac;    /* address in the 128 KB bank; 32 per output sample, a byte every 'period' */
+    int      playing;
+} K7Voice;
+
+typedef struct {
+    ChipRom  rom;
+    uint8_t  reg[0x20];
+    K7Voice  v[2];
+    uint32_t mute;
+} K7Impl;
+
+/* the period of the voice whose registers start at r: modes of the high byte's bits 4-5 */
+uint32_t ila_k007232_period(const uint8_t *r)
+{
+    uint32_t step;
+    switch ((r[1] >> 4) & 3) {
+    case 1:  step = (256u - r[0]) << 4; break;
+    case 2:  step = (16u - (r[1] & 15u)) << 8; break;
+    default: step = ((r[1] & 15u) << 8) | r[0]; break;
+    }
+    return step < 4096 ? 4096 - step : 1;
+}
+
+static void k7_reset(void *p)
+{
+    K7Impl *k = (K7Impl *)p;
+    memset(k->reg, 0, sizeof(k->reg));
+    memset(k->v, 0, sizeof(k->v));
+    k->reg[0x10] = k->reg[0x13] = 255;          /* A on the left, B on the right until the board says */
+}
+
+static void k7_write(void *p, int port, uint32_t reg, uint32_t val)
+{
+    K7Impl *k = (K7Impl *)p;
+    int on;
+    (void)port;
+    if (reg >= 0x20) return;
+    k->reg[reg] = (uint8_t)val;
+    on = ila_k007232_keyon(reg, val);
+    if (on >= 0) {
+        const uint8_t *r = k->reg + on * 6;
+        K7Voice *v = &k->v[on];
+        v->addr = r[2] | ((uint32_t)r[3] << 8) | ((uint32_t)(r[4] & 1) << 16);
+        v->frac = 0;
+        v->playing = 1;
+    }
+}
+
+static void k7_render(void *p, int16_t *out, uint32_t frames)
+{
+    K7Impl *k = (K7Impl *)p;
+    uint32_t period[2], bank[2];
+    int i;
+    for (i = 0; i < 2; i++) {
+        period[i] = ila_k007232_period(k->reg + i * 6);
+        bank[i] = (uint32_t)k->reg[0x14 + i] << 17;
+    }
+    while (frames--) {
+        int32_t l = 0, r = 0;
+        for (i = 0; i < 2; i++) {
+            K7Voice *v = &k->v[i];
+            int s;
+            if (!v->playing) continue;
+            if (bank[i] + v->addr >= k->rom.size) { v->playing = 0; continue; }
+            s = (k->rom.data[bank[i] + v->addr] & 0x7F) - 0x40;
+            if (!((k->mute >> i) & 1)) {
+                l += s * k->reg[0x10 + i * 2];
+                r += s * k->reg[0x11 + i * 2];
+            }
+            v->frac += 32;
+            while (v->frac >= period[i]) {
+                v->frac -= period[i];
+                /* the byte with the end mark (bit 7) has been played: loop to the start set now, or stop */
+                if ((chiprom_rd(&k->rom, bank[i] + v->addr) & 0x80) || v->addr >= 0x1FFFF) {
+                    const uint8_t *g = k->reg + i * 6;
+                    if (!((k->reg[0x0D] >> i) & 1)) { v->playing = 0; break; }
+                    v->addr = g[2] | ((uint32_t)g[3] << 8) | ((uint32_t)(g[4] & 1) << 16);
+                } else v->addr++;
+            }
+        }
+        *out++ = clip16(l); *out++ = clip16(r);
+    }
+}
+static void k7_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)
+{
+    (void)rt;
+    chiprom_write(&((K7Impl *)p)->rom, rs, st, d, l);
+}
+static void k7_mute(void *p, uint32_t m) { ((K7Impl *)p)->mute = m; }
+static void k7_destroy(void *p) { chiprom_free(&((K7Impl *)p)->rom); free(p); }
+static const ChipVTable k7_vt = { k7_destroy, k7_reset, k7_write, k7_render, k7_rom, k7_mute };
+
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {
     (void)out_rate;
@@ -604,6 +704,14 @@ void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, 
         *rate = clock / 2 / 1248;
         *vt = &qs_vt;
         return q;
+    }
+    case CHIP_K007232: {
+        K7Impl *k = (K7Impl *)calloc(1, sizeof(*k));
+        if (!k) return NULL;
+        k7_reset(k);
+        *rate = clock / 128;
+        *vt = &k7_vt;
+        return k;
     }
     default: return NULL;
     }

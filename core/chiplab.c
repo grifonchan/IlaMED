@@ -293,6 +293,9 @@ int chiplab_pcm_color(ChipType t, int16_t *d, uint32_t n)
     case CHIP_QSOUND:                /* 16-bit PCM in, 8-bit sample ROM */
         for (i = 0; i < n; i++) d[i] = (int16_t)(d[i] & 0xFF00);
         return 1;
+    case CHIP_K007232:               /* 7-bit PCM */
+        for (i = 0; i < n; i++) d[i] = (int16_t)(d[i] & 0xFE00);
+        return 1;
     default:
         return 0;
     }

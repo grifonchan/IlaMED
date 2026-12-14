@@ -446,7 +446,10 @@ Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le p
 | Yamaha FM | YM2151 (OPM), YM2612 (OPN2), YM2203 (OPN), YM2610 (OPNB), YM3812 (OPL2) |
 | PSG | AY-3-8910, SN76489 |
 | Wavetable | Namco WSG, Konami SCC (K051649) |
-| PCM | OKI MSM6295, SegaPCM, QSound (solo codec: vedi sotto) |
+| PCM | OKI MSM6295, SegaPCM, QSound, Konami K007232 (solo codec: vedi sotto) |
+| Commodore 64 | SID 6581 / 8580 (si suona, ma i parametri non hanno ancora un editor) |
+
+L'elenco completo dei chip, con macchine tipiche, ascolto, conversione e limiti di ciascuno, è in [Chip supportati](chip_supportati.md).
 
 ### Controlli superiori
 
@@ -461,7 +464,7 @@ Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le p
 | **Get instr** | Carica la patch dello strumento corrente (se è uno strumento chip). |
 | **Default** | Torna alla patch predefinita del chip. |
 | **Render > Instr** | Congela la patch nello strumento corrente, come strumento chip con sample. Per PSG e wavetable il loop viene trovato da solo. |
-| **Codec** | Solo per i chip PCM: fa passare il sample dello strumento corrente attraverso il codec del chip (ADPCM OKI, PCM a 8 bit) per dargli il "colore" di quell'hardware. |
+| **Codec** | Solo per i chip PCM: fa passare il sample dello strumento corrente attraverso il codec del chip (ADPCM OKI, PCM a 8 bit, PCM a 7 bit del K007232) per dargli il "colore" di quell'hardware. |
 | **Load... / Save...** | Patch in formato `.ilpatch` (nativo) oppure **TFI** (patch OPN a 4 operatori, come TFM Music Maker, Furnace e vgm2tfi). Il formato si sceglie dall'estensione del nome. |
 
 ### Editor dei parametri
@@ -481,7 +484,9 @@ Il Lab (Amiga-4 oppure **Chip Lab**) crea suoni con i chip sonori classici. Le p
 
 Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e la musica del Commodore 64 (**.sid**, vedi [File SID](#file-sid-commodore-64)), e li suona con i core dei chip di IlaMED. Un VGM o un SID caricato con **Load** dal pannello principale si apre direttamente qui.
 
-**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2610 (FM, SSG, ADPCM-A/B), YM3812, AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono.
+**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
+
+**Konami K007232** (2 voci PCM a 7 bit; per esempio Chequered Flag, che ne ha due accanto allo YM2151): servono un VGM 1.72, con i campioni dentro. Volume sinistro e destro, banchi, loop e cambi di altezza sono riprodotti. IlaMED legge il volume del chip dall'intestazione estesa del file. Un volume relativo vale per ciascun chip così com'è (0,4 è il livello della scheda di Chequered Flag, lo stesso di MAME): altri player VGM, quando i chip sono due, possono suonare il PCM più piano. Nel modulo ogni voce del chip è una traccia e i campioni diventano strumenti sample, compresi l'attacco seguito dal loop di un altro punto della ROM.
 
 ### Controlli
 
@@ -558,7 +563,7 @@ Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le t
 
 **Pan**: se il brano sposta almeno una voce a sinistra o a destra, il modulo mette ogni voce dove la mette il chip.
 
-- Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
+- Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound, K007232 e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
 - Ogni traccia prende come pan quello che la sua voce usa più a lungo; i cambi, anche a metà nota, diventano comandi **2E**.
 - Una voce su un lato solo ha il volume dimezzato: il mixer di IlaMED fa suonare una traccia tutta a sinistra o a destra al doppio su quel lato, il chip no.
 - Se il brano non sposta niente, le tracce restano alternate a sinistra e a destra come sull'Amiga.
@@ -571,7 +576,7 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
    - **block dell'originale**: la stessa nota si scrive nel chip con più coppie block/F-number, e la key code che ne risulta cambia la velocità dell'inviluppo (key scale). Lo strumento ricorda il block che il brano usava e viene renderizzato con quello;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY. Lo strumento è renderizzato al volume più alto che il brano usa su quel chip, così anche i brani che stanno nei volumi bassi hanno abbastanza gradini per le dissolvenze;
    - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce. La cassa è uno strumento chip (i due operatori del canale 7) e, come nell'originale, dura finché il brano tiene il suo tasto e poi sfuma; gli altri quattro sono sample, uno per ogni impostazione;
-   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
+   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, K007232, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
 4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota. Per tutti i chip, se il volume cambia sulla stessa riga in cui parte la nota, un aumento diventa il volume della nota e un calo va sulla riga dopo.
 5. **Condensa le tracce**: invece di lasciare una traccia per ogni canale del chip, divide ogni canale in frasi e le ridistribuisce, perché ogni blocco usi meno tracce possibile. Una frase comincia con una nota con il suo strumento e dura finché il suono è finito: lo stop, il volume a 0 (i chip PSG tacciono così), oppure la fine del sample se nessuno lo ferma; i valori di volume, gli stop, i cambi di altezza (0FFD) e le note senza strumento restano con la frase del loro canale. Ogni frase va sulla traccia **più bassa** che a quel punto è libera; se non ce n'è una libera, o se quella libera allargherebbe il blocco, IlaMED cerca prima una traccia su cui resta solo una **coda** sotto la soglia di udibilità (-54 dB: la coda di un sample che si spegne, la fine di una dissolvenza) e la taglia con la nota nuova; solo se non la trova usa una traccia in più. Una frase va solo su tracce che suonano come quella del suo canale: stesso volume, stesso **pan** (lato sinistro o destro), mute ed eco. Un suono che alla fine del brano prosegue dopo il salto al loop ritrova la sua traccia; se non si può, il brano resta con una traccia per canale. Alla fine ogni blocco prende come **tracce del blocco** (sezione 4) la sua ultima traccia usata: le tracce vuote dopo di essa non vengono salvate. Sui 208 brani di prova le tracce-blocco salvate scendono del 10,5% (da 95061 a 85119), e nei 178 brani cambiati il suono è identico, campione per campione, su entrambi i canali. Le code da tagliare sono rarissime: il numero di tracce del brano resta quello dei canali che suonano insieme nel punto più denso, ma molti blocchi diventano più stretti.
 
@@ -693,7 +698,9 @@ Su FamiOS: **Channel...** (o Invio) apre colonna, livello e suono del canale sce
 
 Per metterlo in un gioco: **Export ILBK** (sezione 22).
 
-**Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note). L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
+**Chip a campioni** (K007232, QSound, OKI, SegaPCM): conviene mettere `*` (*whole*) sulle loro voci. Senza, un suono da solo si ferma a mezzo secondo anche se il chip continua. Costa qualche decina di KB.
+
+**Da riga di comando**: `ilarender compact brano.vgm uscita.ilmd "3;8,7,6;5;2-7" 130`. Le colonne sono divise da `;`, i canali da `,` e contati da 1; `-7` dopo un canale sono i dB, `*` vuol dire *whole*; `YM2203:1` indica il canale di un altro chip (senza nome vale il chip con più note); con due chip uguali `K007232#2:1` indica il primo canale del secondo. L'ultimo numero è il limite in KB. Con `auto` al posto delle colonne usa la proposta. `ILA_V2C_ORDER=1` equivale a Keep order, `ILA_V2C_ROW=1974` fissa la riga in campioni a 44100 Hz.
 
 **Da 5 a 8 colonne (solo da riga di comando)**: il brano ha altrettante tracce e il player dei giochi le mixa mentre suona. È per
 i giochi su macchine più veloci di un A500, per esempio un A1200. La colonna 5 suona sullo stesso canale Paula della 1, la 6 della
@@ -1009,7 +1016,7 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
 
 ## 18. Limiti noti
 
-- **VGM**: l'OKIM6258 (Sharp X68000) e alcuni chip più rari non vengono riprodotti.
+- **VGM**: non vengono riprodotti, tra gli altri, NES, Game Boy, YM2413, YMF262 (OPL3), HuC6280 e OKIM6258 (Sharp X68000); dello YM2608 mancano batteria e ADPCM. I file NSF non sono supportati. L'elenco completo è in [Chip supportati](chip_supportati.md).
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **SPC (SNES)**: senza punto di loop; l'eco usa le impostazioni iniziali; rumore e modulazione di intonazione provati solo su file modificati apposta (sezione 14).

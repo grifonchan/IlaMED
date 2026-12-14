@@ -7,6 +7,9 @@
 | Windows desktop (SDL3, cross-compiled) | `make windows` | `build/windows/IlaMED.exe` + `SDL3.dll` + `libwinpthread-1.dll` |
 | Host tools and tests | `make host && make test` | `build/host/` |
 
+Every build also brings `docs/chip_supportati.md` up to date (`tools/chipdoc.py`, needs `python3`). It fails when a
+chip of the code has no section in `tools/chipdoc.ini`, or a section has no chip. Do not edit the document by hand.
+
 ## Requirements
 
 - Amiga: bebbo's `m68k-amigaos-gcc` in `/opt/amiga` (`AMIGA_PREFIX`).

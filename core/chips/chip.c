@@ -17,6 +17,7 @@ static const ChipInfo g_info[CHIP_COUNT] = {
     { CHIP_SEGAPCM,   CHIPFAM_PCM,  "SegaPCM",  "Sega 16-voice 8-bit PCM",     15625000, 16 },
     { CHIP_QSOUND,    CHIPFAM_PCM,  "QSound",   "Capcom QSound 16-voice PCM",   4000000, 16 },
     { CHIP_SID,       CHIPFAM_SID,  "SID",      "MOS 6581/8580 3 voices + filter", 985248, 3 },
+    { CHIP_K007232,   CHIPFAM_PCM,  "K007232",  "Konami 2-voice 7-bit PCM",     3579545,  2 },
 };
 
 const ChipInfo *chip_info(ChipType t) { return (unsigned)t < CHIP_COUNT ? &g_info[t] : NULL; }

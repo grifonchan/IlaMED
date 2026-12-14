@@ -96,6 +96,12 @@ typedef struct {
     uint8_t  spcm_ram[2][256];
     uint16_t spcm_newaddr[2];        /* channels whose play address was written since their last start */
     uint16_t qs_reg[256], qs_bank[16];
+    ChipRom  rom_k7[2];
+    uint8_t  k7[2][32];              /* K007232 registers */
+    uint32_t k7_on[2][2];            /* the event of each voice's last key on, + 1 */
+    uint32_t k7_start[2][2];         /* and its start address, with the bank */
+    uint8_t  k7_loop[2][2];          /* the voice's note loops */
+    uint32_t k7_held[2][2];          /* until then the note has the period it was given at its key on */
     uint8_t  oki_phrase[2];          /* 0x80 | phrase while a phrase byte is pending */
     uint8_t  oki_pending[2][4];      /* phrase to start, att in high nibble */
     uint8_t  oki_att[2][4];
@@ -157,6 +163,100 @@ static void mark_pan(Ctx *x, VgmChip c, int inst, int ch)
     int i = x->key[c][inst][ch] - 1;
     if (i >= 0) x->st[i].pdirty = 1;
 }
+
+/* ------------------------------------------------------------------ */
+/* K007232                                                              */
+/* ------------------------------------------------------------------ */
+#define K7_TICK 600          /* VGM samples: a tick of the sound drivers (Chequered Flag: 530) */
+static uint32_t k7_addr(const uint8_t *R, int v)
+{
+    const uint8_t *r = R + v * 6;
+    return ((uint32_t)R[0x14 + v] << 17) | ((uint32_t)(r[4] & 1) << 16) | ((uint32_t)r[3] << 8) | r[2];
+}
+
+/* one past the byte with the end mark (which is played too) */
+static uint32_t k7_end(const ChipRom *rom, uint32_t a)
+{
+    uint32_t lim = (a | 0x1FFFF) + 1;
+    if (lim > rom->size) lim = rom->size;
+    while (a < lim && !(rom->data[a] & 0x80)) a++;
+    return a < lim ? a + 1 : lim;
+}
+
+/* is voice v keyed on within 2 ms of the write being read? what is written now then belongs to that note */
+static int k7_keyon_soon(const Ctx *x, int in, int v, uint32_t t)
+{
+    uint32_t i;
+    for (i = x->ev_i; i < x->v->nev && x->v->ev[i].time - t <= 88; i++) {
+        const VgmEvent *e = &x->v->ev[i];
+        if (e->kind == VE_WRITE && e->chip == VC_K007232 && e->inst == in && ila_k007232_keyon(e->reg, e->val) == v) return 1;
+    }
+    return 0;
+}
+
+/* Where the note keyed on last goes when it reaches its end mark: ~0 = it stops. The chip takes the start address
+ * and the loop bit as they are at that moment (drivers write them right after the key on), so the writes that
+ * follow are read ahead until the sample is over. A note cut by the next one before that: as 2 ms after its key on */
+static uint32_t k7_loop_of(const Ctx *x, int in, int v)
+{
+    uint8_t R[32];
+    uint32_t i = x->k7_on[in][v], t0 = x->v->ev[i - 1].time, t = t0, a = x->k7_start[in][v], early;
+    double left, per = 4.0 * 44100.0 / x->v->clock[VC_K007232];   /* VGM samples a byte, per unit of period */
+    int cut = 0;
+    memcpy(R, x->k7[in], sizeof R);
+    left = (double)(k7_end(&x->rom_k7[in], a) - a);
+    early = ((R[0x0D] >> v) & 1) ? k7_addr(R, v) : ~0u;
+    for (; i < x->v->nev; i++) {
+        const VgmEvent *e = &x->v->ev[i];
+        double p = per * ila_k007232_period(R + v * 6), d;
+        if (e->kind != VE_WRITE || e->chip != VC_K007232 || e->inst != in || e->reg >= 0x20) continue;
+        d = (e->time - t) / p;
+        if (d >= left || e->time - t0 > 30u * 44100) break;
+        if (ila_k007232_keyon(e->reg, e->val) == v) { cut = 1; break; }
+        left -= d;
+        t = e->time;
+        R[e->reg] = (uint8_t)e->val;
+        if (e->time - t0 <= 88) early = ((R[0x0D] >> v) & 1) ? k7_addr(R, v) : ~0u;
+    }
+    if (cut) return early;
+    return ((R[0x0D] >> v) & 1) ? k7_addr(R, v) : ~0u;
+}
+
+/* The period of the note keyed on last. Some effects write it only at the driver's next tick: until then the
+ * voice runs at what was left in the registers, which is not the note. So: the last one written within a tick */
+static uint32_t k7_period_of(const Ctx *x, int in, int v)
+{
+    uint8_t R[2];
+    uint32_t i = x->k7_on[in][v], t0 = x->v->ev[i - 1].time;
+    R[0] = x->k7[in][v * 6]; R[1] = x->k7[in][v * 6 + 1];
+    for (; i < x->v->nev && x->v->ev[i].time - t0 <= K7_TICK; i++) {
+        const VgmEvent *e = &x->v->ev[i];
+        if (e->kind != VE_WRITE || e->chip != VC_K007232 || e->inst != in) continue;
+        if (ila_k007232_keyon(e->reg, e->val) == v) break;
+        if (e->reg == v * 6 || e->reg == v * 6 + 1) R[e->reg - v * 6] = (uint8_t)e->val;
+    }
+    return ila_k007232_period(R);
+}
+
+/* is the voice, now at volume 0, heard again before its next key on? */
+static int k7_heard_again(const Ctx *x, int in, int v)
+{
+    uint8_t l = x->k7[in][0x10 + v * 2], r = x->k7[in][0x11 + v * 2];
+    uint32_t i;
+    for (i = x->ev_i; i < x->v->nev; i++) {
+        const VgmEvent *e = &x->v->ev[i];
+        if (e->kind != VE_WRITE || e->chip != VC_K007232 || e->inst != in) continue;
+        if (ila_k007232_keyon(e->reg, e->val) == v) return 0;
+        if (e->reg == 0x10 + v * 2) l = (uint8_t)e->val;
+        else if (e->reg == 0x11 + v * 2) r = (uint8_t)e->val;
+        else continue;
+        /* the two sides are written one after the other */
+        if ((l || r) && !k7_keyon_soon(x, in, v, e->time)) return 1;
+    }
+    return 0;
+}
+
+static int k7_vol(const uint8_t *R, int v) { return ((R[0x10 + v * 2] + R[0x11 + v * 2]) * 64 + 255) / 510; }
 
 /* ------------------------------------------------------------------ */
 /* register shadows                                                     */
@@ -375,6 +475,37 @@ static void on_write(Ctx *x, const VgmEvent *e)
             } else if (r == 0x18 && ((old ^ val) & 15)) { int c; for (c = 0; c < 3; c++) mark(x, VC_SID, in, c, 0); }
         }
         break;
+    case VC_K007232: {
+        uint8_t old;
+        int k;
+        if (r >= 0x20) break;
+        old = x->k7[in][r];
+        x->k7[in][r] = (uint8_t)val;
+        if ((k = ila_k007232_keyon((uint32_t)r, val)) >= 0) {
+            int i = chan_index(x, VC_K007232, in, k);
+            if (i < 0) break;
+            x->k7_on[in][k] = x->ev_i;
+            x->k7_start[in][k] = k7_addr(x->k7[in], k);
+            x->st[i].dirty = x->st[i].pdirty = 1;
+            x->st[i].keyon = 1;
+            x->st[i].pg = 64;
+        } else if (r < 12 && r % 6 < 2) {
+            k = r / 6;
+            if (x->key[VC_K007232][in][k] && !k7_keyon_soon(x, in, k, e->time)) mark(x, VC_K007232, in, k, 0);
+        } else if (r >= 0x10 && r < 0x14) {
+            int i = chan_index(x, VC_K007232, in, (r - 0x10) / 2);
+            if (i < 0) break;
+            x->st[i].pdirty = 1;
+            if (!k7_keyon_soon(x, in, (r - 0x10) / 2, e->time)) x->st[i].dirty = 1;
+        } else if (r == 0x0D) {
+            for (k = 0; k < 2; k++)         /* a looping voice told to stop looping */
+                if (((old & ~val) >> k) & 1) {
+                    int i = x->key[VC_K007232][in][k] - 1;
+                    if (i >= 0 && x->st[i].on && x->k7_loop[in][k] && !k7_keyon_soon(x, in, k, e->time)) { x->st[i].dirty = 1; x->st[i].keyon = -1; }
+                }
+        }
+        break;
+    }
     case VC_QSOUND:
         if (r < 0x80) {
             int c = r >> 3;
@@ -1458,6 +1589,9 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
     case VC_SEGAPCM:
         *l = (x->spcm_ram[in][c * 8 + 2] & 0x7f); *r = (x->spcm_ram[in][c * 8 + 3] & 0x7f);
         break;
+    case VC_K007232:
+        *l = x->k7[in][0x10 + c * 2] * 64 / 255.0; *r = x->k7[in][0x11 + c * 2] * 64 / 255.0;
+        break;
     case VC_QSOUND: {                    /* a constant power pan of 33 places; the second table is the same without effect */
         static const uint8_t lv[33] = { 91, 90, 90, 90, 89, 88, 87, 85, 84, 82, 80, 78, 75, 73, 70, 67, 64,
                                         61, 57, 54, 50, 47, 43, 39, 35, 30, 26, 22, 18, 13, 9, 4, 0 };
@@ -1480,7 +1614,7 @@ static void pan_settle(Ctx *x, int ci, uint32_t t)
     pan_levels(x, &x->info[ci], &l, &r);
     if (l + r < 1) return;               /* off on both sides (drivers do that between notes): the pan stays */
     pan = (int)ila_floor(16.0 * (r - l) / (l + r) + 0.5);
-    pg = x->info[ci].chip == VC_SEGAPCM ? 64 : (int)((l + r) / 2 + 0.5);      /* its volume already is both sides' sum */
+    pg = x->info[ci].chip == VC_SEGAPCM || x->info[ci].chip == VC_K007232 ? 64 : (int)((l + r) / 2 + 0.5);      /* its volume already is both sides' sum */
     if (pan != s->pan) {
         PanEv *pe = x->npans ? &x->pans[x->npans - 1] : NULL;
         if (!pe || pe->chan != ci || t - pe->t > 64) {       /* left and right written one after the other: one change */
@@ -1541,7 +1675,7 @@ static int pan_setup(Ctx *x, int8_t *p0, uint8_t *gain)
 /* ------------------------------------------------------------------ */
 static int is_pcm_chan(const V2SChannel *c)
 {
-    return c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND ||
+    return c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND || c->chip == VC_K007232 ||
            (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
            (c->chip == VC_YM3812 && c->ch > 9);        /* the bass drum is an FM voice */
 }
@@ -1684,6 +1818,34 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         vol = nv;
         break;
     }
+    case VC_K007232: {
+        const uint8_t *R = x->k7[in];
+        uint32_t a, b, lp;
+        rate = v->clock[VC_K007232] / 4.0 / ila_k007232_period(R + c * 6);
+        vol = k7_vol(R, c);
+        if (st->keyon != 1) {
+            /* a short sound switched off with volume 0 ends there (as a note that goes on, its silence would be
+             * taken into the samples of the compact module) */
+            if (st->on && !x->k7_loop[in][c] && !(R[0x10 + c * 2] | R[0x11 + c * 2]) && st->note >= 0 &&
+                t - x->notes[st->note].t0 >= 441 && !k7_heard_again(x, in, c)) { end_note(x, ci, t); return; }
+            if (t >= x->k7_held[in][c]) add_pitch(x, ci, t, rate);
+            /* drivers here set the volume before the key on, and gate short sounds by writing 0: only a change
+             * right after the key on is the note's volume, a later one is heard as a change */
+            if (st->on && st->note >= 0 && t - x->notes[st->note].t0 >= 441 && vol_moved(vol, st->vol)) add_vol(x, ci, t, vol);
+            else if (st->on && st->note >= 0 && t - x->notes[st->note].t0 < 441) pcm_vol(x, ci, t, vol);
+            return;
+        }
+        if (!(R[0x10 + c * 2] | R[0x11 + c * 2])) return;          /* wait for the volume (keyon stays pending) */
+        rate = v->clock[VC_K007232] / 4.0 / k7_period_of(x, in, c);
+        x->k7_held[in][c] = x->v->ev[x->k7_on[in][c] - 1].time + K7_TICK + 1;
+        a = x->k7_start[in][c];
+        b = k7_end(&x->rom_k7[in], a);
+        lp = k7_loop_of(x, in, c);
+        x->k7_loop[in][c] = lp != ~0u;
+        /* the loop target is part of a sample's identity (param): the same start loops to different places */
+        if (b > a) si = find_smp(x, VC_K007232, in, a, b, lp, lp, rate);
+        break;
+    }
     case VC_YM2610: {
         const uint8_t *P0 = x->opn[in][0], *P1 = x->opn[in][1];
         if (!st->keyon) {
@@ -1781,6 +1943,7 @@ static void load_blocks(Ctx *x)
         case 0x83: rom = &x->rom_adpb; break;
         case 0x8B: rom = &x->rom_oki[inst]; break;
         case 0x8F: rom = &x->rom_qs; break;
+        case 0x94: rom = &x->rom_k7[inst]; break;
         default: break;
         }
         if (rom && size >= 8) chiprom_write(rom, rd_le32(r + 7), rd_le32(r + 11), r + 15, size - 8);
@@ -1854,6 +2017,29 @@ static void extract_pcm(Ctx *x)
         report(x, 30 + i * 10 / x->nsmp);
         if (n > 4u * 1024 * 1024) n = 4u * 1024 * 1024;
         switch (p->chip) {
+        case VC_K007232: {
+            /* from the start through the end mark; a loop target outside that gets its own bytes after it */
+            const ChipRom *r = &x->rom_k7[p->inst];
+            uint32_t tail = 0, ls = 0, ll = 0, m, wave;
+            if (p->loop != ~0u) {
+                if (p->loop >= p->start && p->loop < p->end) { ls = p->loop - p->start; ll = n - ls; }
+                else { tail = k7_end(r, p->loop) - p->loop; if (p->loop >= r->size) tail = 0; ls = n; ll = tail; }
+            }
+            m = n + tail;
+            wave = ll;
+            while (ll && ll < 64) { m += ll; ll *= 2; }       /* a wave of a few bytes, written out: same pitch */
+            p->data = (int16_t *)malloc((size_t)m * 2);
+            if (!p->data) break;
+            for (k = 0; k < n + tail; k++) {
+                uint32_t a = k < n ? p->start + k : p->loop + (k - n);
+                p->data[k] = (int16_t)(((chiprom_rd(r, a) & 0x7F) - 0x40) * 512);
+            }
+            for (; k < m; k++) p->data[k] = p->data[k - wave];
+            p->len = m;
+            p->srate = (uint32_t)(p->rate + 0.5);
+            p->lstart = ls; p->llen = ll;
+            break;
+        }
         case VC_SEGAPCM: case VC_QSOUND: case VC_YM2612: {
             const ChipRom *r = p->chip == VC_SEGAPCM ? &x->rom_spcm[p->inst] : &x->rom_qs;
             p->data = (int16_t *)malloc((size_t)n * 2);
@@ -1930,7 +2116,7 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         Eval ev;
         int fm;
         VgmChip chip = x->info[ci].chip;
-        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND) != pcm) continue;
+        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232) != pcm) continue;
         if (s->pdirty) pan_settle(x, ci, t);
         if (!s->dirty) continue;
         s->dirty = 0;
@@ -2052,6 +2238,7 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     x->dac_run = -1;
     if (v->clock[VC_SID]) x->sid_per = sid_call_period(v);
     memset(x->spcm_ram, 0xff, sizeof(x->spcm_ram));     /* SegaPCM RAM resets to 0xFF (all channels off) */
+    x->k7[0][0x10] = x->k7[0][0x13] = x->k7[1][0x10] = x->k7[1][0x13] = 255;   /* K007232 reset volumes */
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
         if (!(i & 1023)) report(x, (int)((uint64_t)i * 25 / v->nev));
@@ -2252,6 +2439,7 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_AY8910:   db = 12.0; break;
     case VC_SEGAPCM:  db = 0.0; break;
     case VC_QSOUND:   db = -9.2; break;
+    case VC_K007232:  db = 6.0; break;
     case VC_OKIM6295: db = 5.8; break;
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
     case VC_YM2608:   db = 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip */
@@ -2309,6 +2497,7 @@ static void ctx_free(Ctx *x)
     free(x->notes); free(x->vols); free(x->pits); free(x->pans);
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
+    chiprom_free(&x->rom_k7[0]); chiprom_free(&x->rom_k7[1]);
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb);
     free(x->dac);
 }
@@ -3255,7 +3444,7 @@ int vgm_to_song(const VgmFile *v, const V2SOptions *o, Song *song, V2SReport *r)
                 PcmSmp *sp = &x->smp[k - MAX_INSTR];
                 in->type = INST_SAMPLE;
                 instr_set_sample(in, sp->data, sp->len, sp->srate);
-                in->smp.bits = (sp->chip == VC_SEGAPCM || sp->chip == VC_QSOUND || sp->chip == VC_YM2612) ? 8 : 16;
+                in->smp.bits = (sp->chip == VC_SEGAPCM || sp->chip == VC_QSOUND || sp->chip == VC_YM2612 || sp->chip == VC_K007232) ? 8 : 16;
                 if (sp->llen && sp->lstart + sp->llen <= sp->len) { in->smp.loop_start = sp->lstart; in->smp.loop_len = sp->llen; }
                 snprintf(in->name, sizeof(in->name), "%s smp %d", vgm_chip_name(sp->chip), k - MAX_INSTR + 1);
                 if (o->src_vgm > 0 && o->src_vgm <= MAX_VSRC) {      /* how to make it again from the VGM */

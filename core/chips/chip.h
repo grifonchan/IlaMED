@@ -31,6 +31,7 @@ typedef enum {
     CHIP_SEGAPCM,      /* Sega PCM (System 16/X/Y, OutRun)           */
     CHIP_QSOUND,       /* Capcom QSound (CPS2), HLE                  */
     CHIP_SID,          /* MOS 6581/8580 - Commodore 64 (reSID); clock bit 31 = the 8580 */
+    CHIP_K007232,      /* Konami 2-voice 7-bit PCM (appended: the numbers are stored in modules) */
     CHIP_COUNT
 } ChipType;
 
@@ -44,7 +45,7 @@ typedef enum {
 
 /* ROM / data regions (VGM data block types map onto these) */
 typedef enum {
-    CHIPROM_MAIN = 0,      /* OKI, SegaPCM, QSound sample ROM */
+    CHIPROM_MAIN = 0,      /* OKI, SegaPCM, QSound, K007232 sample ROM */
     CHIPROM_ADPCM_A,       /* YM2610 ADPCM-A */
     CHIPROM_ADPCM_B        /* YM2610 ADPCM-B (delta-T) */
 } ChipRomType;
@@ -129,6 +130,17 @@ void  sidenv_free(void *e);
 void  sidenv_write(void *e, int reg, int val);
 void  sidenv_clock(void *e, uint32_t cycles);
 int   sidenv_level(void *e, int voice);
+
+/* K007232: the period (4096 - step) of a voice, from its 6 registers */
+uint32_t ila_k007232_period(const uint8_t *r);
+
+/* K007232: the voice a write starts (0 = A, 1 = B), -1 = none. A write to 5 or 11 does, and so does a read of
+ * them on the board, which VGM files give as register 0x1F with the register read as value */
+static inline int ila_k007232_keyon(uint32_t reg, uint32_t val)
+{
+    if (reg == 0x1F) reg = val;
+    return reg == 5 ? 0 : reg == 11 ? 1 : -1;
+}
 
 /* Growable ROM helper shared by PCM backends */
 typedef struct { uint8_t *data; uint32_t size; } ChipRom;
