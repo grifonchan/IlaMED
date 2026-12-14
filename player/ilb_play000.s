@@ -19,7 +19,7 @@
 ;        song: the sequencer, then the mixed channels' next block. Interrupt level 1 (software), see below.
 ;   ilb0_hw(a0 ctx)              the hardware channels: what the last ilb0_tick decided, sent to Paula. Call it at the
 ;        timer interrupt, before asking for the next ilb0_tick. -> d0 = channels whose DMA it switched off (to start)
-;   ilb0_dmaon(a0 ctx)           ~800 E-clock ticks after ilb0_hw: the restarted channels play
+;   ilb0_dmaon(a0 ctx)           ~800 E-clock ticks after ilb0_hw: the restarted channels play, at their real period
 ;   ilb0_setloop(a0 ctx)         ~576 E-clock ticks after ilb0_dmaon: their loops (or the silent word)
 ;   ilb0_hwstart(a0 ctx)         first start: mixed channels on, the first block's hardware state (after one ilb0_tick)
 ;   ilb0_off(a0 ctx)             all 4 channels off, volumes 0
@@ -53,7 +53,8 @@ ILB0_TRACKS     equ 8
 PAL_E100        equ 70937900                    ; E-clock x 100
 NTSC_E100       equ 71590900
 DEF_MIXPER      equ 322                         ; 11015 Hz
-DMADELAY        equ 800                         ; channel off to on: Paula may take two words (4 x period clocks) to let the old sound go
+DMADELAY        equ 800                         ; channel off to on: Paula may take two words to let the old sound go. Only the byte that
+SHORTPER        equ 124                         ; plays has the old period, the others this one: enough for old periods up to 3400
 LOOPDELAY       equ 576                         ; on to the loop's registers
 
 ; ---- the context --------------------------------------------------------------------------------------------------
@@ -122,6 +123,7 @@ c_chvp          rs.l 16         ; the voices of each channel (as c_chlist)
 c_padd          rs.w 1          ; mix_pair: 0 sets the ring, 1 adds to it
 c_off           rs.l 1          ; where the cell's note starts in the sample
 c_invtab        rs.l 1          ; the loops that 23Fy changes (0 = none)
+c_stper         rs.w 4          ; the periods of the hardware channels that start, for ilb0_dmaon
         ifeq    ILB0_NOECHO
 c_t1            rs.b 256        ; echo: what the delayed sample adds to the output
 c_t2            rs.b 256        ; SNES: what it adds to the delay line
@@ -2568,7 +2570,16 @@ ilb0_hw:
 .p1:    cmp.l   #65535,d1
         ble     .p2
         moveq   #-1,d1
-.p2:    move.w  d1,6(a1)
+.p2:    btst    d0,d2
+        beq     .p3
+        move.l  a4,-(sp)                ; it starts: its period with the DMA, until then a short one
+        lea     c_stper(a5),a4
+        move.w  d0,d4
+        add.w   d4,d4
+        move.w  d1,0(a4,d4.w)
+        move.l  (sp)+,a4
+        moveq   #SHORTPER,d1
+.p3:    move.w  d1,6(a1)
         moveq   #0,d1
         tst.l   v_smp(a4)
         beq     .v
@@ -2663,9 +2674,20 @@ ilb0_dmaon:
         moveq   #0,d0
         move.b  c_dmaon(a0),d0
         beq     .r
-        or.w    #$8200,d0
+        movem.l d2/a2,-(sp)
         move.l  c_hw(a0),a1
-        move.w  d0,$96(a1)
+        lea     c_stper(a0),a2
+        moveq   #3,d1
+        move.w  d0,d2
+.p:     lsr.w   #1,d2
+        bcc     .n
+        move.w  (a2),$a6(a1)            ; the real period
+.n:     addq.l  #2,a2
+        lea     16(a1),a1
+        dbra    d1,.p
+        or.w    #$8200,d0
+        move.w  d0,$96-64(a1)
+        movem.l (sp)+,d2/a2
 .r:     rts
 
 _ilb0_setloop:

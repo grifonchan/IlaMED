@@ -14,7 +14,7 @@ typedef struct M0 {
     uint32_t e100, ccacc, elen, epos;
     uint16_t timer, mixper, ringlen, spt, wpos;
     uint8_t chmode[4], chn[4], chvol[4], chx[4], chlist[16], vx[M0_TRACKS], shift, mixmask, dmaon, lent;
-    uint16_t lastper[M0_TRACKS], lplen[4];
+    uint16_t lastper[M0_TRACKS], lplen[4], stper[4];
     uint32_t step[M0_TRACKS], lploc[4];
     const int8_t *row[M0_TRACKS];
     int8_t *ring[4], *voltab, *eline;

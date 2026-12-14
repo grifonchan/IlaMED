@@ -14,4 +14,10 @@ vasmm68k_mot -Fhunk -m68020 -opt-branch -o $O/ilb_play.o player/ilb_play.s >/dev
 $P -noixemul -m68020 $O/test_asm.o $O/ilb_c.o $O/ilb_play.o -o $O/test_asm
 cp "$1" $O/song.ilb
 $V -C 68040 -m 12000 -s 512 -V work:$PWD/$O --cwd work: work:test_asm song.ilb ${2:-0} $3 2>&1 | grep -a -E 'identical|DIFFERENT|not an ILBK|usage|no such' | tee $O/result.txt
-grep -q identical $O/result.txt
+grep -q 'identical over [0-9]\{5,\}' $O/result.txt
+# the registers a C caller counts on
+vasmm68k_mot -quiet -Fhunk -m68000 -o $O/regs68.o host/tests/regs68.s
+vasmm68k_mot -quiet -Fhunk -m68000 -o $O/ilb_play000.o player/ilb_play000.s
+$P -noixemul -m68020 -O2 -Wall host/tests/regs_test.c $O/regs68.o $O/ilb_play.o $O/ilb_play000.o -o $O/regs_test
+$V -C 68040 -m 12000 -s 512 -V work:$PWD/$O --cwd work: work:regs_test song.ilb 2>&1 | grep -a -E 'registers kept|changes' | tee $O/result.txt
+grep -q 'registers kept' $O/result.txt

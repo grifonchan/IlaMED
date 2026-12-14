@@ -306,7 +306,8 @@ static void hw_chan(M0 *m, int c, uint32_t *started)
     uint32_t vol = 0;
     if (per < 113) per = 113;
     if (per > 65535) per = 65535;
-    wr16(m, off + 6, (uint32_t)per);
+    if (v->trig) m->stper[c] = (uint16_t)per;               /* a short period until the DMA is on again: the old sound goes sooner */
+    wr16(m, off + 6, v->trig ? 124u : (uint32_t)per);
     if (v->smp) vol = (((uint32_t)v->vout * v->tvol * m->p.master) >> 12) >> m->shift;
     wr16(m, off + 8, vol);
     if (v->trig) {
@@ -348,7 +349,13 @@ void m0_lend(M0 *m, int mask)
     m->dmaon &= (uint8_t)~mask;
 }
 
-void m0_dmaon(M0 *m) { if (m->dmaon) wr16(m, 0x96, 0x8200u | m->dmaon); }
+void m0_dmaon(M0 *m)
+{
+    int c;
+    if (!m->dmaon) return;
+    for (c = 0; c < 4; c++) if (m->dmaon & (1 << c)) wr16(m, 0xA6 + c * 16, m->stper[c]);
+    wr16(m, 0x96, 0x8200u | m->dmaon);
+}
 
 void m0_setloop(M0 *m)
 {

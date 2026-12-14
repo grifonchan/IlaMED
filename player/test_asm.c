@@ -9,6 +9,7 @@
 
 extern int  a_open(void *, const uint8_t *, uint32_t) __asm__("ilb_open");
 extern int  a_start(void *, int, int, uint32_t) __asm__("ilb_start");
+extern void a_tick(void *) __asm__("ilb_tick");
 extern void a_mix(void *, int16_t *, uint32_t) __asm__("ilb_mix");
 
 extern uint32_t a_echo_frames(void *, int, uint32_t) __asm__("ilb_echo_frames");
@@ -17,6 +18,7 @@ extern void a_set_echo(void *, int32_t *, uint32_t) __asm__("ilb_set_echo_buffer
 static int32_t echo_c[ECHO_FRAMES * 2], echo_a[ECHO_FRAMES * 2];
 static uint8_t filebuf[1800000] __attribute__((aligned(4)));
 static uint8_t ctxbuf[32768] __attribute__((aligned(4)));
+extern char ILB_CTX_PAULA __asm__("ILB_CTX_PAULA");
 static Ilb c;
 static int16_t oc[1000 * 2], oa[1000 * 2];
 
@@ -52,6 +54,13 @@ int main(int argc, char **argv)
             if (oc[i] != oa[i]) { fprintf(stderr, "DIFFERENT at frame %u: C %d, assembler %d\n", total + i / 2, oc[i], oa[i]); return 1; }
         total += k;
     }
+    /* with Paula ILB_CTX_PAULA bytes are enough: nothing is written after them */
+    volatile uint32_t paula = (uint32_t)&ILB_CTX_PAULA;         /* (volatile: the compiler must not add it to an address) */
+    memset(ctxbuf, 0x5A, sizeof ctxbuf);
+    if (!a_open(ctxbuf, filebuf, (uint32_t)n) || !a_start(ctxbuf, song, 1, 0)) { fprintf(stderr, "DIFFERENT: it does not start for Paula\n"); return 1; }
+    for (total = 0; total < 2000; total++) a_tick(ctxbuf);
+    for (total = paula; total < sizeof ctxbuf; total++) if (ctxbuf[total] != 0x5A) { fprintf(stderr, "DIFFERENT: byte %u written, over ILB_CTX_PAULA\n", (unsigned)total); return 1; }
+    total = frames;
     fprintf(stderr, "identical over %u frames (%lu bytes of loops that change)\n", total, inv_total);
     return 0;
 }

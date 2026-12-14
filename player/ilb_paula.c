@@ -7,6 +7,7 @@
 #define L(off)   (*(volatile uint32_t *)(CUSTOM + (off)))
 #define DMACON   0x096
 #define VHPOSR   0x006
+#define SHORTPER 124                    /* the period of a channel switched off: see the wait below */
 
 void ilb_paula_off(void)
 {
@@ -24,6 +25,7 @@ static void wait_lines(int n)
 void ilb_paula_update(Ilb *p)
 {
     uint32_t ch, started = 0;
+    uint16_t pers[4];
     if (p->filter) {                    /* the power LED bit of CIA-A: 0 = filter on */
         volatile uint8_t *pra = (volatile uint8_t *)0xBFE001;
         if (p->filter == 2) __asm volatile ("bclr #1,%0" : "+m"(*pra) : : "cc"); else __asm volatile ("bset #1,%0" : "+m"(*pra) : : "cc");   /* in one instruction */
@@ -34,7 +36,8 @@ void ilb_paula_update(Ilb *p)
         uint32_t reg = 0x0A0 + ch * 16, per = (uint32_t)v->period, vol = 0;
         if (per < 113) per = 113;
         if (per > 65535) per = 65535;
-        W(reg + 6) = (uint16_t)per;                                     /* AUDxPER */
+        pers[ch] = (uint16_t)per;
+        W(reg + 6) = (uint16_t)(v->trig ? SHORTPER : per);              /* AUDxPER */
         if (v->smp) vol = (uint32_t)(v->vout * v->tvol * p->master) >> 12;
         W(reg + 8) = (uint16_t)vol;                                     /* AUDxVOL */
         if (v->trig) {
@@ -54,8 +57,10 @@ void ilb_paula_update(Ilb *p)
     }
     if (started) {
         const uint8_t *silent = p->file + p->size - 2;
-        wait_lines(18);                                                 /* Paula looks at the DMA bit when a word is over, and may take two (4 x period): turned
-                                                                           on again before that, the old loop would go on (seen on a real A1200) */
+        wait_lines(18);                                                 /* Paula looks at the DMA bit when a word is over, and may take two: turned on again
+                                                                           before that, the old loop would go on (seen on a real A1200). Only the byte that
+                                                                           plays still has the old period, the others the short one: enough up to 3400 */
+        for (ch = 0; ch < 4; ch++) if (started & (1u << ch)) W(0x0A6 + ch * 16) = pers[ch];
         W(DMACON) = (uint16_t)(0x8200 | started);                       /* the new samples start */
         wait_lines(4);                                                  /* the hardware has read their first words */
         for (ch = 0; ch < 4; ch++) {

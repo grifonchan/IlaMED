@@ -12,7 +12,7 @@
 ;   ilb_paula_init()  ilb_paula_off()
 ; Paula timing is not here: the CIA-B timer interrupt exists only in C (ilb_cia.c; link it, or write the same in asm:
 ; timer A, period = E-clock * 100 / ilb_tick_hz100, read again at every tick). ilb_paula_update is assembled but untested.
-; ctx: ILB_CTX_SIZE bytes (the symbol is exported), 4-byte aligned. A game that has no C can do the same from
+; ctx: ILB_CTX_SIZE bytes (the symbol is exported), 4-byte aligned; ILB_CTX_PAULA, much less, if the mixer is never used. A game that has no C can do the same from
 ; assembler: push the arguments, jsr, add.l #n*4,sp.
 ;
 ; Build: vasmm68k_mot -Fhunk -m68020 -o ilb_play.o ilb_play.s     (or -Felf for gcc: see BUILD.md)
@@ -131,8 +131,9 @@ c_pack2         equ c_pack+ILB_CHUNK*4
 c_vtag          equ c_pack2+ILB_CHUNK*4         ; the gains each volume table is for
 c_vtab          equ c_vtag+ILB_VTABS*4
 ILB_CTX_SIZE    equ c_vtab+ILB_VTABS*256*4
+ILB_CTX_PAULA   equ c_acc                       ; enough when only Paula plays (ilb_start with rate 0, no ilb_mix)
 
-        xdef    ILB_CTX_SIZE
+        xdef    ILB_CTX_SIZE,ILB_CTX_PAULA
         xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_echo_frames,_ilb_set_echo_buffer
         xdef    _ilb_paula_init,_ilb_paula_update,_ilb_paula_off
         xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_echo_frames,ilb_set_echo_buffer
@@ -1531,12 +1532,13 @@ ilb_open:
         bne   .no
         move.b  6(a0),d0
         beq   .no
-        move.l  8(a0),d2
         and.l   #$ff,d0
-        move.l  d0,d3
-        lsl.l   #2,d3
-        add.l   d2,d3
-        cmp.l   d1,d3
+        move.l  d2,-(sp)
+        move.l  d0,d2
+        lsl.l   #2,d2
+        add.l   8(a0),d2
+        cmp.l   d1,d2
+        movem.l (sp)+,d2                ; (the flags stay)
         bhi   .bad
         move.l  a0,c_file(a1)
         move.l  d1,c_size(a1)
@@ -2557,6 +2559,7 @@ mixwide:
 CUSTOM          equ $dff000
 DMACON          equ $096
 VHPOSR          equ $006
+SHORTPER        equ 124                 ; the period of a channel switched off: see the wait below
 
 _ilb_paula_init:
 ilb_paula_init:
@@ -2576,6 +2579,7 @@ _ilb_paula_update:
 ilb_paula_update:
         movem.l REGS,-(sp)
         move.l  11*4+4(sp),a5
+        subq.l  #8,sp                   ; the periods of the channels that start
         lea     CUSTOM,a6
         move.b  c_filter(a5),d0
         beq   .nf
@@ -2602,7 +2606,11 @@ ilb_paula_update:
 .p1:    cmp.l   #65535,d0
         ble   .p2
         move.l  #65535,d0
-.p2:    move.w  d0,6(a3)                ; AUDxPER
+.p2:    tst.b   v_trig(a2)
+        beq   .p3
+        move.w  d0,(sp,d7.l*2)
+        moveq   #SHORTPER,d0
+.p3:    move.w  d0,6(a3)                ; AUDxPER
         moveq   #0,d0                   ; the volume
         tst.l   v_smp(a2)
         beq   .vo
@@ -2665,11 +2673,20 @@ ilb_paula_update:
         bra     .ch
 .go:    tst.w   d6
         beq     .done
-        moveq   #17,d0                  ; Paula looks at the DMA bit when a word is over, and may take two (4 x period): turned on again
-.wo:    move.b  VHPOSR(a6),d1           ; before that, the old loop would go on (seen on a real A1200)
-.wo2:   cmp.b   VHPOSR(a6),d1
+        moveq   #17,d0                  ; Paula looks at the DMA bit when a word is over, and may take two: turned on again before that,
+.wo:    move.b  VHPOSR(a6),d1           ; the old loop would go on (seen on a real A1200). Only the byte that plays still has the old
+.wo2:   cmp.b   VHPOSR(a6),d1           ; period, the others the short one: enough up to 3400
         beq   .wo2
         dbra    d0,.wo
+        lea     $0a6(a6),a3
+        moveq   #0,d0
+.pe:    btst    d0,d6
+        beq   .pn
+        move.w  (sp,d0.l*2),(a3)        ; the real period
+.pn:    lea     16(a3),a3
+        addq.l  #1,d0
+        cmp.l   #4,d0
+        bne   .pe
         move.w  d6,d0
         or.w    #$8200,d0
         move.w  d0,DMACON(a6)           ; the new samples start
@@ -2705,7 +2722,8 @@ ilb_paula_update:
 .ln2:   lea     v_size(a2),a2
         addq.b  #1,d7
         bra   .lp
-.done:  movem.l (sp)+,REGS
+.done:  addq.l  #8,sp
+        movem.l (sp)+,REGS
         rts
 
 ; ---- tables ----------------------------------------------------------------------------------------------------

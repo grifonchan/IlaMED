@@ -23,7 +23,7 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 ## Come si usa
 
 ```c
-static Ilb p;                                   // circa 7 KB (in asm: ILB_CTX_SIZE, circa 28 KB)
+static Ilb p;                                   // circa 7 KB (in asm: ILB_CTX_SIZE, circa 28 KB; con la sola Paula ILB_CTX_PAULA, 3 KB)
 ilb_open(&p, file, size);                       // file: il .ilb in memoria (a indirizzo pari). Ritorna i brani, 0 = non valido
 ilb_start(&p, 0, 1 /*loop*/, 44100);            // brano 0, rate del mixer
 ...
@@ -45,12 +45,13 @@ versione C sì, su Amiberry).
 
 In assembler le chiamate sono le stesse (argomenti sullo stack, come in C; `d0` ritorna): vedi l'intestazione di `ilb_play.s`.
 Assemblare: `vasmm68k_mot -Fhunk -m68020 -opt-branch -o ilb_play.o ilb_play.s`.
+Corretto dopo la 0.66: `ilb_open` non conservava `d2` e `d3`, e un programma in C poteva trovarsi variabili cambiate.
 
 **CPU del mixer 68020**: `ilb_play.s` non moltiplica a ogni campione. Per ogni coppia di volumi (sinistra, destra) prepara una tabella
 di 256 long con i due prodotti già impacchettati: una lettura e una somma fanno i due lati. Il risultato resta identico, campione per
 campione, a quello di `ilb.c`. Le tabelle stanno nel contesto (16, 1 KB ciascuna: `-DILB_VTABS=32` ne tiene di più, sempre una
 potenza di due) e si rifanno quando il volume di una voce cambia. Chi alloca il contesto deve usare `ILB_CTX_SIZE`, che ora è più
-grande, e metterlo in fast RAM. Le somme impacchettate bastano con il livello di mix normale; un mix molto più alto, l'eco e la
+grande, e metterlo in fast RAM. Se suona solo Paula (`ilb_start` con rate 0, mai `ilb_mix`) bastano i 3 KB di `ILB_CTX_PAULA`. Le somme impacchettate bastano con il livello di mix normale; un mix molto più alto, l'eco e la
 separazione stereo passano dalle somme a 32 bit e costano un po' di più. Misura su 15 brani convertiti da VGM (4-11 tracce),
 uscita a 11374 Hz stereo, cicli contati da Musashi su un 68020 a 14,3 MHz senza attese di memoria (su una macchina vera costa un po'
 di più):
@@ -80,7 +81,10 @@ di più):
 - **Driver Paula in C e 68020** (`ilb_paula_update`): quando una nota parte aspettano circa 1,1 ms tra lo spegnimento e la riaccensione del
   canale. Fino alla 0.62, e nella prima 0.63, non aspettavano, e su un Amiga vero molte note non ripartivano (Paula guarda il bit del DMA solo
   quando ha finito una parola, e può volerne due: 4 x periodo, 0,97 ms a 856). Fino alla prima 0.64 tutti e tre aspettavano 0,8-0,9 ms e
-  perdevano circa l'1% delle note dopo un suono lento. Sotto periodo 1000 circa ora non se ne perde nessuna; più in basso può ancora succedere. Controllo su una macchina vera:
+  perdevano circa l'1% delle note dopo un suono lento. Fino alla prima 0.66 ne perdevano ancora qualcuna dopo un suono molto grave (periodo
+  oltre 1000, per esempio in fondo a uno slide). Ora, con la stessa attesa, il canale spento riceve un periodo brevissimo (124) e quello
+  vero solo alla riaccensione: il suono vecchio finisce prima, e basta fino a periodo 3400 circa. Chi chiama `ilb0_dmaon` da sé non
+  cambia nulla. Controllo su una macchina vera:
   `test_paula.c` (lo compila `host/tests/paula_build.sh`) + `host/tests/paula_log.py`. Con il driver 68000 controlla anche i canali mixati.
   Le note perse si contano con `make_slow_mod.py` (1359 ripartenze lente) + `paula_restarts.py`.
   I byte cambiati da 23Fy si controllano con `inv_ticks.c` sullo stesso registro.
@@ -144,7 +148,7 @@ Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i
 non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
 dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
 
-Memoria: codice 7,8 KB (7,2 KB senza eco `-DILB0_NOECHO=1`, 6,7 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1558 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Memoria: codice 7,8 KB (7,2 KB senza eco `-DILB0_NOECHO=1`, 6,7 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1566 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,
