@@ -134,6 +134,10 @@ int  ilb_open(Ilb *p, const uint8_t *file, uint32_t size);
 int  ilb_start(Ilb *p, int song, int loop, uint32_t rate);
 void ilb_stop(Ilb *p);
 void ilb_set_master(Ilb *p, int vol);        /* 0..64 on top of the song's own: fades */
+/* one track's volume, 0..64 on top of the track's own (the song's track table): a game mutes a track whose voice it
+ * lends to an effect, or fades a group of tracks with a curve of its own. After ilb_start(), which sets every track back
+ * to 64; a track the song does not have is ignored. (Players after IlaMED 0.66) */
+void ilb_set_track_volume(Ilb *p, int track, int vol);
 /* one tick of the song. The Paula player calls it from a timer (ilb_tick_hz()); ilb_mix() calls it itself */
 void ilb_tick(Ilb *p);
 /* for a driver that sends the voices to the hardware: v->swap (and v->smp) set = v becomes that instrument, to be given as the

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 P=${AMIGA_PREFIX:-/opt/amiga}/bin/m68k-amigaos-gcc
 V=${VAMOS:-vamos}
 O=build/ilbcheck; mkdir -p $O
-R="-Dilb_open=c_ilb_open -Dilb_start=c_ilb_start -Dilb_stop=c_ilb_stop -Dilb_set_master=c_ilb_set_master -Dilb_tick=c_ilb_tick -Dilb_tick_hz100=c_ilb_tick_hz100 -Dilb_mix=c_ilb_mix -Dilb_set_linear=c_ilb_set_linear -Dilb_echo_frames=c_ilb_echo_frames -Dilb_set_echo_buffer=c_ilb_set_echo_buffer"
+R="-Dilb_open=c_ilb_open -Dilb_start=c_ilb_start -Dilb_stop=c_ilb_stop -Dilb_set_master=c_ilb_set_master -Dilb_set_track_volume=c_ilb_set_track_volume -Dilb_tick=c_ilb_tick -Dilb_tick_hz100=c_ilb_tick_hz100 -Dilb_mix=c_ilb_mix -Dilb_set_linear=c_ilb_set_linear -Dilb_echo_frames=c_ilb_echo_frames -Dilb_set_echo_buffer=c_ilb_set_echo_buffer"
 $P -noixemul -m68020 -O2 $R -Iplayer -c player/ilb.c -o $O/ilb_c.o
 $P -noixemul -m68020 -O2 $R -Iplayer -c player/test_asm.c -o $O/test_asm.o
 vasmm68k_mot -Fhunk -m68020 -opt-branch -o $O/ilb_play.o player/ilb_play.s >/dev/null

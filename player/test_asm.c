@@ -13,6 +13,7 @@ extern void a_tick(void *) __asm__("ilb_tick");
 extern void a_mix(void *, int16_t *, uint32_t) __asm__("ilb_mix");
 
 extern void a_linear(void *, int) __asm__("ilb_set_linear");
+extern void a_track_volume(void *, int, int) __asm__("ilb_set_track_volume");
 extern uint32_t a_echo_frames(void *, int, uint32_t) __asm__("ilb_echo_frames");
 extern void a_set_echo(void *, int32_t *, uint32_t) __asm__("ilb_set_echo_buffer");
 #define ECHO_FRAMES 40000                                       /* 0.9 s at 44100: enough for the songs checked */
@@ -47,6 +48,11 @@ int main(int argc, char **argv)
         uint32_t k = 777, i;                                    /* an odd chunk: the ticks fall anywhere */
         if (argc > 3) { odd = odd * 1103515245 + 12345; k = 1 + (odd >> 16) % 1000; }       /* (with a rate given: any length) */
         if (k > frames - total) k = frames - total;
+        if (total / 777 % 23 == 5) {                            /* now and then a track's volume (ilb_set_track_volume) */
+            const int tr = (int)(total / 777 % 7) - 1, vol = (int)(total / 1554 % 70) - 3;
+            ilb_set_track_volume(&c, tr, vol);
+            a_track_volume(ctxbuf, tr, vol);
+        }
         inv_turn(filebuf, song, 0);
         ilb_mix(&c, oc, k);
         inv_turn(filebuf, song, 1);

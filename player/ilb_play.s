@@ -6,6 +6,7 @@
 ;   ilb_open(ctx, file, size)          -> d0 = songs (0: not a usable file)
 ;   ilb_start(ctx, song, loop, rate)   -> d0 = 1 (rate = mixer output rate, 0 when Paula plays)
 ;   ilb_stop(ctx)    ilb_set_master(ctx, vol)    ilb_tick_hz100(ctx) -> d0 = ticks per second x 100
+;   ilb_set_track_volume(ctx, track, vol)   0..64 on top of the track's own (after ilb_start, which sets 64)
 ;   ilb_tick(ctx)                      one tick of the song
 ;   ilb_mix(ctx, out, frames)          frames of 16-bit stereo (L, R, L, R...) from the software mixer
 ;   ilb_set_linear(ctx, on)            1 = the mixer interpolates between two samples (after ilb_open, which sets 0)
@@ -142,9 +143,9 @@ ILB_CTX_SIZE    equ c_vtab+ILB_VTABS*256*4
 ILB_CTX_PAULA   equ c_acc                       ; enough when only Paula plays (ilb_start with rate 0, no ilb_mix)
 
         xdef    ILB_CTX_SIZE,ILB_CTX_PAULA
-        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_set_linear,_ilb_echo_frames,_ilb_set_echo_buffer
+        xdef    _ilb_open,_ilb_start,_ilb_stop,_ilb_set_master,_ilb_set_track_volume,_ilb_tick_hz100,_ilb_tick,_ilb_mix,_ilb_set_linear,_ilb_echo_frames,_ilb_set_echo_buffer
         xdef    _ilb_paula_init,_ilb_paula_update,_ilb_paula_off
-        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_set_linear,ilb_echo_frames,ilb_set_echo_buffer
+        xdef    ilb_open,ilb_start,ilb_stop,ilb_set_master,ilb_set_track_volume,ilb_tick_hz100,ilb_tick,ilb_mix,ilb_set_linear,ilb_echo_frames,ilb_set_echo_buffer
         xdef    ilb_paula_init,ilb_paula_update,ilb_paula_off
 
         section ilb_code,code
@@ -1512,6 +1513,38 @@ ilb_set_master:
         moveq   #64,d0
 .b:     move.b  d0,c_master(a0)
         rts
+
+; ilb_set_track_volume(ctx, track, vol): v_tvol = the track table's volume * vol >> 6 (as ilb.c); a track the song has not: nothing
+_ilb_set_track_volume:
+ilb_set_track_volume:
+        move.l  4(sp),a0
+        tst.l   c_song(a0)
+        beq   .x
+        moveq   #0,d1
+        move.b  c_tracks(a0),d1
+        cmp.l   8(sp),d1                ; unsigned: also a negative track is out
+        bls   .x
+        move.l  c_song(a0),a1
+        move.l  20(a1),d1               ; the track table
+        add.l   c_file(a0),d1
+        move.l  d1,a1
+        move.l  8(sp),d1
+        moveq   #0,d0
+        move.b  (a1,d1.l*2),d0
+        and.b   #$7f,d0
+        move.l  12(sp),d1
+        bge   .a
+        moveq   #0,d1
+.a:     cmp.l   #64,d1
+        ble   .b
+        moveq   #64,d1
+.b:     mulu.w  d1,d0
+        lsr.l   #6,d0
+        move.l  8(sp),d1
+        mulu.w  #v_size,d1
+        add.l   d1,a0
+        move.b  d0,c_voices+v_tvol(a0)
+.x:     rts
 
 _ilb_stop:
 ilb_stop:

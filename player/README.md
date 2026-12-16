@@ -29,7 +29,14 @@ ilb_start(&p, 0, 1 /*loop*/, 44100);            // brano 0, rate del mixer
 ...
 ilb_mix(&p, buffer, frames);                    // frames di 16 bit stereo: da dare ad AHI/audio.device o alla scheda audio
 ilb_set_master(&p, 32);                         // 0..64: dissolvenze
+ilb_set_track_volume(&p, 3, 0);                 // 0..64 su una traccia sola (dopo ilb_start, che le rimette a 64)
 ```
+
+**Volume di una traccia** (`ilb_set_track_volume`, C e 68020, dopo la 0.66): 0..64 sopra il volume della traccia nel brano. Serve a un
+gioco che presta a un effetto la voce di una traccia (la zittisce finché il brano non riparte) o che sfuma un gruppo di tracce con una
+curva sua (Chequered Flag RTG: le voci FM e quelle PCM del brano svaniscono in modo diverso, come nel programma audio dell'arcade).
+`ilb_start` rimette tutte le tracce a 64; una traccia che il brano non ha viene ignorata. `host/tests/ilb_asm_check.sh` la prova
+(C e assembler identici anche con i cambi di volume).
 
 **Paula** (solo brani di 4 tracce o meno: `file[5] & ILB_F_PAULA`): il file deve stare in **chip RAM**.
 `ilb_start(&p, n, 1, 0)` (rate 0), `ilb_paula_init()`, poi `ilb_cia_start(&p)` (`ilb_cia.c`, AmigaOS): un timer CIA-B chiama tick e

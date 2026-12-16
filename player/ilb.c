@@ -76,6 +76,15 @@ static void calc_tick_len(Ilb *p)
 }
 
 void ilb_set_master(Ilb *p, int vol) { p->master = (uint8_t)(vol < 0 ? 0 : vol > 64 ? 64 : vol); }
+void ilb_set_track_volume(Ilb *p, int track, int vol)
+{
+    const uint8_t *tt;
+    if (!p->song || track < 0 || track >= p->tracks) return;
+    if (vol < 0) vol = 0;
+    if (vol > 64) vol = 64;
+    tt = p->file + be32(p->song + 20);
+    p->v[track].tvol = (uint8_t)(((tt[2 * track] & 0x7F) * vol) >> 6);
+}
 
 int ilb_start(Ilb *p, int song, int loop, uint32_t rate)
 {
