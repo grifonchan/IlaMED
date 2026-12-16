@@ -37,6 +37,7 @@
 
 struct IntuitionBase *IntuitionBase = NULL;
 struct GfxBase *GfxBase = NULL;
+struct Library *LayersBase = NULL;           /* win_tracker.c: what is in front of the block editor */
 struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *UtilityBase = NULL, *DiskfontBase = NULL;
 
 App app;
@@ -791,7 +792,7 @@ static void follow_play(void)
         winmgr_update_all();
     } else {
         app.cur_row = app.player.vis_row;
-        if (win_tracker.win) win_tracker.update(&win_tracker);
+        tracker_follow();
     }
     {
         int i;
@@ -892,7 +893,8 @@ static int real_main(int argc, char **argv)
     }
     KeymapBase = OpenLibrary((CONST_STRPTR)"keymap.library", 37);
     UtilityBase = OpenLibrary((CONST_STRPTR)"utility.library", 37);
-    if (!IntuitionBase || !GfxBase || !GadToolsBase || !KeymapBase || !UtilityBase) {
+    LayersBase = OpenLibrary((CONST_STRPTR)"layers.library", 39);
+    if (!IntuitionBase || !GfxBase || !GadToolsBase || !KeymapBase || !UtilityBase || !LayersBase) {
         printf("IlaMED needs AmigaOS 3.0+ (intuition/graphics/gadtools 39)\n");
         rc = 20;
         goto out;
@@ -1005,6 +1007,7 @@ out:
     ila_log("exit: song freed");
     if (UtilityBase) CloseLibrary(UtilityBase);
     if (KeymapBase) CloseLibrary(KeymapBase);
+    if (LayersBase) CloseLibrary(LayersBase);
     if (AslBase) CloseLibrary(AslBase);
     if (DiskfontBase) CloseLibrary(DiskfontBase);
     if (GadToolsBase) CloseLibrary(GadToolsBase);

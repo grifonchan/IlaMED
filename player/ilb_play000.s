@@ -197,30 +197,52 @@ ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
 
 REGS    reg     d2-d7/a2-a6
 
-; the mixing loops' steps: a0/a1 sample (index d1 / d4 = frac:whole), a1/a3 volume rows, d2/d5 steps, zero in d5/d7
+; The mixing loops' steps. A voice's position in a segment is 16.16 split in two registers: the fraction (the low word of a
+; data register, the step's in an address register) and the index from the segment's start; add.w + addx.w is 8 cycles.
+; ONE: a0 sample, a1 volume row, d1 fraction, a2 its step, d2 whole step, d3 index.
+; PAIR: A = a0, a3, d1, a4, d2, d3; B = a1, a2, d4, a5, d5, d7. d0 = the sample byte (its upper byte stays 0), d6 = sum.
 ONESET  macro
-        move.b  0(a0,d1.w),d0
+        move.b  0(a0,d3.w),d0
         move.b  0(a1,d0.w),(a6)+
-        add.l   d2,d1
-        addx.w  d5,d1
+        add.w   a2,d1
+        addx.w  d2,d3
         endm
 ONEADD  macro
-        move.b  0(a0,d1.w),d0
+        move.b  0(a0,d3.w),d0
         move.b  0(a1,d0.w),d0
         add.b   d0,(a6)+
-        add.l   d2,d1
-        addx.w  d5,d1
+        add.w   a2,d1
+        addx.w  d2,d3
         endm
 ONEPAIR macro
-        move.b  0(a0,d1.w),d0
+        move.b  0(a0,d3.w),d0
         move.b  0(a3,d0.w),d6
-        add.l   d2,d1
-        addx.w  d7,d1
-        move.b  0(a1,d4.w),d0
+        add.w   a4,d1
+        addx.w  d2,d3
+        move.b  0(a1,d7.w),d0
         add.b   0(a2,d0.w),d6
-        add.l   d5,d4
-        addx.w  d7,d4
+        add.w   a5,d4
+        addx.w  d5,d7
         \1     d6,(a6)+
+        endm
+; Eight steps a turn, entered in the middle for the odd ones: the turns left are in the high word of d1, over the fraction.
+; \1 the step macro, \2 its argument. A0 jumps into it with d6 = 2 x (-samples & 7).
+ILB0_UNROLL  macro
+        move.w  .t\@(pc,d6.w),d6
+        jmp     .t\@(pc,d6.w)
+.t\@:  dc.w    .p0\@-.t\@,.p1\@-.t\@,.p2\@-.t\@,.p3\@-.t\@,.p4\@-.t\@,.p5\@-.t\@,.p6\@-.t\@,.p7\@-.t\@
+.c\@:  swap    d1
+.p0\@: \1     \2
+.p1\@: \1     \2
+.p2\@: \1     \2
+.p3\@: \1     \2
+.p4\@: \1     \2
+.p5\@: \1     \2
+.p6\@: \1     \2
+.p7\@: \1     \2
+        swap    d1
+        dbra    d1,.c\@
+        swap    d1
         endm
 
 ; =================================================================================================================
@@ -1227,7 +1249,12 @@ note_on:
 .a2:    sub.w   d1,d0
         bsr     note_period
         clr.b   c_fd(a5)
-        move.b  v_cmd0(a4),d2
+        tst.l   v_cmd0(a4)              ; no command: no fine tune, no 0FFD, no portamento
+        bne     .cm
+        move.b  23(a1),v_minper(a4)
+        bsr     clampper
+        bra     .ntp
+.cm:    move.b  v_cmd0(a4),d2
         move.b  v_arg0(a4),d1
         bsr     .fine
         move.b  v_cmd1(a4),d2
@@ -1333,6 +1360,8 @@ do_row:
         ; sample offset? note delay?
         clr.l   c_off(a5)
         clr.b   c_nine(a5)
+        tst.l   v_cmd0(a4)              ; (no command in either column)
+        beq     .k4
         lea     v_cmd0(a4),a0
         moveq   #1,d2
 .k1:    move.b  (a0)+,d0
@@ -1352,6 +1381,7 @@ do_row:
         beq     .k3
         move.b  d1,v_delay(a4)
 .k3:    dbra    d2,.k1
+.k4:
         clr.b   v_retrig(a4)
         clr.b   v_cut(a4)               ; a cut past the row's end never comes
         btst    #5,d3
@@ -1395,16 +1425,18 @@ do_row:
         subq.w  #1,d0
         bsr     setvol
 .fx:    moveq   #0,d0
-        moveq   #0,d1
         move.b  v_cmd0(a4),d0
+        beq     .fx1                    ; (command 0 does nothing on the row)
+        moveq   #0,d1
         move.b  v_arg0(a4),d1
         bsr     rowfx
-        moveq   #0,d0
-        moveq   #0,d1
+.fx1:   moveq   #0,d0
         move.b  v_cmd1(a4),d0
+        beq     .fx2
+        moveq   #0,d1
         move.b  v_arg1(a4),d1
         bsr     rowfx
-        tst.b   c_nine(a5)
+.fx2:   tst.b   c_nine(a5)
         beq     .nm
         bsr     move_start
 .nm:    btst    #6,c_mask(a5)           ; ProTracker's E9y without a note: the sample starts again now
@@ -1953,6 +1985,8 @@ ilb0_tick:
         clr.b   c_tick3(a5)
         bsr     advance
 .mix:   ; the samples of this tick: colour clocks (5 an E-clock tick) over the mixing period
+        tst.b   c_mixmask(a5)           ; nothing mixed (4 tracks or fewer): no division to make
+        beq     .done
         moveq   #0,d0
         move.w  c_timer(a5),d0
         move.l  d0,d1
@@ -1964,8 +1998,6 @@ ilb0_tick:
         clr.w   d0
         swap    d0
         move.l  d0,c_ccacc(a5)
-        tst.b   c_mixmask(a5)
-        beq     .done
         tst.l   c_voltab(a5)
         beq     .done
         bsr     mix_block
@@ -1978,7 +2010,9 @@ ilb0_tick:
 ; the mixer
 ; =================================================================================================================
 mix_block:
-        ; each playing voice of a mixed channel: its step and its volume row
+        ; each playing voice of a mixed channel: its step and its volume row. A row of zeros in the table (the volume 0, the
+        ; table being the player's or the caller's) is left as v_row = 0: that voice only moves on, nothing is mixed
+        moveq   #-1,d4                  ; is row 0 of the table all zeros? (not looked at yet)
         moveq   #0,d6                   ; channel
 .vc:    btst    d6,c_mixmask(a5)
         beq     .vcn
@@ -2011,7 +2045,29 @@ mix_block:
         move.b  v_chx(a4),d1
         lsr.w   d1,d0
         lsl.w   #8,d0
-        add.l   c_voltab(a5),d0
+        bne     .row
+        tst.w   d4
+        bpl     .seen
+        move.l  c_voltab(a5),a0
+        moveq   #256/32-1,d1
+        moveq   #0,d4
+.z:     or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        or.l    (a0)+,d4
+        dbra    d1,.z
+        tst.l   d4
+        seq     d4
+        and.w   #1,d4                   ; 1: all zeros
+.seen:  tst.w   d4
+        beq     .row
+        clr.l   v_row(a4)
+        bra     .vn
+.row:   add.l   c_voltab(a5),d0
         move.l  d0,v_row(a4)
 .vn:    dbra    d7,.v
 .vcn:   addq.w  #1,d6
@@ -2084,6 +2140,8 @@ mix_channel:
 .l:     move.l  (a0)+,a4
         tst.l   v_smp(a4)
         beq     .ln
+        tst.l   v_row(a4)
+        beq     .mute
         move.l  a4,(a1)+
         addq.w  #1,d5
 .ln:    dbra    d4,.l
@@ -2119,6 +2177,41 @@ mix_channel:
 .out:   lea     16(sp),sp
         move.w  (sp)+,d6
 .r:     rts
+.mute:  bsr     ilb0_skip
+        bra     .ln
+
+; a voice at volume 0 goes d7.w samples on, as mix_one would take it there. a3 = file. uses d0-d1
+ilb0_skip:
+        movem.l d2-d3/d7/a1,-(sp)
+.seg:   tst.w   d7
+        beq     .r
+        tst.l   v_smp(a4)
+        beq     .r
+        move.l  v_pos(a4),d0
+        cmp.l   v_end(a4),d0
+        bcs     .in
+        bsr     wrap
+        bra     .seg
+.in:    bsr     until_end
+        sub.w   d0,d7
+        move.w  d0,d1
+        mulu    v_step+2(a4),d1         ; the fraction after d0 steps, and what it carries
+        moveq   #0,d2
+        move.w  v_frac(a4),d2
+        add.l   d2,d1
+        move.w  d1,v_frac(a4)
+        clr.w   d1
+        swap    d1
+        mulu    v_step(a4),d0
+        add.w   d0,d1                   ; (16 bits, as the index of the mixing loops)
+        add.l   d1,v_pos(a4)
+        move.l  v_pos(a4),d0
+        cmp.l   v_end(a4),d0
+        bcs     .seg
+        bsr     wrap
+        bra     .seg
+.r:     movem.l (sp)+,d2-d3/d7/a1
+        rts
 
 ; d7.w bytes of silence at a6. uses d0-d1
 zero_fill:
@@ -2223,46 +2316,32 @@ mix_one:
         bsr     wrap
         bra     .seg
 .in:    bsr     until_end
-        move.w  d0,d3                   ; this segment
-        sub.w   d3,d7
+        move.w  d0,d6                   ; this segment
+        sub.w   d6,d7
         move.l  v_smp(a4),a0
         add.l   v_pos(a4),a0
         move.l  v_row(a4),a1
-        move.w  v_frac(a4),d1
+        move.w  d6,d1
+        addq.w  #7,d1
+        lsr.w   #3,d1
+        subq.w  #1,d1                   ; turns of 8 - 1
         swap    d1
-        clr.w   d1                      ; frac:index
-        move.l  v_step(a4),d2
-        swap    d2                      ; frac:whole
+        move.w  v_frac(a4),d1
+        move.w  v_step(a4),d2
+        move.w  v_step+2(a4),a2
+        neg.w   d6
+        and.w   #7,d6
+        add.w   d6,d6
         moveq   #0,d0
-        moveq   #0,d5
-        moveq   #3,d6
-        and.w   d3,d6                   ; the odd ones first, then 4 at a time
-        lsr.w   #2,d3
+        moveq   #0,d3
         tst.w   d4
         bne     .add
-        bra     .s1n
-.s1:    ONESET
-.s1n:   dbra    d6,.s1
-        bra     .s4n
-.s4:    ONESET
-        ONESET
-        ONESET
-        ONESET
-.s4n:   dbra    d3,.s4
+        ILB0_UNROLL  ONESET
         bra     .upd
-.add:   bra     .a1n
-.a1:    ONEADD
-.a1n:   dbra    d6,.a1
-        bra     .a4n
-.a4:    ONEADD
-        ONEADD
-        ONEADD
-        ONEADD
-.a4n:   dbra    d3,.a4
+.add:   ILB0_UNROLL  ONEADD
 .upd:   moveq   #0,d0
-        move.w  d1,d0
+        move.w  d3,d0
         add.l   d0,v_pos(a4)
-        swap    d1
         move.w  d1,v_frac(a4)
         move.l  v_pos(a4),d0
         cmp.l   v_end(a4),d0
@@ -2305,69 +2384,47 @@ mix_pair:
         cmp.w   d6,d0
         bls     .m
         move.w  d6,d0
-.m:     move.w  d0,d3
-        sub.w   d3,d7
-        move.l  d7,-(sp)
-        move.l  a2,-(sp)
+.m:     sub.w   d0,d7                   ; d0 = this segment
+        movem.l d7/a2/a4-a5,-(sp)
+        move.w  d0,d1
+        addq.w  #7,d1
+        lsr.w   #3,d1
+        subq.w  #1,d1                   ; turns of 8 - 1
+        swap    d1
+        move.w  v_frac(a4),d1
+        move.w  d0,d6
+        neg.w   d6
+        and.w   #7,d6
+        add.w   d6,d6
         move.l  v_smp(a4),a0
         add.l   v_pos(a4),a0
         move.l  v_smp(a2),a1
         add.l   v_pos(a2),a1
-        move.w  v_frac(a4),d1
-        swap    d1
-        clr.w   d1
-        move.l  v_step(a4),d2
-        swap    d2
+        move.w  v_step(a4),d2
+        move.w  v_step(a2),d5
         move.w  v_frac(a2),d4
-        swap    d4
-        clr.w   d4
-        move.l  v_step(a2),d5
-        swap    d5
         move.l  v_row(a4),a3
-        move.l  v_row(a2),a2
+        move.w  v_step+2(a4),a4
         moveq   #0,d0
+        moveq   #0,d3
         moveq   #0,d7
-        move.w  d3,d6
-        lsr.w   #2,d3
-        swap    d3
-        and.w   #3,d6
-        move.w  d6,d3                   ; d3: groups of 4 : the odd ones
-        tst.w   c_padd(a5)
+        tst.w   c_padd(a5)              ; (movea leaves the flags)
+        move.w  v_step+2(a2),a5
+        move.l  v_row(a2),a2
         bne     .add
-        bra     .l1n
-.l1:    ONEPAIR move.b
-.l1n:   dbra    d3,.l1
-        swap    d3
-        bra     .l4n
-.l4:    ONEPAIR move.b
-        ONEPAIR move.b
-        ONEPAIR move.b
-        ONEPAIR move.b
-.l4n:   dbra    d3,.l4
+        ILB0_UNROLL  ONEPAIR,move.b
         bra     .done
-.add:   bra     .k1n
-.k1:    ONEPAIR add.b
-.k1n:   dbra    d3,.k1
-        swap    d3
-        bra     .k4n
-.k4:    ONEPAIR add.b
-        ONEPAIR add.b
-        ONEPAIR add.b
-        ONEPAIR add.b
-.k4n:   dbra    d3,.k4
+.add:   ILB0_UNROLL  ONEPAIR,add.b
 .done:
-        move.l  (sp)+,a2
-        move.l  (sp)+,d7
+        moveq   #0,d0
+        move.w  d3,d0                   ; A's advance
+        moveq   #0,d6
+        move.w  d7,d6                   ; B's
+        movem.l (sp)+,d7/a2/a4-a5
         move.l  c_file(a5),a3
-        moveq   #0,d0
-        move.w  d1,d0
         add.l   d0,v_pos(a4)
-        swap    d1
         move.w  d1,v_frac(a4)
-        moveq   #0,d0
-        move.w  d4,d0
-        add.l   d0,v_pos(a2)
-        swap    d4
+        add.l   d6,v_pos(a2)
         move.w  d4,v_frac(a2)
         ; a voice at its end loops (or stops) now, as in mix_one: the state after a block is the same however it was mixed
         move.l  v_pos(a4),d0

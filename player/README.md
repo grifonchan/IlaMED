@@ -170,7 +170,7 @@ Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i
 non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
 dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
 
-Memoria: codice 7,8 KB (7,2 KB senza eco `-DILB0_NOECHO=1`, 6,7 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1566 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Memoria: codice 8,4 KB (7,8 KB senza eco `-DILB0_NOECHO=1`, 7,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1566 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,
@@ -179,14 +179,17 @@ CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc0
 | Brano | Media (mediana dei brani) | Media, brano più pesante | Tick peggiore (mediana) |
 |---|---|---|---|
 | 4 tracce, senza eco | 3% | 4% | 9% |
-| 5-6 tracce | 13% | 25% | 21-30% |
-| 7 tracce | 24% | 32% | 37% |
-| 8 tracce | 34% | 57% | 49% |
-| 4-6 tracce con eco | 37-44% | 59% | 56-59% |
-| 7-8 tracce con eco | 47-48% | 70% | 72-74% |
+| 5-6 tracce | 13% | 25% | 29% |
+| 7 tracce | 21% | 31% | 33% |
+| 8 tracce | 31% | 57% | 48% |
+| 4-6 tracce con eco | 39% | 58% | 56% |
+| 7-8 tracce con eco | 43% | 69% | 70% |
 
-Un canale con due tracce che suonano sempre costa circa il 14% (88 cicli a campione) a 11 kHz, e scende con la frequenza: a 8 kHz
-(`bake ... 8000`) circa il 10%, a 7 kHz il 9%. Il tick peggiore conta perché il mixing di un tick deve finire prima del tick dopo: se non ci riesce (il brano più il lavoro
+Un canale con due tracce che suonano sempre costa circa il 13% (82 cicli a campione) a 11 kHz, e scende con la frequenza: a 8 kHz
+(`bake ... 8000`) circa il 9%, a 7 kHz l'8%. Una voce a volume 0 non viene mixata: va solo avanti (se la riga 0 della tabella dei
+volumi è tutta zero, come in quella del player). Il ciclo di mixing aggiunge la frazione del passo con `add.w` da un registro
+indirizzi (4 cicli; il vecchio `add.l Dn,Dn` ne chiede 8, ma Musashi ne conta 6: rispetto a una macchina vera il guadagno del player
+nuovo, misurato con Musashi, è per difetto). Il tick peggiore conta perché il mixing di un tick deve finire prima del tick dopo: se non ci riesce (il brano più il lavoro
 del gioco agli interrupt superano il 100% in quel tick), Paula rilegge un pezzo vecchio dell'anello e i canali hardware ricevono lo
 stato un tick prima: si sente un difetto. Il player non lo ripara: un brano così va mixato a una frequenza più bassa o alleggerito.
 

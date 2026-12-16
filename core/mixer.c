@@ -311,13 +311,24 @@ static int32_t smp_at(const MixVoice *v, int64_t i)
     return 0;
 }
 
-/* value at index ip + f/65536 (f 0..65535) */
-static int32_t interp(const Mixer *m, const MixVoice *v, uint32_t ip, uint32_t f, int tab)
+#if defined(__GNUC__)
+#define MIX_INLINE static inline __attribute__((always_inline))
+#define MIX_NOINLINE __attribute__((noinline))
+#else
+#define MIX_INLINE static inline
+#define MIX_NOINLINE
+#endif
+
+/* value at index ip + f/65536 (f 0..65535). Inlined with a constant mode: each mode has its own mixing loop, with no call
+ * and no choice to make at every sample (a call and a switch cost a 68020 more than the sample) */
+MIX_INLINE int32_t interp(int mode, const MixVoice *v, uint32_t ip, uint32_t f, int tab)
 {
     const int16_t *d = v->data;
-    int fast = ip >= MIX_SINC_HALF && ip + MIX_SINC_TAPS - MIX_SINC_HALF < v->length &&
-               (!v->looped || ip >= v->loop_start + MIX_SINC_HALF);
-    switch (m->interp == MIX_INTERP_SINC && !mix_sinc ? MIX_INTERP_CUBIC : m->interp) {
+    int fast;
+    if (mode == MIX_INTERP_NEAREST) return d[ip];
+    fast = ip >= MIX_SINC_HALF && ip + MIX_SINC_TAPS - MIX_SINC_HALF < v->length &&
+           (!v->looped || ip >= v->loop_start + MIX_SINC_HALF);
+    switch (mode) {
     case MIX_INTERP_NEAREST:
         return d[ip];
     case MIX_INTERP_LINEAR: {
@@ -348,6 +359,13 @@ static int32_t interp(const Mixer *m, const MixVoice *v, uint32_t ip, uint32_t f
     }
 }
 
+/* the mode the mixer really plays: sinc without its tables is cubic, an unknown one is sinc */
+static int interp_mode(const Mixer *m)
+{
+    if (m->interp == MIX_INTERP_NEAREST || m->interp == MIX_INTERP_LINEAR || m->interp == MIX_INTERP_CUBIC) return m->interp;
+    return m->interp == MIX_INTERP_SINC && !mix_sinc ? MIX_INTERP_CUBIC : MIX_INTERP_SINC;
+}
+
 static int sinc_table(uint32_t step)
 {
     int k;
@@ -361,12 +379,13 @@ static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, 
     uint32_t pos = v->pos, frac = v->frac, step = v->step;
     int32_t lv = v->lvol, rv = v->rvol;
     int peak = m->peak[idx], tab = sinc_table(step);
+    int mode = interp_mode(m);
     if (pos >= v->length) pos = v->length - 1;
     while (frames--) {
         int32_t s;
         /* backwards the position is pos - frac */
-        if (!frac || m->interp == MIX_INTERP_NEAREST) s = interp(m, v, pos, 0, tab);
-        else if (pos) s = interp(m, v, pos - 1, 0x10000 - frac, tab);
+        if (!frac || mode == MIX_INTERP_NEAREST) s = interp(mode, v, pos, 0, tab);
+        else if (pos) s = interp(mode, v, pos - 1, 0x10000 - frac, tab);
         else { s = smp_at(v, 0); }
         if (s > peak) peak = s; else if (-s > peak) peak = -s;
         acc[0] += (s * lv) >> 11;
@@ -383,16 +402,21 @@ static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, 
     m->peak[idx] = peak;
 }
 
-static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
+MIX_INLINE void mix_voice_mode(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx, const int mode)
 {
     uint32_t pos = v->pos, frac = v->frac, step = v->step, end = v->length;
     int32_t lv = v->lvol, rv = v->rvol;
     int peak = m->peak[idx], tab = sinc_table(step);
     while (frames--) {
-        int32_t s = interp(m, v, pos, frac, tab);
+        int32_t s = interp(mode, v, pos, frac, tab);
         if (s > peak) peak = s; else if (-s > peak) peak = -s;
-        acc[0] += (s * lv) >> 11;     /* 64*32 = 2048 -> unity */
-        acc[1] += (s * rv) >> 11;
+        if (mode == MIX_INTERP_NEAREST || mode == MIX_INTERP_LINEAR) {   /* s and the volumes fit 16 bits: the short product */
+            acc[0] += ((int16_t)s * (int16_t)lv) >> 11;     /* 64*32 = 2048 -> unity */
+            acc[1] += ((int16_t)s * (int16_t)rv) >> 11;
+        } else {                      /* cubic and sinc can overshoot */
+            acc[0] += (s * lv) >> 11;
+            acc[1] += (s * rv) >> 11;
+        }
         acc += 2;
         frac += step;
         pos += frac >> 16;
@@ -409,6 +433,24 @@ static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int 
     }
     v->pos = pos; v->frac = frac;
     m->peak[idx] = peak;
+}
+
+/* one function for each mode, not inlined: gcc would join them again into one loop that chooses at every sample */
+#define MIX_LOOP(name, mode) \
+    static MIX_NOINLINE void name(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx) { mix_voice_mode(m, v, acc, frames, idx, mode); }
+MIX_LOOP(mix_nearest, MIX_INTERP_NEAREST)
+MIX_LOOP(mix_linear, MIX_INTERP_LINEAR)
+MIX_LOOP(mix_cubic, MIX_INTERP_CUBIC)
+MIX_LOOP(mix_sinc_voice, MIX_INTERP_SINC)
+
+static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
+{
+    switch (interp_mode(m)) {
+    case MIX_INTERP_NEAREST: mix_nearest(m, v, acc, frames, idx); break;
+    case MIX_INTERP_LINEAR:  mix_linear(m, v, acc, frames, idx); break;
+    case MIX_INTERP_CUBIC:   mix_cubic(m, v, acc, frames, idx); break;
+    default:                 mix_sinc_voice(m, v, acc, frames, idx); break;
+    }
 }
 
 void mixer_render(Mixer *m, int16_t *out, uint32_t frames)
