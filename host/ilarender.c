@@ -18,6 +18,11 @@
  *                                                Five to eight columns = as many tracks, mixed by the player (AGA
  *                                                machines): 5 plays on Paula 1 with column 1, 6 on 2, 7 on 3, 8 on 4
  *   (ILA_LINEAR=1 ilarender ilbplay ...: the player's mixer that interpolates, ilb_set_linear)
+ *   ilarender remix <in.vgm> <out.ilmd> [KB] [columns] [sfx]   a compact remix: the music played again with single-cycle
+ *            waves and short excerpts. KB: the ILBK file's limit (default 50, 0 = none). columns: "bass;melody;chords+;sacrificial"
+ *            with channels as for compact ("-" = proposed), "+" after a column = its channels sound together, mixed from the chip (as compact; "+" alone = proposed, harmony mixed), "*" = that
+ *            channel's sounds whole, "~" = its waves may move: where the chip's timbre changes while a note sounds, a row of the chip's own cycles
+ *            that the loop walks over ("~" alone or "+~" = every channel). sfx: the Paula channel (1-4, default 4) of the fourth column, the one a game may steal.
  *   ilarender gamehq <folder of VGMs> <new folder>   a whole game for machines that mix in software (RTG, FamiOS): every
  *                                                VGM converted in full at 44100 Hz (.ilmd and .ilb), then a table: tracks,
  *                                                KB, level against the original, peak
@@ -33,6 +38,7 @@
 #include "ila_math.h"
 #include "vgm/vgm2song.h"
 #include "vgm/v2s_compact.h"
+#include "vgm/v2s_remix.h"
 #include "song.h"
 #include "player.h"
 #include "fmt_ilamed.h"
@@ -297,6 +303,84 @@ static int cmd_compact(const char *in, const char *out, const char *cols, int kb
     printf("%s\n", r.msg);
     if (ok) printf("row %u samples, BPM %.2f, TPL %d, %d rows, samples step %d, lost %d, size %u%s\n", (unsigned)r.row_samples, r.bpm, r.tpl, r.rows, cr.step, cr.lost, (unsigned)cr.size, cr.fits ? "" : " (over the limit)");
     if (ok) ok = ilmd_save(s, out);
+    song_free(s); vgm_free(&v);
+    return ok ? 0 : 1;
+}
+
+static int cmd_remix(const char *in, const char *out, int kb, const char *cols, int sfx)
+{
+    uint32_t n;
+    uint8_t *d = ila_load_file(in, &n);
+    VgmFile v;
+    V2SOptions o;
+    static V2SReport r;
+    static V2ROptions c;
+    static V2RReport rr;
+    Song *s;
+    char err[96];
+    int i, col = 0, ok, mchip = 0;
+    if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "cannot read %s\n", in); free(d); return 1; }
+    free(d);
+    v2s_defaults(&o);
+    if (getenv("ILA_RMX_ROW")) o.row_samples = (uint32_t)atoi(getenv("ILA_RMX_ROW"));
+    vgm_analyse(&v, &o, &r);
+    memset(c.col, V2R_OUT, sizeof c.col);
+    c.max_bytes = kb * 1000; c.sfx = sfx >= 1 && sfx <= 4 ? sfx - 1 : 3;
+    if (cols && (!strcmp(cols, "+") || !strcmp(cols, "+~"))) c.chords[2] = 1;      /* proposed, the harmony mixed from the chip */
+    if (cols && (!strcmp(cols, "~") || !strcmp(cols, "+~") || !strcmp(cols, "-~"))) memset(c.move, 1, sizeof c.move);
+    if (cols && strcmp(cols, "+") && strcmp(cols, "-") && strcmp(cols, "auto") && strcmp(cols, "~") && strcmp(cols, "+~") && strcmp(cols, "-~")) {
+        int cnt[VC_COUNT] = { 0 };
+        c.given = 1;
+        for (i = 0; i < r.nchan; i++) cnt[r.chan[i].chip] += r.chan[i].notes;
+        for (i = 0; i < VC_COUNT; i++) if (cnt[i] > cnt[mchip]) mchip = i;
+        while (*cols) {                   /* channels as for compact */
+            char name[16] = "", *h;
+            int ch = 0, l = 0, found = -1, inst = -1;
+            if (*cols == ';') { col++; cols++; continue; }
+            if (*cols == ',' || *cols == ' ') { cols++; continue; }
+            if (*cols == '+') { if (col < 4) c.chords[col] = 1; cols++; continue; }
+            if (sscanf(cols, "%15[^:;,]:%d%n", name, &ch, &l) != 2) { name[0] = 0; if (sscanf(cols, "%d%n", &ch, &l) != 1) break; }
+            h = strchr(name, '#');
+            if (h) { inst = atoi(h + 1) - 1; *h = 0; }
+            for (i = 0; i < r.nchan && found < 0; i++) if (r.chan[i].ch == ch - 1 && (inst < 0 || r.chan[i].inst == inst) && (name[0] ? !strcmp(name, vgm_chip_name(r.chan[i].chip)) : (int)r.chan[i].chip == mchip)) found = i;
+            cols += l;
+            if (found < 0 || col >= 4) { fprintf(stderr, "no channel %s%s%d, or more than four columns\n", name, name[0] ? ":" : "", ch); vgm_free(&v); return 1; }
+            c.col[found] = (uint8_t)col;
+            if (*cols == '-') { char *e; c.db[found] = (int8_t)strtol(cols, &e, 10); cols = e; }
+            while (*cols == '*' || *cols == '~') { if (*cols == '*') c.whole[found] = 1; else c.move[found] = 1; cols++; }
+        }
+    }
+    s = song_new();
+    ok = v2s_remix(&v, &o, &c, s, &r, &rr);
+    printf("%s\n", r.msg);
+    if (ok) {
+        printf("row %u samples, BPM %.2f, TPL %d, %d rows, step %d\n", (unsigned)r.row_samples, r.bpm, r.tpl, r.rows, rr.step);
+        for (col = 0; col < 4; col++) {
+            printf("column %d%s%s:", col + 1, c.chords[col] ? " (mixed from the chip)" : "", col == V2R_SFX ? " (may be stolen)" : "");
+            for (i = 0; i < r.nchan; i++) if (c.col[i] == col) printf(" [%s]", r.chan[i].name);
+            for (i = 0; i < r.nchan; i++) if (c.col[i] == col) break;
+            if (i < r.nchan) printf("  -> Paula channel %d", rr.track[i] + 1);
+            printf("\n");
+        }
+        for (i = 0; i < r.nchan; i++) if (rr.notes[i]) {
+            int own = rr.lead[i] < rr.heard[i] ? rr.lead[i] : rr.heard[i];
+            printf("  %-18s %5d notes: %5d as a track's note, %5d through a chord or another part, %5d lost%s%s", r.chan[i].name, rr.notes[i], own, rr.heard[i] - own, rr.notes[i] - rr.heard[i],
+                   rr.drum[i] ? ", percussion" : "", c.col[i] != V2R_OUT ? "" : own ? ", no track of its own: in the others' silences" : ", left out");
+            if (rr.twin[i] >= 0) printf(", doubles %s", r.chan[rr.twin[i]].name);
+            printf("\n");
+        }
+        if (rr.mix_step >= 0) printf("  mix: samples step %d, %d notes on a row another takes\n", rr.mix_step, rr.mix_lost);
+        for (i = 0; i < rr.nex; i++) {
+            const V2RExcerpt *e = &rr.ex[i];
+            if (e->rate) printf("  excerpt %-18s at %6.2f s: the chip %5.2f s, the track lets %5.2f, kept %5.2f at %5d Hz%s\n", r.chan[e->chan].name, e->at, e->chip, e->asked, e->kept, e->rate, e->looped ? ", its end looped" : "");
+            else printf("  wave    %-18s at %6.2f s: a sample of the chip turned into a looped wave (the chip %5.2f s)\n", r.chan[e->chan].name, e->at, e->chip);
+        }
+        for (i = 0; i < rr.nmv; i++) {
+            const V2RMoving *m = &rr.mv[i];
+            printf("  moving  %-18s from %6.2f s: %2d windows, %3d ticks each, +%5d bytes, likeness %.2f, %4d notes, first at %6.2f s\n", r.chan[m->chan].name, m->at, m->windows, m->wait, m->bytes, m->change, m->notes, m->first);
+        }
+        ok = ilmd_save(s, out);
+    }
     song_free(s); vgm_free(&v);
     return ok ? 0 : 1;
 }
@@ -898,10 +982,11 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "vgmbatch")) return cmd_vgmbatch(argc, argv);
     if (argc >= 6 && !strcmp(argv[1], "resample")) return cmd_resample(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "compact")) return cmd_compact(argv[2], argv[3], argc > 4 ? argv[4] : NULL, argc > 5 ? atoi(argv[5]) : 0);
+    if (argc >= 4 && !strcmp(argv[1], "remix")) return cmd_remix(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 50, argc > 5 ? argv[5] : NULL, argc > 6 ? atoi(argv[6]) : 4);
     if (argc >= 4 && !strcmp(argv[1], "vgm2ilmd")) return cmd_vgm2ilmd(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? (uint32_t)atoi(argv[5]) : 0);
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
-    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|gamehq|ilbplay|a500 ...\n");
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|remix|gamehq|ilbplay|a500 ...\n");
     return 2;
 }

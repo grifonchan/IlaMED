@@ -610,9 +610,30 @@ static int strike(Player *p, int tr, uint32_t offset)
         if (!s->loop_len) { mixer_stop(p->mix, tr); p->mix->v[tr].ended = 1; return 0; }
         offset = s->loop_start;
     }
-    mixer_play(p->mix, tr, smp_data(p, t->instr), s->length, s->loop_start, s->loop_len, offset);
+    {
+        const Instrument *in = &p->song->instr[t->instr];
+        uint32_t ls = s->loop_start;
+        t->wave_cnt = 0;
+        if (instr_wave(in)) { ls = t->wave_pos = in->wave_first; t->wave_cnt = in->wave_wait + 1; }
+        mixer_play(p->mix, tr, smp_data(p, t->instr), s->length, ls, s->loop_len, offset);
+    }
     t->snd = t->snd_next = t->instr;
     return 1;
+}
+
+/* a moving loop, once a tick */
+static void wave_tick(Player *p, int tr)
+{
+    PlayTrack *t = &p->t[tr];
+    const Instrument *in;
+    if (!t->wave_cnt || --t->wave_cnt) return;
+    if (t->snd <= 0 || t->snd > MAX_INSTR || t->snd_next != t->snd) return;
+    in = &p->song->instr[t->snd];
+    if (!instr_wave(in)) return;
+    t->wave_cnt = in->wave_wait;
+    t->wave_pos += in->wave_step;
+    if (t->wave_pos >= in->smp.loop_start) { t->wave_pos = in->smp.loop_start; t->wave_cnt = 0; }
+    mixer_window(p->mix, tr, t->wave_pos);
 }
 
 /* the sample of the track starts again: period, volume and vibrato phase stay */
@@ -977,6 +998,7 @@ static void do_tick(Player *p)
             synth_tick(p, tr);
         }
     }
+    for (tr = 0; tr < s->tracks && tr < MAX_TRACKS; tr++) wave_tick(p, tr);
     if (p->jam_syn) jam_tick(p);
     if (++p->tick >= p->tpl) {
         p->tick = 0;

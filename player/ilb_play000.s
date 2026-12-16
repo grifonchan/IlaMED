@@ -180,6 +180,9 @@ v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
 v_invcnt        rs.b 1
 v_invpos        rs.l 1          ; the byte of the loop inverted last
 v_start         rs.l 1          ; where the instrument's sample starts (ProTracker's 9xx moves it), -1 = past its end
+v_wrec          rs.l 1          ; the record of the instrument whose loop is moving (0 = it rests)
+v_wcnt          rs.b 1          ; ticks to its next step
+v_moved         rs.b 1          ; the loop went on at this tick
 v_size          rs.b 0
 
 ILB0_CTX_SIZE   equ c_voices+ILB0_TRACKS*v_size
@@ -994,6 +997,8 @@ trigger:
 ; a1 = the instrument record, d2 = offset
 trigger_in:
         clr.b   v_swap(a4)
+        clr.l   v_wrec(a4)
+        clr.b   v_moved(a4)
         move.l  4(a1),d0                ; length
         beq     trig_off
         move.l  (a1),d1
@@ -1024,7 +1029,25 @@ trigger_in:
         move.l  v_lstart(a4),v_pos(a4)
 .t:     move.b  v_hwbit(a4),d0
         or.b    d0,c_trigmask(a5)
-        rts
+        btst    #1,5(a3)                ; a moving loop (ILB_F_WAVE)? a1 = the record still
+        beq     .nw
+        tst.l   v_llen(a4)
+        beq     .nw
+        tst.w   32(a1)
+        beq     .nw
+        tst.b   34(a1)
+        beq     .nw
+        move.l  8(a1),d0
+        cmp.l   28(a1),d0
+        bls     .nw
+        move.l  28(a1),d0
+        move.l  d0,v_lstart(a4)
+        add.l   12(a1),d0
+        move.l  d0,v_end(a4)
+        move.l  a1,v_wrec(a4)
+        move.b  34(a1),v_wcnt(a4)
+        addq.b  #1,v_wcnt(a4)           ; this tick's wave_tick takes one off
+.nw:    rts
 trig_off:
         clr.l   v_smp(a4)
         moveq   #1,d0                   ; (not 0: the voice came to its end, it was not stopped)
@@ -1036,6 +1059,7 @@ next_smp:
         tst.l   v_smp(a4)
         beq     .end
         move.b  v_inst(a4),v_swap(a4)
+        clr.l   v_wrec(a4)
         rts
 .end:   moveq   #-1,d0
         tst.l   v_len(a4)
@@ -1046,6 +1070,8 @@ next_smp:
 take_swap:
         move.b  v_swap(a4),d0
         clr.b   v_swap(a4)
+        clr.l   v_wrec(a4)
+        clr.b   v_moved(a4)
         bsr     inst_rec
         beq     .no
         moveq   #2,d0
@@ -1973,7 +1999,10 @@ ilb0_tick:
         addq.w  #1,d7
         cmp.b   c_tracks(a5),d7
         bcs     .fv
-.adv:   addq.b  #1,c_tick3(a5)
+.adv:   btst    #1,5(a3)
+        beq     .nwv
+        bsr     wave_tick
+.nwv:   addq.b  #1,c_tick3(a5)
         cmp.b   #3,c_tick3(a5)
         bcs     .t3
         clr.b   c_tick3(a5)
@@ -2004,6 +2033,35 @@ ilb0_tick:
 .done:  moveq   #0,d0
         move.w  c_timer(a5),d0
         movem.l (sp)+,REGS
+        rts
+
+; the moving loops, once a tick. uses d0, d7, a1, a4
+wave_tick:
+        lea     c_voices(a5),a4
+        moveq   #0,d7
+        bra     .t
+.v:     clr.b   v_moved(a4)
+        move.l  v_wrec(a4),d0
+        beq     .n
+        subq.b  #1,v_wcnt(a4)
+        bne     .n
+        move.l  d0,a1
+        move.b  34(a1),v_wcnt(a4)
+        moveq   #0,d0
+        move.w  32(a1),d0
+        add.l   v_lstart(a4),d0
+        cmp.l   8(a1),d0
+        bcs     .m
+        move.l  8(a1),d0                ; it rests here
+        clr.l   v_wrec(a4)
+.m:     move.l  d0,v_lstart(a4)
+        add.l   v_llen(a4),d0
+        move.l  d0,v_end(a4)
+        move.b  #1,v_moved(a4)
+.n:     lea     v_size(a4),a4
+        addq.w  #1,d7
+.t:     cmp.b   c_tracks(a5),d7
+        bcs     .v
         rts
 
 ; =================================================================================================================
@@ -2687,7 +2745,7 @@ ilb0_hw:
 .lent:  swap    d5
         bra     .cn
 .sw:    tst.b   v_swap(a4)              ; another sound follows: Paula takes it at the end of the loop
-        beq     .cn
+        beq     .mv
         tst.l   v_smp(a4)
         beq     .cn
         movem.l d0/a1/a3,-(sp)
@@ -2704,6 +2762,13 @@ ilb0_hw:
         bra     .cn
 .qt:    move.l  c_silent(a5),(a1)
         move.w  #1,4(a1)
+        bra     .cn
+.mv:    tst.b   v_moved(a4)             ; a moving loop: the next window, when this one ends
+        beq     .cn
+        move.l  v_smp(a4),d1
+        beq     .cn
+        add.l   v_lstart(a4),d1
+        move.l  d1,(a1)
         bra     .cn
 
 _ilb0_lend:

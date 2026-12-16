@@ -53,6 +53,8 @@ void ilb_paula_update(Ilb *p)
             const uint8_t *silent = p->file + p->size - 2;
             if (ilb_take_swap(p, v)) { L(reg) = (uint32_t)(uintptr_t)v->smp + v->lstart; W(reg + 4) = (uint16_t)(v->llen >> 1); }
             else { L(reg) = (uint32_t)(uintptr_t)silent; W(reg + 4) = 1; }
+        } else if (v->moved && v->smp) {                                /* a moving loop: the next window, when this one ends */
+            L(reg) = (uint32_t)(uintptr_t)v->smp + v->lstart;
         }
     }
     if (started) {

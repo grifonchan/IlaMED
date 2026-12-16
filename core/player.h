@@ -79,6 +79,8 @@ typedef struct {
     MedSynState syn;         /* OctaMED synth / hybrid instrument state */
     int      hold, decay;    /* OctaMED hold/decay of samples: hold ticks left (-1 off), decay per tick */
     int      snd, snd_next;  /* the instrument whose sample plays, and the one that follows it (mixer_next) */
+    int      wave_cnt;       /* a moving loop: ticks to its next step (0 = it rests) */
+    uint32_t wave_pos;       /* ... and where the loop starts now */
     int      hold_sus;       /* the next row sustains the hold (hold symbol) */
     int32_t  freq;           /* SONGF_MED_MIX: playback frequency in whole Hz, as OctaMED keeps it ... */
     int32_t  freq_per;       /* ... valid while period == freq_per */

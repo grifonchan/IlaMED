@@ -122,7 +122,18 @@ typedef struct {
     /* OctaMED synth / hybrid: tables + extra waveforms (NULL for plain samples);
      * waveform 0 is smp. Owned by the instrument (freed by instr_clear) */
     MedSynth *synth;
+    /* moving loop (remix waves): a note starts with the loop at wave_first; every wave_wait ticks the loop (loop_len long)
+     * goes wave_step on, until it rests at smp.loop_start. wave_step 0 = the loop stays (see instr_wave()) */
+    uint32_t  wave_first;
+    uint16_t  wave_step;
+    uint8_t   wave_wait;
 } Instrument;
+
+/* 1: the instrument's loop moves (its fields fit the sample) */
+static inline int instr_wave(const Instrument *in)
+{
+    return in->wave_step && in->wave_wait && in->smp.loop_len && in->wave_first < in->smp.loop_start;
+}
 
 /* MIDI controller commands 31-3F (OctaMED's MIDI Controllers window) */
 enum { MIDICTL_NONE = 0, MIDICTL_CC, MIDICTL_CC_LSB, MIDICTL_RPN_MSB, MIDICTL_RPN_LSB, MIDICTL_NRPN_MSB, MIDICTL_NRPN_LSB };

@@ -78,6 +78,7 @@ int  mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames);
 void mixer_free(Mixer *m);
 void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
                 uint32_t loop_start, uint32_t loop_len, uint32_t offset);
+void mixer_window(Mixer *m, int voice, uint32_t loop_start);   /* moving loops: loop_start only goes on */
 void mixer_stop(Mixer *m, int voice);
 /* change the sample of a playing voice without restarting it (OctaMED synth
  * waveforms): the position is kept, or restarts at 0 past the new end */

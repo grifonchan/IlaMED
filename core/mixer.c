@@ -191,6 +191,18 @@ void mixer_swap(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t
     if (v->pos >= len) { v->pos = 0; v->frac = 0; }
 }
 
+/* a moving loop: the same loop, further on; the sound goes on to its end */
+void mixer_window(Mixer *m, int voice, uint32_t loop_start)
+{
+    MixVoice *v;
+    if (voice < 0 || voice >= MIX_VOICES) return;
+    v = &m->v[voice];
+    if (!v->active || !v->loop_len || v->nx_on || loop_start < v->loop_start) return;
+    v->loop_start = loop_start;
+    v->length = loop_start + v->loop_len;
+    v->looped = 0;
+}
+
 void mixer_stop(Mixer *m, int voice) { if (voice >= 0 && voice < MIX_VOICES) m->v[voice].active = m->v[voice].ended = m->v[voice].nx_on = 0; }
 
 void mixer_next(Mixer *m, int voice, const int16_t *data, uint32_t len, uint32_t loop_start, uint32_t loop_len)

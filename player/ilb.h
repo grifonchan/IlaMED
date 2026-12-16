@@ -43,6 +43,13 @@
  *            the note range: note + transposition is held between 1 and 96, 1 only for samples)  25..27 u24 offset of its 36 u16 periods of
  *            the notes 1..36 (after transposition), ProTracker's own table; 0 = none, the period of C-2 is used (players before 0.64 always do)
  *            The sample data is signed 8-bit, 2-byte aligned.
+ *            With ILB_F_WAVE every record goes on: 28 u32 first window (a loop start), 32 u16 step in bytes (0 = the loop
+ *            stays), 34 u8 wait in ticks, 35 u8 0. A MOVING LOOP: a note starts with the loop at "first window"; every "wait"
+ *            ticks the loop (same length) goes "step" bytes on, until it rests at the record's own loop start. The sample is
+ *            not struck again: the hardware takes the new pointer when the window it is playing ends.
+ *            The step must be the loop's length (windows one after the other): only then do the software mixers and Paula
+ *            play the same. A player that does not
+ *            know the flag plays the windows once, one after the other, and rests on the last one.
  *
  *   A song with 23Fy changes its samples while it plays, as in ProTracker: such a file must be in RAM that can be written (the
  *   others are only read). ilb_start() puts the loops back as they were.
@@ -63,6 +70,7 @@
 #define ILB_MAX_TRACKS 32
 #define ILB_CHUNK      512         /* frames the mixer sums at a time */
 #define ILB_F_PAULA    0x01        /* the converter checked the song for the hardware: <= 4 tracks, even loops */
+#define ILB_F_WAVE     0x02        /* moving loops: every instrument record is 36 bytes, see above */
 
 typedef struct IlbVoice {
     /* what the sound hardware (or the mixer) plays: read by ilb_paula_update() and ilb_mix() */
@@ -92,6 +100,9 @@ typedef struct IlbVoice {
     uint8_t  inv, inv_cnt;         /* 23Fy: speed, and what it has added up */
     uint32_t inv_pos;              /* the byte of the loop inverted last */
     uint32_t start;                /* where the instrument's sample starts (ProTracker's 9xx moves it), 0xFFFFFFFF = past its end */
+    const uint8_t *wrec;           /* the record of the instrument whose loop is moving (NULL = it rests) */
+    uint8_t  wcnt;                 /* ticks to its next step */
+    uint8_t  moved;                /* the loop went on at this tick: a hardware driver gives the channel the new pointer */
 } IlbVoice;
 
 typedef struct Ilb {

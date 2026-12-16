@@ -714,6 +714,37 @@ i giochi su macchine più veloci di un A500, per esempio un A1200. La colonna 5 
 effetti. Esempio: `ilarender compact brano.vgm uscita.ilmd "3;7,8;4;2-7;6;1;5" 0`. Qui le colonne restano nell'ordine dato. Attenzione: le tracce
 mixate hanno un fruscio di fondo che le 4 colonne normali non hanno; per Pocket Gal sono state provate e scartate.
 
+### Remix compatto (solo da riga di comando, prototipo)
+
+Il **modulo compatto** suona i campioni del chip; il **remix** rifà la musica con materiale minuscolo, **una nota alla volta per
+traccia**: per ogni timbro un solo ciclo d'onda con un breve attacco, per batteria, rumori e campioni senza una nota precisa un
+estratto corto. Obiettivo: un brano intero entro circa 50 KB di ILBK.
+
+```
+ilarender remix brano.vgm uscita.ilmd [KB] [colonne] [canale effetti]
+ilarender bake uscita.ilmd uscita.ilb
+```
+
+- **KB**: il limite del file ILBK (50 se manca, 0 = nessuno).
+- **Uscita**: 4 tracce sui 4 canali Paula senza mixaggio: basso, melodia, una voce di armonia e, sulla quarta, quello che gli
+  **effetti del gioco possono rubare** (percussioni). Gli altri canali del chip restano fuori.
+- **Colonne**: `-` le propone e le stampa; `+` le propone e fa prendere **l'armonia dal chip**, con più voci insieme, come il
+  modulo compatto (costa molti byte: entrano solo le voci che ci stanno). A mano: `"basso;melodia;armonia+;rubabile"`, canali
+  scritti come per il modulo compatto; il `+` dopo una colonna prende la sua somma dal chip, senza suona la nota più nuova.
+- **Colonne proposte**: le voci di campioni (PCM) che non sono basso né melodia vanno sulla quarta colonna; due campioni che partono
+  insieme diventano un estratto solo. Con `+`, se non entrano almeno due voci il mix non si fa: l'armonia resta una voce a onda e le
+  altre suonano solo dove una traccia tace.
+- **Canale effetti** (1-4, di serie 4): il canale Paula della quarta colonna.
+- **Onde mobili** (`~`): dove il timbro del chip cambia mentre la nota suona (il modulatore FM che si spegne, per esempio), l'onda
+  non è un ciclo solo ma una fila di cicli presi dal chip uno dopo l'altro, e il loop dello strumento **avanza** su di essi senza
+  far ripartire la nota. `"~"` da solo (o `+~`) lo permette a tutti i canali; `"basso~;melodia;armonia"` solo dove segnato. Dove
+  il timbro non cambia non succede nulla. Il segno vale per il suono: se lo suonano due canali, si muove in tutti e due. Ogni onda mobile costa circa 1-1,5 KB: se il limite è stretto, a pagare sono gli estratti
+  (batteria più corta e a frequenza più bassa). Il programma elenca le onde mobili, con finestre, durata e prima nota.
+  Nell'editor il loop mobile si sente suonando il brano; non c'è ancora un comando per modificarlo a mano.
+- **Cosa stampa**: per ogni canale del chip quante note suonano e quante sono perse; per ogni estratto quanti secondi tiene.
+- **Limiti**: niente vibrato e tremolo dell'LFO del chip; accordi sintetici e arpeggio non ci sono (provati, all'ascolto da
+  scartare). Il player dei giochi deve essere quello di IlaMED 0.62 o successivo. `ILA_RMX_ROW` fissa la riga.
+
 ### Non vengono convertiti
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;
@@ -1166,6 +1197,8 @@ Il player (cartella `player/`, in C e in assembler 68k, vedi `player/README.md`)
 
 - **mixer software** (`ilb_mix`): qualunque numero di tracce (fino a 32), 68020 o più;
   `ilb_set_linear` accende l'**interpolazione lineare**: meno rumore, acuti un po' più morbidi, 6-8 volte la CPU (per PiStorm);
+  `ilb_set_track_volume` cambia il volume di **una traccia** (0-64): il gioco zittisce una traccia la cui voce presta a un
+  effetto, o sfuma un gruppo di tracce con una curva sua;
 - **Paula** (`ilb_paula_update`): se il brano ha **4 tracce o meno** (il file lo segna) suona sui canali hardware, senza mixare,
   pilotato da un timer CIA (`ilb_cia.c`, in C) che segue il tempo del brano;
 - **Amiga 500** (`ilb_play000.s`, 68000): brani di **8 tracce o meno**. Una traccia da sola su un canale Paula suona in hardware;

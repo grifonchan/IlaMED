@@ -330,7 +330,7 @@ static int moved_notes(const Block *bl, int *nine)
 int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rlen)
 {
     Bk b;
-    int nsongs = song_count(s), i, k, highest = 0, ninst = 0, ok = 0;
+    int nsongs = song_count(s), i, k, highest = 0, ninst = 0, ok = 0, moving = 0;
     SubSong *scratch = (SubSong *)malloc(sizeof *scratch);
     const SubSong *sv[MAX_SONGS];
     uint8_t used[MAX_INSTR + 1], inv[MAX_INSTR + 1];
@@ -415,7 +415,8 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     }
     /* header */
     ob(&b.o, 'I'); ob(&b.o, 'L'); ob(&b.o, 'B'); ob(&b.o, 'K');
-    ob(&b.o, 2); ob(&b.o, paula ? ILB_F_PAULA : 0);       /* version 2: 28-byte instrument records, 48-byte song records */ ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
+    for (i = 1; i <= highest; i++) if (used[i] && !b.half[i] && instr_wave(&s->instr[i])) moving++;
+    ob(&b.o, 2); ob(&b.o, (paula ? ILB_F_PAULA : 0) | (moving ? ILB_F_WAVE : 0));       /* version 2: 28-byte instrument records, 48-byte song records */ ob(&b.o, (uint32_t)nsongs); ob(&b.o, (uint32_t)highest);
     o32(&b.o, 0); o32(&b.o, 0);
     song_tab = b.o.n; for (i = 0; i < nsongs; i++) o32(&b.o, 0);
     inst_tab = b.o.n; for (i = 0; i <= highest; i++) o32(&b.o, 0);
@@ -502,7 +503,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     }
     /* instruments */
     align2(&b.o);
-    for (i = 1; i <= highest; i++) if (used[i]) { inst_rec_off[i] = b.o.n; for (k = 0; k < 28; k++) ob(&b.o, 0); put32(&b.o, inst_tab + 4 * (uint32_t)i, inst_rec_off[i]); }
+    for (i = 1; i <= highest; i++) if (used[i]) { inst_rec_off[i] = b.o.n; for (k = 0; k < (moving ? 36 : 28); k++) ob(&b.o, 0); put32(&b.o, inst_tab + 4 * (uint32_t)i, inst_rec_off[i]); }
     for (i = 1; i <= highest; i++) {
         const Instrument *in;
         uint32_t len, ls, ll, j, found = 0xFFFFFFFFu;
@@ -550,6 +551,11 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         b.o.d[inst_rec_off[i] + 24] = (uint8_t)(int8_t)in->transpose;
         b.o.d[inst_rec_off[i] + 23] = in->type == INST_CHIP ? 1 : 57;     /* the lowest period: the editor's limit (PT's 113, an octave higher) */
         b.o.d[inst_rec_off[i] + 20] = in->synth ? 0 : in->hold; b.o.d[inst_rec_off[i] + 21] = in->decay;
+        if (moving && !b.half[i] && instr_wave(in) && ll && (in->wave_first & ~1u) < ls && (in->wave_step & ~1u)) {
+            put32(&b.o, inst_rec_off[i] + 28, in->wave_first & ~1u);
+            b.o.d[inst_rec_off[i] + 32] = (uint8_t)(in->wave_step >> 8); b.o.d[inst_rec_off[i] + 33] = (uint8_t)(in->wave_step & ~1u);
+            b.o.d[inst_rec_off[i] + 34] = in->wave_wait;
+        }
     }
     if (pt) {       /* ProTracker's own periods, one table for each fine tune in use (twice as long for a sample at half its rate) */
         uint32_t at[2][16];
@@ -597,6 +603,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         if (b.unrolled) { nw = snprintf(w, (size_t)left, "- pattern loops and delays written out: %u more rows\n", b.unrolled); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.unsure) { nw = snprintf(w, (size_t)left, "- %u pattern loops start in another pattern or are left by a jump: listen to them, they may repeat other rows\n", b.unsure); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.later) { nw = snprintf(w, (size_t)left, "- %u commands (note delay, tempo from 240 BPM, filter, glissando, waveforms) need the game player of IlaMED 0.62 or later\n", b.later); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
+        if (moving) { nw = snprintf(w, (size_t)left, "- %d instruments have a moving loop: a player without them plays the windows once and rests on the last\n", moving); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.swaps) { nw = snprintf(w, (size_t)left, "- %u instruments without a note change the sound that plays (ProTracker): they need the game player of IlaMED 0.63 or later\n", b.swaps); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.retrigs) { nw = snprintf(w, (size_t)left, "- %u retriggers on a row without a note start at once (ProTracker's E9x): they need the game player of IlaMED 0.64 or later\n", b.retrigs); if (nw > 0 && nw < left) { w += nw; left -= nw; } }
         if (b.inverts) { nw = snprintf(w, (size_t)left, "- %u invert loop commands (ProTracker's EFx) need the game player of IlaMED 0.66 or later, and the file in RAM that can be written\n", b.inverts); if (nw > 0 && nw < left) { w += nw; left -= nw; } }

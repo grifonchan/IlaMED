@@ -144,6 +144,12 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             buf_be32(b, in->chip_rate);
             chunk_end(b, c);
         }
+        if (in->wave_step) {                 /* a moving loop (after its INST) */
+            c = chunk_begin(b, "IWAV");
+            buf_u8(b, (uint8_t)i);
+            buf_be32(b, in->wave_first); buf_be16(b, in->wave_step); buf_u8(b, in->wave_wait);
+            chunk_end(b, c);
+        }
         if (in->synth) {                     /* OctaMED synth tables and waveforms (after its INST) */
             c = chunk_begin(b, "MSYN");
             buf_u8(b, (uint8_t)i);
@@ -371,6 +377,11 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
             if (len >= 5 && p[0] >= 1) {
                 uint32_t r = rd_be32(p + 1);
                 s->instr[p[0]].chip_rate = r >= 4000 && r <= 96000 ? r : 0;
+            }
+        } else if (!memcmp(id, "IWAV", 4)) {
+            if (len >= 8 && p[0] >= 1) {
+                Instrument *in = &s->instr[p[0]];
+                in->wave_first = rd_be32(p + 1); in->wave_step = rd_be16(p + 5); in->wave_wait = p[7];
             }
         } else if (!memcmp(id, "MSYN", 4)) {
             Instrument *in;

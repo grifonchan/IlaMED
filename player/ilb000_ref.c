@@ -325,6 +325,8 @@ static void hw_chan(M0 *m, int c, uint32_t *started)
         int on = ilb_take_swap(&m->p, v);
         wr32(m, off, on ? m0_va(m, v->smp + v->lstart) : m0_va(m, m->silent));
         wr16(m, off + 4, on ? v->llen >> 1 : 1);
+    } else if (v->moved && v->smp) {                        /* a moving loop: the next window, when this one ends */
+        wr32(m, off, m0_va(m, v->smp + v->lstart));
     }
 }
 

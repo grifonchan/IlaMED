@@ -412,7 +412,7 @@ int instr_same(const Instrument *a, const Instrument *b)
     int k;
     if (a->type != b->type || a->volume != b->volume || a->transpose != b->transpose || a->finetune != b->finetune ||
         a->hold != b->hold || a->decay != b->decay || a->midi_ch != b->midi_ch || a->midi_preset != b->midi_preset ||
-        a->midi_flags != b->midi_flags)
+        a->midi_flags != b->midi_flags || a->wave_first != b->wave_first || a->wave_step != b->wave_step || a->wave_wait != b->wave_wait)
         return 0;
     if (a->smp.length != b->smp.length || a->smp.loop_start != b->smp.loop_start || a->smp.loop_len != b->smp.loop_len ||
         a->smp.bits != b->smp.bits || a->smp.base_rate != b->smp.base_rate)

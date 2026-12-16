@@ -43,7 +43,7 @@ int ilb_open(Ilb *p, const uint8_t *f, uint32_t size)
     }
     for (i = 1; i <= f[7]; i++) {                /* every instrument and its data */
         uint32_t io = be32(f + be32(f + 12) + 4 * i);
-        if (io && (io + 28 > size || be32(f + io) + be32(f + io + 4) > size)) return 0;
+        if (io && (io + (f[5] & ILB_F_WAVE ? 36u : 28u) > size || be32(f + io) + be32(f + io + 4) > size)) return 0;
     }
     p->file = f;
     p->size = size;
@@ -189,6 +189,8 @@ static void trigger(Ilb *p, IlbVoice *v, uint32_t offset)
     const uint8_t *in = inst_rec(p, v->inst);
     uint32_t len, ls, ll;
     v->swap = 0;
+    v->wrec = 0;
+    v->moved = 0;
     len = in ? be32(in + 4) : 0;
     if (!len) { v->smp = 0; v->len = 1; return; }
     ls = be32(in + 8); ll = be32(in + 12);
@@ -198,6 +200,27 @@ static void trigger(Ilb *p, IlbVoice *v, uint32_t offset)
     if (offset >= len) { if (!v->llen) { v->smp = 0; return; } offset = ls; }     /* past the end: in its loop, as ProTracker */
     v->pos = offset;
     v->trig = 1;
+    if ((p->file[5] & ILB_F_WAVE) && v->llen && be16(in + 32) && in[34] && be32(in + 28) < ls) {   /* a moving loop */
+        v->lstart = be32(in + 28);
+        v->wrec = in;
+        v->wcnt = (uint8_t)(in[34] + 1);          /* this tick's wave_tick() takes one off */
+    }
+}
+
+/* the moving loops, once a tick */
+static void wave_tick(Ilb *p)
+{
+    uint32_t t;
+    for (t = 0; t < p->tracks; t++) {
+        IlbVoice *v = &p->v[t];
+        const uint8_t *in = v->wrec;
+        v->moved = 0;
+        if (!in || --v->wcnt) continue;
+        v->wcnt = in[34];
+        v->lstart += be16(in + 32);
+        if (v->lstart >= be32(in + 8)) { v->lstart = be32(in + 8); v->wrec = 0; }
+        v->moved = 1;
+    }
 }
 
 int ilb_take_swap(const Ilb *p, IlbVoice *v)
@@ -206,6 +229,8 @@ int ilb_take_swap(const Ilb *p, IlbVoice *v)
     uint32_t len, ls, ll;
     v->swap = 0;
     v->llen = 0;
+    v->wrec = 0;
+    v->moved = 0;
     if (!in) return 0;
     len = be32(in + 4); ls = be32(in + 8); ll = be32(in + 12);
     if (ll <= 2 || ls + ll > len) return 0;
@@ -217,7 +242,7 @@ int ilb_take_swap(const Ilb *p, IlbVoice *v)
 /* the voice's new instrument follows the sound that plays; at once if that came to its end */
 static void next_smp(Ilb *p, IlbVoice *v)
 {
-    if (v->smp) v->swap = v->inst;
+    if (v->smp) { v->swap = v->inst; v->wrec = 0; }
     else if (v->len) trigger(p, v, 0xFFFFFFFFu);
 }
 
@@ -543,6 +568,7 @@ void ilb_tick(Ilb *p)
     if (p->stopped) return;
     if (p->tick == 0) do_row(p);
     else for (t = 0; t < p->tracks; t++) tick_fx(p, &p->v[t]);
+    if (p->file[5] & ILB_F_WAVE) wave_tick(p);
     if (++p->tick >= p->tpl) { p->tick = 0; advance(p); }
 }
 

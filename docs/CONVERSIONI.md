@@ -123,6 +123,64 @@ il player dà FM e PCM a guadagno 1,00; nei moduli il PCM è allineato con `chan
 - Compatto, voce PCM da sola: il campione si ferma a 0,5 s anche se il chip continua (limite di prima, vale per tutti i chip a
   campioni). Con `*` sulla colonna (`K007232:2*`) resta intero: su 83 un po' più vicino all'arcade, 26 KB in più.
 
+## 2e. Remix compatto (`ilarender remix`, `core/vgm/v2s_remix.c`)
+
+Idea dell'utente: rifare la musica con onde semplici modellate dagli effetti, per stare in circa 50 KB. Prototipo del 14-12-2026.
+
+**All'ascolto**: i **singoli strumenti** (cicli d'onda ed estratti) sono a posto; **tutti i mix con accordi sintetici bocciati**, sia
+con l'arpeggio `00xy` sia con campioni di accordo costruiti sommando le onde. Tolti dal codice: non riproporli. Fra "una nota per
+traccia" e "con accordi" (armonia mescolata dal chip da `v2s_compact`, `+`) l'utente ha scelto **con accordi** ("decisamente"), e
+Pocket Gal 21 è "una buona approssimazione, vista la misura": è il riferimento da non peggiorare. Le regole qui sotto venute dopo
+quell'ascolto (CF 82 e 83) **non sono ancora state ascoltate**.
+
+- **Voci di campioni (PCM) né basso né melodia: sulla quarta traccia**, non fra i candidati dell'armonia. Un'onda non le rifà e un
+  mix costa troppo: su CF 82 orchestra, rullata e due colpi grandi mancavano del tutto (traccia 4 a -25 dB dal chip), mentre la
+  occupava un ping quasi muto. Due campioni che partono insieme diventano un solo estratto (se la coppia torna abbastanza spesso
+  per i byte che costa), e un colpo molto più piano non taglia quello che suona.
+- **Il taglio dei picchi** (1 campione su 200, al massimo 4 dB) alza il corpo dei colpi campionati: Paula si ferma a volume 64.
+- **Armonia**: un passo dei campioni più ridotto si sceglie se porta molte più voci. Nella scelta delle voci il campione ridotto
+  conta come un costo (se no una voce "entra" solo perché peggiora tutte le altre), e conta se porta note nuove (ottave no).
+- **Se non entrano nemmeno due voci, niente mix**: un solo canale campionato dal chip costava 22 KB su CF 83 e la stessa parte come
+  onda quasi niente; quei byte sono andati alla batteria (passo 4 -> 1). Le voci rimaste fuori riempiono i silenzi delle tracce
+  (poche note: 6 su CF 83).
+- Un estratto lungo tagliato al passo 2 (0,96 s) lascia buchi dove il chip tiene l'orchestra 1,8 s (CF 82, 2,3 e 7,2 s): è il
+  difetto più grosso rimasto.
+- **Il livello di un estratto si misura su tutto il colpo** (fino a 0,5 s), non sui primi 40 ms: un campione che parte piano dava
+  un numero minuscolo, il guadagno del brano lo decideva lui e le altre tracce restavano a volume 1 su 64 (CF 82: melodia -10 dB).
+  Era in tutte le versioni precedenti. **Controllare il bilanciamento**: livello di ogni traccia sola contro i suoi canali del chip,
+  uguale per tutte entro pochi dB; guardare i volumi scritti.
+- Controllare anche che il mix suonato sia la somma delle tracce sole (`ILA_SOLO` con `ilbplay`, maschera con `a500`).
+- La parte presa da `v2s_compact` si riporta sulla griglia del remix tick per tick (note in ritardo con `1Fx0`, volumi simulati):
+  compact divide le righe con `09`, che cambierebbe la velocità di tutte le tracce. `V2CReport` dice riga, inizio e guadagno.
+- Gli accordi dal chip costano: con 50 KB entrano 4 voci in Pocket Gal 21, 3 in CF 82, nessuna coppia in CF 83 (servono circa
+  170 KB per l'armonia intera).
+- Lasciare **3 canali alla musica**; sul quarto solo ciò che si può perdere (`ilarender a500 ... 0 secondi 0 7` per provarlo).
+- Un campione di chip a campioni **non è per forza batteria**: lungo (oltre 0,5 s) e forte o a più altezze = musica.
+- Nei FM molte percussioni risultano "periodiche": nota corta (< 0,2 s) e periodicità bassa = colpo.
+- Il ciclo d'onda è la somma delle armoniche misurate sul tono fermo; l'attacco viene diviso per il suo inviluppo.
+
+### Onde mobili (`~`, 16-12-2026)
+
+Idea da PreTracker: il loop avanza su un'onda più lunga di un ciclo. Nel remix le finestre sono cicli presi dal chip a tempi
+successivi della nota modello (`follow_timbre`, `align`), tutti allo stesso RMS (il volume lo dà la colonna) e allineati in fase.
+
+- Si muove solo dove lo spettro cambia (somiglianza con l'ultima finestra < 0,95); il canale va marcato, o `~` per tutti.
+- CF 83: basso YM2151 ch7 e melodia ch2 cambiano molto. Sulla nota lunga del basso (13,7 s) lo spettro resta 0,99-1,00 con il
+  chip contro 0,80-0,94 dell'onda ferma; sul ch2 (58,1 s) 0,95-1,00 contro 0,64-0,73. Traccia del ch2: somiglianza media
+  0,887 -> 0,923.
+- **Basso per durata** (CF 83, ch7: 487 note, mediana 83 ms; somiglianza per fotogramma onda ferma -> mobile): note sotto 0,2 s
+  tenute 0,945 -> 0,938; tenute di 0,2 s e oltre 0,910 -> 0,962; **nei 60 ms dopo il key-off 0,842 -> 0,806**. Le finestre vanno
+  bene sulle note tenute; al rilascio il chip perde le armoniche e
+  servirebbe una finestra di rilascio, che il formato non ha.
+- Il segno `~` vale per il **suono**: se due canali lo suonano, si muove per tutti e due (il modello è la nota più lunga, di
+  qualunque canale). La scelta automatica non è dimostrata affidabile: la via da usare è il segno sul canale.
+- Costo: 6 KB per 6 strumenti; per restare sotto 50 KB gli estratti scendono di un passo (da 1 a 2 su CF 83). Il confronto
+  va fatto contro l'onda ferma **allo stesso passo**.
+- CF 82 ha una sola onda mobile (ch1): l'effetto si prova su CF 83.
+- Non fatto: eco come copia ritardata, accordi sommati, colpo di batteria dentro il canale del basso.
+
+All'ascolto (16-12-2026): **le onde mobili suonano bene** (Chequered Flag 83, `CF83-4-loop-mobile`, 48,6 KB).
+
 ## 2f. Fedeltà contro il chip: che cosa è andato storto il 14-12-2026
 
 Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'ascolto su Pocket Gal. Regole che ne vengono:

@@ -13,7 +13,8 @@
 ;   ilb_paula_update(ctx)              after ilb_tick(): sends the first 4 voices to the hardware (file in chip RAM)
 ;   ilb_paula_init()  ilb_paula_off()
 ; Paula timing is not here: the CIA-B timer interrupt exists only in C (ilb_cia.c; link it, or write the same in asm:
-; timer A, period = E-clock * 100 / ilb_tick_hz100, read again at every tick). ilb_paula_update is assembled but untested.
+; timer A, period = E-clock * 100 / ilb_tick_hz100, read again at every tick). ilb_paula_update's register
+; writes are checked against ilb_paula.c (host/tests/paula_regs.py); it has not yet run on real hardware.
 ; ctx: ILB_CTX_SIZE bytes (the symbol is exported), 4-byte aligned; ILB_CTX_PAULA, much less, if the mixer is never used. A game that has no C can do the same from
 ; assembler: push the arguments, jsr, add.l #n*4,sp.
 ;
@@ -132,6 +133,10 @@ v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
 v_invcnt        rs.b 1
 v_invpos        rs.l 1          ; the byte of the loop inverted last
 v_start         rs.l 1          ; where the instrument's sample starts (ProTracker's 9xx moves it), -1 = past its end
+v_wrec          rs.l 1          ; the record of the instrument whose loop is moving (0 = it rests)
+v_wcnt          rs.b 1          ; ticks to its next step
+v_moved         rs.b 1          ; the loop went on at this tick
+                rs.b 2
 v_size          rs.b 0
 
 c_acc           equ c_voices+ILB_MAX_TRACKS*v_size
@@ -421,6 +426,8 @@ trigger:
         rts
 trigger1:
         clr.b   v_swap(a2)
+        clr.l   v_wrec(a2)
+        clr.b   v_moved(a2)
         move.l  d1,-(sp)                ; (inst_rec uses d1)
         moveq   #0,d0
         move.b  v_inst(a2),d0
@@ -457,7 +464,24 @@ trigger1:
         move.l  d3,d1
 .in:    move.l  d1,v_pos(a2)
 .go:    move.b  #1,v_trig(a2)
-        rts
+        move.l  c_file(a5),d0           ; a moving loop (ILB_F_WAVE)? a0 = the record still
+        exg     d0,a0
+        btst    #1,5(a0)
+        exg     d0,a0                   ; (the flags stay)
+        beq     .nw
+        tst.l   v_llen(a2)
+        beq     .nw
+        tst.w   32(a0)
+        beq     .nw
+        tst.b   34(a0)
+        beq     .nw
+        cmp.l   28(a0),d3
+        bls     .nw
+        move.l  28(a0),v_lstart(a2)
+        move.l  a0,v_wrec(a2)
+        move.b  34(a0),v_wcnt(a2)
+        addq.b  #1,v_wcnt(a2)           ; this tick's wave_tick takes one off
+.nw:    rts
 .none:  clr.l   v_smp(a2)
         moveq   #1,d0                   ; (not 0: the voice came to its end, it was not stopped)
         move.l  d0,v_len(a2)
@@ -468,6 +492,7 @@ next_smp:
         tst.l   v_smp(a2)
         beq   .end
         move.b  v_inst(a2),v_swap(a2)
+        clr.l   v_wrec(a2)
         rts
 .end:   moveq   #-1,d1
         tst.l   v_len(a2)
@@ -480,6 +505,8 @@ take_swap:
         moveq   #0,d0
         move.b  v_swap(a2),d0
         clr.b   v_swap(a2)
+        clr.l   v_wrec(a2)
+        clr.b   v_moved(a2)
         bsr     inst_rec
         move.l  a0,d0
         beq   .no
@@ -1475,7 +1502,11 @@ tick_main:
         lea     v_size(a2),a2
         addq.b  #1,d4
         bra   .vl
-.inc:   addq.w  #1,c_tick(a5)
+.inc:   move.l  c_file(a5),a0
+        btst    #1,5(a0)
+        beq     .nw
+        bsr     wave_tick
+.nw:    addq.w  #1,c_tick(a5)
         moveq   #0,d0
         move.b  c_tpl(a5),d0
         cmp.w   c_tick(a5),d0
@@ -1483,6 +1514,33 @@ tick_main:
         clr.w   c_tick(a5)
         bsr     advance
 .e:     rts
+
+; the moving loops, once a tick. uses d0, d1, d4, a0, a2
+wave_tick:
+        lea     c_voices(a5),a2
+        moveq   #0,d4
+        bra     .t
+.v:     clr.b   v_moved(a2)
+        move.l  v_wrec(a2),d0
+        beq     .n
+        subq.b  #1,v_wcnt(a2)
+        bne     .n
+        move.l  d0,a0
+        move.b  34(a0),v_wcnt(a2)
+        moveq   #0,d0
+        move.w  32(a0),d0
+        add.l   v_lstart(a2),d0
+        cmp.l   8(a0),d0
+        blo     .m
+        move.l  8(a0),d0                ; it rests here
+        clr.l   v_wrec(a2)
+.m:     move.l  d0,v_lstart(a2)
+        move.b  #1,v_moved(a2)
+.n:     lea     v_size(a2),a2
+        addq.b  #1,d4
+.t:     cmp.b   c_tracks(a5),d4
+        blo     .v
+        rts
 
 ; ---- the public calls ---------------------------------------------------------------------------------
 _ilb_tick:
@@ -2891,7 +2949,7 @@ ilb_paula_update:
         or.w    d0,d6
         bra   .next
 .swp:   tst.b   v_swap(a2)              ; another sound follows: the hardware takes it at the end of the loop
-        beq   .next
+        beq   .mv
         tst.l   v_smp(a2)
         beq   .next
         bsr     take_swap
@@ -2911,6 +2969,13 @@ ilb_paula_update:
 .next:  lea     v_size(a2),a2
         addq.b  #1,d7
         bra     .ch
+.mv:    tst.b   v_moved(a2)             ; a moving loop: the next window, when this one ends
+        beq     .next
+        move.l  v_smp(a2),d0
+        beq     .next
+        add.l   v_lstart(a2),d0
+        move.l  d0,(a3)
+        bra     .next
 .go:    tst.w   d6
         beq     .done
         moveq   #17,d0                  ; Paula looks at the DMA bit when a word is over, and may take two: turned on again before that,

@@ -124,6 +124,13 @@ Cicli contati su un 68020 emulato senza attese (`host/tests/cyc020.py`), brani P
   frame vuole il brano (0 = niente eco); si dà il buffer con `ilb_set_echo_buffer(&p, buf, frames)` **prima** di `ilb_start`. Senza buffer
   il brano suona asciutto. Solo con il mixer software (con Paula non c'è eco).
 - Strumenti: campioni a 8 bit, loop; gli strumenti sintetici (synth/hybrid OctaMED) suonano solo la prima forma d'onda.
+- **Loop mobili** (`ILB_F_WAVE`, per ora li scrive il remix): la nota parte con il loop sulla prima finestra del campione, che poi
+  ogni tot tick avanza di un passo fino al loop di riposo, senza ripartire. Sono 8 byte in più per strumento (vedi `ilb.h`). Li
+  suonano `ilb.c`, i due player assembler e i driver Paula (che danno al canale solo il nuovo puntatore). Un player vecchio suona
+  le finestre una volta, di seguito, e resta sull'ultima. I file senza il flag suonano come prima. Costo sul 68000 (CF 83, 4
+  tracce hardware, `cyc000.py`): media 4,1% -> 4,5%, tick peggiore 12,5% -> 13,2%. `host/tests/make_wave_ilb.py` rende mobili i
+  loop di un `.ilb` qualunque, e `make test` confronta così C e assembler. La parte in `ilb_paula_update` (C e 68020) non è
+  ancora stata provata su una macchina o emulatore.
 - Il mixer di serie è "come Paula": un campione per passo (l'interpolazione si chiede, vedi sopra), periodi interi: l'altezza può differire dall'editor fino a
   circa 0,5% sulle note molto acute.
 - Loop del brano: `loop = 1` ricomincia; `p.loops` conta le volte che è arrivato in fondo.
@@ -170,7 +177,7 @@ Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i
 non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
 dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
 
-Memoria: codice 8,4 KB (7,8 KB senza eco `-DILB0_NOECHO=1`, 7,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1566 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Memoria: codice 8,4 KB (7,8 KB senza eco `-DILB0_NOECHO=1`, 7,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1614 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,
