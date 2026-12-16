@@ -521,7 +521,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
             for (j = 0; j < len; j++) buf[j] = (int8_t)(h[j] >> 8);
             free(h);
         } else
-        for (j = 0; j < len; j++) { int32_t v = in->smp.data[j]; buf[j] = (int8_t)(v >> 8); }
+        for (j = 0; j < len; j++) { int32_t v = (in->smp.data[j] + 128) >> 8; buf[j] = (int8_t)(v > 127 ? 127 : v); }   /* rounded, not truncated (no -0.5 LSB bias) */
         if (len & 1) buf[len++] = 0;
         ls &= ~1u; ll &= ~1u; if (ll < 4) ll = 0;
         if (ls + ll > len) ll = 0;

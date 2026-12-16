@@ -370,6 +370,22 @@ static int build(Ctx *x, Song *song, char *msg, int msglen)
         in = &song->instr[++ni];
         s->instr = ni;
         in->type = INST_SAMPLE;
+        /* The S-DSP's Gaussian interpolation is a fixed low-pass in the sample's own index domain (weights 372, 1305,
+         * 372 / 2048 at fraction 0: -4 dB at fs/4, -11 dB at fs/2). Paula and the tracker mixers do not interpolate
+         * like that: without this the voices come out brighter (+2..+9 dB above 2 kHz, measured on SRW4).
+         * Loop-aware: the last sample before the end sees the loop start. */
+        if (s->len > 2) {
+            int16_t *g = (int16_t *)malloc(s->len * sizeof(int16_t));
+            if (g) {
+                uint32_t j;
+                for (j = 0; j < s->len; j++) {
+                    long p = j ? s->data[j - 1] : 0, q = j + 1 < s->len ? s->data[j + 1] : (s->llen ? s->data[s->lstart] : 0);
+                    g[j] = (int16_t)((372 * p + 1305 * (long)s->data[j] + 372 * q + 1024) / 2049);
+                }
+                memcpy(s->data, g, s->len * sizeof(int16_t));
+                free(g);
+            }
+        }
         if (!instr_set_sample(in, s->data, s->len, BASE_RATE)) return 0;
         in->volume = 64;
         if (s->llen) { in->smp.loop_start = s->lstart; in->smp.loop_len = s->llen; }

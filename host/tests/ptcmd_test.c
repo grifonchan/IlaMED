@@ -61,7 +61,7 @@ static Song *make(int nsong)
         Instrument *in = &s->instr[i];
         int16_t d[4000];
         int len = 500 * i + 900;
-        for (j = 0; j < len; j++) d[j] = (int16_t)((j * (2 * i + 1) % 64 - 32) * 400);
+        for (j = 0; j < len; j++) d[j] = (int16_t)((j * (2 * i + 1) % 64 - 32) * 512);   /* 8-bit values, as a MOD's */
         if (i == 3 && nsong % 3 == 0) memcpy(d + len - 400, d, 400 * sizeof *d);      /* how a MOD's loop from 0 is kept: twice */
         instr_set_sample(in, d, (uint32_t)len, 8287);
         if (i & 1) { in->smp.loop_start = i == 3 && nsong % 3 == 0 ? (uint32_t)len - 400 : 100; in->smp.loop_len = 400; }
