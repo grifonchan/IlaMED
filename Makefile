@@ -9,7 +9,10 @@ AMIGA_CC  = $(AMIGA_PREFIX)/bin/m68k-amigaos-gcc
 AMIGA_CXX = $(AMIGA_PREFIX)/bin/m68k-amigaos-g++
 AMIGA_CPU ?= -m68020-60 -m68881   # 68881 FPU ISA only: runs on Emu68 (PiStorm) and 030/040/060+FPU
 AMIGA_LDFLAGS = -noixemul -mcpu=68020 -m68881   # selects the FPU libm (no mathieee libs)
-AMIGA_FLAGS = -noixemul $(AMIGA_CPU) -O2 -fomit-frame-pointer -fno-common -Wall -Wno-unused-function -DILA_AMIGA -MMD -MP
+# Bebbo's optimisations without the pass 'z': it turns "clr.w dN; move.l dN,X" into "clr.l X", which loses the
+# upper half (FM samples came out as a constant, Resample too: docs/CONVERSIONI.md)
+AMIGA_BBB = -fbbb=abcefhilmnprs0
+AMIGA_FLAGS = -noixemul $(AMIGA_CPU) -O2 $(AMIGA_BBB) -fomit-frame-pointer -fno-common -Wall -Wno-unused-function -DILA_AMIGA -MMD -MP
 
 HOST_CC  ?= gcc
 HOST_CXX ?= g++
@@ -200,11 +203,11 @@ plugins: $(A)/plugins/metronome.ilp $(A)/plugins/camdmidi.ilp
 
 $(A)/plugins/metronome.ilp: plugins/metronome.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
-	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_CPU) -o $@ $< -lgcc
+	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_BBB) $(AMIGA_CPU) -o $@ $< -lgcc
 
 $(A)/plugins/camdmidi.ilp: plugins/camdmidi.c amiga/ila_plugin.h
 	@mkdir -p $(dir $@)
-	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_CPU) -o $@ $< -lgcc
+	$(AMIGA_CC) -noixemul -nostartfiles -nostdlib -fno-toplevel-reorder -O2 $(AMIGA_BBB) $(AMIGA_CPU) -o $@ $< -lgcc
 
 test: host
 	sh host/tests/run.sh

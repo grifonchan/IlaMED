@@ -125,6 +125,13 @@ static void analyse(BOOL keep_grid)
     app_status("VGM analysed");
 }
 
+/* A number typed in a field sends no message until Return: read the fields before using them */
+static void read_fields(void)
+{
+    if (gad[C_ROWMS]) { row_ms10 = ((struct StringInfo *)gad[C_ROWMS]->SpecialInfo)->LongInt; if (row_ms10 < 20) row_ms10 = 20; }
+    if (gad[C_RATE]) { rate = ((struct StringInfo *)gad[C_RATE]->SpecialInfo)->LongInt; if (rate < 4000) rate = 4000; if (rate > 48000) rate = 48000; }
+}
+
 static BOOL create(IlaWin *w)
 {
     struct Gadget *g;
@@ -628,9 +635,9 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case C_RATE: rate = ((struct StringInfo *)g->SpecialInfo)->LongInt; if (rate < 4000) rate = 4000; if (rate > 48000) rate = 48000; break;
     case C_QUALITY: quality = m->Code; break;
     case C_KEEP: keep_vgm = (g->Flags & GFLG_SELECTED) != 0; break;
-    case C_CONVERT: convert(w); break;
-    case C_ASSIST: assist_open(w); break;
-    case C_COMPACT: compact_open(); break;
+    case C_CONVERT: read_fields(); convert(w); break;
+    case C_ASSIST: read_fields(); assist_open(w); break;
+    case C_COMPACT: read_fields(); compact_open(); break;
     case C_CLOSE: winmgr_close(w); break;
     }
 }

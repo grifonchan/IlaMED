@@ -197,6 +197,13 @@ Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'
 - Il 9xx di ProTracker si somma (prima della nota e di nuovo dopo) e resta per le note senza strumento, E9x ed EDx. Solo nei MOD a 4 canali: in quelli a 6 e 8 canali OpenMPT riparte dall'inizio, come i tracker che li scrivono.
 - Loop dei MOD che non entrano nel campione: l'inizio è in byte (vecchi Soundtracker) oppure sfora di poco; l'importatore li aggiusta, buttarli spegne la nota.
 - Codice per il 68k: un `double` non si converte direttamente a 8 bit (`(int8_t)v`), si passa da `int`. E vamos sbaglia il segno e i confronti con lo zero (`-0.0 - 3.5` dà `+3.5`): una differenza fra PC e 68k si guarda prima con una prova piccola.
+- **Compilatore Amiga (bebbo, GCC 6.5): il passo `z` di `-fbbb` va tenuto spento** (16-12-2026, `AMIGA_BBB` nel Makefile).
+  Fondeva `clr.w d0; move.l d0,-(sp)` in `clr.l -(sp)` e un argomento `(uint64_t)x << 16` arrivava a zero: nelle
+  conversioni sull'Amiga a 22050 Hz ogni strumento FM era una costante (si sentivano solo batteria e campioni), e così
+  Resample e l'anteprima nell'editor dei campioni. Il PC era a posto: una conversione si confronta anche sul 68k
+  (`ilarender` sotto vamos, picco di ogni campione). Vale anche per chi compila `player/` con quel compilatore.
+  Sotto vamos: le variabili `ILA_*` si passano con `--set-var ILA_V2S_RATE=44100` (quelle della shell non arrivano), e i
+  brani grandi chiedono `-m 64000 -H disable`. Le righe `0FFD` in più rispetto al PC sono il suo difetto sugli zeri.
 
 ## 5. Controlli prima di dare un file da ascoltare
 
