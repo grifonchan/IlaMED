@@ -14,7 +14,8 @@
 ;   ilb_paula_init()  ilb_paula_off()
 ; Paula timing is not here: the CIA-B timer interrupt exists only in C (ilb_cia.c; link it, or write the same in asm:
 ; timer A, period = E-clock * 100 / ilb_tick_hz100, read again at every tick). ilb_paula_update's register
-; writes are checked against ilb_paula.c (host/tests/paula_regs.py); it has not yet run on real hardware.
+; writes are checked against ilb_paula.c (host/tests/paula_regs.py); run on a real A1200
+; (16-12-2026, player/test_paula.c: 1 restart of 1704 not seen).
 ; ctx: ILB_CTX_SIZE bytes (the symbol is exported), 4-byte aligned; ILB_CTX_PAULA, much less, if the mixer is never used. A game that has no C can do the same from
 ; assembler: push the arguments, jsr, add.l #n*4,sp.
 ;
