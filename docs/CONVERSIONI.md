@@ -130,6 +130,12 @@ Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'
 - **Passa-alto sui campioni solo per le voci PSG.** Sull'OPL (mezze sinusoidi, con una continua che cambia) spostava il punto in cui
   una nota "finisce": lead tagliato a 70,0 s, lasciando scoperta la cassa. L'orecchio: "c'è un ponk". Il difetto vero era il
   **silenzio**, non un colpo: cercare anche ciò che manca.
+- **La continua PSG si toglie in modo esatto, semiperiodo per semiperiodo** (16-12-2026, proposta di Psychic 5). L'SSG di
+  YM2203 / 2608 / 2610 esce fra 0 e il volume: un filtro o una media seguono in ritardo un volume che cala di colpo, e un loop
+  preso lì tiene lo scalino finché dura la nota. Si toglie metà volume a ogni semionda; dove il chip sta fermo 20 ms, zero.
+  AY8910 e SN76489 escono dal nostro chip **già senza continua** (`dc_block` in `core/chips/chip_psg.c`), e il K051649 va sotto
+  lo zero: per loro resta il passa-alto a 20 Hz a fase nulla. `ponk.py` misura con una media di 25 ms e non vede da solo
+  questo errore: la prova è in `make test` (`compact_psg_test`).
 - **Raddoppio della voce sola (`both_sides`): spento di serie.** La versione che copiava anche a metà nota perdeva note (11 su
   Pocket Gal: la copia scriveva sopra la nota successiva, anticipata sulla riga prima), mandava volumi sul campione sbagliato e
   produceva scalini. Ora, se richiesto, copia solo note intere su una traccia che non ha niente da fare. I moduli approvati non ce
@@ -150,7 +156,7 @@ Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'
 | Si sente | Causa | Cura |
 |---|---|---|
 | Mancano parti intere di un accordo, con "0 note perse" (giochi con campioni PCM) | nel premix il loop chiudeva ogni voce non in loop dopo l'attacco (0,12 s), e un campione già iniziato veniva ricostruito dall'inizio della nota: silenzio | una voce di chip a campioni si prende da quello che il chip suona in quel momento, e un accordo con un campione lungo non va in loop (14-12-2026, Chequered Flag 82; Pocket Gal invariato, byte per byte) |
-| Un PONK a ogni inizio o taglio di nota (voci PSG) | il campione porta una componente continua: onde PSG da 0 in su | passa-alto a 20 Hz a fase nulla **solo sulle voci PSG** (vedi 2f) |
+| Un PONK a ogni inizio o taglio di nota (voci PSG) | il campione porta una componente continua: onde PSG da 0 in su | si toglie la continua **solo sulle voci PSG** (`psg_centre()`, vedi 2f) |
 | Il lead si azzittisce di colpo e resta un PONK di cassa (Pocket Gal 21, 70 s) | passa-alto anche sulle voci OPL: senza la continua il rilascio sembrava finito e la nota veniva tagliata | niente passa-alto fuori dal PSG (2f) |
 | La musica è tutta da un lato per un tratto | su Paula ogni traccia sta tutta da un lato | colonne scelte bene; a richiesta (`ILA_V2C_BOTH=1`) la nota rimasta sola si raddoppia (2f) |
 | La nota legata resta all'altezza di prima, il brano è "povero" | il vibrato del driver non sta mai fermo 45 ms: il cambio di nota sotto non si vedeva, e il vibrato veniva buttato | `make_notes` cerca prima i vibrati e li toglie dai campioni; il modulo li rifà con 04 / 06 / 14 |

@@ -565,12 +565,53 @@ static int compact_driver_test(void)
     return fails;
 }
 
+/* A PSG note whose volume drops from 15 to 9 just before its loop and then is held: the loud half wave is over, and no level of it may stay.
+ * A filter or a mean takes some ms to follow, and a loop taken there held that step for as long as the note lasted */
+static int compact_psg_test(void)
+{
+    static const uint8_t init[][2] = { { 0, 0x38 }, { 1, 1 }, { 7, 0x3E }, { 8, 15 } };      /* YM2203 SSG, A = 200 Hz */
+    static V2SReport r;
+    IlaBuf b;
+    VgmFile v;
+    V2SOptions o;
+    V2COptions c;
+    V2CReport cr;
+    Song *s = song_new();
+    char err[96];
+    int i, k, fails = 0, loops = 0;
+    buf_init(&b);
+    buf_put(&b, "Vgm ", 4); buf_zero(&b, 0x100 - 4);
+    wr_le32(b.data + 0x08, 0x171); wr_le32(b.data + 0x44, 4000000); wr_le32(b.data + 0x34, 0x100 - 0x34);
+    for (i = 0; i < 4; i++) cmd3(&b, 0x55, init[i][0], init[i][1]);
+    wait_n(&b, 6500); cmd3(&b, 0x55, 8, 9); wait_n(&b, 61740); cmd3(&b, 0x55, 8, 0); wait_n(&b, 4410);
+    buf_u8(&b, 0x66);
+    wr_le32(b.data + 0x04, b.size - 4); wr_le32(b.data + 0x18, 6500 + 61740 + 4410);
+    if (!vgm_parse(&v, b.data, b.size, err, sizeof err)) { printf("compact PSG parse FAIL: %s\n", err); return 1; }
+    v2s_defaults(&o);
+    memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col); c.keep_order = 1;
+    memset(&r, 0, sizeof r);
+    vgm_analyse(&v, &o, &r);
+    for (i = 0; i < r.nchan; i++) if (r.chan[i].ch == 6) c.col[i] = 0;
+    if (!v2s_compact(&v, &o, &c, s, &r, &cr)) { printf("compact PSG FAIL: %s\n", r.msg); return 1; }
+    for (i = 1; i <= cr.sounds; i++) {
+        const Sample *m = &s->instr[i].smp;
+        double sum = 0, peak = 1;
+        if (!m->loop_len) continue;
+        loops++;
+        for (k = 0; k < (int)m->loop_len; k++) { double x = m->data[m->loop_start + k]; sum += x; if (fabs(x) > peak) peak = fabs(x); }
+        if (fabs(sum / m->loop_len) > .1 * peak) { printf("compact PSG FAIL: the loop of sample %d sits at %.0f of peak %.0f\n", i, sum / m->loop_len, peak); fails++; }
+    }
+    if (!loops) { printf("compact PSG FAIL: no loop to look at (%d sounds)\n", cr.sounds); fails++; }
+    song_free(s); vgm_free(&v); buf_free(&b);
+    return fails;
+}
+
 int main(int argc, char **argv)
 {
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test() + compact_driver_test();
+        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test() + compact_driver_test() + compact_psg_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

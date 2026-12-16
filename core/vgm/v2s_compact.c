@@ -63,7 +63,7 @@ typedef struct {
     const V2COptions *c;
     int nch, nn, ne, ns, no, col[V2S_MAX_CHAN], rows, tpl, nc;      /* nc: the columns, the song's tracks */
     int16_t *st[V2S_MAX_CHAN];            /* the stems */
-    uint8_t psg[V2S_MAX_CHAN];            /* a PSG voice: switched off, it leaves a step that dies away slowly */
+    uint8_t psg[V2S_MAX_CHAN];            /* a PSG voice: see psg_centre(); silence may not be 0, so only changes count, sounding() */
     double *cs[V2S_MAX_CHAN];             /* running sum of their weighted energy */
     uint32_t len, back;                   /* back: where the music goes back to, 0 = the start */
     int again;                            /* it goes round */
@@ -171,6 +171,50 @@ static double *resample(const double *in, int nin, double fs_in, double fs_out, 
 
 static void still_stems(const Cx *x, VgmFile *q, const V2SReport *r);
 
+/* A PSG voice swings from 0 up to its volume, not around 0: a sample carries that level, and each start, cut or loop of it
+ * is a thump. A filter or a mean follows a drop of the volume late, and a loop taken there holds the error for as long as
+ * the note lasts. So half the volume is taken off, half wave by half wave, and where the chip stands still for 20 ms the
+ * stem is exactly 0. A stretch of 20 ms that moves and stays above 0 loses the mean of the 25 ms around it. A voice that
+ * does go below 0 (a wave chip) has no such level to know: high-pass at 20 Hz, run both ways, no delay */
+static void psg_centre(int16_t *s, uint32_t len)
+{
+    enum { H = RATE / 80, STILL = RATE / 50 };
+    uint32_t i, e, k;
+    int half = 0, pass;
+    int16_t was[H];                       /* the values before the changes, H frames back */
+    int32_t sum = 0;                      /* of the 2 H + 1 frames around k */
+    for (i = 0; i < len && s[i] >= 0; i++) ;
+    if (i < len) {
+        const double g = .99716;          /* exp(-2 pi 20 / 44100) */
+        for (pass = 0; pass < 2; pass++) {
+            double in = 0, out = 0;
+            for (i = 0; i < len; i++) {
+                uint32_t at = pass ? len - 1 - i : i;
+                double v = s[at];
+                int z;
+                out = g * (out + v - in); in = v;
+                z = iround(out);
+                s[at] = (int16_t)(z < -32767 ? -32767 : z > 32767 ? 32767 : z);
+            }
+        }
+        return;
+    }
+    for (i = 0; i <= H && i < len; i++) sum += s[i];
+    for (i = 0; i < len; i = e) {
+        int on = s[i] > 0, top = s[i], flat = 1;
+        for (e = i + 1; e < len && (s[e] > 0) == on; e++) { if (s[e] > top) top = s[e]; if (s[e] != s[i]) flat = 0; }
+        if (on) half = top / 2;
+        for (k = i; k < e; k++) {
+            int v = s[k], n = (int)((k + H + 1 < len ? k + H + 1 : len) - (k > H ? k - H : 0)), z;
+            z = e - i < STILL ? v - half : flat ? 0 : iround(v - (double)sum / n);
+            if (k + H + 1 < len) sum += s[k + H + 1];
+            if (k >= H) sum -= was[k % H];
+            was[k % H] = (int16_t)v;
+            s[k] = (int16_t)(z < -32767 ? -32767 : z > 32767 ? 32767 : z);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* the stems                                                            */
 /* ------------------------------------------------------------------ */
@@ -215,23 +259,7 @@ static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
             }
         }
         vgmplay_close(&p); free(buf);
-        if (x->psg[c]) {   /* a PSG square swings from 0 up: a sample carries that level and every start and cut is a thump.
-             * High-pass at 20 Hz, run both ways: no delay. Only these voices: on the OPL it moved where releases seem to
-             * end, and a lead was cut short into a knock (Pocket Gal 21 at 70 s) */
-            const double k = .99716;                /* exp(-2 pi 20 / 44100) */
-            int pass;
-            for (pass = 0; pass < 2; pass++) {
-                double in = 0, out = 0;
-                for (i = 0; i < x->len; i++) {
-                    uint32_t at = pass ? x->len - 1 - i : i;
-                    double v = x->st[c][at];
-                    int z;
-                    out = k * (out + v - in); in = v;
-                    z = iround(out);
-                    x->st[c][at] = (int16_t)(z < -32767 ? -32767 : z > 32767 ? 32767 : z);
-                }
-            }
-        }
+        if (x->psg[c]) psg_centre(x->st[c], x->len);   /* only these: on the OPL it moved where releases seem to end */
         for (i = 0; i < x->len; i++) {    /* a rough ear: more weight to the highs */
             double s = x->st[c][i], d = (s - prev) * 2 + s * .6;
             if (!(i & 63)) x->cs[c][i >> 6] = a;
