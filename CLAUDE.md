@@ -8,3 +8,5 @@
 - Ogni funzione nuova va nel manuale (`docs/MANUAL.md`, in italiano). Tutte le finestre sono ridimensionabili.
 - Mai committare dati delle ROM: VGM, campioni, moduli convertiti, WAV (stanno in `build/`).
 - Prima di consegnare: `make test` e le build `linux windows amiga famios` senza avvisi.
+- La versione FamiOS ha l'agent (Ask Agent) disattivato: il rilievo `[ask-agent]` del controllo di conformità è voluto, si
+  ignora (gli altri no).
