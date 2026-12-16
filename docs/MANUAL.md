@@ -714,6 +714,30 @@ i giochi su macchine più veloci di un A500, per esempio un A1200. La colonna 5 
 effetti. Esempio: `ilarender compact brano.vgm uscita.ilmd "3;7,8;4;2-7;6;1;5" 0`. Qui le colonne restano nell'ordine dato. Attenzione: le tracce
 mixate hanno un fruscio di fondo che le 4 colonne normali non hanno; per Pocket Gal sono state provate e scartate.
 
+**Da un file SPC (SNES), solo da riga di comando**: `ilarender compact brano.spc uscita.ilmd "1,3;6;2,7,8;4,5" 50`. I canali
+sono le **otto voci** del chip, da 1 a 8. Ogni voce è registrata da sola dal chip emulato (con la sua eco; `ILA_SPC_DRY=1` la toglie) e gli accordi sono quello
+che il chip suona; vibrato e scivolate diventano comandi. Il punto in cui il brano si ripete viene cercato nelle note (fino a 4
+minuti) e il modulo ci ritorna da solo. Con `ILA_V2C_ORDER=1` le colonne restano sui canali Paula nell'ordine dato: serve
+quando un lato tace da solo. Conviene scrivere le colonne a mano, per parte musicale; `auto` è un punto di partenza. I brani
+con molte voci e molti accordi diversi non stanno in 50 KB: il limite toglie qualità, mai note.
+Con limite 0 i suoni sono a 24 kHz (alcune centinaia di KB) e un lato molto più debole dell'altro riceve una copia della
+voce dell'altro lato.
+
+**Più campioni per suono e dimensione (solo da riga di comando).** Di norma un suono (le stesse note o lo stesso accordo di
+una colonna) ha **un solo campione**, preso dalla nota che dura di più e trasposto sulle altre fino a 14 semitoni (12 per gli
+accordi). Queste variabili d'ambiente cambiano la ricetta; senza, il risultato non cambia:
+
+| Variabile | Effetto |
+|---|---|
+| `ILA_V2C_ZONE=n` | un campione ogni `n` semitoni (1 = ogni altezza il suo); 0 = come sempre |
+| `ILA_V2C_ZONE_COLS=2,3` | le zone solo per queste colonne (contate da 1); senza, tutte |
+| `ILA_V2C_LEN=1` | campioni diversi per note corte (< 0,15 s), medie (< 0,4 s) e lunghe |
+| `ILA_V2C_RATE=hz` | tutti i suoni a questa frequenza. È la leva che pesa di più; sotto i 12 kHz crescono le immagini sopra 7 kHz |
+| `ILA_V2C_ATTACK=ms` | l'attacco tenuto prima del loop (150 senza limite); troppo corto il loop può non riuscire e la nota si ferma |
+| `ILA_V2C_KEEP=ms` | solo SPC: quanto si tiene al massimo di un suono senza loop (3500) |
+
+Ci sono al massimo 255 suoni: con zone strette e tante note diverse si superano e il programma lo dice.
+
 ### Remix compatto (solo da riga di comando, prototipo)
 
 Il **modulo compatto** suona i campioni del chip; il **remix** rifà la musica con materiale minuscolo, **una nota alla volta per

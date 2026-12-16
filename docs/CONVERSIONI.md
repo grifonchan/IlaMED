@@ -209,6 +209,218 @@ Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'
 - Difetto noto, non corretto: una riga divisa con `09` (note in ritardo) fa uno slide in meno per ogni taglio; con 2 tick per riga
   una coda può non scendere più.
 
+## 2g. SNES (.spc): problemi trovati su Super Robot Taisen 4 (16-12-2026)
+
+Port di SRW4 (64 brani, driver del gioco, import `core/spc/spc2song.cpp` e poi un convertitore del progetto che riduce a
+4 colonne, modulo compatto, o a 7, modulo mixato). Misure su: registrazione dell'audio di MAME nel gioco, un set di SPC
+pubblicato indipendente (34 brani, abbinati per ARAM e spettrogramma), rendering di `snes_spc`, `ilarender render` e
+`ilarender a500`. Le correzioni fatte stanno nel progetto; il prefiltro gaussiano nell'import e l'arrotondamento a 8 bit
+sono entrati in IlaMED (commit 7b0a626).
+
+### Prima nota mancante, brano che parte storto (b01 e altri)
+- **Sintomo**: la prima nota (o il primo accordo) manca o suona tagliata, anche nel rendering "originale" dello SPC.
+- **Causa misurata**: lo SPC era preso 2 fotogrammi dopo il comando di partenza. Il formato SPC salva RAM e registri, non lo
+  stato interno delle voci (posizione nel campione, inviluppo, BRR in corso): le note già partite ripartono da capo o
+  restano mute. Un SPC buono si prende **prima** del key-on (i set pubblicati hanno `KON` pendente nei registri) o
+  all'istante del comando.
+- **Come si riconosce**: inviluppo dei primi 5 s contro l'audio registrato nel gioco (b00 0,86, b01 0,87; dopo la correzione
+  0,96 e 0,97). Contro il set indipendente: i brani che il driver fa partire subito (04-0A, 0E) avevano spettro 0,39-0,95 e
+  inviluppo vicino a 0; dopo 0,98-1,00. I brani che partono dopo 0,5 s (gli altri) erano già giusti.
+- **Correzione (progetto)**: lo script di presa in MAME scrive lo SPC nell'istante in cui la CPU del gioco scrive il comando
+  di partenza nelle porte dell'APU, e lo tiene solo se il brano parte davvero. Le stesse porte che contengono il comando
+  finiscono nello SPC: al caricamento il driver lo esegue come nel gioco.
+- **Per IlaMED**: niente da cambiare nell'import; nella guida all'estrazione degli SPC: "presa al comando, mai dopo".
+  Controllo utile in `spc2song`: se all'inizio ci sono voci già suonanti (`ENVX` > 0, nessun key-on), avvisare.
+
+### Volumi delle voci (accompagnamento troppo alto, melodia bassa)
+- **Sintomo**: b00 e b0F con un basso d'accompagnamento troppo forte; b0C melodia bassa; b0B mixato povero.
+- **Causa misurata**: i volumi dell'import sono giusti: ogni voce da sola, contro la stessa voce del chip, sta entro 1-3 dB
+  (uno scarto uguale per tutte). Due cause:
+  1. la riduzione a 4 colonne (codice del progetto, non IlaMED) toglieva voci intere: b00 compatto voci 1, 2, 6 assenti
+     (nel chip valgono -10, -13, -13 dB del totale), b0C voci 2, 5, 7. Il resto sembrava quindi più forte;
+  2. Paula non interpola: il chip passa ogni campione nel filtro gaussiano a 4 prese (pesi 372, 1305, 372 su 2048 a frazione 0:
+     -4 dB a fs/4, -11 dB a fs/2 del campione). Senza, le voci escono più brillanti: b00 voce 0 +2..+9 dB sopra 2 kHz,
+     voce 5 (l'accompagnamento) +4..+8 dB sopra 200 Hz.
+- **Come si riconosce**: rendering per voce sola (registro `KON` mascherato nell'emulatore) e confronto per bande; quota di
+  ogni voce nel totale (originale meno la voce).
+- **Correzione**: (progetto) prefiltro gaussiano sui campioni prima di ogni cambio di frequenza, sovracampionamento (sinc a
+  finestra) degli strumenti gravi fino a 28 kHz per allontanare le immagini di Paula, riduzione rivista. (Proposta IlaMED)
+  il prefiltro in `spc2song.cpp`, funzione `build`, prima di `instr_set_sample`: è un dato del chip, non del porto.
+- **Limiti che restano** (non errori): rumore di quantizzazione a 8 bit (b0B voce 0 +17..+28 dB a 2-8 kHz: le alte del chip
+  stanno 70 dB sotto il picco, il fondo degli 8 bit 35-40 dB), immagini del mixer a 11 kHz nel modulo mixato, pan solo
+  sinistra/destra (una voce al centro esce 3 dB più bassa).
+
+### Eco
+- **Uso in SRW4**: 53 brani su 64; filtro FIR non banale in 11 (03 0C 0D 18 25 2A 2B 2D 2F 3A 3B). L'eco vale da -8 a -13,5 dB
+  sotto il totale (b00 -8,4, b0C -13,3).
+- **Cosa manca**: l'import la tiene (tipo 3, ritardo, livello, ritorno, filtro); `ilb_play000.s` la suona senza il filtro, con
+  la sola prima presa. Coi filtri di SRW4 la prima presa è 127 e le altre piccole, ma non sempre: la somma delle 8 prese
+  (il guadagno a frequenza 0) è quella che decide livello e coda.
+- **Misure col player 68000** (modulo mixato, `ilarender a500`): l'eco sposta di un bit in più i canali che la portano, e il
+  brano esce più basso (b0C -8,7 dB) col rumore degli 8 bit più vicino; b00 eco troppo forte (-1,8 dB sotto il totale invece
+  di -8,4; anche `ilarender render` -5,3); correlazione degli spettrogrammi peggiore (b00 0,736 -> 0,675, b0C 0,703 -> 0,659).
+  CPU: +9-10 punti sull'A1200 senza fast (misura del progetto: 41% -> 51%, 32% -> 41%).
+- **Correzione (progetto)**: nel convertitore l'eco del brano si può tenere nel mixato (`ECO=1`), con prima presa = somma delle
+  prese; resta spenta di serie finché non suona meglio.
+- **Proposte per IlaMED**: (1) nel player la prima presa sostituita dalla somma delle 8 (in `echo_init`, `.snes`); (2) capire
+  perché con ritorno alto (b00: 122) l'eco del rendering è 3 dB più forte del chip: candidato il livello d'ingresso della linea
+  (nel chip entra la voce dopo il volume della voce, a 15 bit con saturazione) e il ritorno calcolato in 8 bit.
+
+### Righe a 22-25 al secondo: vibrato, scivolate e inviluppi a gradini
+- **Uso in SRW4**: solo ADSR (niente GAIN), niente modulazione di frequenza, niente rumore, niente volumi negativi o invertiti,
+  niente tremolo. Vibrato in molti brani (sotto); scivolate quasi ovunque.
+- **Cosa manca**: l'import scrive una riga per tick (SRW4: 22-25 righe/s) e a ogni riga tono e volume del momento: vibrato,
+  scivolate e decadimenti dell'ADSR escono a gradini di 40-45 ms. Misura: il solo import, 8 tracce con l'eco, nel rendering
+  dell'editor contro il chip vale 0,82 (b05, b0C); 0,07-0,08 si perdono poi nella riduzione a 7 colonne.
+- Vibrato e «trillo»: vedi la sottosezione qui sotto.
+
+### Trillo del driver SNES (SRW4): in realtà un vibrato a triangolo, a gradini di 10 ms
+
+**Correzione di una misura precedente.** Una prima analisi aveva visto in 11, 22, 10, 16 un «trillo» di ~100 cent a 15 Hz.
+Non esiste: i 100 cent vengono dalla fine delle note. Il driver scrive il registro PITCH della nota seguente 8-20 ms prima del
+suo key-on, e quella misura prendeva quel salto come oscillazione. Tolti gli ultimi 30 ms di ogni nota, resta un vibrato
+piccolo. La misura giusta, dal registro PITCH letto ogni 2 ms (`snes_spc`, SPC del set di riferimento), è sotto.
+
+**1. Cosa fa il driver (misurato)**
+- Il tono si aggiorna a ogni tick del driver: **ogni 10 ms** (i cambi del registro cadono a multipli di 10 ms dal key-on,
+  con 2 ms di scarto per il passo della misura).
+- La forma è un **triangolo**: il tono sale e scende a passi uguali, simmetrico attorno al tono della nota. Non è un'onda
+  quadra fra due toni e non è una sinusoide.
+- Lo stato del vibrato di ogni voce sta nell'ARAM, nella pagina zero, da `$00CB` + voce (voci 0-7: `$00CB`-`$00D2`).
+  - È una fase che a ogni tick si sposta di ±32 e rimbalza agli estremi: in 0C, voce 0, 194, 227, 255, 223, 191, 159, 127...
+  - Le voci senza vibrato restano a `$80`, il centro.
+  - In `$00B7`-`$00C0` (un byte a voce) c'è `$20` = 32, il passo, uguale per tutte le voci in 0C. Probabilmente è la
+    velocità; non è ancora verificato.
+- **Il comando della sequenza che accende il vibrato, con i suoi argomenti (velocità, profondità, ritardo) non è ancora
+  stato trovato.** Per trovarlo bisogna disassemblare il driver SPC700 nell'ARAM: cercare chi scrive `$CB,x` e `$B7,x`,
+  poi risalire al lettore della sequenza. Finché non c'è, i parametri si ricavano dal registro PITCH, come qui sotto.
+- **0C** (srt4-16), voce 0, nota con key-on a 1,460 s (PITCH `$0A8F`): ampiezza ±10 cent, periodo 160 ms (6,25 Hz).
+  Parte subito dopo il key-on, senza ritardo.
+
+  | ms dal key-on | 2 | 12 | 22 | 32 | 42 | 52 | 62 | 72 | 82 | 92 | 102 | 112 | 122 | 132 | 142 | 152 | 162 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | cent | +1,9 | +4,5 | +7,0 | +8,9 | +7,0 | +3,8 | +1,9 | -1,3 | -3,2 | -5,8 | -8,3 | -10,3 | -8,3 | -5,1 | -3,2 | 0,0 | +1,9 |
+
+  Picco-picco 19,2 cent; +8,9 / -10,3: quasi simmetrico (lo scarto viene dall'arrotondamento del registro, 1 unità ≈ 0,6 cent).
+- **11** (srt4-20), voce 4, nota con key-on a 7,792 s (PITCH `$02F6`): periodo 60 ms (16,7 Hz), 6 tick. A 10 ms per passo un
+  triangolo così veloce ha solo 4 valori.
+
+  | ms dal key-on | 2-20 | 22-30 | 34-50 | 54-58 | 62-78 | 82-90 | 94-110 | 114-118 |
+  |---|---|---|---|---|---|---|---|---|
+  | cent | +11,4 | 0,0 | -18,4 | -4,6 | +11,4 | 0,0 | -18,4 | -4,6 |
+
+  Picco-picco 30 cent, asimmetrico (+11 / -18). Un'altra nota di 11 (voce 1, 13,102 s) ha la stessa forma a ±4-5 cent:
+  +3,6, 0, -5,0, -0,7. Nei brani 11, 22, 10, 16 vibrato a 15-17 Hz da 5 a 30 cent; in 0C, 24, 0E a 6 Hz da 5 a 20 cent.
+
+**2. Perché oggi si perde**
+- **Righe**: l'import scrive una riga per tick (SRW4: 22-25 righe al secondo) col tono del momento.
+  - Un vibrato a 16,7 Hz sta sopra la metà della frequenza delle righe (11-12,5 Hz): esce in alias, a una frequenza sbagliata.
+  - Quello a 6 Hz esce con 4 gradini per periodo.
+- **Fine**: il tono si scrive come nota più fine in 1/8 di semitono (12,5 cent). Un vibrato di ±5-10 cent sta quasi tutto
+  sotto un passo, quindi sparisce o diventa un salto di 12,5 cent ogni tanto.
+- **Comando 04 di ProTracker**: la forma è sinusoidale, il triangolo del driver no; la fase parte da 0 a ogni nota (anche
+  quella del driver, ma verso l'alto); la profondità è in unità di periodo, cioè dipende dalla nota (1 unità ≈ 8,6 cent a
+  periodo 400). Il player di IlaMED ha sinusoide, rampa e quadra, non il triangolo.
+
+**3. Come rappresentarlo**
+
+| Strada | Pro | Contro |
+|---|---|---|
+| **a) Arpeggio 00xy** | c'è già, costa poco | Va scartata: il ciclo ha 3 fasi e passi da un semitono, il vibrato è di 5-30 cent; non c'è nessun trillo da rendere |
+| **b) Più tick per riga e il tono per tick** (es. 4 tick a 25 righe/s = 100 Hz, il passo del driver) | Esatto nel tempo, nessun comando nuovo | Il fine resta di 12,5 cent; il tono per tick va scritto come comando a ogni tick, che i formati a righe non hanno (oggi una riga ha un solo tono) |
+| **c) Comando nuovo «tono per tick da tabella»**: la nota punta a una tabella di scarti in cent / 16 (o in unità di 1/64 di semitono) letta un passo per tick, ciclica | Riproduce qualsiasi forma (triangolo, ritardo, salti); lo stesso meccanismo serve ad altri driver | Formato nuovo nell'ILBK, nel C e nei due player; tabelle per brano |
+| **d) Riconoscere il comando del driver nell'import** | Parametri esatti (velocità, profondità, ritardo); niente rumore di misura | Dipende dal driver (questo non è N-SPC), il comando va prima trovato; serve comunque un modo di suonarlo (b, c o un 04 «triangolo fine») |
+
+**Consigliato: c) più e)**, dove e) è un vibrato «alla SNES» nel player: forma triangolare, velocità come passo di fase per
+tick, profondità in 1/64 di semitono, cioè indipendente dalla nota.
+- Riempirlo: per ora dal registro PITCH nell'import; poi, trovato il comando del driver, da d).
+- Campi da aggiungere o cambiare:
+  - **core/spc (`spc2song.cpp`)**: nello stato per passo il tono c'è già (`State.pitch`). Per ogni nota:
+    - riconoscere l'oscillazione, togliendo gli ultimi 30 ms della nota (il tono della nota dopo);
+    - misurare periodo (in tick del driver, dai cambi a 10 ms), picco-picco in cent, ritardo dal key-on e centro;
+    - scrivere il comando nuovo sulla riga del key-on;
+    - smettere di scrivere i `0FFD` + `15` per quelle righe.
+  - **Song / ILBK**: un comando, per esempio `1Exy`, con x = passo di fase e y = profondità in 1/64 di semitono, oppure un
+    indice in una tabella di forme del brano; la forma triangolare va in una tabella fissa.
+  - **Player** (`ilb.c`, `ilb_play.s`, `ilb_play000.s`): nel `tick_fx` uno scarto di periodo da tabella `periodo × (2^(c/768) - 1)`,
+    precalcolato per la nota a ogni key-on, per non fare moltiplicazioni a ogni tick sul 68000.
+  - **Righe**: con il vibrato nel player, le righe possono restare a 22-25 al secondo, purché ci siano almeno 4 tick per riga
+    (100 Hz, il passo del driver).
+
+**4. Come verificarlo**
+- Brani: 11, 22, 10, 16 (vibrato veloce, 15-17 Hz, 5-30 cent); 0C, 24, 0E (lento, 6 Hz, 5-20 cent). Riferimento: gli SPC del
+  set pubblicato o le prese al comando.
+- Misura giusta, **per nota**: il tono nel tempo della voce sola, dall'originale (registro PITCH ogni 2 ms, oppure
+  `snes_spc` con le altre voci mute) e dal rendering del modulo (picco spettrale cercato a ±150 cent dal tono originale,
+  finestre di 4096 campioni ogni 10 ms). Confrontare periodo, picco-picco e forma, nota per nota.
+- Gli spettrogrammi interi (finestre di 93 ms) **non bastano**: con il vibrato a 04 corretto la differenza è sotto 0,01
+  (11 compatto 0,805 -> 0,806; 0C mixato 0,739 -> 0,727), cioè sotto il rumore della misura.
+- Le prove fatte nel progetto stanno nel suo convertitore (`VIBRATO=1`: 04 sinusoidale e portamento 03, spento di serie);
+  i wav per l'ascolto stanno nella sua cartella d'ascolto (varianti «vibrato»).
+
+### Arrotondamento a 8 bit
+- `core/fmt_bake.c` tronca (`v >> 8`): mezzo passo verso il basso su tutti i campioni. La patch arrotonda. Effetto piccolo
+  (una continua di -0,5 LSB), ma gratuito.
+
+### Modulo compatto da SPC (`ilarender compact brano.spc`, 16-12-2026)
+
+La riduzione del progetto SRW4 (8 tracce importate, poi le note rubate fino a 4) è stata bocciata: **perdeva voci intere** (nel
+brano 3c tre voci al 25-41%); la versione mixata a 7 tracce friggeva (fondo a -20 dB contro -24/-30 dell'originale).
+Ora l'SPC passa dallo stesso motore dei VGM (`v2s_compact_src`): note e voci una per una da `spc_compact_open`, nessuna nota
+persa, accordi presi dal chip.
+
+- **Stem con l'eco** (predefinito; `ILA_SPC_DRY=1` la toglie). Senza eco il modulo ha buchi e attacchi dal silenzio dove
+  il chip ha la coda (il "PONK" a 0:41 nel brano 3c), e nelle code il piano sta 10 dB sotto (con l'eco: 0,7 dB di errore
+  mediano; `strict.py`: 552 difetti senza, 16 con, a 12 kHz).
+- **Senza limite di dimensione i suoni sono a 24 kHz**: a 12 kHz le immagini di Paula sopra 6 kHz coprono un chip che lì
+  non ha quasi niente (colonna del piano, 8-16 kHz: errore mediano 22 dB a 12 kHz, 8 dB a 24).
+- **File d'ascolto tutti con lo stesso filtro**: "l'eco fa fruscio e brilla" era un confronto fra un file col filtro
+  dell'A500 (`ilarender a500`) e uno a cui era stato tolto: 7 dB di differenza a 8-16 kHz, nessuna nei campioni.
+- **Un suono più corto del suo evento più lungo** ne prende la coda, o quell'evento ammutisce a metà.
+- **Un lato 10 dB sotto l'altro** conta come muto: la voce dell'altro lato viene doppiata su una traccia libera.
+- **Periodo dello strumento** cercato nel loop BRR (cicli interi); un loop lungo senza ciclo (coro, rumore) e un campione senza
+  loop si prendono come il chip li suona, interi (fino a 3,5 s, meno quando si stringe).
+- **Vibrato**: negli stem il tono è congelato (`ila_freeze_pitch`), l'effetto lo rifà 04.
+- **Ripetizione** cercata sulle note; il ritorno sta 2 s oltre l'ultima differenza, per non tagliare le code dell'introduzione.
+- Controllo che ha funzionato: ogni colonna sola contro la somma dei suoi stem, allineata sulla prima nota (livello a 50 ms:
+  0,5-1 dB quando è giusta; 4-10 dB quando c'è un campione troncato).
+- Unire nello stesso campione note appena partite e note che continuano (per risparmiare) **non va**: un campione con l'attacco
+  lento usato su note tenute chiede un volume enorme e tutto il modulo esce 10 dB più piano.
+- Pesi senza limite: brano 3b (12 s di giro, 8 voci) 335 KB; brano 3c (89 s, circa 90 accordi) 484 KB.
+- Restano (`strict.py`): attacchi ripidi di pochi ms dopo il calo al riavvio di un canale di Paula, click e tonfi di
+  1-2 ms, quattro cali di 10 ms nel 3b.
+
+**Stare in 150-200 KB (SRW4, 16-12-2026).** Ricette in `build/tmp/srw4/srw4-compatto.sh`. Il 3b-7 (335.000 byte, 24 kHz,
+tutto il resto predefinito) è approvato a orecchio: non va sovrascritto. Che cosa costa ogni leva, rispetto a 24 kHz
+(errore = scarto spettrale medio dal chip in dB, a orecchio non verificato):
+
+| Leva | 3b (335 KB) | 3c (484 KB) |
+|---|---|---|
+| 16 / 12 / 9 kHz | -110 / -165 / -206 KB, errore +0,05 / +0,12 / +0,12 | -152 / -227 / -284 KB, errore +0,04 / +0,13 / +0,29 |
+| attacco 50 ms | -19 KB | -165 KB, ma loop falliti (buchi) con le zone |
+| suoni senza loop 0,8 s | -158 KB, taglia le code lunghe | -32 KB |
+| senza eco | -78 KB, 22 buchi e un lato muto: no | -14 KB, 200 buchi: no |
+| zone di 6 semitoni | +18 KB | +66 KB |
+| ogni nota il suo campione | +100 KB | +394 KB |
+
+### SRW4, moduli compatti dagli SPC: a che punto siamo (16-12-2026, sera)
+
+All'ascolto (limite dell'utente: circa 200 KB a brano, meglio 150):
+
+| Brano | Esito | Ricetta |
+|---|---|---|
+| b3b, 150 KB (`b3b-8-150k`) | **va bene** (147.896 byte) | `ILA_V2C_ORDER=1 ILA_V2C_RATE=10400`, colonne `1,3;6;2,7,8;4,5` |
+| b3b, 327 KB (`b3b-7`) | approvato (335.000 byte) | come sopra senza `ILA_V2C_RATE` |
+| b3c (`b3c-8`, 150 e 200 KB) | **disastro** | `RATE=7500/10800 ZONE=6 ZONE_COLS=2 KEEP=500 ATTACK=120` |
+| b3c-7 (473 KB) | orrendo: il piano (con eco) con un solo campione | |
+
+- b3c non è risolto. Il piano è ricco di eco e vuole **più campioni per suono**; a 150-200 KB la ricetta provata (frequenza bassa,
+  zone solo sulla colonna 2) non regge.
+- Scartati all'ascolto: eco stampata nei campioni così com'era (`-6`: peggiore di `-4`, più energia sopra 8 kHz), modulo senza eco.
+- **PONK**: buco di una riga, poi la nota che entra di colpo da un lato solo (stem presi senza eco). `tools/premix/strict.py`
+  (`make strict`) **non è ancora affidabile**: boccia i Pocket Gal approvati, lascia passare click netti. Da tarare sull'orecchio.
+- Ricette riproducibili: `build/srw4-approvati/srw4-compatto.sh`, moduli nella stessa cartella. Codice non committato.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |
@@ -268,9 +480,13 @@ Due "migliorie" date per buone con `ponk.py` e le medie sono state bocciate all'
 Nessuno basta da solo. Vanno rifatti su **tutti** i brani dopo ogni modifica alle regole.
 
 1. Suonare quello che suona la macchina: `ilarender a500` (68000) o `ilbplay`, non il render dell'editor, che nasconde i difetti.
-1b. **`python3 tools/premix/ponk.py build/host/ilarender brano.ilb SECONDI`** su ogni modulo, prima di ogni ascolto: deve uscire con 0
-   ; "silent alone" dice quando un lato tace da solo. Poi `fidelity.py`
-   con `--ref` sul modulo approvato (2f).
+1b. **`make strict SRC=brano.vgm ILB=brano.ilb COLS="..."`** (`tools/premix/strict.py`; per un SPC anche `SEC=` durata del brano intero) su ogni modulo, prima di ogni
+   ascolto: contro il chip, al millisecondo, su ogni lato e canale, senza esclusioni per la batteria. **Qualsiasi voce è un
+   difetto**: un file che non passa non si chiama "pulito" né "senza PONK", e si consegna dicendo che cosa resta e a che
+   secondo. Le soglie non si toccano per far passare un brano. Non vede note sbagliate, intonazione, timbro, rumore: decide
+   l'orecchio. Anche i cinque moduli di Pocket Gal approvati **non passano** (da 25 a 146 buchi l'uno; la causa non è stata verificata).
+   `ponk.py` da solo non basta: non contava i lati muti e saltava il canale della batteria.
+   Poi `fidelity.py` con `--ref` sul modulo approvato (2f).
 2. `tools/premix/check.py starts`: attacchi divisi, 0 o quanti ne ha l'originale.
 3. `tools/premix/check.py loop`: secondo giro uguale al primo (WAV lungo due giri).
 4. `holes.py` (buchi da 25 ms, ogni canale contro le sue voci; attenzione all'ordine dei canali) e `worst.py` (quarti di secondo).

@@ -215,6 +215,10 @@ test: host
 clean:
 	rm -rf build
 
+# the strict check of a candidate module against its chip: make strict SRC=tune.vgm ILB=tune.ilb COLS="1;2,3;4;5" (SPC: SEC=110)
+strict: host
+	python3 tools/premix/strict.py build/host/ilarender "$(SRC)" "$(ILB)" "$(COLS)" $(if $(SEC),--seconds $(SEC))
+
 # 68k build of the CLI renderer: run it with vamos (amitools) to check that
 # the core gives the same output on the 68k as on the host
 $(A)/ilarender: $(A)/host/ilarender.o $(A)/host/a500.o $(A)/player/ilb000_ref.o $(A)/libilacore.a

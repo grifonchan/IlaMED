@@ -354,7 +354,7 @@ MISC_CLOCK( 27 )
 MISC_CLOCK( 28 )
 {
 	m.t_non = REG(non);
-	m.t_eon = REG(eon);
+	m.t_eon = ila_dry ? 0 : REG(eon); // IlaMED
 	m.t_dir = REG(dir);
 }
 MISC_CLOCK( 29 )
@@ -415,6 +415,12 @@ inline VOICE_CLOCK( V3b )
 }
 VOICE_CLOCK( V3c )
 {
+	// IlaMED: a voice whose pitch is frozen keeps the last one (stems without the driver's vibrato)
+	if ( ila_freeze & v->vbit )
+		m.t_pitch = ila_last [v - m.voices];
+	else
+		ila_last [v - m.voices] = m.t_pitch;
+	
 	// Pitch modulation using previous voice's output
 	if ( m.t_pmon & v->vbit )
 		m.t_pitch += ((m.t_output >> 5) * m.t_pitch) >> 10;
@@ -819,6 +825,7 @@ void SPC_DSP::init( void* ram_64k )
 	m.ram = (uint8_t*) ram_64k;
 	ila_kon = 0; // IlaMED
 	ila_tap = 0; // IlaMED
+	ila_dry = ila_freeze = 0; // IlaMED
 	mute_voices( 0 );
 	disable_surround( false );
 	set_output( 0, 0 );

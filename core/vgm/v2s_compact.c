@@ -30,6 +30,7 @@ typedef struct {
     uint8_t held[MAXV];                   /* 1: it was sounding already, or goes on with a new pitch */
     double w;
     double *lev;                          /* the volume of each row */
+    uint8_t gated;                        /* let go well before the next, its harmonics gone: 1 + how many rows it was held */
 } Ev;
 typedef struct {
     int first, uses, ex, best, hi, root, loop, llen, len, note;
@@ -55,6 +56,7 @@ static const Lim lims[] = {
     {  7000,  8000,  8000, .060, .0480, .015, .060 } };
 #define NLIM ((int)(sizeof lims / sizeof lims[0]))
 #define TOP_RATE 16800.0
+#define SRC_RATE 24000.0
 #define OVERLAP 882                       /* 20 ms: a note that goes on no longer than this into another one's time is over */
 #define LOOPMIX 256                       /* the shortest loop of a mixed track, samples */
 
@@ -64,6 +66,7 @@ typedef struct {
     int nch, nn, ne, ns, no, col[V2S_MAX_CHAN], rows, tpl, nc;      /* nc: the columns, the song's tracks */
     int16_t *st[V2S_MAX_CHAN];            /* the stems */
     uint8_t psg[V2S_MAX_CHAN];            /* a PSG voice: see psg_centre(); silence may not be 0, so only changes count, sounding() */
+    uint8_t opm[V2S_MAX_CHAN];            /* a YM2151 voice */
     double *cs[V2S_MAX_CHAN];             /* running sum of their weighted energy */
     uint32_t len, back;                   /* back: where the music goes back to, 0 = the start */
     int again;                            /* it goes round */
@@ -76,6 +79,9 @@ typedef struct {
     double row, s0, ref;
     int percent;
     double gain;                          /* set by write_song() */
+    const V2CSource *src;                 /* not a VGM: where the stems come from */
+    const char *title, *author;
+    double keep;                          /* a source: the most seconds of a sound that does not loop */
 } Cx;
 
 static double dsqrt(double x)
@@ -218,6 +224,43 @@ static void psg_centre(int16_t *s, uint32_t len)
 /* ------------------------------------------------------------------ */
 /* the stems                                                            */
 /* ------------------------------------------------------------------ */
+/* the running sum of a stem's weighted energy: a rough ear, more weight to the highs */
+static void stem_energy(Cx *x, int c)
+{
+    double a = 0, prev = 0;
+    uint32_t i;
+    for (i = 0; i < x->len; i++) {
+        double s = x->st[c][i], d = (s - prev) * 2 + s * .6;
+        if (!(i & 63)) x->cs[c][i >> 6] = a;
+        a += d * d; prev = s;
+    }
+    x->cs[c][(x->len + 63) >> 6] = a;
+}
+
+/* stems from a source that is not a VGM */
+static int source_stems(Cx *x)
+{
+    V2CHold *h = (V2CHold *)malloc(((size_t)x->nvib + 1) * sizeof *h);
+    int c, i, done = 0, all = 0;
+    if (!h) return 0;
+    for (c = 0; c < x->nch; c++) all += x->col[c] != V2C_OUT;
+    for (c = 0; c < x->nch; c++) {
+        double g = db_gain(x->c->db[c]);
+        uint32_t k;
+        int nh = 0;
+        if (x->col[c] == V2C_OUT) continue;
+        for (i = 0; i < x->nvib; i++) if (x->vib[i].chan == c) { h[nh].chan = c; h[nh].from = x->vib[i].hold; h[nh].to = x->vib[i].t1; nh++; }
+        x->st[c] = (int16_t *)calloc(x->len + 4096, sizeof(int16_t));
+        x->cs[c] = (double *)malloc((x->len / 64 + 2) * sizeof(double));
+        if (!x->st[c] || !x->cs[c] || !x->src->stem(x->src->ud, c, x->st[c], x->len, h, nh)) { free(h); return 0; }
+        if (x->c->db[c]) for (k = 0; k < x->len; k++) { int q = iround(x->st[c][k] * g); x->st[c][k] = (int16_t)(q < -32767 ? -32767 : q > 32767 ? 32767 : q); }
+        stem_energy(x, c);
+        report(x, 5 + 45 * ++done / (all ? all : 1));
+    }
+    free(h);
+    return 1;
+}
+
 static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
 {
     VgmFile q = *v;
@@ -236,10 +279,11 @@ static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
         int16_t *buf;
         int chip = r->chan[c].chip, j;
         uint32_t pos;
-        double a = 0, prev = 0, g = db_gain(x->c->db[c]);
+        double g = db_gain(x->c->db[c]);
         if (x->col[c] == V2C_OUT) continue;
         if (chip == VC_YM3812 && !v->clock[VC_YM3812]) chip = VC_YM3526;
         x->psg[c] = chip == VC_SN76489 || chip == VC_AY8910 || chip == VC_K051649 || ((chip == VC_YM2203 || chip == VC_YM2608 || chip == VC_YM2610) && r->chan[c].ch >= 6 && r->chan[c].ch < 9);
+        x->opm[c] = chip == VC_YM2151;
         x->st[c] = (int16_t *)calloc(x->len + B, sizeof(int16_t));
         x->cs[c] = (double *)malloc((x->len / 64 + 2) * sizeof(double));
         buf = (int16_t *)malloc(B * 2 * sizeof *buf);
@@ -260,12 +304,7 @@ static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
         }
         vgmplay_close(&p); free(buf);
         if (x->psg[c]) psg_centre(x->st[c], x->len);   /* only these: on the OPL it moved where releases seem to end */
-        for (i = 0; i < x->len; i++) {    /* a rough ear: more weight to the highs */
-            double s = x->st[c][i], d = (s - prev) * 2 + s * .6;
-            if (!(i & 63)) x->cs[c][i >> 6] = a;
-            a += d * d; prev = s;
-        }
-        x->cs[c][(x->len + 63) >> 6] = a;
+        stem_energy(x, c);
         report(x, 5 + 45 * ++done / (all ? all : 1));
     }
     free(q.ev);
@@ -635,6 +674,21 @@ static int lev_step(const Cx *x, const Ev *e, int k)                      /* how
     return s > 9 ? 9 : s;
 }
 
+/* n frames from a: the harmonics alone, above about 500 Hz (four one-pole high-passes, run in from 2000 frames before;
+ * fewer let the low tone of a voice let go through) */
+static double harmonics(const double *m, int a, int n)
+{
+    const double k = .931;                /* exp(-2 pi 500 / 44100) */
+    double in[4] = { 0, 0, 0, 0 }, out[4] = { 0, 0, 0, 0 }, s = 0;
+    int i, j, from = a > 2000 ? a - 2000 : 0;
+    for (i = from; i < a + n; i++) {
+        double v = m[i];
+        for (j = 0; j < 4; j++) { double w = k * (out[j] + v - in[j]); in[j] = v; out[j] = v = w; }
+        if (i >= a) s += v * v;
+    }
+    return n > 0 ? dsqrt(s / n) : 0;
+}
+
 static int make_events(Cx *x, int *lost)
 {
     int g, i, k, j;
@@ -693,6 +747,7 @@ static int make_events(Cx *x, int *lost)
                 e->v[q] = a; e->held[q] = (uint8_t)b;
             }
             e->root = x->n[e->v[0]].semi;
+            e->gated = 0;
             e->w = 1e-6;                  /* never nothing: make_sounds() serves what weighs */
             for (k = 0; k < e->nv; k++) {
                 int d = (int)(e->te - e->t);
@@ -706,10 +761,20 @@ static int make_events(Cx *x, int *lost)
     return x->ne > 0;
 }
 
+static uint32_t sounds_for(const Cx *x, const Ev *e);
+
+static int zoned(const Cx *x, int col) { return !x->c->zone_cols || (x->c->zone_cols >> col & 1); }
+
+static int length_of(const Cx *x, const Ev *e)        /* V2COptions.by_length: under 0.15 s, under 0.4 s, longer */
+{
+    const uint32_t l = sounds_for(x, e);
+    return !x->c->by_length || !zoned(x, e->col) ? 0 : l < RATE * 3 / 20 ? 0 : l < RATE * 2 / 5 ? 1 : 2;
+}
+
 static int same_key(const Cx *x, const Ev *a, const Ev *b)
 {
     int k;
-    if (a->col != b->col || a->nv != b->nv) return 0;
+    if (a->col != b->col || a->nv != b->nv || a->gated != b->gated || length_of(x, a) != length_of(x, b)) return 0;
     for (k = 0; k < a->nv; k++) {
         const CNote *p = &x->n[a->v[k]], *q = &x->n[b->v[k]];
         if (p->semi - a->root != q->semi - b->root || p->ins != q->ins || a->held[k] != b->held[k] || lev_step(x, a, k) != lev_step(x, b, k)) return 0;
@@ -745,7 +810,7 @@ static int split_sounds(Cx *x)
         int whole = 0;
         if (x->ns >= MAX_INSTR) break;
         for (k = 0; k < f->nv; k++) whole |= x->c->whole[x->n[f->v[k]].chan];
-        if (f->nv < 2 || whole) continue;
+        if (f->nv < 2 || whole || f->gated) continue;
         for (k = 0; k < f->nv; k++) {
             double g, b, sg = 0, sb = 0;
             const One *o;
@@ -790,7 +855,7 @@ static int make_sounds(Cx *x, int split)
     for (i = 0; i < HB; i++) head[i] = -1;
     for (i = 0; i < x->ne; i++) {         /* events with the same key: a list, its first event in the hash table */
         const Ev *e = &x->ev[i];
-        uint32_t h = (uint32_t)e->col;
+        uint32_t h = (uint32_t)e->col + e->gated * 61u;
         for (k = 0; k < e->nv; k++) h = h * 31 + (uint32_t)(x->n[e->v[k]].semi - e->root) * 257 + (uint32_t)(x->n[e->v[k]].ins + 300) * 7 + e->held[k];
         h = (h ^ h >> 13) % HB;
         next[i] = -1; x->ev[i].snd = -1;
@@ -803,6 +868,7 @@ static int make_sounds(Cx *x, int split)
         for (;;) {
             int span = x->ev[i].nv == 1 ? 14 : 12, best = 0, any = 0;
             double bw = -1, w[256];
+            if (x->c->zone > 0 && zoned(x, x->ev[i].col) && x->c->zone - 1 < span) span = x->c->zone - 1;
             for (k = 0; k < 256; k++) w[k] = 0;
             for (j = i; j >= 0; j = next[j]) if (x->ev[j].snd < 0) { any = 1; w[(x->ev[j].root + 64) & 255] += x->ev[j].w; }
             if (!any) break;
@@ -1094,7 +1160,8 @@ static double *mix_loop(Cx *x, Snd *s, double fs, double need, const Lim *lm, in
         }
     }
     a = (int)(A * fs) / 2 * 2;
-    if (need > 1.5) need = 1.5;
+    /* a sampled source's long hits and pads that cannot loop are heard out */
+    if (need > (x->src ? x->keep : 1.5)) need = x->src ? x->keep : 1.5;
     m = looped ? a + l : (int)(need * fs);
     y = (double *)calloc((size_t)m * 4 + (size_t)l * 24 + 16, sizeof *y);
     z = (double *)calloc((size_t)m * 4 + 16, sizeof *z);
@@ -1174,20 +1241,26 @@ static int sample_at(Cx *x, Snd *s, const Lim *lm, double fmax, double *more)
 {
     const Ev *ex = &x->ev[s->ex];
     uint32_t need = 0;
-    int i, k, n = (int)(ex->te - ex->t), P = 0, A, L, single = ex->nv == 1, whole = 0, w;
+    int i, k, n = (int)(ex->te - ex->t), P = 0, A, L, single = ex->nv == 1, whole = ex->gated != 0, w;
     double *m, *y, up = ila_pow2_semis(s->hi - ex->root), bw, fs, pk = 0;
     free(s->y); s->y = NULL; s->loop = s->llen = 0;
     for (i = 0; i < x->ne; i++) if (x->ev[i].snd == (int)(s - x->snd) && x->ev[i].te - x->ev[i].t > need) need = x->ev[i].te - x->ev[i].t;
     for (k = 0; k < ex->nv; k++) whole |= x->c->whole[x->n[ex->v[k]].chan];
+    /* with zones a sound is often its one event: the next note starts on a tick, up to 20 ms after the event's end, and
+     * the sample's fade left a hole there. It goes on a little */
+    if (x->src && x->c->zone) n += RATE * 45 / 1000;
     if (n > 4 * RATE) n = 4 * RATE;
+    if (x->src && ex->nv == 1 && x->n[ex->v[0]].ins < 0 && n > (int)(x->keep * RATE)) n = need = (uint32_t)(x->keep * RATE);
     m = mix_of(x, ex, ex->t, n);
     if (!m) return 0;
     for (k = 0; k < ex->nv && x->n[ex->v[k]].ins < 0; k++) ;
-    if (whole && k == ex->nv && (int)need > n && n < 4 * RATE) {
+    /* (a source too: the sound's longest event may outlast its exemplar by far, and fell silent half way) */
+    if (((whole && k == ex->nv) || (x->src && (int)need > n + RATE / 50)) && (int)need > n && n < 4 * RATE) {
         /* a sample chip's voices, whole: where another of the sound's events lasts longer than the one chosen, its end
          * is taken from there, or that event would end in silence */
         int l = need > 4 * RATE ? 4 * RATE : (int)need;
-        for (i = 0; i < x->ne; i++) if (x->ev[i].snd == (int)(s - x->snd) && x->ev[i].te - x->ev[i].t == need) break;
+        /* with zones, only a tail at the exemplar's own pitch */
+        for (i = 0; i < x->ne; i++) if (x->ev[i].snd == (int)(s - x->snd) && x->ev[i].te - x->ev[i].t == need && (!x->c->zone || x->ev[i].root == ex->root)) break;
         if (i < x->ne) {
             double *tail = mix_of(x, &x->ev[i], x->ev[i].t + (uint32_t)n, l - n), *all = (double *)realloc(m, ((size_t)l + 8) * sizeof *all);
             if (all) m = all;
@@ -1229,7 +1302,7 @@ static int sample_at(Cx *x, Snd *s, const Lim *lm, double fmax, double *more)
         s->len = L;
         L = heard_len(y, L, fs, k, 36, 3, &pk);
         A = (int)(lm->att1 * fs) & ~1;
-        if (!whole && L > A + fs * .1) {
+        if (!whole && !(x->src && x->n[ex->v[0]].ins < 0) && L > A + fs * .1) {   /* a source's unlooped sample: all of it */
             int h, ok = 0, P1 = P, mul;
             for (mul = 1; mul <= 4 && !ok; mul++) {    /* a voice may sound under its pitch: then the cycle is longer */
             P = P1 * mul;
@@ -1413,7 +1486,7 @@ static int *start_ticks(const Cx *x)
  * on a track that has nothing at all to do while they last: a copy cut in the middle, or over another track's next note
  * or tail, was heard as knocks, level jumps and missing notes. Off by default: by ear the modules without it are the
  * approved ones */
-static void both_sides(const Cx *x, Out *out, uint8_t *on, int nc)
+static void both_sides(const Cx *x, Out *out, uint8_t *on, const float *lv, int nc)
 {
     static const int side[4] = { 0, 1, 1, 0 };
     int i, j, k, c;
@@ -1426,7 +1499,13 @@ static void both_sides(const Cx *x, Out *out, uint8_t *on, int nc)
         int r, from = -1, last = -1;
         for (r = 0; r <= x->rows; r++) {
             int me = 0, other = 0;
-            if (r < x->rows) for (c = 0; c < nc; c++) { if (side[c] == k) me |= on[r * nc + c]; else other |= on[r * nc + c]; }
+            float here = 0, there = 0;
+            if (r < x->rows) for (c = 0; c < nc; c++) {
+                if (side[c] == k) { me |= on[r * nc + c]; here += lv[r * nc + c]; }
+                else { other |= on[r * nc + c]; there += lv[r * nc + c]; }
+            }
+            /* a source: a side 10 dB under the other one is silent too (the chip's voices are mostly in the middle) */
+            if (x->src && other && there < here * .3f) other = 0;
             if (me && !other) { if (from < 0) from = r; last = r; }
             else if (from >= 0 && (other || r == x->rows || r - last > 3)) {   /* a breath on both sides does not end it */
                 if ((last + 1 - from) * x->row >= RATE * .2) for (; from <= last; from++) mute[from * 2 + k] = 1;
@@ -1479,14 +1558,15 @@ static void both_sides(const Cx *x, Out *out, uint8_t *on, int nc)
     free(mute);
 }
 
-static int write_song(Cx *x, Song *song, const VgmFile *v)
+static int write_song(Cx *x, Song *song)
 {
     double top = 1e-9, G, bpm;
     int again[V2C_COLS] = { 0 }, nc = x->nc;        /* the note just before the row the song comes back to belongs to the last row too */
     Out *out = (Out *)calloc((size_t)x->rows * (size_t)nc, sizeof *out);
     int *tk = start_ticks(x), i, k, r, g, more, n = 0, sp, ok = 0, lr = x->again && x->back ? iround((x->back - x->s0) / x->row) : 0, lb = 0;
     uint8_t *on = (uint8_t *)calloc((size_t)x->rows * (size_t)nc, 1);      /* what each track is heard playing, row by row */
-    if (!out || !tk || !on) { free(out); free(tk); free(on); return 0; }
+    float *lv = (float *)calloc((size_t)x->rows * (size_t)nc, sizeof *lv);    /* and how loud */
+    if (!out || !tk || !on || !lv) { free(out); free(tk); free(on); free(lv); return 0; }
     for (i = 0; i < x->rows * nc; i++) out[i].vol = -1;
     for (i = 0; i < x->ns; i++) x->snd[i].top = 0;
     for (i = 0; i < x->ne; i++) { Snd *s = &x->snd[x->ev[i].snd]; if (x->ev[i].lev[0] > s->top) s->top = x->ev[i].lev[0]; }
@@ -1494,8 +1574,8 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
     G = 64 / top;
     x->gain = G;
     song_clear(song);
-    snprintf(song->name, sizeof song->name, "%s", v->title[0] ? v->title : "VGM conversion");
-    snprintf(song->author, sizeof song->author, "%s", v->author);
+    snprintf(song->name, sizeof song->name, "%s", x->title[0] ? x->title : x->src ? "Conversion" : "VGM conversion");
+    snprintf(song->author, sizeof song->author, "%s", x->author);
     if (!song_set_tracks(song, nc)) goto done;
     bpm = 2.5 * RATE * x->tpl / x->row + .005;
     song->bpm = (int)bpm; song->bpm_frac = (int)((bpm - song->bpm) * 100);
@@ -1533,6 +1613,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         for (k = 0; k < e->rows && e->row + k < x->rows; k++) {
             double tv = LV(k), nx = k + 1 < e->rows ? LV(k + 1) : tv * .8, d;
             on[(e->row + k) * nc + e->col] = tv >= 6;            /* a tail 20 dB down does not fill an ear */
+            lv[(e->row + k) * nc + e->col] = (float)tv;
             int vol = -1, cmd = 0, arg = 0, next;
             Out *c = &out[(e->row + k) * nc + e->col];
             if (e->cut == k + 1) nx = tv;                                  /* no slide towards the cut */
@@ -1588,7 +1669,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
         }
 #undef LV
     }
-    if (x->c->both_sides) both_sides(x, out, on, nc);
+    if (x->c->both_sides || x->src) both_sides(x, out, on, lv, nc);
     for (k = 0; k < nc && lr && x->rows > lr + 1; k++) {
         const Out *p = &out[(lr - 1) * nc + k];
         if (!again[k] || !p->note || !p->dly || out[(x->rows - 1) * nc + k].note) continue;
@@ -1633,7 +1714,7 @@ static int write_song(Cx *x, Song *song, const VgmFile *v)
     if ((n & 63) || lb) { Cell *q = block_cell(song->blocks[(n - 1) / 64], (n - 1) & 63, 1); q->cmd2 = lb ? 0x0B : 0x0F; q->arg2 = (uint8_t)lb; }
     ok = 1;
 done:
-    free(tk); free(out); free(on);
+    free(tk); free(out); free(on); free(lv);
     return ok;
 }
 
@@ -1673,6 +1754,11 @@ static void arrange(Cx *x)
 
 static void set_loop(Cx *x, const VgmFile *v)
 {
+    if (x->src) {
+        x->again = x->src->loop && x->src->loop <= x->len;
+        x->back = x->again ? x->len - x->src->loop : 0;
+        return;
+    }
     x->again = v->loop_ev >= 0 && v->loop_samples && v->loop_samples <= v->total_samples && x->len == v->total_samples;
     x->back = x->again ? v->total_samples - v->loop_samples : 0;
 }
@@ -1697,7 +1783,7 @@ static double column_cost(Cx *x, const uint8_t *in)
     return a + x->ne * 4 + lost * 3000.0;
 }
 
-int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2COptions *c)
+static int propose(const VgmFile *v, const V2CSource *src, const V2SOptions *o, V2SReport *r, V2COptions *c)
 {
     static uint8_t set[V2S_MAX_CHAN][V2S_MAX_CHAN];
     static double own[V2S_MAX_CHAN], pair[V2S_MAX_CHAN][V2S_MAX_CHAN];
@@ -1706,10 +1792,11 @@ int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2C
     int i, j, k, n = 0, ok = 0, last = -1, at = 0, cnt[V2S_MAX_CHAN];
     double bg = 1e30;
     memset(c->col, V2C_OUT, sizeof c->col);
-    if (!v2s_notes(v, o, r, &q)) return 0;
+    if (src) q = src->notes;
+    else if (!v2s_notes(v, o, r, &q)) return 0;
     x = (Cx *)calloc(1, sizeof *x);
-    if (!x) { v2s_notes_free(&q); return 0; }
-    x->o = o; x->c = c; x->nc = 4; x->nch = r->nchan; x->len = q.end; x->percent = 100; x->ref = 1;
+    if (!x) { if (!src) v2s_notes_free(&q); return 0; }
+    x->o = o; x->c = c; x->nc = 4; x->nch = r->nchan; x->len = q.end; x->percent = 100; x->ref = 1; x->src = src;
     set_loop(x, v);
     if (!make_notes(x, &q)) goto done;
     choose_row(x, q.row, o->row_samples != 0);
@@ -1777,20 +1864,32 @@ int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2C
     ok = n > 0;
 done:
     cx_free(x);
-    v2s_notes_free(&q);
+    if (!src) v2s_notes_free(&q);
     return ok;
 }
 
-int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
+int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2COptions *c)
+{
+    return propose(v, NULL, o, r, c);
+}
+
+int v2s_compact_propose_src(const V2CSource *src, const V2SOptions *o, V2SReport *r, V2COptions *c)
+{
+    return propose(NULL, src, o, r, c);
+}
+
+static int compact(const VgmFile *v, const V2CSource *src, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
 {
     V2SNotes q;
     Cx *x;
     int i, k, ok = 0, left = 0;
     char rep[2048];
     memset(cr, 0, sizeof *cr);
-    if (!v2s_notes(v, o, r, &q)) return 0;
+    if (src) q = src->notes;
+    else if (!v2s_notes(v, o, r, &q)) return 0;
     x = (Cx *)calloc(1, sizeof *x);
-    if (!x) { v2s_notes_free(&q); return 0; }
+    if (!x) { if (!src) v2s_notes_free(&q); return 0; }
+    x->keep = 3.5; x->src = src; x->title = src ? src->title : v->title; x->author = src ? src->author : v->author;
     x->o = o; x->c = c; x->nc = c->ncol > 4 ? c->ncol < V2C_COLS ? c->ncol : V2C_COLS : 4; x->nch = r->nchan; x->len = q.end; x->percent = -1;
     set_loop(x, v);
     for (i = 0; i < x->nch; i++) { x->col[i] = c->col[i] < x->nc && r->chan[i].notes ? c->col[i] : V2C_OUT; r->chan[i].track = -1; }
@@ -1798,7 +1897,7 @@ int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song
     report(x, 2);
     if (!sinc_init()) goto done;
     if (!make_notes(x, &q)) { snprintf(r->msg, sizeof r->msg, "No notes in the chosen channels"); goto done; }
-    if (!make_stems(x, v, r)) goto done;
+    if (src ? !source_stems(x) : !make_stems(x, v, r)) goto done;
     if (!c->keep_order && x->nc == 4) arrange(x);
     for (i = 0; i < x->nch; i++) if (x->col[i] != V2C_OUT) { double l = level(x, i, 0, x->len); r->chan[i].track = x->col[i]; if (l > x->ref) x->ref = l; }
     x->ref += 1e-9;
@@ -1808,9 +1907,20 @@ int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song
     for (k = 0; k < NLIM; k++) {
         uint8_t *d = NULL;
         uint32_t size = 0;
-        for (i = 0; i < x->ns; i++) { if (!make_sample(x, &x->snd[i], &lims[k])) goto done; report(x, 50 + 40 * (i + 1) / x->ns); }
+        x->keep = k < 3 ? 3.5 : k < 6 ? 2.0 : 1.2;
+        if (c->keep_ms > 0) x->keep = c->keep_ms / 1000.0;
+        Lim tl = lims[k];
+        /* a source with no size limit: its sounds at 24 kHz. At the usual 12 kHz Paula's images, from 6 kHz up, were
+         * the brightest thing over a chip that has nothing there */
+        if (src && c->max_bytes <= 0) tl.fmin = tl.fmax = tl.fmix = SRC_RATE;
+        if (c->rate > 0) tl.fmin = tl.fmax = tl.fmix = c->rate;
+        if (c->attack_ms > 0) {           /* the attack kept before the loop: a single note's, the mixes' with it */
+            tl.att1 = c->attack_ms / 1000.0; tl.attn = tl.att1 * .55; tl.amax = tl.att1 * .8;
+            if (tl.lmin > tl.att1 * .2) tl.lmin = tl.att1 * .2;
+        }
+        for (i = 0; i < x->ns; i++) { if (!make_sample(x, &x->snd[i], &tl)) goto done; report(x, 50 + 40 * (i + 1) / x->ns); }
         if (!make_levels(x)) goto done;
-        if (!write_song(x, song, v)) { snprintf(r->msg, sizeof r->msg, "The song does not fit in a module"); goto done; }
+        if (!write_song(x, song)) { snprintf(r->msg, sizeof r->msg, "The song does not fit in a module"); goto done; }
         if (!bake_project(song, &d, &size, rep, sizeof rep)) { snprintf(r->msg, sizeof r->msg, "ILBK: %.200s", rep); goto done; }
         free(d);
         cr->size = size; cr->step = k; cr->fits = c->max_bytes <= 0 || (long)size <= c->max_bytes;
@@ -1826,8 +1936,18 @@ int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song
     ok = 1;
 done:
     cx_free(x);
-    v2s_notes_free(&q);
+    if (!src) v2s_notes_free(&q);
     return ok;
+}
+
+int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
+{
+    return compact(v, NULL, o, c, song, r, cr);
+}
+
+int v2s_compact_src(const V2CSource *src, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
+{
+    return compact(NULL, src, o, c, song, r, cr);
 }
 
 void v2s_compact_label(const V2SReport *r, const V2COptions *c, int i, char *buf, int n)

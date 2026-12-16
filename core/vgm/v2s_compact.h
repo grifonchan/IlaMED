@@ -30,6 +30,13 @@ typedef struct V2COptions {
     int     max_bytes;                    /* the ILBK file's limit, 0 = none */
     int     keep_order;                   /* 1: the columns are Paula channels 1-4 as given (always, over 4 columns); 0: the first three are
                                            * arranged so that left (1, 4) and right (2, 3) are about as loud */
+    int     zone;                         /* 0: one sample for a sound, repitched up to 14 semitones (chords 12). N: one
+                                           * for every N semitones of its notes; 1 = every pitch its own */
+    int     zone_cols;                    /* the columns zone and by_length are for, a bit each; 0: all */
+    int     by_length;                    /* 1: short, medium and long notes of a sound take a sample each */
+    int     rate;                         /* 0: by the size limit (a source with none: 24000); else every sound at this rate, Hz */
+    int     attack_ms;                    /* 0: by the size limit (150 with none); the attack kept before a sound's loop */
+    int     keep_ms;                      /* a source (SPC): the most of a sound that does not loop; 0 = 3500 */
     int     both_sides;                   /* 1: a note that plays while the other side is silent is doubled there, half each */
 } V2COptions;
 
@@ -60,6 +67,19 @@ typedef struct { uint32_t t; int note; double pitch; } V2SPitch;     /* the pitc
 typedef struct { V2SNote *n; V2SPitch *p; int nn, np; uint32_t start, end, row; } V2SNotes;
 int  v2s_notes(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2SNotes *out);
 void v2s_notes_free(V2SNotes *n);
+
+/* ---- the same module from other music than a VGM (SPC: core/spc): the notes and each channel's sound alone ---- */
+typedef struct { int chan; uint32_t from, to; } V2CHold;    /* the pitch stays as it is from..to (a vibrato) */
+typedef struct {
+    const char *title, *author;
+    uint32_t loop;                        /* the frames at the end (notes.end) that repeat, 0 = none */
+    V2SNotes notes;                       /* times in 44.1 kHz frames; points by note */
+    int (*stem)(void *ud, int chan, int16_t *out, uint32_t len, const V2CHold *h, int nh);  /* mono, 44.1 kHz; 0 = failed */
+    void *ud;
+} V2CSource;
+/* r: nchan and each channel's name and notes filled by the caller. o: progress, row_samples */
+int v2s_compact_src(const V2CSource *src, const V2SOptions *o, const V2COptions *c, Song *s, V2SReport *r, V2CReport *cr);
+int v2s_compact_propose_src(const V2CSource *src, const V2SOptions *o, V2SReport *r, V2COptions *c);
 
 #ifdef __cplusplus
 }

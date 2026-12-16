@@ -208,8 +208,27 @@ static int cmd_tomed(const char *in, const char *out, int ver)
 }
 
 /* A small demo exercising chip instruments and effects */
+/* an SPC as the chip plays it, echo included; ILA_SPC_VOICES=1,3: those voices only (tools/premix/strict.py) */
+static int cmd_spcwav(const uint8_t *d, uint32_t n, const char *out, int sec)
+{
+    const char *e = getenv("ILA_SPC_VOICES");
+    uint32_t frames = (uint32_t)sec * 32000;
+    int16_t *o = (int16_t *)malloc((size_t)frames * 4 + 4);
+    int keep = e ? 0 : 0xFF, ok;
+    for (; e && *e; e++) if (*e >= '1' && *e <= '8') keep |= 1 << (*e - '1');
+    ok = o && spc_render(d, n, o, frames, 0xFF & ~keep) && write_wav(out, o, frames, 32000);
+    free(o);
+    return ok ? 0 : 1;
+}
+
 static int cmd_vgm(const char *in, const char *out, int maxsec)
 {
+    {
+        uint32_t sn;
+        uint8_t *sd = ila_load_file(in, &sn);
+        if (sd && spc_probe(sd, sn)) { const int r = cmd_spcwav(sd, sn, out, maxsec); free(sd); return r; }
+        free(sd);
+    }
     uint32_t n, frames, rate = 44100;
     uint8_t *d = ila_load_file(in, &n);
     VgmFile v;
@@ -258,19 +277,36 @@ static int cmd_compact(const char *in, const char *out, const char *cols, int kb
     V2CReport cr;
     Song *s;
     char err[96];
-    int i, col = 0, ok, mchip = 0;
-    if (!d || !vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "cannot read %s\n", in); free(d); return 1; }
-    free(d);
+    V2CSource src;
+    char msg[200];
+    int i, col = 0, ok, mchip = 0, spc;
+    spc = d && spc_probe(d, n);
+    if (!spc && (!d || !vgm_parse(&v, d, n, err, sizeof(err)))) { fprintf(stderr, "cannot read %s\n", in); free(d); return 1; }
+    if (!spc) free(d), d = NULL;
     v2s_defaults(&o);
     if (getenv("ILA_V2C_ROW")) o.row_samples = (uint32_t)atoi(getenv("ILA_V2C_ROW"));
     if (getenv("ILA_PROGRESS")) o.progress = print_progress;
-    vgm_analyse(&v, &o, &r);
+    if (spc) {                            /* channels are the eight voices; the SPC's bytes stay until the end */
+        memset(&v, 0, sizeof v);
+        if (!spc_compact_open(d, n, 0, &src, &r, msg, sizeof msg)) { fprintf(stderr, "%s\n", msg); free(d); return 1; }
+        spc_compact_echo(&src, getenv("ILA_SPC_DRY") == NULL);
+        printf("%s\n", msg);
+    } else vgm_analyse(&v, &o, &r);
     memset(&c, 0, sizeof c); memset(c.col, V2C_OUT, sizeof c.col);
     c.max_bytes = kb * 1000; c.keep_order = getenv("ILA_V2C_ORDER") != NULL;
     c.both_sides = getenv("ILA_V2C_BOTH") != NULL;
+    if (getenv("ILA_V2C_ZONE")) c.zone = atoi(getenv("ILA_V2C_ZONE"));
+    c.by_length = getenv("ILA_V2C_LEN") != NULL;
+    if (getenv("ILA_V2C_ZONE_COLS")) {
+        const char *z;
+        for (z = getenv("ILA_V2C_ZONE_COLS"); *z; z++) if (*z >= '1' && *z <= '8') c.zone_cols |= 1 << (*z - '1');
+    }
+    if (getenv("ILA_V2C_RATE")) c.rate = atoi(getenv("ILA_V2C_RATE"));
+    if (getenv("ILA_V2C_ATTACK")) c.attack_ms = atoi(getenv("ILA_V2C_ATTACK"));
+    if (getenv("ILA_V2C_KEEP")) c.keep_ms = atoi(getenv("ILA_V2C_KEEP"));
     if (!cols || !strcmp(cols, "auto")) {  /* the proposal */
         cols = "";
-        if (!v2s_compact_propose(&v, &o, &r, &c)) { fprintf(stderr, "%s\n", r.msg); vgm_free(&v); return 1; }
+        if (!(spc ? v2s_compact_propose_src(&src, &o, &r, &c) : v2s_compact_propose(&v, &o, &r, &c))) { fprintf(stderr, "%s\n", r.msg); vgm_free(&v); return 1; }
         for (col = 0; col < 4; col++) { printf("%s", col ? " |" : "columns:"); for (i = 0; i < r.nchan; i++) if (c.col[i] == col) printf(" %s", r.chan[i].name); }
         printf("\n");
     }
@@ -299,11 +335,12 @@ static int cmd_compact(const char *in, const char *out, const char *cols, int kb
         if (*cols == '*') { c.whole[found] = 1; cols++; }
     }
     s = song_new();
-    ok = v2s_compact(&v, &o, &c, s, &r, &cr);
+    ok = spc ? v2s_compact_src(&src, &o, &c, s, &r, &cr) : v2s_compact(&v, &o, &c, s, &r, &cr);
     printf("%s\n", r.msg);
     if (ok) printf("row %u samples, BPM %.2f, TPL %d, %d rows, samples step %d, lost %d, size %u%s\n", (unsigned)r.row_samples, r.bpm, r.tpl, r.rows, cr.step, cr.lost, (unsigned)cr.size, cr.fits ? "" : " (over the limit)");
     if (ok) ok = ilmd_save(s, out);
     song_free(s); vgm_free(&v);
+    if (spc) spc_compact_close(&src), free(d);
     return ok ? 0 : 1;
 }
 

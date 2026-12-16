@@ -23,6 +23,8 @@
 #define MAX_SMP   MAX_INSTR
 #define MAX_PCM   (8192 * 16 * 3)
 
+struct RoundNote { uint32_t t0; int chan, semi_key; };
+
 namespace {
 
 struct State { uint16_t env, pitch; int8_t l, r; };
@@ -559,5 +561,290 @@ extern "C" int spc_import_mem(Song *song, const uint8_t *d, uint32_t size, char 
         free(x->notes); free(x->st); free(x);
     }
     delete spc;
+    return ok;
+}
+
+/* ------------------------------------------------------------------ */
+/* compact module: notes and stems for core/vgm/v2s_compact.c           */
+/* ------------------------------------------------------------------ */
+namespace {
+
+#define TAPS 16
+#define PH   441                  /* 32000 -> 44100 is 320 -> 441 */
+
+struct Source {
+    const uint8_t *d;
+    uint32_t size;
+    char title[40], author[40];
+    int echo;                      /* 1: the stems with the echo; 0: the voices alone */
+};
+
+static uint32_t at44(uint32_t step) { return (uint32_t)((uint64_t)step * STEP * 441 / 320); }
+
+/* the period of a looped sample, in its own samples; 0 = no pitch to speak of (noise, a long loop with no cycle) */
+static double loop_corr(const int16_t *p, int n, int lag)
+{
+    double c = 0;
+    int i;
+    for (i = 0; i < n; i++) c += (double)p[i] * p[(i + lag) % n];
+    return c;
+}
+
+static double period_of(const Smp *s)
+{
+    const int16_t *p = s->data + s->lstart;
+    const int n = (int)s->llen;
+    int lag;
+    double e, c;
+    if (n < 8) return 0;
+    e = loop_corr(p, n, 0);
+    for (lag = 8; lag <= n / 2; lag++) {
+        if ((c = loop_corr(p, n, lag)) <= .9 * e) continue;
+        while (lag < n / 2) {                 /* up to the top of the hill */
+            const double d = loop_corr(p, n, lag + 1);
+            if (d <= c) break;
+            c = d, lag++;
+        }
+        return (double)n / ((n + lag / 2) / lag);      /* the loop holds whole cycles */
+    }
+    return n <= 1024 ? n : 0;
+}
+
+/* The music goes round: the shortest length L after which the notes come back, and S, where the part that does so starts.
+ * Returns 0 if it does not (in what was captured) */
+static int find_round(const RoundNote *n, int nn, uint32_t len, uint32_t *S, uint32_t *L)
+{
+    const int32_t tol = 44100 * 30 / 1000;
+    int ref, j, i, k, found = 0;
+    for (ref = nn / 3; ref < nn && ref < nn / 3 + 12 && !found; ref++)
+        for (j = ref + 1; j < nn; j++) {
+            uint32_t d = n[j].t0 - n[ref].t0, last_bad = 0;
+            double sum = 0;
+            int ok = 0, all = 0;
+            if (d < 4 * 44100 || n[j].chan != n[ref].chan || n[j].semi_key != n[ref].semi_key) continue;
+            for (i = 0, k = 0; i < nn && n[i].t0 + d + tol < len; i++) {
+                uint32_t want = n[i].t0 + d;
+                int q, hit = 0;
+                while (k < nn && n[k].t0 + tol < want) k++;
+                for (q = k; q < nn && n[q].t0 <= want + tol; q++)
+                    if (n[q].chan == n[i].chan && n[q].semi_key == n[i].semi_key) { hit = 1; sum += (double)n[q].t0 - n[i].t0; break; }
+                all++;
+                if (hit) ok++; else last_bad = n[i].t0 + 1;
+            }
+            if (all < 16 || ok * 2 < all) continue;
+            {   /* from S on everything comes back, and it does for a whole turn at least */
+                uint32_t s = last_bad;
+                if ((double)s + 2.0 * d > len || !ok) continue;
+                if (!found || s + 44100 < *S) { *S = s; *L = (uint32_t)(sum / ok + .5); found = 1; }
+            }
+        }
+    return found;
+}
+
+} // namespace
+
+static int src_stem(void *ud, int chan, int16_t *out, uint32_t len, const V2CHold *h, int nh)
+{
+    Source *s = (Source *)ud;
+    SNES_SPC *spc = new SNES_SPC;
+    static float fir[PH][TAPS];
+    short buf[STEP * 2];
+    int16_t ring[TAPS * 4 + STEP];
+    uint32_t done = 0, at = 0;               /* at: 32 kHz samples in the ring's past */
+    uint64_t pos = 0;                        /* the next output, in 1/441 of an input sample */
+    int i, k, have = 0;
+    if (!spc || !run(spc, s->d, s->size)) { delete spc; return 0; }
+    for (i = 0; i < PH; i++) {
+        double sum = 0;
+        for (k = 0; k < TAPS; k++) {
+            const double x = (k - TAPS / 2 + 1) - (double)i / PH, pi = 3.14159265358979;
+            double v = 1;
+            if (x) {                        /* sin(pi x): x within +-TAPS/2 */
+                double f = x - ila_floor(x), y = (f > .5 ? 1 - f : f) * pi, z = y - y*y*y/6 + y*y*y*y*y/120 - y*y*y*y*y*y*y/5040;
+                if (((int)ila_floor(x)) & 1) z = -z;
+                v = z / (pi * x);
+            }
+            {
+                double w = x / (TAPS / 2), w2 = w * w;
+                v *= w2 < 1 ? (1 - w2) * (1 - w2) : 0;
+            }
+            fir[i][k] = (float)v; sum += v;
+        }
+        for (k = 0; k < TAPS; k++) fir[i][k] = (float)(fir[i][k] / sum);
+    }
+    spc->mute_voices(0xFF & ~(1 << chan));
+    spc->ila_dsp().ila_set_dry(!s->echo);
+    memset(ring, 0, sizeof ring);
+    have = TAPS / 2 - 1;                    /* silence before the start */
+    while (done < len) {
+        const uint32_t t = at44(at / STEP);
+        int freeze = 0, keep;
+        for (i = 0; i < nh; i++) if (t > h[i].from && t < h[i].to) freeze = 1 << chan;
+        spc->ila_dsp().ila_freeze_pitch(freeze);
+        if (spc->play(STEP * 2, buf)) { delete spc; return 0; }
+        at += STEP;
+        for (i = 0; i < STEP; i++) ring[have + i] = (int16_t)((buf[2 * i] + buf[2 * i + 1]) / 2);
+        have += STEP;
+        while (done < len) {
+            const int b = (int)(pos / PH);
+            const float *c = fir[pos % PH];
+            double v = 0;
+            int q;
+            if (b + TAPS > have) break;
+            for (k = 0; k < TAPS; k++) v += ring[b + k] * c[k];
+            q = (int)ila_floor(v + .5);
+            out[done++] = (int16_t)(q < -32767 ? -32767 : q > 32767 ? 32767 : q);
+            pos += 320;
+        }
+        keep = (int)(pos / PH);
+        if (keep > have) keep = have;
+        memmove(ring, ring + keep, (size_t)(have - keep) * sizeof *ring);
+        have -= keep;
+        pos -= (uint64_t)keep * PH;
+    }
+    delete spc;
+    return 1;
+}
+
+extern "C" void spc_compact_echo(V2CSource *src, int on)
+{
+    ((Source *)src->ud)->echo = on;
+}
+
+extern "C" void spc_compact_close(V2CSource *src)
+{
+    free(src->notes.n); free(src->notes.p); free(src->ud);
+    memset(src, 0, sizeof *src);
+}
+
+extern "C" int spc_compact_open(const uint8_t *d, uint32_t size, int secs, V2CSource *src, V2SReport *r, char *msg, int msglen)
+{
+    SNES_SPC *spc;
+    Ctx *x;
+    Source *s = 0;
+    RoundNote *rn = 0;
+    double per[MAX_SMP];
+    int ok = 0, v, k;
+    uint32_t nsteps, i, S = 0, L = 0;
+    double top = 0;
+    V2SNotes *q = &src->notes;
+    memset(src, 0, sizeof *src);
+    memset(r, 0, sizeof *r);
+    if (!spc_probe(d, size)) { snprintf(msg, msglen, "Not an SPC file"); return 0; }
+    if (secs <= 0 || secs > MAX_SECS) secs = 240;
+    nsteps = (uint32_t)secs * (RATE / STEP);
+    spc = new SNES_SPC;
+    x = (Ctx *)calloc(1, sizeof(Ctx));
+    if (x) x->st = (State *)malloc((size_t)nsteps * VOICES * sizeof(State));
+    if (!spc || !x || !x->st) { snprintf(msg, msglen, "Out of memory"); goto done; }
+    if (!run(spc, d, size)) { snprintf(msg, msglen, "Damaged SPC file"); goto done; }
+    if (!capture(x, spc, nsteps)) { snprintf(msg, msglen, "Out of memory"); goto done; }
+    if (!x->nnotes) { snprintf(msg, msglen, "No notes found (a sound effect or a silent file?)"); goto done; }
+    for (k = 0; k < x->nsmp; k++) per[k] = x->smp[k].llen && !x->smp[k].rate ? period_of(&x->smp[k]) : 0;
+    for (i = 0; i < x->nsteps * VOICES; i++) {
+        const State *st = &x->st[i];
+        const int l = st->l < 0 ? -st->l : st->l, rr = st->r < 0 ? -st->r : st->r;
+        const double a = (double)st->env * (l > rr ? l : rr);
+        if (a > top) top = a;
+    }
+    if (top < 1) top = 1;
+    s = (Source *)calloc(1, sizeof *s);
+    q->n = (V2SNote *)calloc(x->nnotes, sizeof *q->n);
+    rn = (RoundNote *)calloc(x->nnotes, sizeof *rn);
+    if (!s || !q->n || !rn) { snprintf(msg, msglen, "Out of memory"); goto done; }
+    s->d = d; s->size = size; s->echo = 1;
+    if (d[0x23] == 26) {
+        if (d[0x2E]) tag_text(s->title, sizeof s->title, d + 0x2E, 32);
+        tag_text(s->author, sizeof s->author, d + (d[0xB0] >= 32 ? 0xB0 : 0xB1), 31);
+    }
+    /* the notes: from the key-on to the next one of the voice, or to where it can no longer be heard */
+    for (i = 0; i < x->nnotes; i++) {
+        const Note *n = &x->notes[i];
+        V2SNote *o = &q->n[q->nn];
+        uint32_t next, t, end, at;
+        double peak = 0, ratio;
+        int pitch;
+        const double p = per[n->smp];
+        for (next = i + 1; next < x->nnotes && x->notes[next].voice != n->voice; next++) ;
+        next = next < x->nnotes ? x->notes[next].t0 : x->nsteps;
+        for (t = n->t0; t < next; t++) {
+            const State *st = &x->st[t * VOICES + n->voice];
+            const int l = st->l < 0 ? -st->l : st->l, rr = st->r < 0 ? -st->r : st->r;
+            const double a = (double)st->env * (l > rr ? l : rr);
+            if (a > peak) peak = a;
+            else if (t > n->t0 + 25 && a < peak * .03) break;
+        }
+        end = t;
+        if (peak < top * .01) continue;
+        at = n->t0 + 3 < x->nsteps ? n->t0 + 3 : n->t0;
+        pitch = x->st[at * VOICES + n->voice].pitch;
+        if (!pitch) continue;
+        ratio = pitch / 4096.0;
+        o->t0 = at44(n->t0); o->t1 = at44(end);
+        o->chan = n->voice;
+        o->ins = p ? n->smp : -1 - n->smp;
+        o->pitch = p ? 69 + 12 * ila_log2(ratio * RATE / p / 440.0) : 60 + 12 * ila_log2(ratio);
+        o->vol = (int)(64 * peak / top + .5);
+        rn[q->nn].t0 = o->t0; rn[q->nn].chan = o->chan;
+        rn[q->nn].semi_key = (int)ila_floor(o->pitch * 2 + .5) * 512 + n->smp;
+        r->chan[n->voice].notes++;
+        q->nn++;
+    }
+    if (!q->nn) { snprintf(msg, msglen, "No notes found"); goto done; }
+    q->end = at44(x->nsteps);
+    if (find_round(rn, q->nn, q->end, &S, &L)) {
+        if (S < q->n[0].t0 + 44100 / 2) S = q->n[0].t0;
+        else {                             /* not on top of the intro's last sounds: a little further on */
+            for (k = 0; k < q->nn && q->n[k].t0 < S + 2 * 44100; k++) ;
+            if (k < q->nn && (uint64_t)q->n[k].t0 + L <= q->end) S = q->n[k].t0;
+        }
+        src->loop = L;
+        q->end = S + L;
+        while (q->nn && q->n[q->nn - 1].t0 >= q->end) r->chan[q->n[--q->nn].chan].notes--;
+    } else {                               /* to the last sound, and a second more */
+        uint32_t last = 0;
+        for (k = 0; k < q->nn; k++) if (q->n[k].t1 > last) last = q->n[k].t1;
+        if (last + 44100 < q->end) q->end = last + 44100;
+    }
+    /* where a sounding note's pitch moves */
+    {
+        uint32_t cap = 0;
+        for (k = 0; k < q->nn; k++) {
+            const V2SNote *o = &q->n[k];
+            uint32_t a = (uint32_t)((uint64_t)o->t0 * 320 / 441 / STEP), b = (uint32_t)((uint64_t)o->t1 * 320 / 441 / STEP), t;
+            int cur = x->st[(a + 3 < x->nsteps ? a + 3 : a) * VOICES + o->chan].pitch;
+            const double base = o->pitch - 12 * ila_log2(cur / 4096.0);
+            for (t = a + 4; t < b && t < x->nsteps; t++) {
+                const int pt = x->st[t * VOICES + o->chan].pitch;
+                if (pt == cur || !pt) continue;
+                cur = pt;
+                if ((uint32_t)q->np >= cap) {
+                    V2SPitch *np = (V2SPitch *)realloc(q->p, (size_t)(cap = cap ? cap * 2 : 4096) * sizeof *np);
+                    if (!np) { snprintf(msg, msglen, "Out of memory"); goto done; }
+                    q->p = np;
+                }
+                q->p[q->np].t = at44(t); q->p[q->np].note = k; q->p[q->np].pitch = base + 12 * ila_log2(pt / 4096.0);
+                q->np++;
+            }
+            if (q->n[k].t1 > q->end) q->n[k].t1 = q->end;
+        }
+    }
+    q->start = q->n[0].t0;
+    q->row = (uint32_t)(find_grid(x) * STEP * 441 / 320 + .5);
+    src->title = s->title; src->author = s->author;
+    src->stem = src_stem; src->ud = s;
+    r->nchan = VOICES;
+    for (v = 0; v < VOICES; v++) { r->chan[v].ch = v; snprintf(r->chan[v].name, sizeof r->chan[v].name, "voice %d", v + 1); }
+    if (src->loop) snprintf(msg, msglen, "SPC: %d notes, goes round from %.2f s every %.2f s", q->nn, (q->end - src->loop) / 44100.0, src->loop / 44100.0);
+    else snprintf(msg, msglen, "SPC: %d notes, %.2f s, does not go round", q->nn, q->end / 44100.0);
+    ok = 1;
+done:
+    if (x) {
+        for (k = 0; k < x->nsmp; k++) free(x->smp[k].data);
+        free(x->notes); free(x->st); free(x);
+    }
+    free(rn);
+    delete spc;
+    if (!ok) { free(q->n); free(q->p); free(s); memset(src, 0, sizeof *src); }
     return ok;
 }

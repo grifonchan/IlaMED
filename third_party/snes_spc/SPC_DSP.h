@@ -19,6 +19,9 @@ public:
 	int voice_env( int i ) const { return m.voices [i].env; }
 	// IlaMED: record each voice's output before its volume, 8 rows of len samples
 	void ila_tap_start( short* buf, int len ) { ila_tap = buf; ila_len = len; for ( int i = 0; i < 8; i++ ) ila_n [i] = 0; }
+	// IlaMED: no echo; the voices in the mask keep their pitch whatever is written
+	void ila_set_dry( int on ) { ila_dry = on; }
+	void ila_freeze_pitch( int mask ) { ila_freeze = mask; }
 	// samples recorded per voice since the last call (the rows start over)
 	int ila_tap_take() { int n = ila_n [0]; for ( int i = 0; i < 8; i++ ) ila_n [i] = 0; return n; }
 	
@@ -196,6 +199,7 @@ private:
 	state_t m;
 	int ila_kon; // IlaMED
 	short* ila_tap; int ila_len; int ila_n [8]; // IlaMED
+	int ila_dry, ila_freeze, ila_last [8]; // IlaMED
 	
 	void init_counter();
 	void run_counters();
