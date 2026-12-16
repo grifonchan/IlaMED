@@ -136,6 +136,7 @@ extern struct Menu *app_menu;
 
 /* windows (defined in gui/ *.c) */
 void tracker_follow(void);      /* win_tracker.c: the play position moved, only what changed is drawn */
+void tracker_release(void);     /* win_tracker.c: frees what belongs to the screen, before it closes */
 extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_assist, win_compact, win_seq, win_mixer, win_sample, win_synth, win_midi;
 void mixer_win_vu(void);                     /* gui/win_mixer.c */
 

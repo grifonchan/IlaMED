@@ -113,6 +113,31 @@ static ULONG muted_mask(int ntracks)
     return m;
 }
 
+/* A row is put together off screen and copied onto the window when it is whole: filled and then written in place, the
+ * moment in between showed as black lines while the block played */
+static struct { struct BitMap *bm; struct RastPort rp; WORD w, h; struct Screen *scr; } rowbuf;
+
+void tracker_release(void)          /* before the screen closes */
+{
+    if (rowbuf.bm) { WaitBlit(); FreeBitMap(rowbuf.bm); }
+    rowbuf.bm = NULL;
+    shown.win = NULL;
+}
+
+static struct RastPort *row_buffer(struct Window *w, WORD width)
+{
+    if (rowbuf.bm && (rowbuf.scr != w->WScreen || rowbuf.w < width || rowbuf.h != app.fh)) tracker_release();
+    if (!rowbuf.bm) {
+        rowbuf.bm = AllocBitMap((ULONG)width, (ULONG)app.fh, GetBitMapAttr(w->RPort->BitMap, BMA_DEPTH), BMF_MINPLANES, w->RPort->BitMap);
+        if (!rowbuf.bm) return NULL;
+        InitRastPort(&rowbuf.rp);
+        rowbuf.rp.BitMap = rowbuf.bm;
+        rowbuf.scr = w->WScreen; rowbuf.w = width; rowbuf.h = (WORD)app.fh;
+    }
+    SetFont(&rowbuf.rp, w->RPort->Font);
+    return &rowbuf.rp;
+}
+
 static void draw_vu(struct RastPort *rp, const Geo *g, int t, WORD x)
 {
     int pk = app.mix.peak[first_track + t] >> 9;   /* 0..63 */
@@ -146,27 +171,23 @@ static void draw_header(struct Window *w, const Geo *g)
 }
 
 /* screen row i, from its key */
-static void draw_row(struct Window *w, const Geo *g, const RowKey *k, int i, int ntracks)
+static void draw_row(struct Window *w, const Geo *g, const RowKey *k, int i, int ntracks, BOOL fits)
 {
-    struct RastPort *rp = w->RPort;
+    /* off screen only when every track fits: a bitmap of its own has no layer to clip what reaches past it */
+    struct RastPort *off = fits ? row_buffer(w, g->x1 - g->x0 + 1) : NULL, *rp = off ? off : w->RPort;
     int t, row = k->row, tw = (track_chars() + 1) * app.fw;
-    WORD y = g->y0 + g->header_h + i * app.fh;
+    WORD sy = g->y0 + g->header_h + i * app.fh;
+    const WORD y = off ? 0 : sy, x0 = off ? 0 : g->x0, x1 = off ? g->x1 - g->x0 : g->x1;
     UBYTE bg = k->bg;
     Block *b = app_block();
     char buf[24];
-    if (row < 0) {
-        SetAPen(rp, PEN_ED_BG);
-        RectFill(rp, g->x0, y, g->x1, y + app.fh - 1);
-        return;
-    }
-    SetAPen(rp, bg);
-    RectFill(rp, g->x0, y, g->x1, y + app.fh - 1);
-    sprintf(buf, "%03d", row);
-    draw_text(rp, g->x0, y, PEN_ED_TEXT, bg, buf, 3);
-    for (t = 0; t < ntracks; t++) {
+    SetAPen(rp, row < 0 ? PEN_ED_BG : bg);
+    RectFill(rp, x0, y, x1, y + app.fh - 1);
+    if (row >= 0) { sprintf(buf, "%03d", row); draw_text(rp, x0, y, PEN_ED_TEXT, bg, buf, 3); }
+    for (t = 0; row >= 0 && t < ntracks; t++) {
         int tr = first_track + t;
         Cell *c = block_cell(b, row, tr);
-        WORD x = g->x0 + GUTTER * app.fw + t * tw;
+        WORD x = x0 + GUTTER * app.fw + t * tw;
         BOOL muted = app.song->track[tr].mute;
         fmt_cell(c, buf);
         draw_text(rp, x, y, muted ? PEN_ED_MUTED : (c->note ? PEN_ED_NOTE : PEN_ED_TEXT), bg, buf, 3);
@@ -186,6 +207,7 @@ static void draw_row(struct Window *w, const Geo *g, const RowKey *k, int i, int
             draw_text(rp, x + cx * app.fw, y, PEN_BLACK, app.edit_mode ? PEN_RED : PEN_CURSOR, buf + cx, cw);
         }
     }
+    if (off) BltBitMapRastPort(rowbuf.bm, 0, 0, w->RPort, g->x0, sy, g->x1 - g->x0 + 1, app.fh, 0xC0);
 }
 
 /* is some window in front of this part of ours? A scroll would then bring in pixels that are not there (a simple refresh
@@ -249,7 +271,9 @@ static void draw_rows(struct Window *w, BOOL follow)
         if (d && d < g.rows_vis / 2 && d > -(g.rows_vis / 2)
             && !covered(w, g.x0, g.y0 + g.header_h, g.x1, g.y0 + g.header_h + g.rows_vis * app.fh - 1)) {
             WORD y = g.y0 + g.header_h;
-            ScrollWindowRaster(w, 0, d * app.fh, g.x0, y, g.x1, y + g.rows_vis * app.fh - 1);
+            /* the pixels are only copied: nothing is cleared, the rows that change are copied over afterwards */
+            ClipBlit(rp, g.x0, y + (d > 0 ? d * app.fh : 0), rp, g.x0, y + (d < 0 ? -d * app.fh : 0),
+                     g.x1 - g.x0 + 1, (g.rows_vis - (d > 0 ? d : -d)) * app.fh, 0xC0);
             if (d > 0) {
                 memmove(&shown.key[0], &shown.key[d], (size_t)(g.rows_vis - d) * sizeof(RowKey));
                 for (i = g.rows_vis - d; i < g.rows_vis; i++) shown.key[i].row = -2;     /* never equal: drawn */
@@ -264,7 +288,7 @@ static void draw_rows(struct Window *w, BOOL follow)
         RowKey k;
         row_key(&k, b, app.cur_row - center + i, play_row, cached ? ntracks : 0);
         if (follow && !memcmp(&k, &shown.key[i], sizeof(k))) continue;
-        draw_row(w, &g, &k, i, ntracks);
+        draw_row(w, &g, &k, i, ntracks, cached || (GUTTER + ntracks * (track_chars() + 1)) * app.fw <= g.x1 - g.x0 + 1);
         if (cached) shown.key[i] = k;
     }
 

@@ -236,6 +236,7 @@ BOOL screen_open(void)
 
 void screen_close(void)
 {
+    tracker_release();
     if (app.vi) { FreeVisualInfo(app.vi); app.vi = NULL; }
     if (app.dri) { FreeScreenDrawInfo(app.scr, app.dri); app.dri = NULL; }
     if (app.font) { CloseFont(app.font); app.font = NULL; }
