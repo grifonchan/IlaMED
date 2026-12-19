@@ -58,6 +58,10 @@ typedef struct {
     uint8_t   dual[VC_COUNT];      /* 1 = two chips */
     uint8_t   clkflag[VC_COUNT];   /* clock bit 31 (YM2610B, OKI pin 7, ...) */
     uint32_t  flags2610b;          /* YM2610B */
+    uint8_t   viewed;              /* already a vgm_opl_view: it is not viewed again */
+    uint8_t   opl3;                /* the YM3812 here is the two banks of a YMF262 (vgm_opl_view) */
+    uint8_t   opll;                /* bit n: YM3812 n here is a YM2413 */
+    uint8_t   opl_half;            /* a Y8950's FM shares the YM3812s' level with another OPL: so does its ADPCM */
     uint32_t  segapcm_intf;
     uint8_t   ay_type;
     uint32_t  rate;
@@ -120,6 +124,12 @@ ChipType    vgm_chip_type(VgmChip c);      /* CHIP_COUNT if IlaMED has no core *
 int  vgm_event_channel(const VgmEvent *e);
 void vgm_event_desc(const VgmEvent *e, char *out, int outlen);
 int  vgm_chip_channels(VgmChip c);
+/* the file as the conversions see it: YM3526, Y8950 (FM) and YMF262 become YM3812 (vgm_opl.c). v itself when
+ * there is nothing to change, else *alias (to be freed with vgm_opl_view_free) */
+const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias);
+void vgm_opl_view_free(const VgmFile *used, VgmFile *alias);
+/* the YM2413's built-in instruments, or the VRC7's (from ymfm) */
+const uint8_t *ila_opll_rom(int vrc7);
 
 #ifdef __cplusplus
 }

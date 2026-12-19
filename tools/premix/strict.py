@@ -116,6 +116,8 @@ def load(exe, src, ilb, cols, work, seconds):
     n = int(sec * SR)
     ac = butter(1, 15, 'high', fs=SR, output='sos')
     n = min(n, min(len(c) for c in C))
+    if not any(np.abs(c[:n]).max() > 0 for c in C):
+        sys.exit('the chip reference is silent: wrong columns or channel numbers, nothing was checked')
     C = [sosfilt(ac, c[:n], axis=0) for c in C]
     mono = [c.mean(1) for c in C]
     lag = lag_of(onset_env(sum(mono)), onset_env(sum(M)[:n]), 1500)

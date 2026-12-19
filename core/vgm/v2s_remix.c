@@ -142,7 +142,6 @@ static int make_stems(Rx *x, const VgmFile *v, const V2SReport *r)
         int chip = r->chan[c].chip;
         uint32_t pos;
         if (!r->chan[c].notes) continue;
-        if (chip == VC_YM3812 && !v->clock[VC_YM3812]) chip = VC_YM3526;
         x->st[c] = (int16_t *)calloc(x->len + B, sizeof(int16_t));
         if (!x->st[c] || !vgmplay_open(&p, &q, RATE)) { free(buf); free(q.ev); return 0; }
         vgmplay_start(&p, 0, 0);
@@ -1411,7 +1410,7 @@ static void one_voice(Rx *x)
     for (i = 0; i < x->nch; i++) if (x->c->col[i] == 2 && i != best) x->c->col[i] = V2R_OUT;
 }
 
-int v2s_remix(const VgmFile *v, const V2SOptions *o, V2ROptions *c, Song *song, V2SReport *r, V2RReport *rr)
+static int remix_view(const VgmFile *v, const V2SOptions *o, V2ROptions *c, Song *song, V2SReport *r, V2RReport *rr)
 {
     V2SNotes q;
     Rx *x;
@@ -1611,5 +1610,14 @@ done:
     free(keyn); free(score);
     rx_free(x);
     v2s_notes_free(&q);
+    return ok;
+}
+
+int v2s_remix(const VgmFile *v, const V2SOptions *o, V2ROptions *c, Song *song, V2SReport *r, V2RReport *rr)
+{
+    VgmFile opl;
+    const VgmFile *w = vgm_opl_view(v, &opl);
+    int ok = remix_view(w, o, c, song, r, rr);
+    vgm_opl_view_free(w, &opl);
     return ok;
 }

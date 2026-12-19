@@ -12,6 +12,7 @@ vengono dal codice; macchine, conversione e limiti da `tools/chipdoc.ini`.
 
 | Chip | Tipo | Voci | Macchine tipiche | VGM ascolto | VGM conversione | Chip Lab | Limiti |
 |---|---|---|---|---|---|---|---|
+| YM2413 | OPLL, FM 2-op | 9 | Sega Master System (Giappone), MSX | sì | sì: i suoi registri tradotti in quelli di uno YM3812, con gli strumenti fissi del chip (o del VRC7) | no | in conversione mancano il suo convertitore d'uscita a 9 bit e lo smorzamento prima di una nota ribattuta |
 | YM2612 | OPN2 6ch 4-op FM + DAC | 6 | Sega Mega Drive, Sega System C2 | sì | sì, anche il DAC | suona dal vivo, 6 voci | modo speciale del canale 3 approssimato nel modulo |
 | YM2151 | OPM 8ch 4-op FM | 8 | Capcom CPS1, Sega System 16, Sharp X68000, arcade Konami | sì | sì | suona dal vivo, 8 voci | — |
 | YM2203 | OPN 3ch FM + 3ch SSG | 6 | molte schede arcade anni '80, NEC PC-88 | sì | sì, FM e SSG | suona dal vivo, 3 voci | modo speciale del canale 3 approssimato nel modulo |
@@ -19,6 +20,8 @@ vengono dal codice; macchine, conversione e limiti da `tools/chipdoc.ini`.
 | YM2610 | OPNB FM + SSG + ADPCM-A/B | 14 | SNK Neo Geo, arcade Taito | sì | sì: FM, SSG, ADPCM-A e B | suona dal vivo, 4 voci | YM2610B: 2 canali FM probabilmente persi (da verificare, vedi in fondo); modo speciale del canale 3 approssimato nel modulo |
 | YM3812 | OPL2 9ch 2-op FM | 9 | arcade Toaplan, Data East; schede AdLib e Sound Blaster | sì | sì, anche la modalità ritmica | suona dal vivo, 9 voci | — |
 | YM3526 | OPL 9 canali 2-op FM | 9 | arcade anni '80 (Bubble Bobble, Terra Cresta) | sì | sì, come YM3812 | no (c'è lo YM3812) | suonato con il core dello YM3812 |
+| Y8950 | OPL con ADPCM | 9 | MSX-Audio | sì | sì: FM come YM3812, ADPCM come sample | no | l'ADPCM alimentato dalla CPU (senza ROM/RAM dei campioni) non si converte |
+| YMF262 | OPL3, FM | 18 | Sound Blaster Pro 2 e 16 | sì | sì: i due banchi come due YM3812, con le 8 forme d'onda, i 4 operatori e lo stereo | no | due YMF262: si converte il primo; non provato insieme ad altri OPL nello stesso file |
 
 ## PSG
 
@@ -56,9 +59,6 @@ della conversione li elenca. I chip che non compaiono in questa pagina non vengo
 
 | Chip | Tipo | Macchine tipiche | Note |
 |---|---|---|---|
-| YM2413 | OPLL, FM 2-op | Sega Master System (Giappone), MSX | nei VGM precedenti alla 1.10 questo campo dell'intestazione vale per YM2612 e YM2151 |
-| Y8950 | OPL con ADPCM | MSX-Audio | — |
-| YMF262 | OPL3, FM | Sound Blaster Pro 2 e 16 | — |
 | RF5C68 | PCM | Sega System 18 e 32, FM Towns | — |
 | YMF278B | OPL4, FM e wavetable | MSX (MoonSound) | — |
 | YMF271 | OPX, FM e PCM | arcade Seibu e Jaleco | — |

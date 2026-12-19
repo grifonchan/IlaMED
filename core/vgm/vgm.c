@@ -32,6 +32,9 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_YM2608: return CHIP_CORE_YM2608;
     case VC_YM2610: return CHIP_YM2610;
     case VC_YM3812: case VC_YM3526: return CHIP_YM3812;   /* the OPL is a subset of the OPL2 */
+    case VC_Y8950: return CHIP_CORE_Y8950;
+    case VC_YM2413: return CHIP_CORE_YM2413;
+    case VC_YMF262: return CHIP_CORE_YMF262;
     case VC_AY8910: return CHIP_AY8910;
     case VC_OKIM6295: return CHIP_OKIM6295;
     case VC_K051649: return CHIP_K051649;
@@ -52,7 +55,9 @@ int vgm_chip_channels(VgmChip c)
     case VC_YM2203: return 6;
     case VC_YM2608: return 16;
     case VC_YM2610: return 16;
-    case VC_YM3812: case VC_YM3526: case VC_Y8950: return 9;
+    case VC_YM3812: case VC_YM3526: return 9;
+    case VC_YM2413: return 9;
+    case VC_Y8950: return 10;                          /* and the ADPCM voice */
     case VC_YMF262: return 18;
     case VC_AY8910: return 3;
     case VC_OKIM6295: return 4;
@@ -369,8 +374,8 @@ static void gd3_str(const uint8_t *p, uint32_t len, uint32_t *pos, char *out, in
 static void list_missing(VgmFile *v, const uint8_t *d, uint32_t len)
 {
     static const struct { uint16_t off, ver; const char *name; } other[] = {
-        { 0x10, 0x100, "YM2413" }, { 0x40, 0x151, "RF5C68" }, { 0x58, 0x151, "Y8950" },
-        { 0x5C, 0x151, "YMF262" }, { 0x60, 0x151, "YMF278B" }, { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
+        { 0x40, 0x151, "RF5C68" },
+        { 0x60, 0x151, "YMF278B" }, { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
         { 0x6C, 0x151, "RF5C164" }, { 0x70, 0x151, "PWM" }, { 0x80, 0x161, "Game Boy" }, { 0x84, 0x161, "NES" },
         { 0x88, 0x161, "MultiPCM" }, { 0x8C, 0x161, "uPD7759" }, { 0x90, 0x161, "OKIM6258" }, { 0xA0, 0x161, "K054539" },
         { 0xA4, 0x161, "HuC6280" }, { 0xA8, 0x161, "C140" }, { 0xAC, 0x161, "K053260" }, { 0xB0, 0x161, "Pokey" },
@@ -518,6 +523,22 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
         if (!v->trailer) goto oom;
         memcpy(v->trailer, data + end_pos, v->trailer_len);
     }
+    if (v->version < 0x110 && v->clock[VC_YM2413]) {     /* the shared clock: the chips that are written to */
+        uint32_t i;
+        uint8_t used = 0;
+        for (i = 0; i < v->nev; i++) {
+            const VgmEvent *e = &v->ev[i];
+            if (e->kind != VE_WRITE) continue;
+            if (e->chip == VC_YM2413) used |= 1;
+            else if (e->chip == VC_YM2612) used |= 2;
+            else if (e->chip == VC_YM2151) used |= 4;
+        }
+        if (!(used & 1)) v->clock[VC_YM2413] = 0;
+        else {
+            if (!(used & 2)) v->clock[VC_YM2612] = 0;
+            if (!(used & 4)) v->clock[VC_YM2151] = 0;
+        }
+    }
     vgm_retime(v);
     err[0] = 0;
     ok = 1;
@@ -639,9 +660,13 @@ void vgm_retime(VgmFile *v)
             if (e->reg == 0x08) e->ch = (int8_t)(e->val & 7);
             else if (e->reg >= 0x20) e->ch = (int8_t)(e->reg & 7);
             break;
+        case VC_YM2413:
+            if (e->reg >= 0x10 && e->reg < 0x40 && (e->reg & 15) < 9) e->ch = (int8_t)(e->reg & 15);
+            break;
         case VC_YM3812: case VC_YM3526: case VC_Y8950: case VC_YMF262: {
             int r = e->reg, off = e->port ? 9 : 0;
-            if ((r >= 0xA0 && r <= 0xA8) || (r >= 0xB0 && r <= 0xB8) || (r >= 0xC0 && r <= 0xC8)) e->ch = (int8_t)((r & 15) + off);
+            if (e->chip == VC_Y8950 && r >= 0x07 && r <= 0x19) e->ch = 9;
+            else if ((r >= 0xA0 && r <= 0xA8) || (r >= 0xB0 && r <= 0xB8) || (r >= 0xC0 && r <= 0xC8)) e->ch = (int8_t)((r & 15) + off);
             else if ((r >= 0x20 && r < 0xA0) || r >= 0xE0) { int c = opl_slot_ch[r & 0x1f]; if (c >= 0) e->ch = (int8_t)(c + off); }
             break;
         }

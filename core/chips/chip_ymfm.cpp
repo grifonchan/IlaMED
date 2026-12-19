@@ -1,6 +1,6 @@
 /*
  * IlaMED - Yamaha FM chips via ymfm (BSD-3, Aaron Giles)
- * YM2151, YM2612, YM2203, YM2610, YM3812
+ * YM2151, YM2612, YM2203, YM2608, YM2610, YM3812, Y8950, YMF262
  * License of this file: GPL-2.0-or-later
  */
 #include "chip.h"
@@ -130,6 +130,79 @@ void YmChip<ymfm::ym3812>::render(int16_t *out, uint32_t frames)
     }
 }
 
+template <>
+void YmChip<ymfm::y8950>::render(int16_t *out, uint32_t frames)
+{
+    ymfm::y8950::output_data o;
+    for (uint32_t i = 0; i < frames; i++) {
+        chip.generate(&o, 1);
+        int16_t s = c16(o.data[0]);
+        *out++ = s; *out++ = s;
+    }
+}
+/* outputs A and B are left and right; C and D are not connected on the sound cards */
+template <>
+void YmChip<ymfm::ymf262>::render(int16_t *out, uint32_t frames)
+{
+    ymfm::ymf262::output_data o;
+    for (uint32_t i = 0; i < frames; i++) {
+        chip.generate(&o, 1);
+        *out++ = c16(o.data[0]);
+        *out++ = c16(o.data[1]);
+    }
+}
+
+/* one bank of an OPL3 behind the OPL2's one-bank registers */
+struct Opl3Bank : YmBase {
+    ymfm::ymf262 chip;
+    Opl3Bank() : chip(intf) {}
+    void put(int port, uint32_t reg, uint32_t val)
+    {
+        chip.write(port ? 2 : 0, (uint8_t)reg);
+        chip.write(port ? 3 : 1, (uint8_t)val);
+    }
+    void reset() override
+    {
+        chip.reset();
+        put(1, 0x05, 0x01);
+        for (int i = 0; i < 9; i++) put(0, 0xC0 + i, 0x30);      /* heard on both sides until told otherwise */
+    }
+    void write(int port, uint32_t reg, uint32_t val) override
+    {
+        (void)port;
+        if (reg == 0x03) { put(1, 0x04, val & 7); return; }
+        if (reg < 0x08 && reg != 0x01) return;             /* timers */
+        if (reg >= 0xC0 && reg <= 0xC8 && !(val & 0x30)) val |= 0x30;
+        put(0, reg, val);
+    }
+    void render(int16_t *out, uint32_t frames) override
+    {
+        ymfm::ymf262::output_data o;
+        for (uint32_t i = 0; i < frames; i++) {
+            chip.generate(&o, 1);
+            *out++ = c16(o.data[0]);
+            *out++ = c16(o.data[1]);
+        }
+    }
+};
+
+/* the OPLL: its registers, its DAC, melody and drums on two outputs */
+struct Opll : YmBase {
+    ymfm::ym2413 chip;
+    Opll(int vrc7) : chip(intf, vrc7 ? ymfm::ds1001::s_default_instruments : NULL) {}
+    void reset() override { chip.reset(); }
+    void write(int port, uint32_t reg, uint32_t val) override { (void)port; chip.write(0, (uint8_t)reg); chip.write(1, (uint8_t)val); }
+    void render(int16_t *out, uint32_t frames) override
+    {
+        ymfm::ym2413::output_data o;
+        for (uint32_t i = 0; i < frames; i++) {
+            chip.generate(&o, 1);
+            int16_t s = c16(o.data[0] + o.data[1]);
+            *out++ = s; *out++ = s;
+        }
+    }
+};
+
 /* C vtable trampolines */
 void v_destroy(void *p) { delete static_cast<YmBase *>(p); }
 void v_reset(void *p) { static_cast<YmBase *>(p)->reset(); }
@@ -145,10 +218,19 @@ const ChipVTable g_vt = { v_destroy, v_reset, v_write, v_render, v_write_rom, NU
 
 } // namespace
 
+extern "C" const uint8_t *ila_opll_rom(int vrc7)
+{
+    return vrc7 ? ymfm::ds1001::s_default_instruments : ymfm::ym2413::s_default_instruments;
+}
+
 extern "C" void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const ChipVTable **vt)
 {
     YmBase *b = NULL;
     switch ((int)t) {
+    case CHIP_COUNT + 5: { auto *c = new (std::nothrow) Opll(clock >> 31); if (c) { c->reset(); *rate = c->chip.sample_rate(clock & 0x3fffffff); } b = c; break; }
+    case CHIP_COUNT + 2: { auto *c = new (std::nothrow) YmChip<ymfm::ymf262>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
+    case CHIP_COUNT + 3: { auto *c = new (std::nothrow) YmChip<ymfm::y8950>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
+    case CHIP_COUNT + 4: { auto *c = new (std::nothrow) Opl3Bank(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 1: { auto *c = new (std::nothrow) YmChip<ymfm::ym2608>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2151: { auto *c = new (std::nothrow) YmChip<ymfm::ym2151>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2612: { auto *c = new (std::nothrow) YmChip<ymfm::ym2612>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }

@@ -20,7 +20,25 @@ step "baked game music (ILBK converter and C player)"; $B/ilb_test $O/fx8.ilb $O
 step "ProTracker E0x, E3x-E7x, EDx, EEx in the game player"; $B/ptcmd_test 2 60 $O/ptcmd.ilb >$O/ptcmd.txt && ok || ko "(see $O/ptcmd.txt)"
 step "the same commands, sound against the editor"; python3 host/tests/make_ptfx_mod.py $O/ptc.mod cmds && $B/ilarender bake $O/ptc.mod $O/ptc.ilb >/dev/null && $B/ilarender ilbplay $O/ptc.ilb $O/ptc_ilb.wav 0 12 >/dev/null && $B/ilarender render $O/ptc.mod $O/ptc.wav 12 >/dev/null && python3 host/tests/compare_wav.py $O/ptc.wav $O/ptc_ilb.wav 0.9 1.3 || fail=1
 step "glissando and waveforms, sound against the editor"; for k in 0 1 2 3; do python3 host/tests/make_ptfx_mod.py $O/ptw.mod wave$k && $B/ilarender bake $O/ptw.mod $O/ptw.ilb >/dev/null && $B/ilarender ilbplay $O/ptw.ilb $O/ptw_ilb.wav 0 8 >/dev/null && $B/ilarender render $O/ptw.mod $O/ptw.wav 8 >/dev/null && python3 host/tests/compare_wav.py $O/ptw.wav $O/ptw_ilb.wav 0.9 1.3 || fail=1; done
-step "compact: the OPL's rhythm drums are all there"; python3 host/tests/make_opl_drums_vgm.py $O/opldr.vgm && $B/ilarender compact $O/opldr.vgm $O/opldr.ilmd auto 0 | grep -q '^80 notes' && ok || ko "(ilarender compact $O/opldr.vgm: 80 notes expected)"
+step "compact: the rhythm drums of every OPL are all there, a YM3526 and a Y8950 as the YM3812"
+r=ok
+for c in ym3812 ym3526 y8950 ymf262 ym2413; do
+    python3 host/tests/make_opl_drums_vgm.py $O/opl-$c.vgm $c && $B/ilarender compact $O/opl-$c.vgm $O/opl-$c.ilmd auto 0 | grep -q '^80 notes' &&
+    $B/ilarender bake $O/opl-$c.ilmd $O/opl-$c.ilb > /dev/null || r="ko: $c"
+done
+cmp -s $O/opl-ym3812.ilb $O/opl-ym3526.ilb && cmp -s $O/opl-ym3812.ilb $O/opl-y8950.ilb || r="ko: not the same module"
+[ "$r" = ok ] && ok || ko "($r)"
+step "OPL3, Y8950 and YM2413: what a conversion sees sounds as the chip; ADPCM notes converted"
+r=ok
+python3 host/tests/make_opl_ext_vgm.py opl3 $O/opl3.vgm && python3 host/tests/make_opl_ext_vgm.py adpcm $O/adpcm.vgm && python3 host/tests/make_opl_ext_vgm.py opll $O/opll.vgm || r="ko: make"
+for f in opl3 adpcm opll; do
+    min=0.999; [ $f = opll ] && min=0.95                   # its 9-bit DAC is not there
+    $B/ilarender vgm $O/$f.vgm $O/$f.chip.wav > /dev/null && ILA_VGM_VIEW=1 $B/ilarender vgm $O/$f.vgm $O/$f.view.wav > /dev/null &&
+    python3 host/tests/opl_view.py $O/$f.chip.wav $O/$f.view.wav $min > /dev/null || r="ko: $f sounds different"
+done
+$B/ilarender compact $O/opl3.vgm $O/opl3.ilmd auto 0 | grep -q '^16 notes' || r="ko: opl3 notes"
+$B/ilarender compact $O/adpcm.vgm $O/adpcm.ilmd auto 0 | grep -q '^8 notes' || r="ko: adpcm notes"
+[ "$r" = ok ] && ok || ko "($r)"
 step "ProTracker instruments without a note, sound against the editor"; for k in "1 4" "2 4" "3 8" "4 8"; do python3 host/tests/make_swap_mod.py $O/sw.mod $k && $B/ilarender bake $O/sw.mod $O/sw.ilb >/dev/null && $B/ilarender ilbplay $O/sw.ilb $O/sw_ilb.wav 0 20 >/dev/null && $B/ilarender render $O/sw.mod $O/sw.wav 20 >/dev/null && python3 host/tests/compare_wav.py $O/sw.wav $O/sw_ilb.wav 0.95 1.1 || fail=1; done
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"

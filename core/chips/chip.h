@@ -38,6 +38,13 @@ typedef enum {
 /* a core used only to play VGM files (not a Chip Lab chip, never stored in a module):
  * the YM2608, whose voices are converted as YM2612 and AY patches */
 #define CHIP_CORE_YM2608 ((ChipType)(CHIP_COUNT + 1))
+/* also only cores: the whole OPL3 and the Y8950 play VGM files; an "OPL3 bank" is an OPL2 with the OPL3's eight
+ * waveforms and four-operator voices (channels 1-3 paired with 4-6, by writing their mask to register 0x03),
+ * for one bank of a converted OPL3 file and for the patches that need it */
+#define CHIP_CORE_YMF262   ((ChipType)(CHIP_COUNT + 2))
+#define CHIP_CORE_Y8950    ((ChipType)(CHIP_COUNT + 3))
+#define CHIP_CORE_OPL3BANK ((ChipType)(CHIP_COUNT + 4))
+#define CHIP_CORE_YM2413   ((ChipType)(CHIP_COUNT + 5))   /* clock bit 31: a VRC7 */
 
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM, CHIPFAM_SID

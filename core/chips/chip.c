@@ -34,7 +34,12 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
 {
     ChipCore *c;
     static const ChipInfo opna = { CHIP_CORE_YM2608, CHIPFAM_FM, "YM2608", "OPNA", 7987200, 9 };
-    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : chip_info(t);
+    static const ChipInfo opl3 = { CHIP_CORE_YMF262, CHIPFAM_FM, "YMF262", "OPL3", 14318180, 18 };
+    static const ChipInfo opla = { CHIP_CORE_Y8950, CHIPFAM_FM, "Y8950", "MSX-Audio", 3579545, 9 };
+    static const ChipInfo opll = { CHIP_CORE_YM2413, CHIPFAM_FM, "YM2413", "OPLL", 3579545, 9 };
+    static const ChipInfo bank = { CHIP_CORE_OPL3BANK, CHIPFAM_FM, "YMF262", "OPL3 bank", 14318180, 9 };
+    const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : t == CHIP_CORE_YMF262 ? &opl3 : t == CHIP_CORE_Y8950 ? &opla :
+                         t == CHIP_CORE_OPL3BANK ? &bank : t == CHIP_CORE_YM2413 ? &opll : chip_info(t);
     if (!ci) return NULL;
     c = (ChipCore *)calloc(1, sizeof(*c));
     if (!c) return NULL;

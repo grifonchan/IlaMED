@@ -34,17 +34,18 @@ typedef struct {
     FmOp    op[4];
 } FmPatch;
 
-/* 2-operator FM (OPL2) */
+/* 2-operator FM (OPL2), with the OPL3's waveforms 4-7 and four-operator voices */
 typedef struct {
     uint8_t ar, dr, sl, rr;   /* 0-15 each */
     uint8_t tl, ksl;          /* 0-63, 0-3 */
     uint8_t mul, ksr, egt;    /* 0-15, 0/1, 0/1 (sustain) */
-    uint8_t vib, am, ws;      /* 0/1, 0/1, waveform 0-3 */
+    uint8_t vib, am, ws;      /* 0/1, 0/1, waveform 0-7 */
 } OplOp;
 
 typedef struct {
     uint8_t con, fb;          /* connection 0/1, feedback 0-7 */
-    OplOp   op[2];            /* modulator, carrier */
+    OplOp   op[4];            /* modulator, carrier; four: operators 1-4, the second pair on the partner channel */
+    uint8_t four, con2;       /* a four-operator voice, and its second connection bit */
 } OplPatch;
 
 typedef struct {
@@ -115,6 +116,13 @@ typedef struct ChipPatch {
     } u;
     ChipMacro macro;
 } ChipPatch;
+
+/* the OPL patch needs an OPL3 (four operators, or a waveform the OPL2 lacks) */
+int chippatch_opl3(const ChipPatch *p);
+/* the core a patch is rendered on */
+ChipType chippatch_core(const ChipPatch *p);
+/* which of an OPL patch's operators are heard: bits 0-3 */
+int chippatch_opl_carriers(const OplPatch *o);
 
 /* Fill a pleasant default patch for the chip */
 void chippatch_default(ChipPatch *p, ChipType chip);

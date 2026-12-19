@@ -1,0 +1,4 @@
+IlaMED changes to ymfm
+
+ymfm_opl.h: ym2413::s_default_instruments and ds1001::s_default_instruments are public (the VGM conversion
+loads them into OPL2 operators, core/vgm/vgm_opl.c).

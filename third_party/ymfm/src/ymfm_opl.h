@@ -852,6 +852,8 @@ public:
 
 private:
 	// internal state
+public:
+	/* IlaMED: public, see ../ILAMED.txt */
 	static uint8_t const s_default_instruments[];
 };
 
@@ -894,6 +896,8 @@ public:
 
 private:
 	// internal state
+public:
+	/* IlaMED: public, see ../ILAMED.txt */
 	static uint8_t const s_default_instruments[];
 };
 

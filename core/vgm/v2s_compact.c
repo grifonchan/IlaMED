@@ -281,7 +281,6 @@ static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
         uint32_t pos;
         double g = db_gain(x->c->db[c]);
         if (x->col[c] == V2C_OUT) continue;
-        if (chip == VC_YM3812 && !v->clock[VC_YM3812]) chip = VC_YM3526;
         x->psg[c] = chip == VC_SN76489 || chip == VC_AY8910 || chip == VC_K051649 || ((chip == VC_YM2203 || chip == VC_YM2608 || chip == VC_YM2610) && r->chan[c].ch >= 6 && r->chan[c].ch < 9);
         x->opm[c] = chip == VC_YM2151;
         x->st[c] = (int16_t *)calloc(x->len + B, sizeof(int16_t));
@@ -550,7 +549,6 @@ static void still_stems(const Cx *x, VgmFile *q, const V2SReport *r)
         int chip = r->chan[c].chip, ch = r->chan[c].ch, inst = r->chan[c].inst, latch = -1;
         uint32_t k = 0;
         if (x->col[c] == V2C_OUT) continue;
-        if (chip == VC_YM3812 && !q->clock[VC_YM3812]) chip = VC_YM3526;
         for (i = 0; i < x->nvib && x->vib[i].chan != c; i++) ;
         if (i == x->nvib) continue;
         for (k = 0; k < q->nev; k++) {
@@ -1868,9 +1866,18 @@ done:
     return ok;
 }
 
-int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2COptions *c)
+static int propose_view(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2COptions *c)
 {
     return propose(v, NULL, o, r, c);
+}
+
+int v2s_compact_propose(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2COptions *c)
+{
+    VgmFile opl;
+    const VgmFile *w = vgm_opl_view(v, &opl);
+    int ok = propose_view(w, o, r, c);
+    vgm_opl_view_free(w, &opl);
+    return ok;
 }
 
 int v2s_compact_propose_src(const V2CSource *src, const V2SOptions *o, V2SReport *r, V2COptions *c)
@@ -1940,9 +1947,18 @@ done:
     return ok;
 }
 
-int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
+static int compact_view(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
 {
     return compact(v, NULL, o, c, song, r, cr);
+}
+
+int v2s_compact(const VgmFile *v, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)
+{
+    VgmFile opl;
+    const VgmFile *w = vgm_opl_view(v, &opl);
+    int ok = compact_view(w, o, c, song, r, cr);
+    vgm_opl_view_free(w, &opl);
+    return ok;
 }
 
 int v2s_compact_src(const V2CSource *src, const V2SOptions *o, const V2COptions *c, Song *song, V2SReport *r, V2CReport *cr)

@@ -24,7 +24,7 @@ static int lab_make_core(ChipLab *l)
     l->cur_chip = l->patch.chip;
     l->cur_clock = l->patch.clock;
     if (!chippatch_voices(l->patch.chip)) return 1;   /* PCM chips: no live synth */
-    l->core = chip_create(l->patch.chip, l->patch.clock, l->mix->rate);
+    l->core = chip_create(chippatch_core(&l->patch), chippatch_opl3(&l->patch) ? l->patch.clock * 4 : l->patch.clock, l->mix->rate);
     l->stream = (ChipStream *)malloc(sizeof(ChipStream));
     if (!l->core || !l->stream) { lab_free_core(l); return 0; }
     chip_stream_init(l->stream, l->core, l->mix->rate);
@@ -52,7 +52,7 @@ void chiplab_close(ChipLab *l)
 
 int chiplab_update(ChipLab *l)
 {
-    if (l->patch.chip != l->cur_chip || l->patch.clock != l->cur_clock || (!l->core && chippatch_voices(l->patch.chip)))
+    if (l->patch.chip != l->cur_chip || l->patch.clock != l->cur_clock || (l->core && chip_type(l->core) != chippatch_core(&l->patch)) || (!l->core && chippatch_voices(l->patch.chip)))
         return lab_make_core(l);
     if (l->core) chiplive_set_patch(&l->live, &l->patch);
     return 1;

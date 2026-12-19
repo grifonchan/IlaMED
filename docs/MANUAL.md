@@ -484,7 +484,7 @@ L'elenco completo dei chip, con macchine tipiche, ascolto, conversione e limiti 
 
 Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e la musica del Commodore 64 (**.sid**, vedi [File SID](#file-sid-commodore-64)), e li suona con i core dei chip di IlaMED. Un VGM o un SID caricato con **Load** dal pannello principale si apre direttamente qui.
 
-**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
+**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, Y8950 (MSX-Audio, con l'ADPCM), YMF262 (OPL3), YM2413 (e VRC7), AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
 
 **Konami K007232** (2 voci PCM a 7 bit; per esempio Chequered Flag, che ne ha due accanto allo YM2151): servono un VGM 1.72, con i campioni dentro. Volume sinistro e destro, banchi, loop e cambi di altezza sono riprodotti. IlaMED legge il volume del chip dall'intestazione estesa del file. Un volume relativo vale per ciascun chip così com'è (0,4 è il livello della scheda di Chequered Flag, lo stesso di MAME): altri player VGM, quando i chip sono due, possono suonare il PCM più piano. Nel modulo ogni voce del chip è una traccia e i campioni diventano strumenti sample, compresi l'attacco seguito dal loop di un altro punto della ROM.
 
@@ -555,7 +555,7 @@ Il VGM Editor apre i file **.sid** nel formato **PSID** (quasi tutti quelli dell
 
 Le note più basse del C-1 (tamburi e bassi di molti arcade) suonano alla loro altezza: gli strumenti chip scendono sotto il C-1, i sample no. Nello YM2203, YM2610 e YM2612 viene seguito anche il **modo speciale del canale 3** (operatori con frequenze proprie), approssimato con i moltiplicatori degli operatori.
 
-Lo **YM3526** (OPL) viene convertito come lo YM3812. Se il file usa chip che IlaMED non gestisce (per esempio NES, C140, K053260, OKIM6258), il messaggio finale li elenca: le loro parti **mancano** nel modulo.
+Lo **YM3526** (OPL) viene convertito come lo YM3812. Dello **Y8950** (MSX-Audio) le voci FM sono quelle di uno YM3812 e la voce ADPCM diventa un sample (non si converte quando i dati li manda la CPU, senza memoria dei campioni). Lo **YMF262** (OPL3) viene convertito come due YM3812, uno per banco, con le 8 forme d'onda, le voci a 4 operatori e lo stereo; i nomi dei canali restano `YMF262 ch1`..`ch18`, la batteria `YMF262 bass drum` ecc. Di due YMF262 si converte il primo. Nel Chip Lab uno strumento a 4 operatori o con le forme d'onda 4-7 suona come nell'originale, ma gli operatori 3 e 4 non si possono modificare. Dello **YM2413** (Sega Master System giapponese, MSX) le voci diventano quelle di uno YM3812 con gli strumenti fissi del chip (nomi `YM2413 ch1`..), la batteria compresa; il suono è molto vicino, ma le code di alcune note rilasciate possono durare fino a 1,4 volte di più o di meno. Se il file usa chip che IlaMED non gestisce (per esempio NES, C140, K053260, OKIM6258), il messaggio finale li elenca: le loro parti **mancano** nel modulo.
 
 Una nota tenuta a lungo, su cui il programma suona la melodia cambiando solo la frequenza, riparte quando il sample dello strumento finisce.
 
@@ -1077,7 +1077,7 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
 
 ## 18. Limiti noti
 
-- **VGM**: non vengono riprodotti, tra gli altri, NES, Game Boy, YM2413, YMF262 (OPL3), HuC6280 e OKIM6258 (Sharp X68000); dello YM2608 mancano batteria e ADPCM. I file NSF non sono supportati. L'elenco completo è in [Chip supportati](chip_supportati.md).
+- **VGM**: non vengono riprodotti, tra gli altri, NES, Game Boy, HuC6280 e OKIM6258 (Sharp X68000); dello YM2608 mancano batteria e ADPCM. I file NSF non sono supportati. L'elenco completo è in [Chip supportati](chip_supportati.md).
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **SPC (SNES)**: senza punto di loop; l'eco usa le impostazioni iniziali; rumore e modulazione di intonazione provati solo su file modificati apposta (sezione 14).

@@ -428,6 +428,38 @@ Rullante, tom, piatto e charleston dello YM3812 (canali 10-13) non hanno altezza
 una nota fissa. **Controllo**: nell'elenco delle colonne e nel numero di note ci devono essere tutti i colpi del chip. I moduli
 compatti OPL fatti prima con il modo ritmico vanno rifatti. Prova: `host/tests/make_opl_drums_vgm.py`.
 
+### Famiglia OPL: YM3526, Y8950, YMF262 (19-12-2026)
+
+Le conversioni vedono un solo OPL, lo YM3812: `vgm_opl_view` (`core/vgm/vgm_opl.c`) riscrive gli eventi (banchi OPL3 = due chip,
+`VgmFile.opl3`), i programmi di ascolto suonano i chip veri. Regole imparate:
+
+- Nell'OPL3 la profondità di vibrato e tremolo (`BD` bit 6-7) e `08` sono del chip: vanno ripetute sul secondo banco.
+- OPL e Y8950 non hanno le forme d'onda: le scritture `E0` si scartano.
+- Con un secondo OPL accanto, l'ADPCM dello Y8950 va al livello dei suoi FM (`opl_half`), altrimenti esce 6 dB sopra.
+- L'OPL3 in modo OPL2 suona da tutti e due i lati anche con `C0` mai scritto.
+- **Controllo**: `ILA_VGM_VIEW=1 ilarender vgm` contro `ilarender vgm` sullo stesso file deve dare correlazione 1,0000
+  (`host/tests/opl_view.py`). `ILA_VGM_ONLY=chip,inst,canale` usa la numerazione della vista.
+
+### YM2413 (OPLL)
+
+- Tradotto in scritture OPL2 (`vgm_opl.c`): strumenti fissi presi da ymfm; bit KSL scambiati; al rilascio i suoni percussivi vanno
+  a 7 e quelli con il bit sustain a 5 senza la correzione per l'altezza dell'OPL2 (si toglie dal valore scritto; l'OPL2 va a passi
+  di 4, il resto resta); vibrato e tremolo profondi.
+- I driver fanno gli inviluppi **con il volume durante la nota**: per il solo YM2413 il convertitore segue le scritture di livello
+  (per lo YM3812 vero no, per non cambiare i moduli già fatti). Senza, la conversione fedele esce piatta (0,60 contro 0,73).
+- Una nota ribattuta sul chip ha una **componente continua** diversa: un confronto di livello o di inviluppo va fatto togliendo la
+  media di ogni finestra, altrimenti sembrano mancare 6 dB che non si sentono.
+- Nei VGM precedenti alla 1.10 il clock vale anche per YM2612 e YM2151: restano i chip che il file scrive.
+- L'AY usato solo per percussioni di rumore non si converte (limite di prima).
+
+- `strict.py` su questi chip: le colonne vanno date con la numerazione della **vista** (tutto YM3812, `#2` il secondo; ADPCM
+  `Y8950:10`), non con i nomi YMF262/YM2413. Un riferimento muto ora fa fallire il controllo (prima dava PASS a vuoto).
+  Al 19-12 nessun compatto passa, nemmeno uno YM3526 identico a prima (412 rilievi); i due con un Y8950 hanno anche scatti
+  (click) e, quello arcade, colpi sordi e continua.
+
+**Limite trovato, non solo OPL** (c'era già con lo YM3812): la conversione fedele spegne dopo circa 4 secondi le note FM tenute
+più a lungo. `compact` no.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |

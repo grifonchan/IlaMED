@@ -44,6 +44,7 @@ static void load_blocks(VgmPlayer *p)
         case 0x81: vc = VC_YM2608; rt = CHIPROM_ADPCM_B; break;
         case 0x82: vc = VC_YM2610; rt = CHIPROM_ADPCM_A; break;
         case 0x83: vc = VC_YM2610; rt = CHIPROM_ADPCM_B; break;
+        case 0x88: vc = VC_Y8950; rt = CHIPROM_ADPCM_B; break;
         case 0x8B: vc = VC_OKIM6295; break;
         case 0x8F: vc = VC_QSOUND; break;
         case 0x94: vc = VC_K007232; break;
@@ -144,7 +145,7 @@ static int header_volume(const VgmFile *v, int id, int inst)
 
 static int gain_of(const VgmFile *v, int c, int inst, double norm)
 {
-    double g = chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1);
+    double g = chip_lvl[c].base * norm / (v->dual[c] || (c == VC_Y8950 && v->opl_half) ? 2 : 1);
     /* K007232, extra header (chip 0x2A). A relative volume is the board's level of each chip against the full
      * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
      * YM2151. An absolute one replaces the chip's 0x100 */
@@ -180,7 +181,8 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             VgmPlayChip *pc = &p->chip[c][i];
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
             /* OKIM6295: pin 7; SID: the 8580 */
-            pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
+            if (c == VC_YM3812 && v->opl3) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
+            else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
@@ -228,9 +230,22 @@ static int filter_write(const VgmPlayChip *pc, const VgmEvent *e, uint32_t *val)
     case VC_YM2151:
         if (e->reg == 0x08 && (m & (1u << (*val & 7)))) *val &= 7;
         return 1;
+    case VC_YM2413:
+        if (e->reg >= 0x20 && e->reg <= 0x28 && e->ch >= 0 && (m & (1u << e->ch))) *val &= ~0x10u;
+        if (e->reg == 0x0E) {
+            if (m & (1u << 6)) *val &= ~0x10u;
+            if (m & (1u << 7)) *val &= ~0x09u;
+            if (m & (1u << 8)) *val &= ~0x06u;
+        }
+        return 1;
     case VC_YM3812: case VC_YM3526: case VC_Y8950: case VC_YMF262:
         if (e->reg >= 0xB0 && e->reg <= 0xB8 && e->ch >= 0 && (m & (1u << e->ch))) *val &= ~0x20u;
-        if (e->reg == 0xBD) {
+        if (e->chip == VC_Y8950 && e->reg == 0x07 && (m & (1u << 9))) *val &= ~0x80u;       /* ADPCM */
+        if (e->reg == 0xBD && (e->chip == VC_Y8950 || e->chip == VC_YMF262)) {   /* drums go with their channel */
+            if (m & (1u << 6)) *val &= ~0x10u;
+            if ((m & (1u << 7)) != 0) *val &= ~0x09u;
+            if ((m & (1u << 8)) != 0) *val &= ~0x06u;
+        } else if (e->reg == 0xBD) {
             /* rhythm: bit 9..13 = BD, SD, TOM, TC, HH. With none of them set, a muted channel
              * 7/8/9 takes its drums with it */
             static const uint8_t parent[5] = { 6, 7, 8, 8, 7 };

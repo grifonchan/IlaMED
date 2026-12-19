@@ -238,7 +238,10 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
     if (!vgm_parse(&v, d, n, err, sizeof(err))) { fprintf(stderr, "%s: %s\n", in, err); free(d); return 1; }
     free(d);
-    if (!vgmplay_open(&p, &v, rate)) { fprintf(stderr, "player init failed\n"); vgm_free(&v); return 1; }
+    VgmFile opl;
+    /* one channel only: by the chips and numbers the conversions use */
+    const VgmFile *play = getenv("ILA_VGM_ONLY") || getenv("ILA_VGM_VIEW") ? vgm_opl_view(&v, &opl) : &v;
+    if (!vgmplay_open(&p, play, rate)) { fprintf(stderr, "player init failed\n"); vgm_free(&v); return 1; }
     frames = (uint32_t)((uint64_t)v.total_samples * rate / 44100);
     if (frames > (uint32_t)maxsec * rate) frames = (uint32_t)maxsec * rate;
     buf = (int16_t *)malloc((size_t)frames * 4);
@@ -246,8 +249,7 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
     if (getenv("ILA_VGM_ONLY")) {             /* debug: "chip,inst,ch" = hear one channel only */
         int oc = -1, oi = 0, och = 0, c, i;
         sscanf(getenv("ILA_VGM_ONLY"), "%d,%d,%d", &oc, &oi, &och);
-        if (oc == VC_YM3812 && !v.clock[VC_YM3812]) oc = VC_YM3526;   /* converted as an OPL2 */
-        if (oc == VC_YM3812 && !v.clock[VC_YM3812]) oc = VC_YM3526;
+        if (oc == VC_YM3812 && !play->clock[VC_YM3812]) oc = VC_YM3526;
         for (c = 0; c < VC_COUNT; c++)
             for (i = 0; i < 2; i++) {
                 uint32_t keep = c == oc && i == oi ? 1u << (c == VC_YM2612 && och == 6 ? 5 : och) : 0;
@@ -260,6 +262,7 @@ static int cmd_vgm(const char *in, const char *out, int maxsec)
            p.missing ? " (some chips have no core)" : "");
     free(buf);
     vgmplay_close(&p);
+    vgm_opl_view_free(play, &opl);
     vgm_free(&v);
     return 0;
 }

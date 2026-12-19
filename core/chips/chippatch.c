@@ -229,19 +229,21 @@ static void fm_load(ChipLive *l, int voice, int vol15)
         }
     } else if (p->chip == CHIP_YM3812) {
         const OplPatch *o = &p->u.opl;
-        int ch = voice % 9;
-        for (i = 0; i < 2; i++) {
+        int ch = voice % (o->four ? 3 : 9), car = chippatch_opl_carriers(o);
+        if (chippatch_opl3(p)) chip_write(c, 0, 0x03, o->four ? 7 : 0);
+        for (i = 0; i < (o->four ? 4 : 2); i++) {
             const OplOp *op = &o->op[i];
-            int r = opl_mod[ch] + (i ? 3 : 0);
+            int r = opl_mod[ch + (i & 2 ? 3 : 0)] + (i & 1 ? 3 : 0);
             int tl = op->tl;
-            if (i == 1 || o->con) { tl += (15 - vol15) * 2; if (tl > 63) tl = 63; }
+            if ((car >> i) & 1) { tl += (15 - vol15) * 2; if (tl > 63) tl = 63; }
             chip_write(c, 0, 0x20 + r, ((op->am & 1) << 7) | ((op->vib & 1) << 6) | ((op->egt & 1) << 5) | ((op->ksr & 1) << 4) | (op->mul & 15));
             chip_write(c, 0, 0x40 + r, ((op->ksl & 3) << 6) | (tl & 63));
             chip_write(c, 0, 0x60 + r, ((op->ar & 15) << 4) | (op->dr & 15));
             chip_write(c, 0, 0x80 + r, ((op->sl & 15) << 4) | (op->rr & 15));
-            chip_write(c, 0, 0xE0 + r, op->ws & 3);
+            chip_write(c, 0, 0xE0 + r, op->ws & 7);
         }
         chip_write(c, 0, 0xC0 + ch, ((o->fb & 7) << 1) | (o->con & 1));
+        if (o->four) chip_write(c, 0, 0xC0 + ch + 3, o->con2 & 1);
     } else {
         int port, chn, code;
         opn_voice(p->chip, voice, &port, &chn, &code);
@@ -282,8 +284,8 @@ static void fm_freq(ChipLive *l, int voice, double hz, int keyon)
         chip_write(c, 0, 0x30 + ch, kf << 2);
         if (keyon) chip_write(c, 0, 0x08, 0x78 | ch);
     } else if (t == CHIP_YM3812) {
-        int ch = voice % 9;
-        double rate = clock / 72.0;
+        int ch = voice % (l->patch->u.opl.four ? 3 : 9);
+        double rate = clock / (chippatch_opl3(l->patch) ? 288.0 : 72.0);
         int block, fnum = 0;
         for (block = 0; block < 8; block++) {
             fnum = (int)(hz * (double)(1 << (20 - block)) / rate + 0.5);
@@ -321,7 +323,7 @@ static void fm_off(ChipLive *l, int voice)
     ChipCore *c = l->core;
     ChipType t = l->patch->chip;
     if (t == CHIP_YM2151) chip_write(c, 0, 0x08, voice & 7);
-    else if (t == CHIP_YM3812) chip_write(c, 0, 0xB0 + voice % 9, l->b0[voice]);
+    else if (t == CHIP_YM3812) chip_write(c, 0, 0xB0 + voice % (l->patch->u.opl.four ? 3 : 9), l->b0[voice]);
     else {
         int port, chn, code;
         opn_voice(t, voice, &port, &chn, &code);
@@ -624,7 +626,7 @@ int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
     on_frames = gate_at + (uint32_t)((uint64_t)hold_ms * rate / 1000);
     total = on_frames + (uint32_t)((uint64_t)release_ms * rate / 1000);
     if (!total) return NULL;
-    core = chip_create(p->chip, p->clock, rate);
+    core = chip_create(chippatch_core(p), chippatch_opl3(p) ? p->clock * 4 : p->clock, rate);
     if (!core) return NULL;
     out = (int16_t *)malloc(total * sizeof(int16_t));
     stp = (ChipStream *)malloc(sizeof(ChipStream));
@@ -775,6 +777,24 @@ static void get_oplop(const uint8_t *d, OplOp *o)
 
 /* Layout: 0 version, 1 chip, 2-5 clock, 6-29 name, 30 volume, 31 detune,
  * 32-111 union (80 bytes), 112 macro len, 113 loop, 114-177 vol, 178-241 arp */
+int chippatch_opl3(const ChipPatch *p)
+{
+    int i;
+    if (p->chip != CHIP_YM3812) return 0;
+    if (p->u.opl.four) return 1;
+    for (i = 0; i < 2; i++) if (p->u.opl.op[i].ws > 3) return 1;
+    return 0;
+}
+
+ChipType chippatch_core(const ChipPatch *p) { return chippatch_opl3(p) ? CHIP_CORE_OPL3BANK : p->chip; }
+
+int chippatch_opl_carriers(const OplPatch *o)
+{
+    static const uint8_t four[4] = { 8, 10, 9, 13 };   /* (con, con2) = 00, 01, 10, 11 */
+    if (o->four) return four[(o->con & 1) * 2 + (o->con2 & 1)];
+    return o->con ? 3 : 2;
+}
+
 void chippatch_serialize(const ChipPatch *p, uint8_t out[CHIPPATCH_SER_SIZE])
 {
     uint8_t *u = out + 32;
@@ -792,6 +812,10 @@ void chippatch_serialize(const ChipPatch *p, uint8_t out[CHIPPATCH_SER_SIZE])
         if (p->chip == CHIP_YM3812) {
             u[0] = p->u.opl.con; u[1] = p->u.opl.fb;
             put_oplop(u + 2, &p->u.opl.op[0]); put_oplop(u + 14, &p->u.opl.op[1]);
+            if (p->u.opl.four) {
+                u[50] = 1; u[51] = p->u.opl.con2;
+                put_oplop(u + 26, &p->u.opl.op[2]); put_oplop(u + 38, &p->u.opl.op[3]);
+            }
         } else {
             u[0] = p->u.fm.alg; u[1] = p->u.fm.fb; u[2] = p->u.fm.ams; u[3] = p->u.fm.pms; u[4] = p->u.fm.lfo;
             for (i = 0; i < 4; i++) put_fmop(u + 8 + i * 12, &p->u.fm.op[i]);
@@ -838,6 +862,10 @@ int chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len)
         if (p->chip == CHIP_YM3812) {
             p->u.opl.con = u[0]; p->u.opl.fb = u[1];
             get_oplop(u + 2, &p->u.opl.op[0]); get_oplop(u + 14, &p->u.opl.op[1]);
+            if (u[50] == 1) {
+                p->u.opl.four = 1; p->u.opl.con2 = u[51] & 1;
+                get_oplop(u + 26, &p->u.opl.op[2]); get_oplop(u + 38, &p->u.opl.op[3]);
+            }
         } else {
             p->u.fm.alg = u[0]; p->u.fm.fb = u[1]; p->u.fm.ams = u[2]; p->u.fm.pms = u[3]; p->u.fm.lfo = u[4];
             for (i = 0; i < 4; i++) get_fmop(u + 8 + i * 12, &p->u.fm.op[i]);
