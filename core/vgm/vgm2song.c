@@ -4089,6 +4089,8 @@ int v2s_notes(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2SNotes *out
             const Note *q = &x->notes[i];
             V2SNote *n = &out->n[i];
             n->t0 = q->t0; n->t1 = q->t1; n->pitch = q->fp; n->chan = q->chan; n->ins = q->ins; n->vol = q->vol;
+            /* the OPL's snare, tom, cymbal and hi-hat have no pitch of their own: always the same note, not silence */
+            if (x->info[q->chan].chip == VC_YM3812 && x->info[q->chan].ch > 9 && !(n->pitch > -60)) n->pitch = 60;
             if (q->ins >= 0) {
                 const ChipPatch *p = &x->pat[q->ins];
                 if (p->chip == CHIP_YM3812) n->half = p->u.opl.op[0].mul == 0;

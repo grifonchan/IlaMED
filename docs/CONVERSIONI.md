@@ -421,6 +421,13 @@ All'ascolto (limite dell'utente: circa 200 KB a brano, meglio 150):
   (`make strict`) **non è ancora affidabile**: boccia i Pocket Gal approvati, lascia passare click netti. Da tarare sull'orecchio.
 - Ricette riproducibili: `build/srw4-approvati/srw4-compatto.sh`, moduli nella stessa cartella. Codice non committato.
 
+### OPL in modo ritmico: batteria persa (19-12-2026, trovato dal port di Rally Bike)
+
+Rullante, tom, piatto e charleston dello YM3812 (canali 10-13) non hanno altezza: `v2s_notes` li passava come silenzio e
+`compact` e `remix` li scartavano senza avviso (restava la cassa: su Rally Bike area 1, 1046 note invece di 1728). Ora hanno
+una nota fissa. **Controllo**: nell'elenco delle colonne e nel numero di note ci devono essere tutti i colpi del chip. I moduli
+compatti OPL fatti prima con il modo ritmico vanno rifatti. Prova: `host/tests/make_opl_drums_vgm.py`.
+
 ## 3. Cosa si sente e da cosa viene
 
 | Si sente | Causa | Cura |
