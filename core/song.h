@@ -114,6 +114,7 @@ typedef struct {
     /* chip instruments: the patch is rendered ("frozen") into smp */
     ChipPatch patch;
     uint8_t   chip_note;      /* MIDI note rendered */
+#define FM_LOOP_MS 4000u            /* an FM sample held longer than this gets a loop, if it stands still */
     uint16_t  chip_hold_ms;
     uint16_t  chip_rel_ms;
     uint8_t   chip_dirty;     /* patch changed, needs re-render */

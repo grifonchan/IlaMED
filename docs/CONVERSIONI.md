@@ -450,15 +450,48 @@ Le conversioni vedono un solo OPL, lo YM3812: `vgm_opl_view` (`core/vgm/vgm_opl.
 - Una nota ribattuta sul chip ha una **componente continua** diversa: un confronto di livello o di inviluppo va fatto togliendo la
   media di ogni finestra, altrimenti sembrano mancare 6 dB che non si sentono.
 - Nei VGM precedenti alla 1.10 il clock vale anche per YM2612 e YM2151: restano i chip che il file scrive.
-- L'AY usato solo per percussioni di rumore non si converte (limite di prima).
 
 - `strict.py` su questi chip: le colonne vanno date con la numerazione della **vista** (tutto YM3812, `#2` il secondo; ADPCM
-  `Y8950:10`), non con i nomi YMF262/YM2413. Un riferimento muto ora fa fallire il controllo (prima dava PASS a vuoto).
-  Al 19-12 nessun compatto passa, nemmeno uno YM3526 identico a prima (412 rilievi); i due con un Y8950 hanno anche scatti
-  (click) e, quello arcade, colpi sordi e continua.
+  `Y8950:10`), non con i nomi YMF262/YM2413. Un riferimento muto ora fa fallire il controllo (prima dava PASS a vuoto). Al 19-12
+  i compatti non passano; non è ancora calibrato su un modulo approvato, quindi i conteggi non dicono quanto si sente.
 
-**Limite trovato, non solo OPL** (c'era già con lo YM3812): la conversione fedele spegne dopo circa 4 secondi le note FM tenute
-più a lungo. `compact` no.
+**Note FM lunghe (fedele)**: un campione FM era al massimo di 4 s e per gli OPL non ripartiva: oltre restava muto. Ora per gli
+strumenti che hanno note più lunghe il campione arriva a 16 s e, se l'inviluppo è fermo, `instr_render_chip` lo mette in loop
+(`ila_find_steady_loop`, sopra `FM_LOOP_MS`). Gli altri strumenti restano byte per byte quelli di prima.
+
+**Due YMF262**: il secondo prende nella vista il posto dello YM3526 (`opl3` bit 1); i punti che parlano di YM3812 valgono per
+tutti e due (`IS_OPL`). I **volumi** di una vista vengono dai chip del file (`orig`, `src_chip`): prima l'OPL3 usciva a -6 dB.
+
+**OPL3, livello**: ymfm lo suona al doppio dell'OPL2; il bilanciamento della conversione fedele aggiunge 6 dB.
+
+**OPL3 a 4 operatori** (19-12, «non è fedele»): `ymfm` dà gli operatori 3 e 4 alla voce solo al campione dopo; un attacco
+scritto subito (i campioni, certi VGM) li lasciava muti. Quando cambia 0x104 i due nuclei OPL3 calcolano un campione e rimettono lo stato
+(avanzare e basta sfasava il secondo chip). I campioni
+resi sul nucleo OPL3 (4 operatori, forme 4-7, percussioni) escono al doppio dell'OPL2: si dimezzano, una scala sola.
+
+Per confrontare canale per canale un modulo fedele: `ILA_V2S_KEEP=1` (una traccia per canale; il compattamento delle tracce
+sposta le frasi e il suono resta identico).
+
+**YM2413, pause a frequenza zero** (19-12, Passing Breeze «non è fedele»): il driver fa le pause mandando l'F-number a 0
+(anche a tasto giù); convertite, suonavano una nota a 258 Hz. Sotto 1 Hz il canale è muto e la coda si ferma lì (VolEv
+`stop`, che il passaggio delle code di rilascio rispetta). Solo YM2413: sull'OPL2 di Pocket Gal peggiorava un poco.
+Il segnale c'era già nel confronto per canale (inviluppo 0,37-0,71): guardare l'inviluppo, non solo il livello.
+
+**Volume del compatto** (19 e 20-12, «metà volume», poi «sempre molto cupi»): il livello lo decideva la nota più forte.
+Alzare il modulo al livello del chip (`CHIP_LEVEL` = 1,414/254) e lasciare al 64 chi ne chiede di più **rompe l'equilibrio**:
+le percussioni, già al massimo, restavano 6 dB sotto (Phantasy Star) e il brano suonava cupo e poco somigliante. Ora chi
+chiede più di 64 ha il campione spinto in un ginocchio morbido (6 dB al più) e il guadagno è limitato dal 98° percentile
+(Phantasy Star: scarto tra colonne da 6,7 a 0,7 dB). Rialzare gli acuti dei campioni è stato provato e scartato a orecchio il 20-12: meglio solo col filtro dell'A500, peggio senza («gli acuti sono già potenti di suo»). I compatti si giudicano senza filtro (A1200, `ilbplay`). Il resto del «cupo» è il filtro dell'A500 (4,4 kHz), che `ilarender
+a500` applica e l'A1200 non ha (`ilbplay`), e le frequenze di campionamento basse dei 50 KB. Per misurare l'equilibrio va
+prima abbinato ogni canale Paula alla sua colonna (per inviluppo): l'ordine non è quello delle colonne.
+
+**Volume del fedele**: `mix_gain` si ferma a 800; l'eccesso si recupera dai volumi delle tracce (top limitato a 8), prima
+andava perso (6 dB sullo YM2413 con batteria). Per traccia il fedele YM2413 è a 0,94-1,07 del chip (somma mono); il totale stereo
+risulta 1,2-1,35 perché ogni traccia sta su un lato. La grancassa resta a 0,50 (le servirebbe un guadagno di 16).
+
+**AY, rumore con tono ultrasonico** (periodo 0 o 1, tono acceso): è rumore a metà volume; prima la voce veniva scartata.
+
+**strict.py**: per questi chip le colonne si danno con la numerazione della vista.
 
 ## 3. Cosa si sente e da cosa viene
 

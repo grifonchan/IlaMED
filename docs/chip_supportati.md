@@ -21,7 +21,7 @@ vengono dal codice; macchine, conversione e limiti da `tools/chipdoc.ini`.
 | YM3812 | OPL2 9ch 2-op FM | 9 | arcade Toaplan, Data East; schede AdLib e Sound Blaster | sì | sì, anche la modalità ritmica | suona dal vivo, 9 voci | — |
 | YM3526 | OPL 9 canali 2-op FM | 9 | arcade anni '80 (Bubble Bobble, Terra Cresta) | sì | sì, come YM3812 | no (c'è lo YM3812) | suonato con il core dello YM3812 |
 | Y8950 | OPL con ADPCM | 9 | MSX-Audio | sì | sì: FM come YM3812, ADPCM come sample | no | l'ADPCM alimentato dalla CPU (senza ROM/RAM dei campioni) non si converte |
-| YMF262 | OPL3, FM | 18 | Sound Blaster Pro 2 e 16 | sì | sì: i due banchi come due YM3812, con le 8 forme d'onda, i 4 operatori e lo stereo | no | due YMF262: si converte il primo; non provato insieme ad altri OPL nello stesso file |
+| YMF262 | OPL3, FM | 18 | Sound Blaster Pro 2 e 16 | sì | sì: i due banchi come due YM3812, con le 8 forme d'onda, i 4 operatori e lo stereo | no | un OPL3 insieme a un altro OPL nello stesso file: si converte solo l'altro (o solo l'OPL3, se l'altro è un YM2413) |
 
 ## PSG
 

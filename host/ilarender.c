@@ -490,7 +490,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
         printf("  %-18s notes %5d  %s\n", r.chan[i].name, r.chan[i].notes, r.chan[i].track >= 0 ? "-> track" : "(not converted)");
     for (i = 0; i < r.nchan; i++)             /* for scripts: chip, instance, channel, track, notes */
         if (getenv("ILA_CHANMAP")) printf("MAP %d %d %d %d %d %s\n", r.chan[i].chip, r.chan[i].inst, r.chan[i].ch, r.chan[i].track, r.chan[i].notes, r.chan[i].name);
-    if (getenv("ILA_CHANMAP")) for (i = 0; i < VC_COUNT; i++) if (v.clock[i]) printf("GAIN %d %d\n", i, vgmplay_chip_gain(&v, (VgmChip)i));
+    if (getenv("ILA_CHANMAP")) for (i = 0; i < VC_COUNT; i++) if (v.clock[i]) printf("GAIN %d %d\n", i, vgmplay_chip_gain(&v, (VgmChip)i, 0));
     if (ok) ok = ilmd_save(s, out);
     song_free(s);
     vgm_free(&v);

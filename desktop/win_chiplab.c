@@ -294,10 +294,11 @@ static void lab_draw(DWin *w, Rect r)
     }
     y += fh + 6;
     no = chiplab_op_params(lab.patch.chip, &op, &ops);
+    ops = chiplab_operators(&lab.patch, ops);
     if (no) {
         int cx = r.x + 6 + 6 * fw;
         for (k = 0; k < ops; k++) { snprintf(buf, sizeof(buf), " OP%d", k + 1); ui_text(cx + k * 5 * fw, y, PEN_BLACK, -1, buf); }
-        if (ops == 4) {
+        if (ops == 4 && lab.patch.chip != CHIP_YM3812) {
             static const char *alg[8] = { "1>2>3>4", "(1+2)>3>4", "(1+(2>3))>4", "((1>2)+3)>4",
                                           "(1>2)+(3>4)", "1>(2+3+4)", "(1>2)+3+4", "1+2+3+4" };
             snprintf(buf, sizeof(buf), "Alg %d: %s", lab.patch.u.fm.alg & 7, alg[lab.patch.u.fm.alg & 7]);

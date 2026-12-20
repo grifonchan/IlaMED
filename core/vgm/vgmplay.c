@@ -95,6 +95,7 @@ static double overall_factor(const VgmFile *v)
     uint32_t tot = 0;
     double f = 1.0;
     int c;
+    if (v->orig) v = v->orig;
     for (c = 0; c < VC_COUNT; c++) {
         uint32_t per;
         int n;
@@ -145,7 +146,16 @@ static int header_volume(const VgmFile *v, int id, int inst)
 
 static int gain_of(const VgmFile *v, int c, int inst, double norm)
 {
-    double g = chip_lvl[c].base * norm / (v->dual[c] || (c == VC_Y8950 && v->opl_half) ? 2 : 1);
+    double g;
+    if (v->orig) {                  /* a view: an OPL plays at the level of the chip it stands for */
+        if (IS_OPL(c)) {
+            int pair = c == VC_YM3526;
+            c = v->src_chip[pair][inst];
+            inst = v->src_inst[pair][inst];
+        }
+        v = v->orig;
+    }
+    g = chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1);
     /* K007232, extra header (chip 0x2A). A relative volume is the board's level of each chip against the full
      * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
      * YM2151. An absolute one replaces the chip's 0x100 */
@@ -157,9 +167,9 @@ static int gain_of(const VgmFile *v, int c, int inst, double norm)
     return (int)(g + 0.5);
 }
 
-int vgmplay_chip_gain(const VgmFile *v, VgmChip c)
+int vgmplay_chip_gain(const VgmFile *v, VgmChip c, int inst)
 {
-    return c < VC_COUNT ? gain_of(v, c, 0, overall_factor(v)) : 256;
+    return c < VC_COUNT ? gain_of(v, c, inst, overall_factor(v)) : 256;
 }
 
 int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
@@ -181,7 +191,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             VgmPlayChip *pc = &p->chip[c][i];
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
             /* OKIM6295: pin 7; SID: the 8580 */
-            if (c == VC_YM3812 && v->opl3) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
+            if (vgm_is_opl3(v, c)) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
             else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }

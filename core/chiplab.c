@@ -168,6 +168,7 @@ static const LabParam g_opn_nolfo[] = {
 static const LabParam g_opl[] = {
     { "Conn", PG(u.opl.con), 0, 1, LP_U8 }, { "FB", PG(u.opl.fb), 0, 7, LP_U8 },
     { "Detune", PG(detune), -64, 63, LP_S8 },
+    { "4op", PG(u.opl.four), 0, 1, LP_U8 },  { "Conn2", PG(u.opl.con2), 0, 1, LP_U8 },     /* an OPL3 voice */
 };
 static const LabParam g_ay[] = {
     { "Volume", PG(volume), 0, 15, LP_U8 },        { "Tone", PG(u.psg.tone), 0, 1, LP_U8 },
@@ -205,7 +206,7 @@ static const LabParam o_opl[] = {
     { "AR", PL(ar), 0, 15, LP_U8 }, { "DR", PL(dr), 0, 15, LP_U8 }, { "SL", PL(sl), 0, 15, LP_U8 },
     { "RR", PL(rr), 0, 15, LP_U8 }, { "TL", PL(tl), 0, 63, LP_U8 }, { "KSL", PL(ksl), 0, 3, LP_U8 },
     { "MUL", PL(mul), 0, 15, LP_U8 }, { "KSR", PL(ksr), 0, 1, LP_U8 }, { "EGT", PL(egt), 0, 1, LP_U8 },
-    { "VIB", PL(vib), 0, 1, LP_U8 }, { "AM", PL(am), 0, 1, LP_U8 }, { "WS", PL(ws), 0, 3, LP_U8 },
+    { "VIB", PL(vib), 0, 1, LP_U8 }, { "AM", PL(am), 0, 1, LP_U8 }, { "WS", PL(ws), 0, 7, LP_U8 },     /* 4-7: OPL3 */
 };
 
 #define N(a) (int)(sizeof(a) / sizeof(a[0]))
@@ -234,11 +235,16 @@ int chiplab_op_params(ChipType t, const LabParam **out, int *ops)
     }
 }
 
+int chiplab_operators(const ChipPatch *p, int ops)
+{
+    return p->chip == CHIP_YM3812 && p->u.opl.four ? 4 : ops;
+}
+
 static uint8_t *param_ptr(ChipPatch *p, const LabParam *pr, int op)
 {
     uint8_t *base;
     if (op < 0) base = (uint8_t *)p;
-    else if (p->chip == CHIP_YM3812) base = (uint8_t *)&p->u.opl.op[op & 1];
+    else if (p->chip == CHIP_YM3812) base = (uint8_t *)&p->u.opl.op[op & 3];
     else base = (uint8_t *)&p->u.fm.op[op & 3];
     return base + pr->off;
 }
@@ -258,6 +264,11 @@ void chiplab_set(ChipPatch *p, const LabParam *pr, int op, int val)
     uint8_t *q = param_ptr(p, pr, op);
     if (val < pr->min) val = pr->min;
     if (val > pr->max) val = pr->max;
+    /* a voice made four-operator with an empty second pair would be silent: it starts as a copy of the first */
+    if (p->chip == CHIP_YM3812 && op < 0 && q == &p->u.opl.four && val && !p->u.opl.op[2].ar && !p->u.opl.op[3].ar) {
+        p->u.opl.op[2] = p->u.opl.op[0];
+        p->u.opl.op[3] = p->u.opl.op[1];
+    }
     switch (pr->type) {
     case LP_S8: *(int8_t *)q = (int8_t)val; break;
     case LP_U16: { uint16_t v = (uint16_t)val; memcpy(q, &v, 2); break; }

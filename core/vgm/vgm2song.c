@@ -37,7 +37,7 @@ typedef struct {
     uint8_t  regs[39];          /* OPL drum: registers of channels 7-9 */
 } PcmSmp;
 #define MAX_PCM 255
-typedef struct { uint32_t t; uint8_t chan; int8_t vol; uint8_t pg; } VolEv;
+typedef struct { uint32_t t; uint8_t chan; int8_t vol; uint8_t pg, stop; } VolEv;   /* stop: nothing is heard from here, a release neither */
 /* where a chip plays a voice: pan -16..16, and pg, the note volume's share (of 64) that gives the voice the chip's
  * level: the mixer plays a voice on one side twice as loud there, a chip that switches the other side off does not */
 typedef struct { uint32_t t; uint8_t chan; int8_t pan; uint8_t on; } PanEv;
@@ -50,6 +50,7 @@ typedef struct {
     double hz;
     double fp;                /* midi pitch (with fraction) of what sounds */
     int pdirty, pan, pg;      /* its pan registers were written; the pan and its share of the volume (PanEv) */
+    int tail;                 /* OPL: a note was started and its release may still be heard */
 } ChState;
 
 typedef struct {
@@ -60,8 +61,8 @@ typedef struct {
     uint32_t env_t0[3][2];          /* AY, YM2203 SSG, YM2610 SSG: when the envelope was restarted */
     int      env_used;
     uint8_t  opm_key[2][8];         /* slots keyed on (no register is free for this) */
-    uint8_t  opl[2][256];
-    uint8_t  opl_key[2][9];         /* key-on bit per channel (0xF0+ are wave selects) */
+    uint8_t  opl[4][256];           /* by unit: the YM3812 pair, then the second OPL3's (YM3526 in the view) */
+    uint8_t  opl_key[4][9];         /* key-on bit per channel (0xF0+ are wave selects) */
     uint8_t  ay[2][16];
     uint16_t sn_per[2][4];
     uint8_t  sn_att[2][4], sn_latch[2], sn_lvol[2], sn_noise[2];
@@ -106,7 +107,7 @@ typedef struct {
     uint8_t  oki_pending[2][4];      /* phrase to start, att in high nibble */
     uint8_t  oki_att[2][4];
     uint8_t *dac; uint32_t dac_len, dac_pos;
-    uint8_t  opl_bd[2];              /* last rhythm register */
+    uint8_t  opl_bd[4];              /* last rhythm register */
     uint8_t  y8950[2][32];           /* the Y8950's ADPCM registers */
     uint8_t  fm_top[VC_COUNT];       /* FM: the attenuation (0.75 dB steps) of the loudest voice of the song: the notes' 64 */
     uint8_t  psg_top[VC_COUNT];      /* AY, SSG: the highest volume the song uses */
@@ -138,10 +139,12 @@ static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
         i->chip = c; i->inst = (uint8_t)inst; i->ch = (uint8_t)ch; i->track = -1;
         if (x->v->dual[c]) snprintf(i->name, sizeof(i->name), "%s#%d ch%d", chname(c), inst + 1, ch + 1);
         else snprintf(i->name, sizeof(i->name), "%s ch%d", chname(c), ch + 1);
-        if (c == VC_YM3812 && ch >= 9) {
+        if (IS_OPL(c) && ch >= 9) {
             static const char *const drum[5] = { "bass drum", "snare", "tom", "cymbal", "hi-hat" };
-            snprintf(i->name, sizeof(i->name), "%s %s", x->v->opl3 ? chname(VC_YMF262) : (x->v->opll >> inst) & 1 ? chname(VC_YM2413) : chname(c), drum[ch - 9]);
-        } else if (c == VC_YM3812 && x->v->opl3) snprintf(i->name, sizeof(i->name), "%s ch%d", chname(VC_YMF262), inst * 9 + ch + 1);
+            snprintf(i->name, sizeof(i->name), "%s%s %s", vgm_is_opl3(x->v, c) ? chname(VC_YMF262) : (x->v->opll >> inst) & 1 ? chname(VC_YM2413) : chname(c),
+                     x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", drum[ch - 9]);
+        } else if (vgm_is_opl3(x->v, c)) snprintf(i->name, sizeof(i->name), "%s%s ch%d", chname(VC_YMF262),
+                                                  x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", inst * 9 + ch + 1);
         else if (c == VC_YM3812 && ((x->v->opll >> inst) & 1)) snprintf(i->name, sizeof(i->name), "%s ch%d", chname(VC_YM2413), ch + 1);
         else if (c == VC_Y8950) snprintf(i->name, sizeof(i->name), "%s ADPCM", chname(c));
         else if ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && ch >= 6 && ch < 9)
@@ -366,41 +369,44 @@ static void on_write(Ctx *x, const VgmEvent *e)
             if (i >= 0) x->st[i].dirty = 1;
         }
         break;
-    case VC_YM3812:
-        x->opl[in][r] = (uint8_t)val;
+    case VC_YM3812: case VC_YM3526: {
+        const VgmChip oc = (VgmChip)e->chip;
+        const int u = OPL_UNIT(oc, in);
+        x->opl[u][r] = (uint8_t)val;
         /* OPL3: the second channel of a four-operator pair has no note of its own */
-        if (x->v->opl3 && r >= 0xA3 && r <= 0xB5 && (r & 15) >= 3 && (r & 15) <= 5 && (x->opl[in][3] >> ((r & 15) - 3)) & 1) break;
-        if (x->v->opl3 && r >= 0xC0 && r <= 0xC8) {
+        if (vgm_is_opl3(x->v, oc) && r >= 0xA3 && r <= 0xB5 && (r & 15) >= 3 && (r & 15) <= 5 && (x->opl[u][3] >> ((r & 15) - 3)) & 1) break;
+        if (vgm_is_opl3(x->v, oc) && r >= 0xC0 && r <= 0xC8) {
             int k;
-            mark_pan(x, VC_YM3812, in, r - 0xC0);
-            for (k = 9; k < 14; k++) mark_pan(x, VC_YM3812, in, k);
+            mark_pan(x, oc, in, r - 0xC0);
+            for (k = 9; k < 14; k++) mark_pan(x, oc, in, k);
         }
         /* a YM2413 driver shapes its notes with the volume register: follow it while the note sounds (a
          * YM3812's own level writes are not followed: its conversions stay as they are) */
         if (((x->v->opll >> in) & 1) && r >= 0x40 && r < 0x56 && (r & 7) >= 3 && (r & 7) < 6) {
-            int i = x->key[VC_YM3812][in][(r - 0x40) / 8 * 3 + (r & 7) - 3] - 1;
+            int i = x->key[oc][in][(r - 0x40) / 8 * 3 + (r & 7) - 3] - 1;
             if (i >= 0) x->st[i].dirty = 1;
         }
         if (r >= 0xB0 && r <= 0xB8) {
             int c = r - 0xB0;
-            if (val & 0x20) mark(x, VC_YM3812, in, c, !(x->opl_key[in][c] & 0x20) ? 1 : 0);
-            else { int i = x->key[VC_YM3812][in][c] - 1; if (i >= 0) x->st[i].dirty = 1; }
-            if (c == 6) { int i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }      /* the bass drum's pitch */
-            x->opl_key[in][c] = (uint8_t)(val & 0x20);
+            if (val & 0x20) mark(x, oc, in, c, !(x->opl_key[u][c] & 0x20) ? 1 : 0);
+            else { int i = x->key[oc][in][c] - 1; if (i >= 0) x->st[i].dirty = 1; }
+            if (c == 6) { int i = x->key[oc][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }      /* the bass drum's pitch */
+            x->opl_key[u][c] = (uint8_t)(val & 0x20);
         } else if (r >= 0xA0 && r <= 0xA8) {
-            int i = x->key[VC_YM3812][in][r - 0xA0] - 1;
+            int i = x->key[oc][in][r - 0xA0] - 1;
             if (i >= 0) x->st[i].dirty = 1;
-            if (r == 0xA6) { i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }
+            if (r == 0xA6) { i = x->key[oc][in][9] - 1; if (i >= 0) x->st[i].dirty = 1; }
         }
         if (r == 0xBD) {                             /* rhythm mode: five drums, channels 10-14 */
             int k;
             for (k = 0; k < 5; k++)
-                if ((val & 0x20) && (val & (0x10 >> k)) && !((x->opl_bd[in] & 0x20) && (x->opl_bd[in] & (0x10 >> k))))
-                    mark(x, VC_YM3812, in, 9 + k, 1);
-            if (!((val & 0x20) && (val & 0x10))) { int i = x->key[VC_YM3812][in][9] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = 0; } }
-            x->opl_bd[in] = (uint8_t)val;
+                if ((val & 0x20) && (val & (0x10 >> k)) && !((x->opl_bd[u] & 0x20) && (x->opl_bd[u] & (0x10 >> k))))
+                    mark(x, oc, in, 9 + k, 1);
+            if (!((val & 0x20) && (val & 0x10))) { int i = x->key[oc][in][9] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = 0; } }
+            x->opl_bd[u] = (uint8_t)val;
         }
         break;
+    }
     case VC_Y8950:
         if (r >= 32) break;
         x->y8950[in][r] = (uint8_t)val;
@@ -630,6 +636,10 @@ static void ay_eval(const Ctx *x, VgmChip chip, const uint8_t *R, int c, uint32_
     int tone = !((R[7] >> c) & 1), noise = !((R[7] >> (3 + c)) & 1);
     int vol = (vreg & 0x10) ? 15 : (vreg & 15);
     double l;
+    /* noise through a tone too high to hear (period 0 or 1): the chip gives the noise at half its level. Drivers leave
+     * the tone on like this for their drums */
+    int half = tone && noise && per <= 1;
+    if (half) tone = 0;
     chippatch_default(&ev->p, CHIP_AY8910);
     ev->audible = vol > 0 && (tone || noise) && (!tone || per > 0);
     l = psg_vol(x, chip, vol, &ev->p.volume);
@@ -637,6 +647,7 @@ static void ay_eval(const Ctx *x, VgmChip chip, const uint8_t *R, int c, uint32_
     ev->vol = (int)(l + 0.5);
     if (ev->vol > 64) ev->vol = 64;
     if (vol && !(vreg & 0x10) && !ev->vol) ev->vol = 1;
+    if (half && ev->vol) ev->vol = (ev->vol + 1) / 2;
     ev->hz = tone && per ? clock / (16.0 * per) : 0;
     ev->p.u.psg.tone = (uint8_t)tone; ev->p.u.psg.noise = (uint8_t)noise;
     ev->p.u.psg.noise_period = noise ? (uint8_t)(R[6] & 31) : 0;
@@ -967,21 +978,21 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         ev->vol = fm_norm(f, 0, x->fm_top[ch->chip]);
         break;
     }
-    case VC_YM3812: {
+    case VC_YM3812: case VC_YM3526: {
         static const int opoff[9] = { 0, 1, 2, 8, 9, 10, 16, 17, 18 };
-        const uint8_t *R = x->opl[in];
+        const uint8_t *R = x->opl[OPL_UNIT(ch->chip, in)];
         int bd = c == 9, fnum, block;                       /* the bass drum: channel 7, keyed by the rhythm register */
         OplPatch *o;
         if (bd) c = 6;
         fnum = ((R[0xB0 + c] & 3) << 8) | R[0xA0 + c]; block = (R[0xB0 + c] >> 2) & 7;
         ev->audible = bd ? (R[0xBD] & 0x30) == 0x30 : (R[0xB0 + c] & 0x20) != 0;
-        if (x->v->opl3 && c >= 3 && c < 6 && ((R[3] >> (c - 3)) & 1)) ev->audible = 0;
+        if (vgm_is_opl3(x->v, ch->chip) && c >= 3 && c < 6 && ((R[3] >> (c - 3)) & 1)) ev->audible = 0;
         ev->hz = fnum * (clock / 72.0) / (double)(1 << (20 - block));
         ev->blk = block + 1;
         chippatch_default(&ev->p, CHIP_YM3812);
         o = &ev->p.u.opl;
         o->con = R[0xC0 + c] & 1; o->fb = (R[0xC0 + c] >> 1) & 7;
-        if (x->v->opl3 && !bd && c < 3 && ((R[3] >> c) & 1)) { o->four = 1; o->con2 = R[0xC0 + c + 3] & 1; }
+        if (vgm_is_opl3(x->v, ch->chip) && !bd && c < 3 && ((R[3] >> c) & 1)) { o->four = 1; o->con2 = R[0xC0 + c + 3] & 1; }
         for (k = 0; k < (o->four ? 4 : 2); k++) {
             int s = opoff[c + (k & 2 ? 3 : 0)] + (k & 1) * 3;
             OplOp *op = &o->op[k];
@@ -990,7 +1001,7 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
             op->ksl = R[0x40 + s] >> 6; op->tl = R[0x40 + s] & 63;
             op->ar = R[0x60 + s] >> 4; op->dr = R[0x60 + s] & 15;
             op->sl = R[0x80 + s] >> 4; op->rr = R[0x80 + s] & 15;
-            op->ws = R[0xE0 + s] & (x->v->opl3 ? 7 : 3);
+            op->ws = R[0xE0 + s] & (vgm_is_opl3(x->v, ch->chip) ? 7 : 3);
         }
         if (bd && o->con) { o->con = 0; o->fb = 0; o->op[0].tl = 63; }     /* a drum's first operator never sounds by itself */
         if (bd) {                                           /* and plays twice as loud as a melodic voice */
@@ -1580,7 +1591,7 @@ static void start_note(Ctx *x, int ci, uint32_t t, const Eval *ev)
     n->fp = (float)hz_to_fmidi(ev->hz); s->fp = n->fp;
     n->lvl0 = (uint8_t)ev->lvl0; n->dly = (uint16_t)ev->dly; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg;
     s->note = x->nnotes++;
-    s->on = 1; s->vol = ev->vol; s->hz = ev->hz;
+    s->on = 1; s->tail = 1; s->vol = ev->vol; s->hz = ev->hz;
     x->info[ci].notes++;
 }
 
@@ -1594,6 +1605,7 @@ static void add_vol(Ctx *x, int ci, uint32_t t, int vol)
     }
     x->vols[x->nvols].t = t; x->vols[x->nvols].chan = (uint8_t)ci; x->vols[x->nvols].vol = (int8_t)vol;
     x->vols[x->nvols].pg = (uint8_t)x->st[ci].pg;
+    x->vols[x->nvols].stop = 0;
     x->nvols++;
     x->st[ci].vol = vol;
 }
@@ -1615,10 +1627,10 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
         else bits = x->opn[in][0][0x11] >> 6;
         *l = bits & 2 ? 64 : 0; *r = bits & 1 ? 64 : 0;
         break;
-    case VC_YM3812:                                                              /* an OPL3 bank */
-        if (!x->v->opl3) break;
+    case VC_YM3812: case VC_YM3526:                                              /* an OPL3 bank */
+        if (!vgm_is_opl3(x->v, ch->chip)) break;
         if (c >= 9) c = c == 9 ? 6 : c == 10 || c == 13 ? 7 : 8;
-        bits = x->opl[in][0xC0 + c] >> 4;
+        bits = x->opl[OPL_UNIT(ch->chip, in)][0xC0 + c] >> 4;
         *l = bits & 1 ? 64 : 0; *r = bits & 2 ? 64 : 0;
         break;
     case VC_YM2151:                                                              /* the other way round */
@@ -1719,7 +1731,7 @@ static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_Y8950 || c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND || c->chip == VC_K007232 ||
            (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
-           (c->chip == VC_YM3812 && c->ch > 9);        /* the bass drum is an FM voice */
+           (IS_OPL(c->chip) && c->ch > 9);        /* the bass drum is an FM voice */
 }
 
 static int find_smp(Ctx *x, VgmChip chip, int inst, uint32_t start, uint32_t end, uint32_t loop, uint32_t param, double rate)
@@ -1790,14 +1802,14 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
     double rate = 0;
     if (st->keyon < 0) { end_note(x, ci, t); st->keyon = 0; return; }
     switch (ch->chip) {
-    case VC_YM3812: {
+    case VC_YM3812: case VC_YM3526: {
         /* a drum is the chip's own sound with these registers: one sample per setting,
          * the level of its operator becomes the note volume */
         static const uint8_t slot[6] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15 };
         static const uint8_t base[5] = { 0x20, 0x40, 0x60, 0x80, 0xE0 };
         static const uint8_t level_slot[5] = { 3, 4, 2, 5, 1 };       /* BD, SD, TOM, TC, HH */
         static const uint8_t parent[5] = { 0, 1, 2, 2, 1 };
-        const uint8_t *R = x->opl[in];
+        const uint8_t *R = x->opl[OPL_UNIT(ch->chip, in)];
         uint8_t regs[39];
         uint32_t h = 2166136261u;
         int k = c - 9, b, s, tl;
@@ -1810,7 +1822,7 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         for (s = 0; s < 6; s++) if (s % 3 != parent[k] && !((k == 3 || k == 4) && s % 3)) for (b = 0; b < 5; b++) regs[b * 6 + s] = 0;
         for (s = 0; s < 3; s++) if (s != parent[k] && !((k == 3 || k == 4) && s)) regs[30 + s] = regs[33 + s] = regs[36 + s] = 0;
         for (b = 0; b < 39; b++) h = (h ^ regs[b]) * 16777619u;
-        si = find_smp(x, VC_YM3812, in, h, h + 1, ~0u, (uint32_t)k, 44100);
+        si = find_smp(x, (VgmChip)ch->chip, in, h, h + 1, ~0u, (uint32_t)k, 44100);
         if (si >= 0) memcpy(x->smp[si].regs, regs, sizeof(regs));
         vol = tl_to_vol(tl, 0.75);
         break;
@@ -2135,10 +2147,11 @@ static void extract_pcm(Ctx *x)
                                   &x->rom_oki[p->inst], CHIPROM_MAIN, setup_oki, p, n * 2 + 64, &p->srate);
             p->len = p->data ? (n * 2 + 64 < p->srate * 10 ? n * 2 + 64 : p->srate * 10) : 0;
             break;
-        case VC_YM3812:
-            p->data = render_core(v->opl3 ? CHIP_CORE_OPL3BANK : CHIP_YM3812, v->clock[VC_YM3812] * (v->opl3 ? 4 : 1),
+        case VC_YM3812: case VC_YM3526:
+            p->data = render_core(vgm_is_opl3(v, p->chip) ? CHIP_CORE_OPL3BANK : CHIP_YM3812, v->clock[p->chip] * (vgm_is_opl3(v, p->chip) ? 4 : 1),
                                   &x->rom_oki[0], CHIPROM_MAIN, setup_drum, p, 44100, &p->srate);
             p->len = p->data ? (44100 < p->srate * 10 ? 44100 : p->srate * 10) : 0;
+            if (vgm_is_opl3(v, p->chip)) for (n = 0; n < p->len; n++) p->data[n] /= 2;     /* as the chip patches */
             p->rate = p->srate;
             break;
         case VC_Y8950: {
@@ -2208,6 +2221,12 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         if (is_pcm_chan(&x->info[ci])) { pcm_settle(x, ci, t); continue; }
         if (!eval_channel(x, ci, &ev)) { s->keyon = 0; continue; }
         fm = chip_info(ev.p.chip)->family == CHIPFAM_FM || ev.p.chip == CHIP_SID;    /* key on / key off notes */
+        /* a YM2413 frequency of next to nothing (block 0, F-number 10 at most): how some drivers rest, the key still down.
+         * The chip is silent; a note or a release here would not be */
+        if (IS_OPL(chip) && ((x->v->opll >> x->info[ci].inst) & 1) && x->info[ci].ch < 9 && ev.hz < 1.0) {
+            ev.audible = 0;
+            if (s->tail) { int n0 = x->nvols; add_vol(x, ci, t, 0); if (x->nvols > n0) x->vols[n0].stop = 1; s->tail = 0; }
+        }
         if (s->keyon && ev.audible) start_note(x, ci, t, &ev);
         else if (!ev.audible) { if (s->on) { int ni = s->note; end_note(x, ci, t); if (ni >= 0) x->notes[ni].t1 += ev.end_delay; } }
         else if (!s->on) { if (!fm) start_note(x, ci, t, &ev); }
@@ -2241,7 +2260,7 @@ static void find_fm_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 {
     static uint8_t R[VC_COUNT][2][2][256];      /* chip, instance, port */
     static uint8_t on[VC_COUNT][2][9];
-    static const VgmChip fm[6] = { VC_YM2151, VC_YM3812, VC_YM2203, VC_YM2608, VC_YM2610, VC_YM2612 };
+    static const VgmChip fm[7] = { VC_YM3526, VC_YM2151, VC_YM3812, VC_YM2203, VC_YM2608, VC_YM2610, VC_YM2612 };
     uint32_t i, since = 0;
     int c, dirty = 0;
     memset(R, 0, sizeof R); memset(on, 0, sizeof on);
@@ -2251,19 +2270,19 @@ static void find_fm_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         int in, r, p, k;
         if (e && e->time >= end) e = NULL;
         if (dirty && (!e || e->time > since + 88)) {     /* a burst of writes is over (the levels inside it are no one's) */
-            for (c = 0; c < 6; c++) for (in = 0; in < 2; in++) for (k = 0; k < 9; k++) {
+            for (c = 0; c < 7; c++) for (in = 0; in < 2; in++) for (k = 0; k < 9; k++) {
                 VgmChip ch = fm[c];
                 int a;
                 if (on[ch][in][k] != 2) continue;
                 on[ch][in][k] = 1;
                 if (since < start) continue;
                 if (ch == VC_YM2151) a = fm_atten(&R[ch][in][0][0x60 + k], 8, R[ch][in][0][0x20 + k], 0);
-                else if (ch == VC_YM3812) {
+                else if (IS_OPL(ch)) {
                     static const int off[9] = { 0, 1, 2, 8, 9, 10, 16, 17, 18 };
                     int m = R[ch][in][0][0x40 + off[k]] & 63;
                     a = R[ch][in][0][0x43 + off[k]] & 63;
                     if ((R[ch][in][0][0xC0 + k] & 1) && m < a) a = m;
-                    if (v->opl3 && k < 6 && ((R[ch][in][0][3] >> (k % 3)) & 1)) {      /* a four-operator pair */
+                    if (vgm_is_opl3(v, ch) && k < 6 && ((R[ch][in][0][3] >> (k % 3)) & 1)) {      /* a four-operator pair */
                         OplPatch p4;
                         int q, car;
                         if (k >= 3) continue;
@@ -2279,8 +2298,8 @@ static void find_fm_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         }
         if (!e) break;
         if (e->kind != VE_WRITE) continue;
-        for (c = 0; c < 6 && fm[c] != (VgmChip)e->chip; c++) ;
-        if (c == 6) continue;
+        for (c = 0; c < 7 && fm[c] != (VgmChip)e->chip; c++) ;
+        if (c == 7) continue;
         c = e->chip; in = e->inst & 1; r = e->reg & 255; p = c == VC_YM2608 || c == VC_YM2610 || c == VC_YM2612 ? e->port & 1 : 0;
         R[c][in][p][r] = (uint8_t)e->val;
         if (!dirty) { dirty = 1; since = e->time; }
@@ -2288,7 +2307,7 @@ static void find_fm_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         if (c == VC_YM2151) {
             if (r == 8) on[c][in][e->val & 7] = e->val & 0x78 ? 2 : 0;
             else if (((r >= 0x60 && r < 0x80) || (r >= 0x20 && r < 0x28)) && on[c][in][r & 7]) on[c][in][r & 7] = 2;
-        } else if (c == VC_YM3812) {
+        } else if (IS_OPL(c)) {
             if (r >= 0xB0 && r < 0xB9) on[c][in][r - 0xB0] = e->val & 0x20 ? 2 : 0;
             else if ((r >= 0x40 && r < 0x56) || (r >= 0xC0 && r < 0xC9)) { for (k = 0; k < 9; k++) if (on[c][in][k]) on[c][in][k] = 2; }
         } else if (r == 0x28 && !p) {
@@ -2301,7 +2320,7 @@ static void find_fm_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 static void find_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
 {
     uint32_t i;
-    uint8_t tl[2] = { 63, 63 };
+    uint8_t tl[4] = { 63, 63, 63, 63 };
     int top = 63;
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
@@ -2312,8 +2331,8 @@ static void find_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
             int l = e->val & 0x10 ? 15 : e->val & 15;
             if (l > x->psg_top[c]) x->psg_top[c] = (uint8_t)l;
         } else if (c == VC_YM3812 || c == VC_YM3526) {
-            if (e->reg == 0x53) tl[e->inst & 1] = e->val & 63;
-            if (e->reg == 0xBD && (e->val & 0x30) == 0x30 && e->time >= start && tl[e->inst & 1] < top) top = tl[e->inst & 1];
+            if (e->reg == 0x53) tl[OPL_UNIT(c, e->inst & 1)] = e->val & 63;
+            if (e->reg == 0xBD && (e->val & 0x30) == 0x30 && e->time >= start && tl[OPL_UNIT(c, e->inst & 1)] < top) top = tl[OPL_UNIT(c, e->inst & 1)];
         }
     }
     x->bd_over = 2.0 * ila_exp2(-(top * 0.75) / 6.0206);
@@ -2533,11 +2552,12 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_OKIM6295: db = 5.8; break;
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
     case VC_YM2608:   db = 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip */
-    case VC_YM3812:   if (c->ch > 9) db = 5.9; break;                    /* drums; the bass drum is an FM voice */
+    case VC_YM3812: case VC_YM3526: if (c->ch > 9) db = 5.9; break;                    /* drums; the bass drum is an FM voice */
     case VC_YM2610:   if (c->ch == 15) db = 6.8; else if (c->ch >= 9) db = 1.2; break;   /* ADPCM */
     default: break;
     }
-    return vgmplay_chip_gain(v, c->chip) / 256.0 * ila_exp2(db / 6.0206);
+    if (vgm_is_opl3(v, c->chip)) db += 6.02;           /* ymfm plays an OPL3 at twice an OPL2's level */
+    return vgmplay_chip_gain(v, c->chip, v->orig && IS_OPL(c->chip) ? c->inst : 0) / 256.0 * ila_exp2(db / 6.0206);
 }
 
 /* the loudest track stays at 64 and the song's mix gain brings the whole to the original level */
@@ -2548,12 +2568,15 @@ static void balance_tracks(const VgmFile *v, const Ctx *x, const int *chan_track
     for (ci = 0; ci < x->nchan; ci++) {
         if (chan_track[ci] < 0) continue;
         g[ci] = channel_gain(v, &x->info[ci]);
-        if (x->info[ci].chip == VC_YM3812 && x->info[ci].ch == 9) g[ci] *= x->bd_over;
-        else if (x->info[ci].chip == VC_YM2151 || x->info[ci].ch < (x->info[ci].chip == VC_YM3812 ? 9 : x->info[ci].chip == VC_YM2203 ? 3 : 6))
+        if (IS_OPL(x->info[ci].chip) && x->info[ci].ch == 9) g[ci] *= x->bd_over;
+        else if (x->info[ci].chip == VC_YM2151 || x->info[ci].ch < (IS_OPL(x->info[ci].chip) ? 9 : x->info[ci].chip == VC_YM2203 ? 3 : 6))
             g[ci] *= ila_exp2(-(x->fm_top[x->info[ci].chip] * 0.75) / 6.0206);      /* 0 for the other chips */
         if (g[ci] > top) top = g[ci];
     }
     if (top <= 0) return;
+    /* the mix gain stops at 800%: past that the whole tune came out quieter (6 dB on a YM2413 with drums), while the
+     * tracks still had room. Now they use it, and only the channel that asked for more than 800% stays short */
+    if (top > 8.0) top = 8.0;
     mg = (int)(top * 100.0 + 0.5);
     song->mix_gain = (uint16_t)(mg < 1 ? 1 : mg > 800 ? 800 : mg);
     for (ci = 0; ci < x->nchan; ci++) {
@@ -3282,6 +3305,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
     uint32_t beat = 0, beat_ph = 0;
     static float vsum[MAX_INSTR][4];
     int32_t *vfrom = NULL;                 /* notes whose pitch changes are a vibrato, played by an effect */
+    uint8_t *stopped = NULL;               /* per row and track: a VolEv's stop, no release tail past it */
     uint32_t *ktime = NULL;                   /* per row and track: key-on + 1, key-off (output samples) */
     uint8_t *klvl = NULL;                     /* per row and track: a SID note's envelope level + 1 at its gate-on */
     int8_t *pan = NULL;                       /* per row and track: the pan of what sounds there */
@@ -3519,14 +3543,18 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                 if (ncl > no) snprintf(in->name, sizeof(in->name), "%.15s %d-%d", x->pat[k].name, lo, hi);
                 {   /* as long as the longest note needs: a sample played higher than it was
                      * rendered is used up faster. A few long notes can hold most of a part's
-                     * time, so no percentile; at most 4 s */
+                     * time, so no percentile; 4 s, or for FM up to 16 (looped if it stands still) */
                     uint32_t q, ms = 120;
                     for (q = 0; q < (uint32_t)x->nnotes; q++) {
                         const Note *m = &x->notes[q];
                         double d;
                         if (chan_track[m->chan] < 0 || CAND(m) != k || m->midi < lo || m->midi > hi) continue;
                         d = (m->t1 - m->t0) * ila_exp2((m->midi - in->chip_note) / 12.0) / 44.1 + 30;
-                        if (d > ms) ms = d > 4000 ? 4000u : (uint32_t)d;
+                        if (d > ms) ms = d > 16000 ? 16000u : (uint32_t)d;
+                    }
+                    if (ms > FM_LOOP_MS) {          /* room for the decay and a loop; the small and non-FM ones as before */
+                        if (o->loop_ms > 0 || chip_info(in->patch.chip)->family != CHIPFAM_FM) ms = FM_LOOP_MS;
+                        else if (ms < 8000) ms = 8000;
                     }
                     in->chip_hold_ms = (uint16_t)ms;
                 }
@@ -3572,6 +3600,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                     uint32_t rq = smp_rate_for(&in->smp, rmax, o->quality >= 2 ? 16000 : 22050);
                     if (rq < rmax) { in->chip_rate = rq; instr_render_chip(in, rq, 1); }
                 }
+                if (in->smp.loop_len) loop_at[ni] = (double)in->smp.loop_start / (in->chip_rate ? in->chip_rate : rmax);
             }
         }
         r->instruments = ni;
@@ -3732,7 +3761,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
         const PitchEv **list = (const PitchEv **)malloc(((size_t)x->npits + 1) * sizeof *list);
         uint32_t *at = (uint32_t *)calloc((size_t)x->nnotes + 2, sizeof(uint32_t));
         int bd = 0;
-        for (i = 0; i < v->nev; i++) if (v->ev[i].chip == VC_YM3812 && v->ev[i].kind == VE_WRITE && (v->ev[i].reg & 255) == 0xBD && v->ev[i].time < e) bd |= v->ev[i].val & 0xC0;
+        for (i = 0; i < v->nev; i++) if (IS_OPL(v->ev[i].chip) && v->ev[i].kind == VE_WRITE && (v->ev[i].reg & 255) == 0xBD && v->ev[i].time < e) bd |= v->ev[i].val & 0xC0;
         if (list && at) {
             for (i = 0; i < (uint32_t)x->npits; i++) at[x->pits[i].note + 2]++;
             for (i = 2; i < (uint32_t)x->nnotes + 2; i++) at[i] += at[i - 1];
@@ -3817,6 +3846,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
     free(vfrom);
     report(x, 99);
     /* volume changes on rows without a note */
+    stopped = (uint8_t *)calloc((size_t)rows * tracks + 1, 1);
     for (i = 0; i < (uint32_t)x->nvols; i++) {
         VolEv *ve = &x->vols[i];
         int tr = chan_track[ve->chan], row;
@@ -3834,10 +3864,11 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
             if (!kt || ve->t < kt) continue;                /* before the note (kt: its key-on + 1) */
             if (nx && nx->note) nx = NULL;
             if (ve->vol > nv) { c->vol = (uint8_t)(ve->vol + 1); if (nx && nx->vol) nx->vol = c->vol; }
-            else if (nx) nx->vol = (uint8_t)(ve->vol + 1);
+            else if (nx) { nx->vol = (uint8_t)(ve->vol + 1); if (ve->stop && stopped) stopped[(size_t)(row + 1) * tracks + tr] = 1; }
             continue;
         }
         c->vol = (uint8_t)(ve->vol + 1);
+        if (ve->stop && stopped) stopped[(size_t)row * tracks + tr] = 1;
     }
     /* a note held longer than its sample (drivers that key on once and then play by
      * changing the frequency): the sample would run out and stay silent, so the note
@@ -3973,9 +4004,11 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                     toff = tk;
                 }
                 if (!pass) { ins = 0; continue; }
+                if (stopped && stopped[(size_t)row * tracks + tr]) continue;         /* let go where it is silenced: the note-off and volume 0 stand */
                 c->note = 0; c->vol = 0;
                 for (j = 0; row + j < rows; j++) {
                     Cell *d = CELL(row + j, tr);
+                    if (j && stopped && stopped[(size_t)(row + j) * tracks + tr]) { d->note = NOTE_OFF; d->vol = 1; break; }
                     double tr_t = s + (double)(row + j + 1) * u;          /* the end of the row: no row louder than the chip */
                     double lt = loff * pe_rel(pe, (tr_t - toff) / 44100.0);
                     double ls = smp_level(pe, ins, q0 + (tr_t - t0) * sp / 44100.0);
@@ -4034,6 +4067,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
         free_penv();
     }
     free(ktime); ktime = NULL;
+    free(stopped);
     free(klvl); klvl = NULL;
     if (o->loop_ms > 0 && song->tpl > 1) {
         /* a volume that goes on moving row after row (a tremolo or a fade the music's driver writes): the ticks in
@@ -4192,7 +4226,7 @@ static int notes_view(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2SNo
             V2SNote *n = &out->n[i];
             n->t0 = q->t0; n->t1 = q->t1; n->pitch = q->fp; n->chan = q->chan; n->ins = q->ins; n->vol = q->vol;
             /* the OPL's snare, tom, cymbal and hi-hat have no pitch of their own: always the same note, not silence */
-            if (x->info[q->chan].chip == VC_YM3812 && x->info[q->chan].ch > 9 && !(n->pitch > -60)) n->pitch = 60;
+            if (IS_OPL(x->info[q->chan].chip) && x->info[q->chan].ch > 9 && !(n->pitch > -60)) n->pitch = 60;
             if (q->ins >= 0) {
                 const ChipPatch *p = &x->pat[q->ins];
                 if (p->chip == CHIP_YM3812) n->half = p->u.opl.op[0].mul == 0;

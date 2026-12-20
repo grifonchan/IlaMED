@@ -143,14 +143,14 @@ const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias)
     alias->ev = NULL;
     if (!v || v->viewed) return v;
     opl3 = v->clock[VC_YMF262] && !v->clock[VC_YM3812] && !v->clock[VC_YM3526] && !v->clock[VC_Y8950];
-    if (v->clock[VC_YM3812]) used = v->dual[VC_YM3812] ? 2 : 1;
+    if (opl3) used = 2;                                 /* its two banks are both places */
+    else if (v->clock[VC_YM3812]) used = v->dual[VC_YM3812] ? 2 : 1;
     if (v->clock[VC_YM3526] && used < 2 && !(used && v->dual[VC_YM3526])) { slot26 = used; used += v->dual[VC_YM3526] ? 2 : 1; }
     if (v->clock[VC_Y8950] && used < 2 && !(used && v->dual[VC_Y8950])) { slot89 = used; used += v->dual[VC_Y8950] ? 2 : 1; }
     if (v->clock[VC_YM2413] && used < 2 && !(used && v->dual[VC_YM2413])) { slot13 = used; used += v->dual[VC_YM2413] ? 2 : 1; }
     /* a third OPL, an OPL3 beside another OPL: there is no place for it */
 #define LEFT(cond, name) do { if (cond) { size_t at = strlen(left); snprintf(left + at, sizeof left - at, "%s%s", at ? ", " : "", name); } } while (0)
     LEFT(v->clock[VC_YMF262] && !opl3, "YMF262");
-    LEFT(opl3 && v->dual[VC_YMF262], "the second YMF262");
     LEFT(v->clock[VC_YM3526] && slot26 < 0, "YM3526");
     LEFT(v->clock[VC_Y8950] && slot89 < 0, "Y8950 FM");
     LEFT(v->clock[VC_YM2413] && slot13 < 0, "YM2413");
@@ -176,6 +176,19 @@ const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias)
     *alias = *v;
     alias->loop_ev = -1;
     alias->viewed = 1;
+    alias->orig = v;
+#define SRC(pair, at, c, n) (alias->src_chip[pair][at] = (uint8_t)(c), alias->src_inst[pair][at] = (uint8_t)(n))
+    for (j = 0; j < 2; j++) {
+        SRC(0, j, VC_YM3812, j);
+        SRC(1, j, VC_YM3526, j);
+        if (opl3) { SRC(0, j, VC_YMF262, 0); SRC(1, j, VC_YMF262, 1); }
+    }
+    for (j = 0; j < 2; j++) {           /* j: the chip's first or second in the file */
+        if (slot26 >= 0 && slot26 + j < 2) SRC(0, slot26 + j, VC_YM3526, j);
+        if (slot89 >= 0 && slot89 + j < 2) SRC(0, slot89 + j, VC_Y8950, j);
+        if (slot13 >= 0 && slot13 + j < 2) SRC(0, slot13 + j, VC_YM2413, j);
+    }
+#undef SRC
     if (left[0]) {
         size_t at = strlen(alias->missing_chips);
         snprintf(alias->missing_chips + at, sizeof alias->missing_chips - at, "%s%s", at ? ", " : "", left);
@@ -186,8 +199,8 @@ const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias)
         if ((int32_t)i == v->loop_ev) alias->loop_ev = (int32_t)out.n;
         if (opl3 && writes(&e, VC_YMF262)) {
             int bank = e.port & 1;
-            if (e.inst) continue;                               /* of two YMF262, the first */
-            e.chip = VC_YM3812; e.inst = (uint8_t)bank; e.port = 0;
+            /* a second YMF262 takes the YM3526's place, which this file does not use */
+            e.chip = e.inst ? VC_YM3526 : VC_YM3812; e.inst = (uint8_t)bank; e.port = 0;
             if (e.ch >= 9) e.ch = (int8_t)(e.ch - 9);
             if (r >= 0x02 && r <= 0x04) {                      /* timers; bank 1: 0x04 pairs the channels */
                 if (!bank || r != 0x04) continue;
@@ -225,6 +238,11 @@ const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias)
 
     if (opl3) {
         alias->opl3 = 1;
+        if (v->dual[VC_YMF262]) {
+            alias->opl3 = 3;
+            alias->clock[VC_YM3526] = v->clock[VC_YMF262] / 4;
+            alias->dual[VC_YM3526] = 1;
+        }
         alias->clock[VC_YM3812] = v->clock[VC_YMF262] / 4;     /* the OPL2's rate per sample */
         alias->dual[VC_YM3812] = 1;
         alias->clock[VC_YMF262] = 0;
@@ -243,7 +261,6 @@ const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias)
             alias->opll |= (uint8_t)((v->dual[VC_YM2413] ? 3 : 1) << slot13);
         }
         alias->dual[VC_YM3812] = used > 1;
-        alias->opl_half = slot89 >= 0 && used > 1;
     }
     return alias;
 }

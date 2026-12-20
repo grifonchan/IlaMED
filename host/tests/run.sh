@@ -30,15 +30,34 @@ cmp -s $O/opl-ym3812.ilb $O/opl-ym3526.ilb && cmp -s $O/opl-ym3812.ilb $O/opl-y8
 [ "$r" = ok ] && ok || ko "($r)"
 step "OPL3, Y8950 and YM2413: what a conversion sees sounds as the chip; ADPCM notes converted"
 r=ok
-python3 host/tests/make_opl_ext_vgm.py opl3 $O/opl3.vgm && python3 host/tests/make_opl_ext_vgm.py adpcm $O/adpcm.vgm && python3 host/tests/make_opl_ext_vgm.py opll $O/opll.vgm || r="ko: make"
-for f in opl3 adpcm opll; do
+python3 host/tests/make_opl_ext_vgm.py opl3 $O/opl3.vgm && python3 host/tests/make_opl_ext_vgm.py adpcm $O/adpcm.vgm && python3 host/tests/make_opl_ext_vgm.py opll $O/opll.vgm && python3 host/tests/make_opl_ext_vgm.py opl3x2 $O/opl3x2.vgm || r="ko: make"
+for f in opl3 opl3x2 adpcm opll; do
     min=0.999; [ $f = opll ] && min=0.95                   # its 9-bit DAC is not there
     $B/ilarender vgm $O/$f.vgm $O/$f.chip.wav > /dev/null && ILA_VGM_VIEW=1 $B/ilarender vgm $O/$f.vgm $O/$f.view.wav > /dev/null &&
     python3 host/tests/opl_view.py $O/$f.chip.wav $O/$f.view.wav $min > /dev/null || r="ko: $f sounds different"
 done
 $B/ilarender compact $O/opl3.vgm $O/opl3.ilmd auto 0 | grep -q '^16 notes' || r="ko: opl3 notes"
+$B/ilarender compact $O/opl3x2.vgm $O/opl3x2.ilmd auto 0 | grep -q '^32 notes' || r="ko: two opl3 notes"
 $B/ilarender compact $O/adpcm.vgm $O/adpcm.ilmd auto 0 | grep -q '^8 notes' || r="ko: adpcm notes"
 [ "$r" = ok ] && ok || ko "($r)"
+step "FM note held 12 s: the faithful conversion keeps it sounding"
+python3 host/tests/make_opl_long_vgm.py $O/long.vgm && $B/ilarender vgm2ilmd $O/long.vgm $O/long.ilmd > /dev/null 2>&1 && $B/ilarender render $O/long.ilmd $O/long.wav > /dev/null &&
+python3 -c 'import array,sys,wave
+w=wave.open(sys.argv[1]); r=w.getframerate()*w.getnchannels(); d=array.array("h",w.readframes(w.getnframes()))
+p=lambda s: sum(v*v for v in d[s*r:(s+1)*r])
+sys.exit(0 if p(10) > p(2)/2 > 0 else 1)' $O/long.wav && ok || ko
+step "OPL3 four operators keyed at once: heard, and converted at the chip's level"
+python3 host/tests/make_opl_four_vgm.py $O/four.vgm && $B/ilarender vgm $O/four.vgm $O/four.chip.wav > /dev/null && $B/ilarender vgm2ilmd $O/four.vgm $O/four.ilmd > /dev/null 2>&1 && $B/ilarender render $O/four.ilmd $O/four.wav > /dev/null &&
+python3 -c 'import array,math,sys,wave
+def m(p):
+    d=array.array("h",wave.open(p).readframes(88200)); return math.sqrt(sum(v*v for v in d)/len(d))
+a,b=m(sys.argv[1]),m(sys.argv[2]); sys.exit(0 if a>1000 and 0.8<b/a<1.4 else 1)' $O/four.chip.wav $O/four.wav && ok || ko
+step "YM2413 rest written as frequency 0: converted to silence"
+python3 host/tests/make_opll_rest_vgm.py $O/rest.vgm && $B/ilarender vgm2ilmd $O/rest.vgm $O/rest.ilmd > /dev/null 2>&1 && $B/ilarender render $O/rest.ilmd $O/rest.wav > /dev/null &&
+python3 -c 'import array,sys,wave
+w=wave.open(sys.argv[1]); r=w.getframerate()*w.getnchannels(); d=array.array("h",w.readframes(w.getnframes()))
+p=lambda a,b: sum(v*v for v in d[int(a*r):int(b*r)])
+sys.exit(0 if p(1.2,1.9)*1000 < p(0.2,0.9) else 1)' $O/rest.wav && ok || ko
 step "ProTracker instruments without a note, sound against the editor"; for k in "1 4" "2 4" "3 8" "4 8"; do python3 host/tests/make_swap_mod.py $O/sw.mod $k && $B/ilarender bake $O/sw.mod $O/sw.ilb >/dev/null && $B/ilarender ilbplay $O/sw.ilb $O/sw_ilb.wav 0 20 >/dev/null && $B/ilarender render $O/sw.mod $O/sw.wav 20 >/dev/null && python3 host/tests/compare_wav.py $O/sw.wav $O/sw_ilb.wav 0.95 1.1 || fail=1; done
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"

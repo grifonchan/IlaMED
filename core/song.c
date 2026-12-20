@@ -138,6 +138,13 @@ int instr_render_chip(Instrument *in, uint32_t rate, int force)
             in->smp.loop_len = ll;
             in->smp.length = ls + ll;     /* drop the release, loop sustains */
         }
+        /* an FM voice held longer than 4 s (a converter asks for more only for such a note): loop it if it stands still */
+        if (chip_info(in->patch.chip)->family == CHIPFAM_FM && in->chip_hold_ms > FM_LOOP_MS &&
+            ila_find_steady_loop(s, hold / 2, hold < len ? hold : len, rate, ila_note_hz(in->chip_note), &ls, &ll)) {
+            in->smp.loop_start = ls;
+            in->smp.loop_len = ll;
+            in->smp.length = ls + ll;
+        }
     }
     in->chip_dirty = 0;
     return 1;

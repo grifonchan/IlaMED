@@ -68,6 +68,9 @@ int chiplab_global_params(ChipType t, const LabParam **out);
 /* Per-operator parameters (FM/OPL): returns count, *ops = operators */
 int chiplab_op_params(ChipType t, const LabParam **out, int *ops);
 
+/* The operators patch p has: an OPL3 voice with 4op on has four where its chip has two */
+int chiplab_operators(const ChipPatch *p, int ops);
+
 /* Read/write a parameter: op = -1 for globals */
 int  chiplab_get(const ChipPatch *p, const LabParam *pr, int op);
 void chiplab_set(ChipPatch *p, const LabParam *pr, int op, int val);

@@ -49,7 +49,7 @@ typedef struct {
 
 #define VEF_MUTED 1     /* editor: skipped by the player */
 
-typedef struct {
+typedef struct VgmFile {
     /* header */
     uint8_t  *header;       /* bytes [0, data start) as read */
     uint32_t  header_len;
@@ -59,9 +59,10 @@ typedef struct {
     uint8_t   clkflag[VC_COUNT];   /* clock bit 31 (YM2610B, OKI pin 7, ...) */
     uint32_t  flags2610b;          /* YM2610B */
     uint8_t   viewed;              /* already a vgm_opl_view: it is not viewed again */
-    uint8_t   opl3;                /* the YM3812 here is the two banks of a YMF262 (vgm_opl_view) */
+    uint8_t   opl3;                /* in a view: bit 0 = the YM3812 pair is an OPL3's two banks, bit 1 = the YM3526 pair a second one */
     uint8_t   opll;                /* bit n: YM3812 n here is a YM2413 */
-    uint8_t   opl_half;            /* a Y8950's FM shares the YM3812s' level with another OPL: so does its ADPCM */
+    const struct VgmFile *orig;    /* in a view: the file it was made from, whose chips set the levels */
+    uint8_t   src_chip[2][2], src_inst[2][2];   /* and the chip of each OPL here: [the YM3526 pair][instance] */
     uint32_t  segapcm_intf;
     uint8_t   ay_type;
     uint32_t  rate;
@@ -124,6 +125,14 @@ ChipType    vgm_chip_type(VgmChip c);      /* CHIP_COUNT if IlaMED has no core *
 int  vgm_event_channel(const VgmEvent *e);
 void vgm_event_desc(const VgmEvent *e, char *out, int outlen);
 int  vgm_chip_channels(VgmChip c);
+/* the chips of a view the conversions treat as a YM3812: itself, and the YM3526 pair that holds a second OPL3 */
+#define IS_OPL(c) ((c) == VC_YM3812 || (c) == VC_YM3526)
+#define OPL_UNIT(c, inst) (((c) == VC_YM3526 ? 2 : 0) + (inst))
+static inline int vgm_is_opl3(const VgmFile *v, int c)
+{
+    return c == VC_YM3812 ? v->opl3 & 1 : c == VC_YM3526 ? v->opl3 & 2 : 0;
+}
+
 /* the file as the conversions see it: YM3526, Y8950 (FM) and YMF262 become YM3812 (vgm_opl.c). v itself when
  * there is nothing to change, else *alias (to be freed with vgm_opl_view_free) */
 const VgmFile *vgm_opl_view(const VgmFile *v, VgmFile *alias);

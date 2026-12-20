@@ -152,9 +152,38 @@ void YmChip<ymfm::ymf262>::render(int16_t *out, uint32_t frames)
     }
 }
 
+static void pair_now(ymfm::ymf262 &chip)
+{
+    std::vector<uint8_t> buf;
+    ymfm::ymf262::output_data o;
+    ymfm::ymfm_saved_state save(buf, true);
+    chip.save_restore(save);
+    chip.generate(&o, 1);
+    ymfm::ymfm_saved_state back(buf, false);
+    chip.save_restore(back);
+}
+
+/* ymfm gives operators 3 and 4 to a four-operator voice only at the next sample: a key-on written straight after the
+ * switch (a chip patch, a VGM that sets everything at once) left them silent. The chip does it at once: a sample is
+ * clocked on the switch, and the state put back */
+struct Opl3 : YmChip<ymfm::ymf262> {
+    uint32_t addr = 0;
+    uint8_t four = 0;
+    void reset() override { four = 0; YmChip<ymfm::ymf262>::reset(); }
+    void write(int port, uint32_t reg, uint32_t val) override
+    {
+        YmChip<ymfm::ymf262>::write(port, reg, val);
+        if ((port & 1) && (reg & 0xFF) == 0x04 && (val & 0x3F) != four) {
+            four = val & 0x3F;
+            pair_now(chip);
+        }
+    }
+};
+
 /* one bank of an OPL3 behind the OPL2's one-bank registers */
 struct Opl3Bank : YmBase {
     ymfm::ymf262 chip;
+    uint8_t four = 0;
     Opl3Bank() : chip(intf) {}
     void put(int port, uint32_t reg, uint32_t val)
     {
@@ -164,13 +193,18 @@ struct Opl3Bank : YmBase {
     void reset() override
     {
         chip.reset();
+        four = 0;
         put(1, 0x05, 0x01);
         for (int i = 0; i < 9; i++) put(0, 0xC0 + i, 0x30);      /* heard on both sides until told otherwise */
     }
     void write(int port, uint32_t reg, uint32_t val) override
     {
         (void)port;
-        if (reg == 0x03) { put(1, 0x04, val & 7); return; }
+        if (reg == 0x03) {
+            put(1, 0x04, val & 7);
+            if ((val & 7) != four) { four = val & 7; pair_now(chip); }           /* see Opl3 */
+            return;
+        }
         if (reg < 0x08 && reg != 0x01) return;             /* timers */
         if (reg >= 0xC0 && reg <= 0xC8 && !(val & 0x30)) val |= 0x30;
         put(0, reg, val);
@@ -228,7 +262,7 @@ extern "C" void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const C
     YmBase *b = NULL;
     switch ((int)t) {
     case CHIP_COUNT + 5: { auto *c = new (std::nothrow) Opll(clock >> 31); if (c) { c->reset(); *rate = c->chip.sample_rate(clock & 0x3fffffff); } b = c; break; }
-    case CHIP_COUNT + 2: { auto *c = new (std::nothrow) YmChip<ymfm::ymf262>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
+    case CHIP_COUNT + 2: { auto *c = new (std::nothrow) Opl3(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 3: { auto *c = new (std::nothrow) YmChip<ymfm::y8950>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 4: { auto *c = new (std::nothrow) Opl3Bank(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 1: { auto *c = new (std::nothrow) YmChip<ymfm::ym2608>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }

@@ -94,6 +94,8 @@ static double dsqrt(double x)
     return y;
 }
 
+#define CHIP_LEVEL (1.4142135623730951 / 254)
+
 static double db_gain(double db) { return ila_exp2(db / 6.0205999132796); }
 static int iround(double x) { return (int)ila_floor(x + 0.5); }
 static double rms_d(const double *x, int n) { double s = 0; int i; for (i = 0; i < n; i++) s += x[i] * x[i]; return n > 0 ? dsqrt(s / n) : 0; }
@@ -1556,6 +1558,35 @@ static void both_sides(const Cx *x, Out *out, uint8_t *on, const float *lv, int 
     free(mute);
 }
 
+/* a sound's sample pushed `b` times into a soft knee: under 0.6 of full scale as it is times b, above bent towards 1 */
+static double knee(double v)
+{
+    double a = ila_fabs(v), t = (a - .6) / .4;
+    if (a > .6) a = .6 + .4 * t / (1 + t);
+    return v < 0 ? -a : a;
+}
+
+/* the push that makes a sample `need` times as loud (at most: four times into the knee), and what it really gives */
+static double push_for(const Snd *s, double need, double *got)
+{
+    double lo = 1, hi = 4, e0 = 0;
+    int i, n;
+    for (i = 0; i < s->len; i++) e0 += (s->y[i] / s->amp) * (s->y[i] / s->amp);
+    for (n = 0; n < 20; n++) {
+        double b = (lo + hi) / 2, e = 0;
+        for (i = 0; i < s->len; i++) { double v = knee(b * s->y[i] / s->amp); e += v * v; }
+        if (e < need * need * e0) lo = b; else hi = b;
+        *got = e0 > 0 ? dsqrt(e / e0) : 1;
+    }
+    return lo;
+}
+
+static int cmp_level(const void *a, const void *b)
+{
+    float d = *(const float *)a - *(const float *)b;
+    return d > 0 ? 1 : d < 0 ? -1 : 0;
+}
+
 static int write_song(Cx *x, Song *song)
 {
     double top = 1e-9, G, bpm;
@@ -1569,7 +1600,25 @@ static int write_song(Cx *x, Song *song)
     for (i = 0; i < x->ns; i++) x->snd[i].top = 0;
     for (i = 0; i < x->ne; i++) { Snd *s = &x->snd[x->ev[i].snd]; if (x->ev[i].lev[0] > s->top) s->top = x->ev[i].lev[0]; }
     for (i = 0; i < x->ns; i++) if (x->snd[i].top > top) top = x->snd[i].top;
+    /* the loudest note is at volume 64 -- unless that leaves the whole tune under the chip's own level (a chord or a drum far
+     * above the rest: half volume on loud tunes). A level here is the chip's RMS over the sample's, and a note comes out of
+     * Paula at 254 * G times the chip: with the columns on one side each, the tune is as loud as the chip at G = 1.414 / 254.
+     * The sounds that would need more than 64 then get their sample louder, its peaks bent (push_for: 6 dB at most), so that
+     * the balance stays: no further than 98 notes in 100 allow */
     G = 64 / top;
+    if (!x->src && G < CHIP_LEVEL && x->ne) {
+        float *l = (float *)malloc((size_t)x->ne * sizeof *l);
+        if (l) {
+            double most, g;
+            for (i = 0; i < x->ne; i++) l[i] = (float)x->ev[i].lev[0];
+            qsort(l, (size_t)x->ne, sizeof *l, cmp_level);
+            most = l[(x->ne - 1) * 98 / 100];
+            free(l);
+            g = most > 1e-9 ? 2 * 64 / most : G;
+            if (g > CHIP_LEVEL) g = CHIP_LEVEL;
+            if (g > G) G = g;
+        }
+    }
     x->gain = G;
     song_clear(song);
     snprintf(song->name, sizeof song->name, "%s", x->title[0] ? x->title : x->src ? "Conversion" : "VGM conversion");
@@ -1581,7 +1630,9 @@ static int write_song(Cx *x, Song *song)
     for (i = 0; i < x->ns; i++) {
         Snd *s = &x->snd[i];
         Instrument *in = &song->instr[i + 1];
-        s->sc = s->top * G / 64;          /* quiet sounds lower in the sample, so that the volume keeps its steps */
+        double need = s->top * G / 64, push = 1, got = 1;
+        if (!x->src && need > 1.03) push = push_for(s, need < 2 ? need : 2, &got);
+        s->sc = need / got;               /* quiet sounds lower in the sample, so that the volume keeps its steps */
         s->sc = s->sc < .5 ? .5 : s->sc > 1 ? 1 : s->sc;
         s->note = ROOT + x->ev[s->ex].root - s->root;
         if (s->note < 25) s->note = 25;
@@ -1594,11 +1645,12 @@ static int write_song(Cx *x, Song *song)
         if (s->llen && s->llen < LOOPMIX && (k + 4 < nc || k >= 4)) more = (LOOPMIX - 1) / s->llen * s->llen;
         in->smp.data = (int16_t *)malloc(((size_t)s->len + (size_t)more + 1) * 2);
         if (!in->smp.data) goto done;
-        for (k = 0; k < s->len; k++) { int q = iround(s->y[k] / s->amp * 127 * s->sc); in->smp.data[k] = (int16_t)((q < -128 ? -128 : q > 127 ? 127 : q) * 256); }
+        for (k = 0; k < s->len; k++) { int q = iround((push > 1 ? knee(push * s->y[k] / s->amp) : s->y[k] / s->amp) * 127 * s->sc); in->smp.data[k] = (int16_t)((q < -128 ? -128 : q > 127 ? 127 : q) * 256); }
         for (k = s->len; k < s->len + more; k++) in->smp.data[k] = in->smp.data[k - s->llen];
         in->smp.length = (uint32_t)(s->len + more); in->smp.bits = 8;
         in->smp.loop_start = (uint32_t)s->loop; in->smp.loop_len = (uint32_t)(s->llen + more);
         in->smp.base_rate = (uint32_t)iround(s->fs * ila_pow2_semis(-(s->note - 13)));
+        s->sc *= got;                     /* from here: what a volume of 64 gives, over the sample as it was */
     }
     for (i = 0; i < x->ne; i++) {
         Ev *e = &x->ev[i];

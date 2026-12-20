@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """VGMs for what only the OPL3, the Y8950 and the YM2413 have.
    make_opl_ext_vgm.py opl3 out.vgm    four-operator voices, waveforms 4-7, both banks, panning, the shared depths
+   make_opl_ext_vgm.py opl3x2 out.vgm  the same on two YMF262
    make_opl_ext_vgm.py adpcm out.vgm   eight notes of a Y8950 ADPCM sample
    make_opl_ext_vgm.py opll out.vgm    a user instrument and eight built-in ones of a YM2413, one a channel"""
 import struct, sys
@@ -9,9 +10,13 @@ body = bytearray()
 def wait(n):
     while n: k = min(n, 65535); body.extend((0x61, k & 255, k >> 8)); n -= k
 
-if sys.argv[1] == 'opl3':
-    def w(bank, r, v): body.extend((0x5E + bank, r, v))
-    at, clock = 0x5C, 14318180
+if sys.argv[1] in ('opl3', 'opl3x2'):
+    two = sys.argv[1] == 'opl3x2'
+    def w(bank, r, v):
+        body.extend((0x5E + bank, r, v))
+        if two:                                                 # the second chip: the same, a tone higher
+            body.extend((0xAE + bank, r, v + 40 if 0xA0 <= r <= 0xA8 and v < 216 else v))
+    at, clock = 0x5C, 14318180 | (0x40000000 if two else 0)
     w(1, 0x05, 1); w(0, 0xBD, 0xC0); w(1, 0x04, 0x01)           # OPL3 mode, deep tremolo and vibrato, pair 1+4
     for bank, slots, wave in ((0, (0x00, 0x03, 0x08, 0x0B), (0, 1, 4, 5)), (1, (0x01, 0x04), (6, 7))):
         for s, ws in zip(slots, wave):

@@ -675,6 +675,8 @@ int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
             memset(acc, 0, n * 2 * sizeof(int32_t));
             chip_stream_mix(stp, acc, n);
             for (i = 0; i < n; i++) out[pos + i] = clip16(((acc[i * 2] + acc[i * 2 + 1]) >> 1) - idle);
+            /* an OPL voice only the OPL3 can play is rendered by ymfm's OPL3, twice as loud as its OPL2: one scale for all */
+            if (p->chip == CHIP_YM3812 && chippatch_opl3(p)) for (i = 0; i < n; i++) out[pos + i] /= 2;
             pos += n;
         }
         if (live.on[0] == 3 && pos >= gate_at) {
@@ -721,6 +723,52 @@ int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
     else { free(o); o = NULL; }
     free(d);
     return o;
+}
+
+static double window_power(const int16_t *s, uint32_t n)
+{
+    double p = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++) p += (double)s[i] * s[i];
+    return p;
+}
+
+/* a loop in a sound that has stopped moving (an FM voice held at its sustain level): the length whose two ends are most
+ * alike, long enough for a slow beat or the chip's vibrato. 0: the level still moves, or nothing repeats */
+int ila_find_steady_loop(const int16_t *s, uint32_t from, uint32_t to, uint32_t rate, double freq_hz,
+                         uint32_t *loop_start, uint32_t *loop_len)
+{
+    uint32_t start, w, level, len, lo, hi, best_len = 0, i;
+    double per, a, b, best = 0.02;
+    if (freq_hz <= 0 || to <= from + rate / 2) return 0;
+    per = rate / freq_hz;
+    for (start = from; start + 1 < to; start++)
+        if (s[start] <= 0 && s[start + 1] > 0) break;
+    start++;
+    w = (uint32_t)(4 * per);
+    if (w < rate / 100) w = rate / 100;
+    lo = (uint32_t)per > rate / 20 ? (uint32_t)per : rate / 20;
+    if (start + w + lo >= to) return 0;
+    hi = to - start - w;
+    if (hi > rate * 3 / 2) hi = rate * 3 / 2;
+    /* two periods of the chip's tremolo at each end of what is left */
+    level = (to - start) / 2 < rate * 54 / 100 ? (to - start) / 2 : rate * 54 / 100;
+    a = window_power(s + start, level);
+    b = window_power(s + to - level, level);
+    if (a < (double)level * 16 || b < a * 0.89 || b > a * 1.12) return 0;
+    a = window_power(s + start, w);
+    for (len = lo; len <= hi; len++) {
+        double err = 0, most = best * a;
+        for (i = 0; i < w && err < most; i++) {
+            double d = (double)s[start + i] - s[start + len + i];
+            err += d * d;
+        }
+        if (i == w && err < most) { best = err / a; best_len = len; }
+    }
+    if (!best_len) return 0;
+    *loop_start = start;
+    *loop_len = best_len;
+    return 1;
 }
 
 int ila_find_loop(const int16_t *s, uint32_t from, uint32_t to, uint32_t rate,

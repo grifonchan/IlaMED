@@ -89,6 +89,16 @@ int main(void)
         ng = chiplab_global_params(CHIP_AY8910, &g);
         for (i = 0; i < ng; i++) if (!strcmp(g[i].name, "EPer")) { chiplab_set(&p, &g[i], -1, 1234); if (p.u.psg.env_period != 1234) { printf("u16 FAIL\n"); fails++; } }
     }
+    {   /* an OPL voice made four-operator: the new pair is a copy, its operators can be edited, and it sounds */
+        const LabParam *g, *o; int ng, no, ops, i;
+        ng = chiplab_global_params(CHIP_YM3812, &g);
+        no = chiplab_op_params(CHIP_YM3812, &o, &ops);
+        chippatch_default(&p, CHIP_YM3812);
+        if (chiplab_operators(&p, ops) != 2) { printf("opl 2 ops FAIL\n"); fails++; }
+        for (i = 0; i < ng; i++) if (!strcmp(g[i].name, "4op")) chiplab_set(&p, &g[i], -1, 1);
+        if (chiplab_operators(&p, ops) != 4 || p.u.opl.op[3].ar != p.u.opl.op[1].ar) { printf("opl 4 ops FAIL\n"); fails++; }
+        for (i = 0; i < no; i++) { chiplab_set(&p, &o[i], 3, o[i].max); if (chiplab_get(&p, &o[i], 3) != o[i].max) { printf("opl op4 %s FAIL\n", o[i].name); fails++; } }
+    }
     /* patch files: native and TFI round trips */
     {
         uint8_t nat[ILPT_SIZE], tfi[TFI_SIZE], tfi2[TFI_SIZE];

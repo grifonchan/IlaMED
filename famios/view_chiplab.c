@@ -392,6 +392,7 @@ void chiplab_draw(void)
         }
         y += ch + ui_gap(8);
         no = chiplab_op_params(lab.patch.chip, &op, &ops);
+        ops = chiplab_operators(&lab.patch, ops);
         if (no) {
             const LONG cx = app.left + 6 * cw;
             static const char *const alg[8] = {"1>2>3>4", "(1+2)>3>4", "(1+(2>3))>4", "((1>2)+3)>4", "(1>2)+(3>4)", "1>(2+3+4)", "(1>2)+3+4", "1+2+3+4"};
@@ -400,7 +401,7 @@ void chiplab_draw(void)
                 add_number(add_text(text, "OP"), (ULONG)(k + 1));
                 draw_text(app.rp, text, cx + k * 5 * cw, y, ch, 4 * cw, pen_dim);
             }
-            if (ops == 4) {
+            if (ops == 4 && lab.patch.chip != CHIP_YM3812) {
                 p = add_text(add_number(add_text(text, "Alg "), lab.patch.u.fm.alg & 7), ": ");
                 add_text(p, alg[lab.patch.u.fm.alg & 7]);
                 draw_text(app.rp, text, cx + 4 * 5 * cw + 2 * cw, y, ch, 30 * cw, pen_dim);

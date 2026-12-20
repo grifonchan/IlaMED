@@ -271,6 +271,7 @@ static void area_draw(IlaWin *w)
     y += fh + 6;
     /* operator table */
     no = chiplab_op_params(lab.patch.chip, &op, &ops);
+    ops = chiplab_operators(&lab.patch, ops);
     if (no) {
         WORD lx = ax, cx = ax + fw * 5;
         char t[8];
@@ -278,7 +279,7 @@ static void area_draw(IlaWin *w)
             snprintf(t, sizeof(t), " OP%d", k + 1);
             label(rp, cx + k * fw * 5, y, t);
         }
-        if (ops == 4) {                      /* algorithm hint (OPM/OPN) */
+        if (ops == 4 && lab.patch.chip != CHIP_YM3812) {                      /* algorithm hint (OPM/OPN) */
             static const char *alg[8] = {
                 "1>2>3>4", "(1+2)>3>4", "(1+(2>3))>4", "((1>2)+3)>4",
                 "(1>2)+(3>4)", "1>(2+3+4)", "(1>2)+3+4", "1+2+3+4" };

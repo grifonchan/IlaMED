@@ -159,6 +159,8 @@ int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
 
 /* Find a loop inside [from, to) whose length is a whole number of periods
  * of freq_hz, aligned on rising zero crossings. Returns 1 if found. */
+int ila_find_steady_loop(const int16_t *s, uint32_t from, uint32_t to, uint32_t rate, double freq_hz,
+                         uint32_t *loop_start, uint32_t *loop_len);
 int ila_find_loop(const int16_t *s, uint32_t from, uint32_t to, uint32_t rate,
                   double freq_hz, uint32_t *loop_start, uint32_t *loop_len);
 
