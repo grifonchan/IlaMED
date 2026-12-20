@@ -112,6 +112,11 @@ il player dà FM e PCM a guadagno 1,00; nei moduli il PCM è allineato con `chan
 - **Volume 0 senza ritorno = la nota è finita** (solo voci senza loop). Lasciata aperta, il modulo compatto prendeva il campione
   da un colpo seguito dal silenzio e gli altri colpi avevano un buco: su Chequered Flag 83 (primi 10 s) l'utente lo ha sentito
   peggio di quello vecchio. Si vede solo nello spettrogramma colonna per colonna (righe nere nelle percussioni), non nelle medie.
+- **Un "organo" o una "pianola" troppo forte** (CF 83, YM2151 canali 7 e 8): al key-off il chip tiene il tono basso (~140 Hz) e
+  perde le armoniche; il sample, preso da una nota tenuta, le suonava tutte nelle pause e il livello a banda intera non se ne
+  accorgeva (il volume non può togliere solo le armoniche). Ora quegli eventi (solo YM2151, note fino a 0,5 s) hanno sample propri,
+  presi dal chip, uno per durata (`gated()` in `v2s_compact.c`). Dopo il key-off: da +27 a +16 dB rispetto al chip.
+  Costa: su CF 83 circa 30 KB, su altri brani di CF fino a 90 (85, 8B). Approvata a orecchio il 20-12. Si misura sopra i 500 Hz con un filtro ripido: a banda intera non si vede.
 - **Accordi FM ricostruiti e unisoni**: il campione in loop somma le note una per una, con fasi qualsiasi; nel chip le voci
   all'unisono si cancellano in parte. CF 83, canali 3 e 4 (algoritmo 6, timbro da organo): parziali a +4..+7 dB (fino a +10
   su singole frequenze) fra 36 e 56 s. Con `*` su quei canali l'accordo è preso dal chip e torna entro 2 dB; costa 114 KB.

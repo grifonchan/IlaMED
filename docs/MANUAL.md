@@ -700,6 +700,8 @@ Per metterlo in un gioco: **Export ILBK** (sezione 22).
 
 **Chip a campioni** (K007232, QSound, OKI, SegaPCM): conviene mettere `*` (*whole*) sulle loro voci. Senza, un suono da solo si ferma a mezzo secondo anche se il chip continua. Costa qualche decina di KB.
 
+**YM2151, note corte**: quando una voce lasciata andare tiene il tono basso ma perde le armoniche, il modulo compatto la prende dal chip così com'è, con un sample per ogni durata (altrimenti fra una nota e l'altra restava un suono tipo organo).
+
 **Vibrato e legati**: il vibrato che il driver suona riscrivendo la frequenza viene riconosciuto, tolto dai campioni e rifatto con i comandi **04**, **06** (con lo slide di volume) o **14** (se è piccolo); le note legate sotto il vibrato suonano alla loro altezza. Se due note della stessa colonna si accavallano per meno di 20 ms, la prima finisce lì invece di formare un accordo.
 
 **Righe corte e tempo**: con righe di 40 ms o meno il modulo usa più tick per riga, fino a un tempo di 400 BPM. I player dei giochi e l'editor lo suonano; l'export in **MOD si ferma a 255 BPM**, quindi un modulo così non va esportato in MOD.

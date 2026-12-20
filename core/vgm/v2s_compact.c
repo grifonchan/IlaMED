@@ -689,6 +689,30 @@ static double harmonics(const double *m, int a, int n)
     return n > 0 ? dsqrt(s / n) : 0;
 }
 
+/* A YM2151 voice let go can keep its low tone while the harmonics are gone. A sample made from a held note, looped or
+ * not, played them all through the gaps: an organ under the music (Chequered Flag, ch 7 and 8), and no volume can take
+ * the harmonics away alone. Such events share samples only with those held about as long, taken as the chip plays them.
+ * Only this chip: the modules of the others stay as they were. 0 = not such an event */
+static int gated(const Cx *x, const Ev *e)
+{
+    int k, off = 0, n = (int)(e->te - e->t), r;
+    double *m;
+    for (k = 0; k < e->nv; k++) {
+        const CNote *p = &x->n[e->v[k]];
+        if (!x->opm[p->chan] || !x->st[p->chan]) return 0;
+        if ((int)(p->t1 - e->t) > off) off = (int)(p->t1 - e->t);
+    }
+    if (n > off + 22050) n = off + 22050;
+    if (off <= 1800 || off > RATE / 2 || n - off < 2000) return 0;      /* short notes: a long chord taken whole costs too much */
+    m = mix_of(x, e, e->t, n);
+    if (!m) return 0;
+    r = harmonics(m, off + 900, n - off - 1100) < harmonics(m, off - 1800, 1800) * .2;
+    free(m);
+    if (!r) return 0;
+    r = 1 + iround(off / x->row);
+    return r > 255 ? 255 : r;
+}
+
 static int make_events(Cx *x, int *lost)
 {
     int g, i, k, j;
@@ -747,7 +771,7 @@ static int make_events(Cx *x, int *lost)
                 e->v[q] = a; e->held[q] = (uint8_t)b;
             }
             e->root = x->n[e->v[0]].semi;
-            e->gated = 0;
+            e->gated = (uint8_t)gated(x, e);
             e->w = 1e-6;                  /* never nothing: make_sounds() serves what weighs */
             for (k = 0; k < e->nv; k++) {
                 int d = (int)(e->te - e->t);
