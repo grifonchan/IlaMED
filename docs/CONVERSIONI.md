@@ -481,7 +481,7 @@ Il segnale c'era già nel confronto per canale (inviluppo 0,37-0,71): guardare l
 Alzare il modulo al livello del chip (`CHIP_LEVEL` = 1,414/254) e lasciare al 64 chi ne chiede di più **rompe l'equilibrio**:
 le percussioni, già al massimo, restavano 6 dB sotto (Phantasy Star) e il brano suonava cupo e poco somigliante. Ora chi
 chiede più di 64 ha il campione spinto in un ginocchio morbido (6 dB al più) e il guadagno è limitato dal 98° percentile
-(Phantasy Star: scarto tra colonne da 6,7 a 0,7 dB). Rialzare gli acuti dei campioni è stato provato e scartato a orecchio il 20-12: meglio solo col filtro dell'A500, peggio senza («gli acuti sono già potenti di suo»). I compatti si giudicano senza filtro (A1200, `ilbplay`). Il resto del «cupo» è il filtro dell'A500 (4,4 kHz), che `ilarender
+(Phantasy Star: scarto tra colonne da 6,7 a 0,7 dB). Rialzare gli acuti dei campioni è stato provato e scartato a orecchio il 20-12: meglio solo col filtro dell'A500, peggio senza («gli acuti sono già potenti di suo»). L'utente preferisce i render senza filtro (`ilbplay`), che però sono un mixaggio software e non simulano Paula: come suonano sull'A1200 è da verificare sulla macchina. In IlaMED i compatti si ascoltano con **Quality: Nearest**: con Sinc (predefinito sul desktop) perdono da 14 a 38 dB oltre i 4 kHz. Il resto del «cupo» è il filtro dell'A500 (4,4 kHz), che `ilarender
 a500` applica e l'A1200 non ha (`ilbplay`), e le frequenze di campionamento basse dei 50 KB. Per misurare l'equilibrio va
 prima abbinato ogni canale Paula alla sua colonna (per inviluppo): l'ordine non è quello delle colonne.
 
