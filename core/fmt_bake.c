@@ -338,7 +338,7 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
     int moves = 0;                    /* notes and retriggers that start where a 9xx before them left the sample */
     double pc2[MAX_INSTR + 1];
     uint32_t song_rec[MAX_SONGS], inst_tab, song_tab, inst_rec_off[MAX_INSTR + 1], data_off[MAX_INSTR + 1], data_len[MAX_INSTR + 1];
-    uint32_t sample_start[MAX_INSTR + 1], loop_at[MAX_INSTR + 1], loop_n[MAX_INSTR + 1], ninv = 0;
+    uint32_t loop_at[MAX_INSTR + 1], loop_n[MAX_INSTR + 1], ninv = 0;
     int paula = 1, over_period = 0, synth_dropped = 0, empty_used = 0, echo_songs = 0, pt = 0;
     /* identical blocks are written once, over all the songs */
     uint32_t *blk_off = NULL; uint32_t nblk = 0; uint32_t *blk_len = NULL;
@@ -539,7 +539,6 @@ int bake_project(Song *s, uint8_t **outp, uint32_t *sizep, char *report, int rle
         }
         free(buf);
         if (inv[i]) { loop_at[i] = ls; loop_n[i] = ll; inv[i] = (uint8_t)(1 + (!b.half[i] && sample_loop_twin(&in->smp) && ls == in->smp.loop_start && ll == in->smp.loop_len)); ninv++; }
-        sample_start[i] = data_off[i];
         put32(&b.o, inst_rec_off[i], data_off[i]); put32(&b.o, inst_rec_off[i] + 4, len);
         put32(&b.o, inst_rec_off[i] + 8, ls); put32(&b.o, inst_rec_off[i] + 12, ll);
         {   /* the period of C-2 with 8 fraction bits: the whole part at 16, the fraction at 22 */

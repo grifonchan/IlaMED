@@ -239,7 +239,7 @@ void    block_set_width(Block *b, int width);
 extern Cell block_cell_none;
 static inline Cell *block_cell(Block *b, int row, int track)
 {
-    if ((unsigned)track >= (unsigned)block_width(b) || (unsigned)row >= b->rows) { Cell z = { 0 }; block_cell_none = z; return &block_cell_none; }
+    if ((unsigned)track >= (unsigned)block_width(b) || (unsigned)row >= b->rows) { Cell z = { 0, 0, 0, 0, 0, 0, 0, 0 }; block_cell_none = z; return &block_cell_none; }
     return &b->cells[row * b->tracks + track];
 }
 /* Change the number of tracks of the song and of every block (keeps data) */

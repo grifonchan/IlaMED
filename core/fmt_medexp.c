@@ -209,7 +209,10 @@ static void put_name(IlaBuf *b, const char *s, int n)
 {
     char t[64];
     memset(t, 0, sizeof t);
-    strncpy(t, s, (size_t)n < sizeof t ? (size_t)n : sizeof t - 1);
+    {   /* the name, cut to n bytes, zero-padded */
+        size_t l = strlen(s), m = (size_t)n < sizeof t ? (size_t)n : sizeof t - 1;
+        memcpy(t, s, l < m ? l : m);
+    }
     buf_put(b, t, (uint32_t)n);
 }
 

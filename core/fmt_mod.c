@@ -1461,7 +1461,7 @@ static int export_multi(Song *s, const ModExportOpts *o, IlaBuf *b, ModWarnings 
             char nm[24];
             if (mod_seq_pos[seq_off[k]] != start[i]) continue;
             buf_be16(b, (uint16_t)start[i]); buf_be16(b, (uint16_t)count[i]); buf_u8(b, (uint8_t)v->tracks);
-            memset(nm, 0, sizeof nm); strncpy(nm, v->name, 23);
+            memset(nm, 0, sizeof nm); { size_t l = strlen(v->name); memcpy(nm, v->name, l < 23 ? l : 23); }
             buf_put(b, nm, 24);
             i++;
         }
