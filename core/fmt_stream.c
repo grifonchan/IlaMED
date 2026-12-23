@@ -269,17 +269,31 @@ bad:
     return 0;
 }
 
+/* v with dec decimals (0..3) into b, with whole numbers only: FamiOS' snprintf has no %f */
+static const char *fx(char *b, double v, int dec)
+{
+    static const char *const pad[4] = { "", "", "0", "00" };
+    static const unsigned long ten[4] = { 1, 10, 100, 1000 };
+    double m = (v < 0 ? -v : v) * ten[dec] + 0.5;
+    unsigned long n = m < 4e9 ? (unsigned long)m : 4000000000ul, f = n % ten[dec];
+    const char *z = f >= 100 ? "" : f >= 10 ? (dec == 3 ? "0" : "") : pad[dec];
+    if (dec) snprintf(b, 24, "%s%lu.%s%lu", v < 0 && n ? "-" : "", n / ten[dec], z, f);
+    else snprintf(b, 24, "%s%lu", v < 0 && n ? "-" : "", n);
+    return b;
+}
+
 void stream_report_text(const StreamReport *r, char *out, int len)
 {
     const double rate = PAULA_PAL / STREAM_PER_PAL;
-    int o = snprintf(out, len, "%s, %.1f s, %u KB in %u pieces of %u bytes at most\n",
-                     r->bits4 ? "4 bits" : "8 bits", r->samples / rate, (unsigned)((r->bytes + 1023) / 1024), (unsigned)r->pieces, (unsigned)r->slot);
+    char a[24], b[24];
+    int o = snprintf(out, len, "%s, %s s, %u KB in %u pieces of %u bytes at most\n",
+                     r->bits4 ? "4 bits" : "8 bits", fx(a, r->samples / rate, 1), (unsigned)((r->bytes + 1023) / 1024), (unsigned)r->pieces, (unsigned)r->slot);
     if (o < 0 || o >= len) return;
-    if (r->loop != 0xFFFFFFFFu) o += snprintf(out + o, len - o, "Loop from %.2f s\n", r->loop / rate);
+    if (r->loop != 0xFFFFFFFFu) o += snprintf(out + o, len - o, "Loop from %s s\n", fx(a, r->loop / rate, 2));
     else o += snprintf(out + o, len - o, "Played once (no loop)\n");
-    if (o < len && r->bits4) o += snprintf(out + o, len - o, "4 bits against 8: %.1f / %.1f dB (left / right)\n", r->snr_l, r->snr_r);
-    if (o < len) o += snprintf(out + o, len - o, "Peak %.3f: Paula volume %d gives the level of the source\n",
-                               r->peak / 65536.0, (int)(64.0 * r->peak / 65536 + 0.5));
+    if (o < len && r->bits4) o += snprintf(out + o, len - o, "4 bits against 8: %s / %s dB (left / right)\n", fx(a, r->snr_l, 1), fx(b, r->snr_r, 1));
+    if (o < len) o += snprintf(out + o, len - o, "Peak %s: Paula volume %d gives the level of the source\n",
+                               fx(a, r->peak / 65536.0, 3), (int)(64.0 * r->peak / 65536 + 0.5));
     if (o < len && r->note[0]) snprintf(out + o, len - o, "%s\n", r->note);
 }
 
@@ -288,7 +302,7 @@ typedef struct {
     Player  *p;
     uint64_t base;
     uint32_t *log, nlog, cap;          /* seq << 16 | row, frame: each row as it starts */
-    int      prev, found;
+    int      prev, prev_row, found;
     uint64_t from, end;
 } Watch;
 
@@ -299,10 +313,13 @@ static void watch_tick(void *ud, int tick, int row)
     int seq = w->p->seq_pos;
     uint32_t key = (uint32_t)seq << 16 | (uint16_t)row, i;
     if (tick || w->found) return;
-    if (w->nlog && seq < w->prev)                            /* back in the sequence: the end of the song or a jump back */
+    /* back in the sequence (the end of the song or a jump back), or the same entry again from its first row (a song of one
+     * entry starting over; a loop inside a block goes to a later row, or comes back to row 0 from the middle of it) */
+    if (w->nlog && (seq < w->prev || (seq == w->prev && row == 0 && w->prev_row > 0)))
         for (i = 0; i < w->nlog; i++)
             if (w->log[2 * i] == key) { w->found = 1; w->from = w->log[2 * i + 1]; w->end = at; return; }
     w->prev = seq;
+    w->prev_row = row;
     if (w->nlog == w->cap) {
         uint32_t *t = (uint32_t *)realloc(w->log, (size_t)(w->cap ? 2 * w->cap : 4096) * 8);
         if (!t) return;
@@ -358,7 +375,10 @@ static int16_t *render_song(Song *s, uint32_t *frames, int64_t *loop, char *note
     free(w.log);
     if (!pcm) return NULL;
     if (w.found && w.end <= w.from) w.found = 0;
-    if (w.found) snprintf(note, nlen, "The song goes back to %.2f s at %.2f s", w.from / 44100.0, w.end / 44100.0);
+    if (w.found) {
+        char a[24], b[24];
+        snprintf(note, nlen, "The song goes back to %s s at %s s", fx(a, w.from / 44100.0, 2), fx(b, w.end / 44100.0, 2));
+    }
     else if (stopped) snprintf(note, nlen, "The song stops: played once");
     else snprintf(note, nlen, "The song neither ends nor goes back within %d s: cut there, played once", STREAM_MAX_SEC);
     *frames = pos;
@@ -428,7 +448,7 @@ int wav_from_vgm(const void *vgm, uint8_t **out, uint32_t *size, char *note, int
     vgmplay_close(&p);
     ok = wav_bytes(buf, frames, out, size);
     if (!ok) snprintf(err, elen, "out of memory");
-    else snprintf(note, nlen, "%.1f s, the VGM once to its end", frames / 44100.0);
+    else { char a[24]; snprintf(note, nlen, "%s s, the VGM once to its end", fx(a, frames / 44100.0, 1)); }
     free(buf);
     return ok;
 }
@@ -481,7 +501,7 @@ int stream_from_wav(const uint8_t *d, uint32_t n, double start, double loop, dou
     }
     ok = stream_make(lr, b - a, rate, lf, bits4, out, size, rep);
     if (!ok) snprintf(err, elen, "out of memory, or the sound is silent");
-    else snprintf(rep->note, sizeof rep->note, "From %.3f to %.3f s of the WAV (%u Hz)", a / (double)rate, b / (double)rate, (unsigned)rate);
+    else { char x[24], y[24]; snprintf(rep->note, sizeof rep->note, "From %s to %s s of the WAV (%u Hz)", fx(x, a / (double)rate, 3), fx(y, b / (double)rate, 3), (unsigned)rate); }
     free(lr);
     return ok;
 }
@@ -506,7 +526,7 @@ int stream_from_vgm(const void *vgm, int bits4, uint8_t **out, uint32_t *size, S
     ok = stream_make(buf, frames, 44100, v->loop_samples && v->loop_samples < frames && frames == v->total_samples ? (int64_t)(frames - v->loop_samples) : -1,
                      bits4, out, size, rep);
     if (!ok) snprintf(err, elen, "out of memory, or the VGM is silent");
-    else if (v->loop_samples && frames == v->total_samples) snprintf(rep->note, sizeof rep->note, "The VGM's loop, from %.2f s", (frames - v->loop_samples) / 44100.0);
+    else if (v->loop_samples && frames == v->total_samples) { char x[24]; snprintf(rep->note, sizeof rep->note, "The VGM's loop, from %s s", fx(x, (frames - v->loop_samples) / 44100.0, 2)); }
     else snprintf(rep->note, sizeof rep->note, v->loop_samples ? "The VGM is cut at %d s: played once" : "The VGM has no loop: played once", STREAM_MAX_SEC);
     free(buf);
     return ok;

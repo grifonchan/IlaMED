@@ -74,6 +74,10 @@ import sys,wave
 a,b=wave.open(sys.argv[1]),wave.open(sys.argv[2])
 n=b.getnframes(); x,y=a.readframes(n),b.readframes(n)
 sys.exit(not(b.getframerate()==44100 and b.getnchannels()==2 and 18*44100<n<21*44100 and x==y))" $O/demo.wav $O/demo_x.wav && ok || ko
+step "Export > WAV: a song of one block ends where it starts over"; python3 -c "
+import struct,sys
+h=b'empty'.ljust(20,b'\\0')+(bytes(22)+struct.pack('>HBBHH',0,0,0,0,1))*31+bytes([1,127])+bytes(128)+b'M.K.'+bytes(1024)
+open(sys.argv[1],'wb').write(h)" $O/onepat.mod && $B/ilarender wav $O/onepat.mod $O/onepat.wav | grep -q ' 7.68 s, .*goes back to 0.00 s at 7.68 s' && ok || ko
 step "export MOD (M.K.)";                    $B/ilarender tomod $O/demo.ilmd $O/demo.mod mk4 >$O/modwarn.txt && ok || ko
 step "export MOD (8CHN)";                    $B/ilarender tomod $O/demo.ilmd $O/demo8.mod 8chn >/dev/null && ok || ko
 step "render exported MOD (ours)";           $B/ilarender render $O/demo.mod $O/demo_mod_ila.wav 60 >/dev/null && ok || ko

@@ -211,7 +211,10 @@ void export_wav_dialog(void)
     app_unlock();
     if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", path); }
     free(d);
-    if (ok) snprintf(text, sizeof text, "Exported to %s\n\n%lu.%lu s, 16 bits stereo at 44100 Hz\n%s", path, (unsigned long)((size - 44) / 4 / 44100), (unsigned long)((size - 44) / 4 % 44100 / 4410), note);
+    if (ok) {
+        unsigned long t = ((size - 44) / 4 + 2205) / 4410;     /* tenths of a second, rounded (no %f here) */
+        snprintf(text, sizeof text, "Exported to %s\n\n%lu.%lu s, 16 bits stereo at 44100 Hz\n%s", path, t / 10, t % 10, note);
+    }
     else snprintf(text, sizeof text, "Export failed: %s", err);
     choose("Export WAV", "OK", text);
     app_status(ok ? "WAV exported" : "WAV export failed");

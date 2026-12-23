@@ -231,6 +231,7 @@ int8_t  *rings = AllocMem(2 * ILS_RING, MEMF_CHIP | MEMF_CLEAR);
 int32_t *tab   = AllocMem(ILS_TAB_BYTES, 0);                   // 16 KB, solo per i file a 4 bit
 ils_init(&s, rings, 0, 1, (volatile uint16_t *)0xdff000, tab); // sinistra sul canale 0, destra sull'1 (o 3 e 2)
 ils_rate(&s, 71051 * 4, 0);                                    // cicli colore x 4 fra due ils_fill: vblank PAL; NTSC 239330, 1
+                                                               // (o il tempo vero, prima di ogni ils_fill: s.cck4 = E-clock x 20)
 ils_start(&s, file, file + body);                              // tutto in memoria (body = u32 a 36 del file)
 ...  ils_fill(&s);                                             // a ritmo fisso, da un interrupt; la prima almeno 1,1 ms dopo ils_start
 ils_volume(&s, 40);  ils_stop(&s);
@@ -240,6 +241,14 @@ ils_volume(&s, 40);  ils_stop(&s);
   li spegne `ils_start`); poi conta quanto Paula ha suonato dal giro prima (`cck4`, con il resto) e riempie gli anelli fino a un
   giro e 80 byte davanti a lei. Va chiamata a ritmo **fisso e noto**: con il vblank, almeno 20 volte al secondo (gli anelli sono di
   1 KB). Se `ils_rate` non corrisponde al ritmo vero, la scrittura scivola rispetto a Paula e prima o poi la raggiunge.
+- **Il vblank non è sempre a 50 Hz**, anche quando `SysBase->VBlankFrequency` dice 50: sull'A1200 con PiStorm/Emu68, FamiOS e
+  la scheda VideoCore il VERTB è arrivato a circa 57 e anche 70 volte al secondo (misurato il 23-12-2026). Con `cck4` fisso il
+  player credeva che Paula avesse suonato più del vero e il brano andava avanti di corsa (sembrava a doppia velocità). Un gioco che
+  ha in mano lo schermo PAL è a posto con il valore fisso; un programma che gira con il sistema deve passare il **tempo vero** fra
+  due chiamate: prima di ogni `ils_fill`, `s.cck4 = (E-clock trascorso) x 20` (un tick di E-clock vale 5 cicli colore, in PAL e
+  in NTSC). `ReadEClock` si può chiamare da un interrupt: lo fa `example_stream.c`. PAL o NTSC si legge dalla frequenza
+  dell'E-clock (709379 / 715909 Hz), cioè l'orologio di Paula, non dal vblank. `ils_rate` resta il frame PAL: dice quanto avanti
+  scrivere.
 - **Un brano senza loop** finisce in silenzio; quando gli anelli sono tutti zero i canali si spengono e `s.state` diventa 3.
 - **Dal disco**: `ils_start(&s, header, NULL)`; in memoria basta l'intestazione con la tabella dei pezzi (48 + 12 x pezzi byte).
   Il programma principale, una volta per frame, chiama `ils_poll(&r)` (`ils_read.c`), che tiene pieni i 4 slot del brano che suona
@@ -275,4 +284,8 @@ ils_volume(&s, 40);  ils_stop(&s);
 C con una Paula simulata (dalla memoria, dal disco con letture subito o lente, un brano nuovo avviato a slot pieni); quello che Paula
 suona deve essere il brano, con al più dei silenzi dove un pezzo era in ritardo. `host/tests/ils_asm_check.sh` confronta sotto vamos
 il player 68020 con quello C, fill per fill (anelli, registri di Paula, contesto), e compila `example_stream.c` con tutti e due.
-**Non ancora provati** su Amiberry o su un Amiga vero: `ils_dos.c` e l'esempio (solo compilati), quindi neanche i tempi del DMA.
+**Sull'A1200 vero** (PiStorm/Emu68, FamiOS, 23-12-2026) `example_stream` ha suonato il brano 00 di SRW4 (68,7 s, 830 KB a 4 bit,
+1475 KB a 8) dal disco, con tutti e due i player, alla velocità giusta all'ascolto: nessuna lettura fallita; le sole attese sono le
+2-3 dell'avvio (40-60 ms di silenzio prima del primo pezzo). Anche un brano senza loop, dalla memoria e dal disco, finisce da
+solo. Le prove hanno fatto correggere l'esempio: il tempo vero dall'E-clock (sopra) e il Ctrl-C, che restava acceso e faceva uscire
+la `printf` di libnix prima delle `FreeMem`. Non provati: Amiberry e un Amiga senza acceleratore (i cicli non sono misurati).

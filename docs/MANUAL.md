@@ -1347,5 +1347,7 @@ lasciati al sistema): come si fa è nel README del player. `example_stream.c` su
 **Verifiche** (`make test`): un brano inventato (accordi, rumore, un'onda quadra al massimo) scritto a 4 e 8 bit, riletto (ogni
 campione dentro gli 8 bit, lo stato del decoder al loop giusto) e suonato dal player C con una Paula simulata: dalla memoria, dal disco
 con letture subito o lente, e con un nuovo brano avviato mentre gli slot sono pieni di quello vecchio. Il player 68020 è identico al C,
-fill per fill, sotto vamos. **Non ancora provati** su Amiberry o su un Amiga vero: il lettore con i pacchetti DOS e l'esempio (sono
-solo compilati). La lettura dal disco mentre il gioco gira è stata misurata nel port di Chequered Flag, con il suo codice in assembler.
+fill per fill, sotto vamos. **Sull'A1200 vero** (23-12-2026) `example_stream` ha suonato dal disco un brano di SRW4 a 4 e a 8 bit,
+alla velocità giusta, senza letture fallite. Attenzione: con il sistema acceso il vertical blank non è sempre a 50 Hz (sull'A1200 con
+FamiOS arrivava a 57-70 Hz), e il player va informato del tempo vero fra due chiamate: come si fa è nel README del player.
+La lettura dal disco mentre il gioco gira è stata misurata anche nel port di Chequered Flag, con il suo codice in assembler.
