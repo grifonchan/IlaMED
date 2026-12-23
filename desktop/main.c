@@ -10,6 +10,7 @@
 #include "fmt_med.h"
 #include "fmt_medexp.h"
 #include "fmt_bake.h"
+#include "fmt_stream.h"
 #include "spc/spc.h"
 #include "fmt_sample.h"
 #include "vgm/vgmplay.h"
@@ -267,7 +268,7 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB, REQ_EXPORT_STREAM, REQ_EXPORT_WAV, REQ_VGM_EXPORT };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -476,6 +477,21 @@ static const SDL_DialogFileFilter med_filter[] = { { "OctaMED", "med;mmd1;mmd2;m
 void app_request_export_med(int version) { med_export_version = version; SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_MED, window, med_filter, 1, NULL); }
 static const SDL_DialogFileFilter ilb_filter[] = { { "Game music (ILBK)", "ilb" } };
 void app_request_export_ilb(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_ILB, window, ilb_filter, 1, NULL); }
+static int stream_bits4 = 1;
+static const SDL_DialogFileFilter stream_filter[] = { { "Game stream (ILST)", "ilastream" } };
+void app_request_export_stream(int bits4)
+{
+    stream_bits4 = bits4;
+    SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_STREAM, window, stream_filter, 1, NULL);
+}
+static int vgm_export_what;
+static const SDL_DialogFileFilter wav_filter[] = { { "WAV", "wav" } };
+void app_request_export_wav(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_WAV, window, wav_filter, 1, NULL); }
+void app_request_vgm_export(int what)
+{
+    vgm_export_what = what;
+    SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_VGM_EXPORT, window, what ? stream_filter : wav_filter, 1, NULL);
+}
 void app_request_assist_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_ASSIST, window, mod_filter, 1, NULL); }
 static const SDL_DialogFileFilter smp_save_filters[] = { { "WAV", "wav" }, { "IFF 8SVX", "iff;8svx" } };
 void app_request_sample_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE_SAVE, window, smp_save_filters, 2, NULL); }
@@ -547,6 +563,59 @@ static void export_ilb(const char *path)
     app_status(ok ? "Exported %s (ILBK)" : "ILBK export failed: %s", p);
 }
 
+/* .ilastream: the current song rendered, already mixed into two channels for the game player (player/ils.c) */
+static void export_stream(const char *path)
+{
+    char p[1024], err[160] = "";
+    size_t n = strlen(path);
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    StreamReport rep;
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 10 || SDL_strcasecmp(path + n - 10, ".ilastream")) ? ".ilastream" : "");
+    app_stop();
+    app_lock();
+    ok = stream_from_song(app.song, stream_bits4, &d, &size, &rep, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(p, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write the file"); }
+    free(d);
+    if (ok) { snprintf(pending_report, sizeof pending_report, "Exported %s\n", p); stream_report_text(&rep, pending_report + strlen(pending_report), (int)(sizeof pending_report - strlen(pending_report))); }
+    else snprintf(pending_report, sizeof pending_report, "Stream export failed: %.200s", err);
+    app_status(ok ? "Exported %s (stream)" : "Stream export failed: %s", ok ? p : err);
+}
+
+/* the current song as the editor plays it, once (to where it goes back or stops), as a 16-bit WAV at 44100 Hz */
+static void export_wav(const char *path)
+{
+    char p[1024], err[160] = "", note[200] = "";
+    size_t n = strlen(path);
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 4 || SDL_strcasecmp(path + n - 4, ".wav")) ? ".wav" : "");
+    app_stop();
+    app_lock();
+    ok = wav_from_song(app.song, &d, &size, note, sizeof note, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(p, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write the file"); }
+    free(d);
+    if (ok) snprintf(pending_report, sizeof pending_report, "Exported %s\n%.1f s, 16 bits stereo at 44100 Hz\n%s", p, (size - 44) / 4 / 44100.0, note);
+    else snprintf(pending_report, sizeof pending_report, "WAV export failed: %.200s", err);
+    app_status(ok ? "Exported %s (WAV)" : "WAV export failed: %s", ok ? p : err);
+}
+
+static void vgm_export(const char *path)
+{
+    char p[1024];
+    const char *ext = vgm_export_what ? ".ilastream" : ".wav";
+    size_t n = strlen(path), e = strlen(ext);
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < e || SDL_strcasecmp(path + n - e, ext)) ? ext : "");
+    app_stop();
+    ok = vgmed_export(p, vgm_export_what, pending_report, sizeof pending_report);
+    app_status(ok ? "Exported %s" : "Export failed: %s", ok ? p : pending_report);
+}
+
 static void load_sample(const char *path)
 {
     char err[128] = "";
@@ -608,6 +677,9 @@ static void handle_requests(void)
     case REQ_ASSIST: assist_save_mod(p); break;
     case REQ_EXPORT_MED: export_med(p); break;
     case REQ_EXPORT_ILB: export_ilb(p); break;
+    case REQ_EXPORT_STREAM: export_stream(p); break;
+    case REQ_EXPORT_WAV: export_wav(p); break;
+    case REQ_VGM_EXPORT: vgm_export(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
     case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }
@@ -876,7 +948,7 @@ static void main_draw(DWin *w, Rect r)
     y += bh + gap * 2;
     ui_fill(r.x + 2, y, r.w - 4, fh + 4, PEN_ED_BG);
     ui_bevel(r.x + 2, y, r.w - 4, fh + 4, 1);
-    snprintf(buf, sizeof(buf), "%s  |  %s  |  Song \"%s\"  Seq %d/%d", app.status, app.audio_ok ? "audio ok" : "no audio",
+    snprintf(buf, sizeof(buf), "%.90s  |  %s  |  Song \"%.40s\"  Seq %d/%d", app.status, app.audio_ok ? "audio ok" : "no audio",
              s->name, app.cur_seq, s->seq_len);
     ui_text(r.x + 6, y + 2, PEN_ED_TEXT, -1, buf);
 #undef BTN

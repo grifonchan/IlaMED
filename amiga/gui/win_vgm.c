@@ -15,6 +15,7 @@
  *
  * License: GPL-2.0-or-later
  */
+#include "fmt_stream.h"
 #include "../ila_amiga.h"
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
@@ -31,7 +32,7 @@
 
 enum {
     V_LOAD = 1, V_SAVE, V_PLAY, V_PLAYCUR, V_PLAYAB, V_STOP, V_FOLLOW,
-    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_MODULE, V_SONG, V_SECS, V_COUNT
+    V_CHIP, V_CHAN, V_WAITS, V_VALUE, V_SCROLL, V_INFO, V_MODULE, V_SONG, V_SECS, V_EXPORT, V_COUNT
 };
 
 static struct Gadget *gad[V_COUNT];
@@ -308,6 +309,7 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Loop A-B", V_PLAYAB, PLACETEXT_IN, TAG_END); x += fw * 9 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "Stop", V_STOP, PLACETEXT_IN, TAG_END); x += fw * 6 + 12;
     g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Follow", V_FOLLOW, PLACETEXT_RIGHT, GTCB_Checked, follow, GTCB_Scaled, TRUE, TAG_END);
+    g = mk(g, BUTTON_KIND, right - fw * 11, y, fw * 11, gh, "Export...", V_EXPORT, PLACETEXT_IN, TAG_END);
     y += gh + 3;
     x = x0;
     g = mk(g, CYCLE_KIND, x, y, fw * 16, gh, NULL, V_CHIP, 0, GTCY_Labels, (ULONG)chip_lab, GTCY_Active, fsel, TAG_END); x += fw * 16 + 4;
@@ -657,6 +659,40 @@ static void save_file(void)
     buf_free(&b);
 }
 
+/* the chips' own sound, to the VGM's end: a WAV, or a stream for the games (.ilastream) */
+static void export_file(void)
+{
+    static char text[1000];
+    char path[512], err[160] = "", note[200] = "";
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    StreamReport rep;
+    LONG what;
+    int ok;
+    if (!loaded) { app_status("Load a VGM first"); return; }
+    what = req_choice("Export the VGM", "WAV|Stream, 4 bits|Stream, 8 bits|Cancel",
+                      "The chips' own sound, to the end of the VGM:\n"
+                      "a WAV (16 bits, 44100 Hz), or a stream for the games\n"
+                      "(.ilastream, two channels for Paula, with the VGM's loop).");
+    if (!what) return;
+    snprintf(path, sizeof(path), "%s%s", vf.title[0] ? vf.title : "song", what == 1 ? ".wav" : ".ilastream");
+    if (!req_file(what == 1 ? "Export WAV as" : "Export stream as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
+    play_stop();
+    app_status("Rendering...");
+    app_lock();
+    ok = what == 1 ? wav_from_vgm(&vf, &d, &size, note, sizeof note, err, sizeof err)
+                   : stream_from_vgm(&vf, what == 2, &d, &size, &rep, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", path); }
+    free(d);
+    if (!ok) { req_message("Export the VGM", "Export failed: %s", err); app_status("Export failed"); return; }
+    snprintf(text, sizeof text, "Exported to %s\n\n", path);
+    if (what == 1) snprintf(text + strlen(text), sizeof text - strlen(text), "%s, 16 bits stereo at 44100 Hz", note);
+    else stream_report_text(&rep, text + strlen(text), (int)(sizeof text - strlen(text)));
+    req_message("Export the VGM", "%s", text);
+    app_status("Exported");
+}
+
 /* ---------------- input ---------------- */
 static BOOL key(IlaWin *w, struct IntuiMessage *m)
 {
@@ -754,6 +790,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     switch (g->GadgetID) {
     case V_LOAD: load_file(); return;
     case V_SAVE: save_file(); break;
+    case V_EXPORT: export_file(); break;
     case V_PLAY: if (loaded) play_from(0, FALSE); break;
     case V_PLAYCUR: if (loaded && cur < nvis) play_from(vf.ev[vis[cur]].time, FALSE); break;
     case V_PLAYAB:
@@ -785,7 +822,7 @@ static void render(IlaWin *w) { update(w); }
 
 IlaWin win_vgm = {
     "vgm", "IlaMED - VGM Editor",
-    100, 60, 640, 420, 560, 240, TRUE,
+    100, 60, 640, 420, 640, 240, TRUE,      /* 640: row 1 holds Follow and Export... */
     IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_GADGETDOWN,
     create, destroy, render, handle, update,
     NULL, NULL, NULL, NULL

@@ -31,6 +31,7 @@ Questo manuale viene aggiornato insieme al programma: ogni nuova funzione o coma
 20. [Versione FamiOS](#20-versione-famios)
 21. [Più brani in un progetto](#21-più-brani-in-un-progetto)
 22. [Musica per giochi (ILBK)](#22-musica-per-giochi-ilbk)
+    - [22b. Brani già mixati letti dal disco (.ilastream)](#22b-brani-già-mixati-letti-dal-disco-ilastream)
 
 ---
 
@@ -503,6 +504,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | **Hide waits** | Nasconde le attese (vista "tutti i chip"). |
 | **Value** | Valore dell'evento sotto il cursore: valore del registro, oppure lunghezza dell'attesa in campioni a 44,1 kHz. |
 | **Module...** | Apre la conversione in modulo (sezione 11). |
+| **Export...** | Il suono dei chip fino alla fine del VGM: un **WAV** (16 bit, 44100 Hz) o uno **stream** per i giochi a 4 o 8 bit (`.ilastream`, sezione 22b), con il loop del VGM. Chiede che cosa: **WAV**, **Stream, 4 bits** o **Stream, 8 bits**. Vale anche per un file SID. |
 | Griglia **Mute** | Con un chip scelto, un clic su un numero mette in mute quel canale (rosso) o lo riattiva (verde), anche mentre suona. |
 | Lista | Indice, tempo (mm:ss.mmm), chip, porta, registro, valore, canale e significato ("KEY ON", "KC (note)", "TL op2", …). Le note accese sono in verde; `L` segna il punto di loop. |
 
@@ -781,7 +783,7 @@ ilarender bake uscita.ilmd uscita.ilb
 
 ## 12. Export ProTracker (MOD)
 
-**Export MOD** (pannello, oppure **Project ▸ Export ProTracker MOD...**, Amiga-E):
+**Export MOD** (pannello, oppure **Project ▸ Export ▸ ProTracker MOD...**, Amiga-E):
 
 - **Formato**: **M.K.** a 4 canali, **Multichannel** oppure **One row per tick**.
   - **M.K.**: se il brano ha più di 4 tracce, scegli se esportare le tracce 1-4 o le quattro che partono da quella del cursore.
@@ -860,7 +862,7 @@ ilarender bake uscita.ilmd uscita.ilb
 
 ## 13b. Export OctaMED (MMD3, MMD2, MMD1)
 
-**Project ▸ Export OctaMED module...** (Amiga e FamiOS, nel menu File: scelta del formato **MMD3**, **MMD2** o **MMD1**, poi il nome del file; desktop: i tre bottoni **MMD3...**, **MMD2...**, **MMD1...** nella finestra Export; da riga di comando `ilarender tomed in.ilmd out.med [3|2|1]`). Ogni brano del progetto diventa un modulo, e i moduli sono concatenati con `nextmod` come i multi-modulo di OctaMED. Alla fine un riquadro elenca quello che il formato non può tenere.
+**Project ▸ Export ▸ OctaMED module...** (Amiga e FamiOS, nel menu File: scelta del formato **MMD3**, **MMD2** o **MMD1**, poi il nome del file; desktop: i tre bottoni **MMD3...**, **MMD2...**, **MMD1...** nella finestra Export; da riga di comando `ilarender tomed in.ilmd out.med [3|2|1]`). Ogni brano del progetto diventa un modulo, e i moduli sono concatenati con `nextmod` come i multi-modulo di OctaMED. Alla fine un riquadro elenca quello che il formato non può tenere.
 
 | Formato | Programma | Cosa tiene |
 |---|---|---|
@@ -891,10 +893,11 @@ Con più di 8 tracce i brani hardware vanno sempre in Mix (MMD3, MMD2).
 | `.mod` | ProTracker / NoiseTracker (M.K., `xCHN`, `xxCH` fino a 32 canali) | sì | sì (export) |
 | `.med` `.mmd0`-`.mmd3` | OctaMED (MMD0, MMD1, MMD2, MMD3), vedi sezione 13; i multi-modulo (catena `nextmod`) danno più brani | sì | sì: MMD3, MMD2, MMD1 (sezione 13b) |
 | `.ilb` | Musica per giochi (ILBK), vedi sezione 22 | player in C e asm | **Export ILBK**, `ilarender bake` |
+| `.ilastream` | Brano già mixato in due canali per i giochi (ILST), vedi sezione 22b | player in C e asm | **Export stream**, `ilarender stream` |
 | `.vgm` `.vgz` | Video Game Music 1.00–1.72 | sì | `.vgm` |
 | `.spc` | Musica SNES: viene convertita in un modulo al caricamento (vedi sotto) | sì | — |
 | `.sid` | Musica del Commodore 64 (PSID v1–v4), nel VGM Editor: vedi sezione 10, [File SID](#file-sid-commodore-64) | sì (RSID no) | come `.vgm` |
-| `.wav` | Sample 8/16/24 bit | sì | sì |
+| `.wav` | Sample 8/16/24 bit; brano o VGM interi (**Export ▸ WAV**) | sì | sì |
 | `.8svx` / IFF | Sample Amiga | sì | sì |
 | RAW | Sample 8 bit con segno | sì | — |
 | `.ilpatch` | Patch chip IlaMED | sì | sì |
@@ -929,8 +932,11 @@ La conversione richiede qualche secondo di calcolo, e più tempo sulle macchine 
 | Load... | Amiga-O |
 | Save | Amiga-S |
 | Save As... | Amiga-A |
-| Export ProTracker MOD... | Amiga-E |
-| Export ILBK for games... | |
+| Export ▸ WAV... | |
+| Export ▸ Stream, 4 bits... / Stream, 8 bits... | |
+| Export ▸ ProTracker MOD... | Amiga-E |
+| Export ▸ OctaMED module... | |
+| Export ▸ ILBK for games... | |
 | Screen mode... | — |
 | About... | — |
 | Quit | Amiga-Q |
@@ -1104,7 +1110,7 @@ In alto c'è la barra dei menu, come sullo schermo Amiga. Un clic su un titolo a
 
 | Menu | Voci |
 |---|---|
-| **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export (MOD, OctaMED, ILBK)...** (apre la finestra Export), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
+| **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export ▸** (WAV, Stream 4 o 8 bit, MOD, OctaMED, ILBK), **Export window...** (apre la finestra Export, Ctrl-E), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
 | **Windows** | Le finestre, con le loro scorciatoie (**Ctrl-1** … **Ctrl-0**), più **Export** e **Plugins**. Un segno di spunta indica quelle aperte. In fondo **Reset layout**. |
 | **Settings** | **Show 2nd effect + volume columns**, **Edit mode**, **Follow playback**; **Quality** (Nearest, Linear, Cubic, Sinc: l'interpolazione del mixer); **Font**, **Zoom** (1x-4x), **Full screen** (**F11**); **Save settings** |
 | **MIDI** | Come il menu MIDI dell'Amiga (sezione 17): **Input Active**, **Input Channel** (All, 1-16), **Read Volume**, **Read Key-Up's**, **Send Out Input**, **Note Killing: also $Bx 7B 00**; **Reset Pitch/Presets**, **Send MIDI Reset**, **Controllers & Messages...** (**Ctrl-0**) |
@@ -1135,7 +1141,7 @@ Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
 | **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |
 | **MIDI** | Si apre con il bottone **MIDI** o **Ctrl-0**. In alto la porta, poi le voci del menu MIDI dell'Amiga come interruttori (**Input Active**, **Read Volume**, **Read Key-Up's**, **Send Out Input**, **In chan**, **Kill: Bx 7B 00**, **Reset pitch**, **MIDI reset**), sotto i controller 31-3F e i messaggi, come la finestra MIDI dell'Amiga (sezione 17). |
-| **Export MOD, OctaMED, ILBK** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**), **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati) oppure, fino a 4 tracce, **One row per tick**. **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). |
+| **Export MOD, OctaMED, ILBK, stream, WAV** | Si apre con **Export MOD** o **Ctrl-E**. **Format**: **M.K. 4 channels** (con quattro campi **Ch1**-**Ch4** per scegliere la traccia di ogni canale, 0 = muto, e le scorciatoie **Tracks 1-4** e **From cursor**), **Multichannel** (6CHN … 32CH, la sigla e il numero di canali sono indicati) oppure, fino a 4 tracce, **One row per tick**. **Dither 16 -> 8 bit**, poi **Export...** chiede il nome del file. Dopo l'export la finestra elenca le note di conversione (sezione 12). **Stream...** esporta il brano corrente già mixato (`.ilastream`), a 4 bit se **Compressed (4 bits)** è acceso, altrimenti a 8 (sezione 22b); **WAV...** il brano corrente come WAV. |
 | **Sequence & Blocks** | A sinistra la sequenza, con **Ins** (inserisce il blocco corrente dopo la posizione), **Del**, **Up**, **Down** e **Play** (suona da quella posizione). A destra i blocchi, con **New**, **Clone**, **Del**, poi **Name** e **Rows** del blocco corrente. |
 
 I campi numerici si cambiano con **-** e **+**, oppure con la rotella del mouse sopra il valore. Nei campi di testo (nomi, Loop, C-2 Hz, ms...) si clicca e si scrive: **Return** o **Tab** confermano, così come un clic fuori dal campo; **Esc** annulla. Mentre un campo è in modifica, la tastiera non suona note.
@@ -1213,7 +1219,7 @@ usato da due brani sta in memoria, e nel file, una volta sola.
 ## 22. Musica per giochi (ILBK)
 
 Per usare un brano in un gioco si apre in IlaMED (va bene anche un MOD fatto altrove) e si sceglie **Export ILBK**: su desktop il bottone
-**ILBK...** della finestra Export (Ctrl-E), su Amiga **Project ▸ Export ILBK for games...**, su FamiOS **File ▸ Export ILBK for games...**. Alla fine compare il report. Dentro vanno
+**ILBK...** della finestra Export (Ctrl-E), su Amiga **Project ▸ Export ▸ ILBK for games...**, su FamiOS **File ▸ Export ▸ ILBK for games...**. Alla fine compare il report. Dentro vanno
 tutti i brani del progetto, senza le tracce messe in muto. Da riga di comando: `ilarender bake brano.ilmd brano.ilb` (accetta ogni formato che
 IlaMED legge), dove si può anche scegliere la frequenza di mixing per l'Amiga 500 (dalla finestra è quella predefinita). Si ottiene un file
 compatto e di sola lettura, **con tutti i brani del progetto e gli strumenti condivisi**. Campioni a 8 bit, note come periodi Paula
@@ -1290,3 +1296,56 @@ dopo la fine (come in ProTracker): il gioco, se vuole, lo rimette a posto quando
 Il report del convertitore va letto prima di usare un brano. La qualità della conversione SPC→brano (editor contro l'SPC originale)
 è un'altra cosa: su alcuni file (sfondi rumorosi, effetti) è bassa già nell'editor.
 
+## 22b. Brani già mixati letti dal disco (.ilastream)
+
+Un brano che come modulo costerebbe troppo, o che non si riesce a rifare bene come modulo, si dà al gioco **già mixato**: due
+canali pronti, sinistro e destro, alla frequenza di Paula (periodo 323 in PAL, 10981 Hz). Sull'Amiga non si mixa niente: il player
+copia i due lati in due anelli in chip RAM che due canali di Paula suonano da soli. Il brano è diviso in **pezzi di 16 KB**: un gioco
+con poca memoria ne tiene solo 4 (64 KB) per quanto lungo sia il brano, e legge i successivi **dal disco mentre suona**. Il metodo
+viene dal port di Chequered Flag (dicembre 2026), dove i brani di gara suonano così.
+
+**Export**: dal menu **Project ▸ Export ▸ Stream, 4 bits...** o **Stream, 8 bits...** (su FamiOS il menu **File**); sul desktop anche il
+bottone **Stream...** della finestra Export (Ctrl-E), con l'interruttore **Compressed (4 bits)**. Si esporta il **brano corrente** del
+progetto, suonato dall'editor (senza le tracce in muto) fino a dove finisce o ricomincia; alla fine compare il report. Un file **SPC**
+aperto diventa un brano e si esporta così; per avere invece il suono del chip SNES originale c'è `ilarender stream file.spc` (sotto).
+Dal **VGM Editor**, **Export...** fa lo stream dal suono dei chip del VGM, con il suo loop (sezione 10).
+
+**WAV**: **Project ▸ Export ▸ WAV...** (e il bottone **WAV...** della finestra Export sul desktop) salva il brano corrente come lo suona
+l'editor, una volta, fino a dove ricomincia o si ferma: 16 bit stereo a 44100 Hz. Dal VGM Editor, **Export...** salva anche il WAV del VGM.
+
+- **4 bit** (compresso): 9 byte ogni 16 campioni, poco più di metà degli 8 bit; circa 1 MB ogni 2 minuti e mezzo. Si sente un po' di
+  rumore: in Chequered Flag lo copre il motore, ed è stato approvato all'ascolto. Per un brano che si ascolta da solo, o un gioco
+  quieto, provare anche gli **8 bit** prima di decidere, e giudicare sul brano intero, sopra il resto del gioco.
+- **Il loop**: un brano che torna all'inizio (o salta indietro con 0B) ricomincia da lì, senza scatto (gli ultimi 200 campioni sfumano
+  in quelli prima del punto di ritorno). Un brano che si ferma (0F FE) suona una volta, con le code delle note. Uno che non fa né
+  l'una né l'altra cosa entro 10 minuti viene tagliato lì. Il report dice che cosa ha trovato.
+- **Il volume**: i campioni sono stirati sugli 8 bit dal picco del brano; il report dice il volume di Paula che rende il livello
+  originale (64 x picco). Il gioco può usarne un altro, per stare in equilibrio con i suoi effetti (in Chequered Flag si è
+  misurato contro MAME).
+
+**Da riga di comando**:
+
+```
+ilarender stream brano.ilmd brano.ilastream [4|8]          # un brano (ogni formato che IlaMED legge; ILA_SONG=n per un altro brano del progetto)
+ilarender stream brano.vgm brano.ilastream [4|8]           # un VGM: il suono dei chip, con il loop scritto nel VGM
+ilarender stream brano.spc brano.ilastream [4|8]           # un SPC: il chip SNES, fino al punto in cui la musica ricomincia
+ilarender wav brano.ilmd brano.wav                         # lo stesso WAV di Export > WAV (anche da un VGM, come Export... del VGM Editor)
+ilarender stream mame.wav brano.ilastream 4 inizio loop fine   # un WAV a 16 bit (una registrazione di MAME): secondi; loop -1 = nessuno, fine 0 = fino in fondo
+ilarender streamplay brano.ilastream prova.wav [giri]      # quello che suona il player, a 10981 Hz, con il loop ripetuto (2 giri)
+```
+
+Per catturare un brano da MAME, un comando sonoro alla volta e con il punto di loop esatto, vedi `docs/CONVERSIONI.md` (2h).
+
+**Il player** (cartella `player/`, vedi `player/README.md`): `ils.c` in C e `ils_play.s` in assembler 68020, che fanno la stessa cosa
+(una prova li confronta). Il gioco chiama `ils_fill` a ritmo fisso (un interrupt di vertical blank, un timer), e Paula suona i due
+anelli da sola. Se il file sta tutto in memoria basta questo. Se no il gioco tiene in memoria la sola intestazione e il player prende
+i pezzi da **4 slot** che riempie il lettore (`ils_read.c`), chiamato una volta per frame dal programma principale: su AmigaOS
+legge con pacchetti DOS senza aspettare (`ils_dos.c`). Se un pezzo non è ancora arrivato il brano **aspetta** in silenzio, non salta;
+il contatore `waits` lo dice. Per leggere dal disco **il sistema deve girare accanto al gioco** (niente Forbid, gli interrupt del disco
+lasciati al sistema): come si fa è nel README del player. `example_stream.c` suona un file dalla memoria o dal disco.
+
+**Verifiche** (`make test`): un brano inventato (accordi, rumore, un'onda quadra al massimo) scritto a 4 e 8 bit, riletto (ogni
+campione dentro gli 8 bit, lo stato del decoder al loop giusto) e suonato dal player C con una Paula simulata: dalla memoria, dal disco
+con letture subito o lente, e con un nuovo brano avviato mentre gli slot sono pieni di quello vecchio. Il player 68020 è identico al C,
+fill per fill, sotto vamos. **Non ancora provati** su Amiberry o su un Amiga vero: il lettore con i pacchetti DOS e l'esempio (sono
+solo compilati). La lettura dal disco mentre il gioco gira è stata misurata nel port di Chequered Flag, con il suo codice in assembler.

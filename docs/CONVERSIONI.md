@@ -1,7 +1,7 @@
 # Convertire musica di chip in moduli: guida di lavoro
 
 Quello che abbiamo imparato convertendo VGM e SID in moduli IlaMED, ILBK e MOD. È per chi lavora al codice o prepara le
-musiche di un gioco; i comandi per l'utente sono in `MANUAL.md` (sezioni 10-12, 22). Ogni regola viene da un difetto vero, sentito
+musiche di un gioco; i comandi per l'utente sono in `MANUAL.md` (sezioni 10-12, 22, 22b). Ogni regola viene da un difetto vero, sentito
 o misurato. Le lezioni nuove si aggiungono qui.
 
 ## 1. Prima di iniziare: quattro domande
@@ -497,6 +497,48 @@ risulta 1,2-1,35 perché ogni traccia sta su un lato. La grancassa resta a 0,50 
 **AY, rumore con tono ultrasonico** (periodo 0 o 1, tono acceso): è rumore a metà volume; prima la voce veniva scartata.
 
 **strict.py**: per questi chip le colonne si danno con la numerazione della vista.
+
+## 2h. Brani già mixati (stream, `.ilastream`): da MAME, da un VGM o da un brano (23-12-2026)
+
+Dal port di Chequered Flag (`docs/STREAM_DA_MAME.md`, repository `ChessFlag`): quando un brano non sta come modulo o non si rifà bene,
+il gioco riceve il suono già mixato in due canali, letto dal disco mentre suona. Comandi e player: `MANUAL.md` 22b, `player/README.md`.
+
+**Che cosa si converte.** `ilarender stream` prende un brano IlaMED (il render dell'editor), un VGM (il suono dei chip, con il suo
+loop), un SPC (il chip SNES, fino al punto in cui la musica ricomincia, trovato come fa `compact`) o un WAV. Dall'arcade il suono più
+vicino è **MAME stesso**: il WAV di una registrazione di un comando sonoro alla volta.
+
+**Catturare da MAME un comando alla volta** (in Chequered Flag: `snd/capture.sh` e `snd/cmdlog.lua` di quel repository):
+- MAME senza video né audio, veloce: `-video none -sound none -wavwrite mame.wav -nothrottle`, con uno script Lua (`-autoboot_script`).
+- A scheda ferma (qualche secondo dopo l'avvio) lo script scrive **un solo comando** nel latch del suono; quelli che manda la CPU
+  principale li sostituisce con una voce vuota della tabella dei comandi del driver (in CF $94), così si sente solo quel brano.
+- Ogni scrittura ai chip va nel registro con il tempo esatto (`manager.machine.time`, attosecondi); il **tempo 0 è la scrittura del
+  comando**. Dal WAV si prende da lì.
+- **Il punto di loop esatto**: a ogni tick del driver (in CF l'NMI della CPU audio, cioè il timer B dello YM2151) lo script copia lo
+  stato del brano dalla RAM della CPU audio e lo confronta con quelli già visti; il primo che si ripete è il loop (inizio = la prima
+  volta che si era visto, fine = adesso). Un brano che finisce: tutti i canali del driver liberi.
+- Da un gioco all'altro cambiano: gli indirizzi dei chip e del latch, il byte del comando, dove sta lo stato del brano (escludere
+  contatori e casualità, o il loop non si trova mai), come si riconosce il tick. Il metodo resta.
+- Poi: `ilarender stream mame.wav brano.ilastream 4 inizio loop fine` (secondi, dal registro). La fine è il punto di loop trovato.
+
+**Che cosa fa il convertitore** (`core/fmt_stream.c`, lo stesso approvato in CF): ricampiona con un filtro che taglia sotto metà della
+frequenza di Paula (`core/resample.c`; il filtro continua nel loop), fa sfumare gli ultimi 200 campioni in quelli prima dell'inizio del
+loop (il salto non scatta), stira il brano sugli 8 bit dal suo picco, porta inizio e lunghezza del loop a blocchi di 16 (un periodo
+stirato di meno di 8 campioni), e a 4 bit sceglie per ogni blocco il migliore fra 3 predittori x 16 passi. I blocchi a 4 bit sono
+**identici byte per byte** a quelli di `snd/st4.py` di CF (provato su un VGM e su un brano col loop).
+
+**Lezioni**:
+- **Rumore dei 4 bit**: si giudica all'ascolto, sul brano intero e sopra il resto del gioco (in CF il motore lo copre: approvati il
+  21 e 22-12-2026). Per un brano che si ascolta da solo, o un gioco quieto, provare gli 8 bit prima di decidere. Il report dà il
+  rapporto 4 bit / 8 bit (28-37 dB sui file provati), che non sostituisce l'orecchio.
+- **Livello**: il file è il suono / picco x 127; il report dà il volume di Paula che rende il livello della sorgente (64 x picco). Il
+  livello contro gli effetti del gioco si rifà confrontando con MAME (CF: a 64 una voce piena del K007232 vale 2,35 volte il suo
+  livello MAME su un canale, volume = 150 x picco), come per i moduli (sezione 5).
+- **Una predizione troppo lontana** (più di 8 passi oltre gli 8 bit) non si può riportare dentro: l'encoder di CF scriveva allora un
+  nibble sbagliato senza accorgersene (mai successo sui brani di CF; sì su un'onda quadra al massimo). Ora quel predittore viene
+  scartato (il predittore 0 va sempre bene) e il controllo `stream_decode` rifiuta un file con un campione fuori dagli 8 bit.
+- Provato e scartato in CF (2026-12-20): cercare tratti che si ripetono per accorciare. L'arcade non suona mai una battuta due volte
+  uguale (LFO, voci stonate a caso): sotto -20 dB d'errore si risparmia l'1-9 %, non vale il rumore.
+- I WAV di MAME, i `.ilastream` e ogni file fatto dalle ROM stanno in `build/`: non si committano.
 
 ## 3. Cosa si sente e da cosa viene
 

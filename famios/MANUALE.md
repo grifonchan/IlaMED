@@ -88,7 +88,7 @@ Le scorciatoie sono **Ctrl+tasto**; Amiga destro + tasto fa lo stesso.
 | Taglia / copia il blocco | Shift+Amiga-X / C | **Ctrl+Shift+X / Ctrl+Shift+C** |
 | Incolla | Amiga-V | Ctrl+V |
 | Export MOD | Amiga-E | Ctrl+E |
-| Export OctaMED (MMD3 / MMD2 / MMD1) | – | – (menu File, "Export OctaMED module...") |
+| Export OctaMED (MMD3 / MMD2 / MMD1) | – | – (menu File, "Export ▸ OctaMED module...") |
 | Import VGM files as songs | – | – (menu File, "Import VGM files as songs...": fino a 64 VGM/VGZ, Shift-clic nel requester; ognuno diventa un brano del progetto, strumenti condivisi dove il suono è lo stesso) |
 | Menu da tastiera | – | F10 |
 
@@ -118,7 +118,12 @@ sezione 6 del manuale.
 **Export MOD** ha il formato **One row per tick** (fino a 4 tracce), che tiene tutti i suoni e i volumi di un modulo compatto;
 se l'export normale ne perderebbe, il programma lo dice prima e lo propone. Vedi la sezione 12 di `docs/MANUAL.md`.
 
-**Export ILBK for games...** salva tutti i brani del progetto nel formato del player per i giochi e mostra il report (sezione 22).
+**Export ▸ ILBK for games...** salva tutti i brani del progetto nel formato del player per i giochi e mostra il report (sezione 22).
+
+Le esportazioni stanno nel sottomenu **File ▸ Export**: **WAV...** (il brano corrente come lo suona l'editor, 16 bit a 44100 Hz),
+**Stream, 4 bits...** e **Stream, 8 bits...** (il brano corrente già mixato in due canali, `.ilastream`, per il player che lo legge
+dalla memoria o dal disco mentre suona: sezione 22b di `docs/MANUAL.md`), **ProTracker MOD...**, **OctaMED module...**, **ILBK for
+games...**. Nella vista VGM, **Export...** salva il suono dei chip del VGM come WAV o come stream.
 
 ## Sample Editor
 

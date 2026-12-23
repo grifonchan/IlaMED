@@ -8,6 +8,8 @@
 #include "fmt_mod.h"
 #include "fmt_medexp.h"
 #include "fmt_bake.h"
+#include "fmt_stream.h"
+#include <stdlib.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <stdio.h>
@@ -164,4 +166,53 @@ void export_ilb_dialog(void)
     *o = 0;
     choose("Export ILBK for games", "OK", text);
     app_status(ok ? "ILBK exported" : "ILBK export failed");
+}
+
+/* .ilastream: the current song already mixed into two channels, for the game player player/ils.c */
+void export_stream_dialog(int bits4)
+{
+    static char text[1000];
+    char path[256], err[160] = "";
+    Song *s = app.song;
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    StreamReport rep;
+    int ok;
+    snprintf(path, sizeof(path), "%s.ilastream", s->name[0] ? s->name : "song");
+    if (!req_file(bits4 ? "Export stream (4 bits) as" : "Export stream (8 bits) as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
+    app_stop();
+    app_status("Rendering the stream...");
+    app_lock();
+    ok = stream_from_song(s, bits4, &d, &size, &rep, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", path); }
+    free(d);
+    if (ok) { snprintf(text, sizeof text, "Exported to %s\n\n", path); stream_report_text(&rep, text + strlen(text), (int)(sizeof text - strlen(text))); }
+    else snprintf(text, sizeof text, "Export failed: %s", err);
+    choose("Export stream for games", "OK", text);
+    app_status(ok ? "Stream exported" : "Stream export failed");
+}
+
+/* the current song as the editor plays it, once, as a 16-bit WAV at 44100 Hz */
+void export_wav_dialog(void)
+{
+    static char text[600];
+    char path[256], err[160] = "", note[200] = "";
+    Song *s = app.song;
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    int ok;
+    snprintf(path, sizeof(path), "%s.wav", s->name[0] ? s->name : "song");
+    if (!req_file("Export WAV as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
+    app_stop();
+    app_status("Rendering the WAV...");
+    app_lock();
+    ok = wav_from_song(s, &d, &size, note, sizeof note, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", path); }
+    free(d);
+    if (ok) snprintf(text, sizeof text, "Exported to %s\n\n%lu.%lu s, 16 bits stereo at 44100 Hz\n%s", path, (unsigned long)((size - 44) / 4 / 44100), (unsigned long)((size - 44) / 4 % 44100 / 4410), note);
+    else snprintf(text, sizeof text, "Export failed: %s", err);
+    choose("Export WAV", "OK", text);
+    app_status(ok ? "WAV exported" : "WAV export failed");
 }

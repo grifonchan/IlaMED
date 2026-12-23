@@ -22,6 +22,7 @@
 #include "core/core_saveas.h"
 #include "core/core_save.h"
 #include "core/core_worker.h"
+#include "fmt_stream.h"
 #include "ilamed.h"
 #include "ila_libc.h"
 
@@ -563,6 +564,64 @@ static void save_vgm_asked(void)
     else say("Not saved.");
 }
 
+/* the chips' own sound, to the VGM's end: a WAV (what 1) or a stream for the games, 4 bits (2) or 8 (3) */
+static int export_what, export_made;
+static char export_report[1000];
+
+static int write_export(const char *path, void *data)
+{
+    uint8_t *d = NULL;
+    uint32_t n = 0;
+    StreamReport r;
+    char err[160], note[200];
+    int ok;
+    (void)data;
+    audio_lock();
+    ok = export_made = export_what == 1 ? wav_from_vgm(&vf, &d, &n, note, sizeof note, err, sizeof err)
+                                        : stream_from_vgm(&vf, export_what == 2, &d, &n, &r, err, sizeof err);
+    audio_unlock();
+    if (!ok) copy_text(export_report, err, sizeof export_report);
+    else if (export_what == 1) { copy_text(export_report, note, sizeof export_report); add_text(export_report + text_length(export_report), ", 16 bits stereo at 44100 Hz"); }
+    else stream_report_text(&r, export_report, sizeof export_report);
+    ok = ok && save_whole(path, d, n, NULL);
+    ila_free(d);
+    return ok;
+}
+
+static void export_vgm_asked(void)
+{
+    static struct SaveAsKind wav = {"Export the VGM as a WAV", "#?.wav", ".wav", NULL, NULL, 1};
+    static struct SaveAsKind st = {"Export the VGM as a stream", "#?.ilastream", ".ilastream", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80];
+    struct SaveAsKind *kind;
+    int done;
+    if (!loaded) return;
+    export_what = ask_yes(asking(), "Export the VGM", "The chips' own sound, to the end of the VGM: a WAV (16 bits, 44100 Hz),\n"
+                          "or a stream for the games (.ilastream, two channels for Paula, with the VGM's loop).",
+                          "WAV|Stream, 4 bits|Stream, 8 bits|Cancel");
+    if (export_what < 1 || export_what > 3) return;
+    kind = export_what == 1 ? &wav : &st;
+    vgm_stop();
+    safe_file_name(vf.title[0] ? vf.title : "Untitled", untitled, sizeof untitled - 11);
+    add_text(untitled + text_length(untitled), export_what == 1 ? ".wav" : ".ilastream");
+    kind->untitled = untitled;
+    kind->drawer = vdrawer[0] ? vdrawer : NULL;
+    path[0] = 0;
+    export_made = 1;
+    export_report[0] = 0;
+    say("Exporting...");
+    done = saveas_ask(asking(), kind, path, sizeof path, write_export, NULL);
+    if (done == SAVEAS_FAILED) {
+        if (export_made) say("The file could not be written: the disk may be full or write-protected.");
+        else say2("Not exported: ", export_report);
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    text_wrap(export_report, 70);
+    say2("Exported: ", (const char *)FilePart((CONST_STRPTR)path));
+    ask_yes(asking(), "Export the VGM", export_report, "OK");
+}
+
 /* ---------------------------------------------------------------- the module page */
 struct AnalyseJob { V2SOptions o; };
 static struct AnalyseJob aj;
@@ -775,7 +834,7 @@ static void compact_now(void)
 
 /* ---------------------------------------------------------------- the buttons */
 enum {
-    B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
+    B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_EXPORT, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
     B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE, B_SIDSONG,
     B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST,
     B_COMPACT, B_PROPOSE, B_COLUMN, B_LIMITS, B_MAKE, BUTTON_KINDS
@@ -784,6 +843,7 @@ static const char *const tips[BUTTON_KINDS] = {
     "Play the VGM from the start", "Play from the chosen event", "Play the range A-B in a loop", "Stop the VGM",
     "The list follows the playing VGM", "Choose channels and turn the VGM into a module",
     "Save the VGM as a .vgm file (the project keeps it too)",
+    "The chips' own sound to the VGM's end: a WAV, or a stream for the games (.ilastream)",
     "The chip whose events are shown (click for the next one)", "The channel shown (click for the next one)",
     "Hide the wait events (with all chips shown)", "A: the range starts at the chosen event", "B: the range ends at the chosen event",
     "No range", "The loop point of the VGM is the chosen event", "Mute or unmute the chosen event (the player skips it)",
@@ -794,7 +854,7 @@ static const char *const tips[BUTTON_KINDS] = {
     "A small module for games: the channels on Paula's four, whole chords as samples",
     "The columns with the fewest different chords", "The chosen channel: its column, its level, its sound whole", "The largest size, and the order of the columns",
     "Make the module with these columns"};
-enum { BUTTONS_MOST = 20 };
+enum { BUTTONS_MOST = 24 };
 static struct { UBYTE kind; const char *label; LONG left, right, top; int style; } btn[BUTTONS_MOST];
 static int nbtn;
 static LONG buttons_tall, info_top, list_top, check_top, check_tall;
@@ -843,6 +903,7 @@ static void layout(void)
         add_button(B_FOLLOW, "Follow", &x, &y);
         add_button(B_TOMOD, "To module...", &x, &y);
         add_button(B_SAVE, "Save VGM...", &x, &y);
+        add_button(B_EXPORT, "Export...", &x, &y);
         x = app.left, y += buttons_tall + ui_gap(3);
         add_button(B_CHIP, chip_label, &x, &y);
         add_button(B_CH, ch_label, &x, &y);
@@ -1068,6 +1129,7 @@ static void act_button(int kind)
     case B_FOLLOW: follow = !follow; break;
     case B_TOMOD: set_view(VIEW_MODULE); return;
     case B_SAVE: save_vgm_asked(); break;
+    case B_EXPORT: export_vgm_asked(); break;
     case B_CHIP: fsel = (fsel + 1) % (nfilt + 1), chsel = 0; build_vis(); events.chosen = nvis ? 0 : -1; events.first = 0; break;
     case B_CH: { const int n = sel_channels(); chsel = (chsel + 1) % (n + 1); build_vis(); events.chosen = nvis ? 0 : -1; events.first = 0; break; }
     case B_HIDE: hide_waits = !hide_waits; build_vis(); break;

@@ -120,6 +120,22 @@ static void export_draw(DWin *w, Rect r)
         if (ui_button(b, "ILBK...")) app_request_export_ilb();
         ui_text(b.x + b.w + gap * 2, y + 3, PEN_BLACK, -1, "every song of the project, without the muted tracks");
     }
+    y += bh + gap;
+    {   /* .ilastream: the current song already mixed into two channels, played from memory or from the disk (player/ils.c) */
+        static int bits4 = 1;
+        Rect b = { x + 16 * fw, y, 9 * fw, bh };
+        ui_text(x, y + 3, PEN_BLACK, -1, "Game stream:");
+        if (ui_button(b, "Stream...")) app_request_export_stream(bits4);
+        b.x += b.w + gap * 2; b.w = 30 * fw;
+        bits4 = ui_toggle(b, "Compressed (4 bits)", bits4);
+    }
+    y += bh + gap;
+    {   /* the current song as the editor plays it, once */
+        Rect b = { x + 16 * fw, y, 9 * fw, bh };
+        ui_text(x, y + 3, PEN_BLACK, -1, "Audio:");
+        if (ui_button(b, "WAV...")) app_request_export_wav();
+        ui_text(b.x + b.w + gap * 2, y + 3, PEN_BLACK, -1, "the current song, 16 bits at 44100 Hz");
+    }
     y += bh + gap * 2;
     if (last_msg[0]) {
         ui_text(x, y, PEN_BLACK, -1, last_msg);
@@ -133,4 +149,4 @@ static void export_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_export = { "export", "Export MOD, OctaMED, ILBK", 0, 0, 0, 0, 16, 14, 90, 24, 60, 14, 0, 1, export_draw, NULL, NULL, NULL };
+DWin win_export = { "export", "Export MOD, OctaMED, ILBK, stream, WAV", 0, 0, 0, 0, 16, 14, 90, 24, 60, 14, 0, 1, export_draw, NULL, NULL, NULL };

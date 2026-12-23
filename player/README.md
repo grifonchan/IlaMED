@@ -18,6 +18,10 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 | `test_asm.c` | prova del player asm contro quello C (`host/tests/ilb_asm_check.sh`) |
 | `ilb_play000.s` | **player per 68000 (Amiga 500)**: fino a 8 tracce sui 4 canali Paula, mixa solo dove serve |
 | `ilb000.h` | prototipi C del player 68000 (argomenti a registro, gcc di bebbo) |
+| `ils.h` | **brani già mixati** (`.ilastream`, ILST): formato e API, sezione qui sotto |
+| `ils.c` / `ils_play.s` | il loro player, in C e in assembler 68020 (identici) |
+| `ils_read.c`, `ils_dos.c` | il lettore che riempie gli slot dal disco mentre il brano suona; il back end AmigaOS (pacchetti DOS) |
+| `example_stream.c` | esempio AmigaOS: un `.ilastream` dalla memoria o dal disco |
 | `ilb000_ref.c/.h` | lo stesso player 68000 in C, come riferimento (`ilarender a500`); non è da usare nei giochi |
 
 ## Come si usa
@@ -212,3 +216,63 @@ assembler contro quello C su 20 secondi di un brano vero (uscite **identiche**, 
 Player 68000: `host/tests/ilb000_check.sh brano.ilb [brano] [tick] [periodo] [flag]` lo esegue su un 68000 sotto vamos contro il
 riferimento C a ogni tick: voci, anelli, linee dell'eco e registri Paula scritti devono essere **identici**. `host/tests/cyc000.py`
 conta i cicli (Musashi). Il driver `ilb0_install` e la temporizzazione dei DMA non sono ancora stati provati su Amiberry o su un A500.
+
+## Brani già mixati letti dal disco (ILST, `.ilastream`)
+
+Un brano già mixato in due canali alla frequenza di Paula (periodo 323 PAL / 326 NTSC, 10981 Hz), a 8 bit o a 4 bit (9 byte ogni 16
+campioni). Il player non mixa: copia (8 bit) o decodifica (4 bit) i due lati in due anelli di `ILS_RING` byte in chip RAM, e due
+canali di Paula li suonano da soli. Il file è in pezzi di 16 KB al massimo: dalla memoria, o letti dal disco in 4 slot mentre suona.
+Si fa con IlaMED (**Export stream for games**, `ilarender stream`: `docs/MANUAL.md` 22b). Formato: `ils.h`. Viene dal port di
+Chequered Flag (`docs/STREAM_DA_MAME.md`).
+
+```c
+static Ils s;                                                  // 144 byte, RAM qualunque
+int8_t  *rings = AllocMem(2 * ILS_RING, MEMF_CHIP | MEMF_CLEAR);
+int32_t *tab   = AllocMem(ILS_TAB_BYTES, 0);                   // 16 KB, solo per i file a 4 bit
+ils_init(&s, rings, 0, 1, (volatile uint16_t *)0xdff000, tab); // sinistra sul canale 0, destra sull'1 (o 3 e 2)
+ils_rate(&s, 71051 * 4, 0);                                    // cicli colore x 4 fra due ils_fill: vblank PAL; NTSC 239330, 1
+ils_start(&s, file, file + body);                              // tutto in memoria (body = u32 a 36 del file)
+...  ils_fill(&s);                                             // a ritmo fisso, da un interrupt; la prima almeno 1,1 ms dopo ils_start
+ils_volume(&s, 40);  ils_stop(&s);
+```
+
+- **`ils_fill`** al primo giro scrive l'inizio negli anelli e accende Paula (che deve aver avuto i canali spenti per almeno 1,1 ms:
+  li spegne `ils_start`); poi conta quanto Paula ha suonato dal giro prima (`cck4`, con il resto) e riempie gli anelli fino a un
+  giro e 80 byte davanti a lei. Va chiamata a ritmo **fisso e noto**: con il vblank, almeno 20 volte al secondo (gli anelli sono di
+  1 KB). Se `ils_rate` non corrisponde al ritmo vero, la scrittura scivola rispetto a Paula e prima o poi la raggiunge.
+- **Un brano senza loop** finisce in silenzio; quando gli anelli sono tutti zero i canali si spengono e `s.state` diventa 3.
+- **Dal disco**: `ils_start(&s, header, NULL)`; in memoria basta l'intestazione con la tabella dei pezzi (48 + 12 x pezzi byte).
+  Il programma principale, una volta per frame, chiama `ils_poll(&r)` (`ils_read.c`), che tiene pieni i 4 slot del brano che suona
+  (ognuno di `u32 a 44 del file` byte, 16 KB al massimo, in RAM qualunque):
+
+  ```c
+  IlsDos *d = ils_dos_open("musica.ilastream");               // ils_dos.c: un handle tutto suo
+  IlsReader r;
+  ils_reader_init(&r, &s, slots, slot_bytes, d);              // r.base: dove comincia il .ilastream, se è dentro un file più grande
+  ...una volta per frame: ils_poll(&r);   ...alla fine, a suono fermo: ils_dos_close(d);
+  ```
+
+  Un pacchetto DOS alla volta (SendPkt, ACTION_SEEK solo quando serve, ACTION_READ), la risposta cercata con GetMsg nei frame dopo,
+  senza mai aspettare. Se un pezzo non è arrivato in tempo il brano **aspetta in silenzio** (non salta) e `s.waits` lo conta; ogni
+  `ils_start` è una generazione nuova, e gli slot del brano di prima non si suonano. Un'altra fonte (un file system proprio, una
+  RAM disk) si collega scrivendo `ils_io_send` / `ils_io_done` al posto di `ils_dos.c`.
+- **Il sistema deve girare accanto al gioco** mentre legge, e questo è compito del gioco: niente Forbid/Disable, l'interrupt dei
+  dischi (livello 2: IDE, CIA-A; per alcuni controller il 6) lasciato al sistema, il task del gioco a una priorità che lascia tempo
+  al file system. Chequered Flag lo fa così (`int/strm.i` di quel port): Permit, livello 2 restituito al sistema, la tastiera della
+  CIA-A spenta (il gioco legge i tasti da sé), un input handler a priorità 100 che mangia gli eventi, il task a priorità 1, il livello
+  3 tenuto dal gioco; all'uscita si aspetta il pacchetto in volo (`ils_dos_close`). Lì costava circa 2 fps su 47 (un pezzo da 16 KB,
+  2-3 vblank, da un'immagine RDB sull'IDE di un A1200 in FS-UAE), e un brano aspettava 0,1-0,25 s il primo pezzo.
+- **Trappola** (da Chequered Flag, codice in assembler): `Seek` e `Read` di dos.library non conservano a0-a1; un puntatore tenuto lì
+  fra le chiamate faceva perdere i pezzi a tutti i brani tranne il primo. In C il compilatore ne tiene conto.
+- **Assembler**: `ils_play.s` ha le stesse chiamate (argomenti sullo stack, C-callable), e lavora sulla stessa struttura `Ils`, così
+  `ils_read.c` va bene con tutti e due. `vasmm68k_mot -Fhunk -m68020 -o ils_play.o ils_play.s`. Il decoder a 4 bit legge `tab`
+  (per ogni passo, i due nibble di un byte già moltiplicati), che `ils_init` costruisce.
+- **CPU e memoria**: codice 1,3 KB (asm); contesto 144 byte; 2 KB di chip RAM; 16 KB di tabella per i 4 bit; dal disco 4 slot (64 KB).
+  Non c'è mixaggio: a 8 bit una copia di 220 byte per lato a frame, a 4 bit la decodifica degli stessi (2 somme e una lettura di
+  tabella ogni 2 campioni). Cicli non ancora misurati.
+
+**Verifiche**: `host/tests/ils_test.c` (in `make test`) scrive un brano inventato a 4 e 8 bit, lo rilegge e lo fa suonare al player
+C con una Paula simulata (dalla memoria, dal disco con letture subito o lente, un brano nuovo avviato a slot pieni); quello che Paula
+suona deve essere il brano, con al più dei silenzi dove un pezzo era in ritardo. `host/tests/ils_asm_check.sh` confronta sotto vamos
+il player 68020 con quello C, fill per fill (anelli, registri di Paula, contesto), e compila `example_stream.c` con tutti e due.
+**Non ancora provati** su Amiberry o su un Amiga vero: `ils_dos.c` e l'esempio (solo compilati), quindi neanche i tempi del DMA.

@@ -132,9 +132,13 @@ static struct NewMenu menus[] = {
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Load a sample...", NULL, 0, 0, (APTR)A_IMPORT_SAMPLE},
     {NM_ITEM, (STRPTR)"Save the sample...", NULL, 0, 0, (APTR)A_SAVE_SAMPLE},
-    {NM_ITEM, (STRPTR)"Export ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)A_EXPORT},
-    {NM_ITEM, (STRPTR)"Export OctaMED module...", NULL, 0, 0, (APTR)A_EXPORT_MED},
-    {NM_ITEM, (STRPTR)"Export ILBK for games...", NULL, 0, 0, (APTR)A_EXPORT_ILB},
+    {NM_ITEM, (STRPTR)"Export", NULL, 0, 0, NULL},
+    {NM_SUB, (STRPTR)"WAV...", NULL, 0, 0, (APTR)A_EXPORT_WAV},
+    {NM_SUB, (STRPTR)"Stream, 4 bits...", NULL, 0, 0, (APTR)A_EXPORT_STREAM},
+    {NM_SUB, (STRPTR)"Stream, 8 bits...", NULL, 0, 0, (APTR)A_EXPORT_STREAM8},
+    {NM_SUB, (STRPTR)"ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)A_EXPORT},
+    {NM_SUB, (STRPTR)"OctaMED module...", NULL, 0, 0, (APTR)A_EXPORT_MED},
+    {NM_SUB, (STRPTR)"ILBK for games...", NULL, 0, 0, (APTR)A_EXPORT_ILB},
     {NM_ITEM, (STRPTR)"Import VGM files as songs...", NULL, 0, 0, (APTR)A_VGM_BATCH},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Close", (STRPTR)"W", 0, 0, (APTR)A_CLOSE},
@@ -447,6 +451,9 @@ int act(LONG action)
     case A_EXPORT: export_mod_asked(); break;
     case A_EXPORT_MED: export_med_asked(); break;
     case A_EXPORT_ILB: export_ilb_asked(); break;
+    case A_EXPORT_STREAM: export_stream_asked(1); break;
+    case A_EXPORT_STREAM8: export_stream_asked(0); break;
+    case A_EXPORT_WAV: export_wav_asked(); break;
     case A_UNDO: if (vgm_focus() && vged_can_undo()) { vged_undo(); break; }
         if (history_undo()) { say("Undone."); draw_info(); views_draw(); } else say("There is nothing to undo."); break;
     case A_REDO: if (vgm_focus() && vged_can_redo()) { vged_redo(); break; }

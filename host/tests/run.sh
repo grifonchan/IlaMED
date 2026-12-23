@@ -17,6 +17,7 @@ step "synth editor and synth preview";        $B/synthed_test >$O/synthed.txt &&
 step "several songs in one project (.ilmd, merge)"; $B/multisong_test >$O/multisong.txt && ok || ko "(see $O/multisong.txt)"
 step "MOD export, one row per tick"; $B/modtick_test >$O/modtick.txt && ok || ko "(see $O/modtick.txt)"
 step "baked game music (ILBK converter and C player)"; $B/ilb_test $O/fx8.ilb $O/echo >$O/ilb.txt && ok || ko "(see $O/ilb.txt)"
+step "stream for games (.ilastream: writer, C player, reader)"; $B/ils_test >$O/ils.txt && ok || ko "(see $O/ils.txt)"
 step "ProTracker E0x, E3x-E7x, EDx, EEx in the game player"; $B/ptcmd_test 2 60 $O/ptcmd.ilb >$O/ptcmd.txt && ok || ko "(see $O/ptcmd.txt)"
 step "the same commands, sound against the editor"; python3 host/tests/make_ptfx_mod.py $O/ptc.mod cmds && $B/ilarender bake $O/ptc.mod $O/ptc.ilb >/dev/null && $B/ilarender ilbplay $O/ptc.ilb $O/ptc_ilb.wav 0 12 >/dev/null && $B/ilarender render $O/ptc.mod $O/ptc.wav 12 >/dev/null && python3 host/tests/compare_wav.py $O/ptc.wav $O/ptc_ilb.wav 0.9 1.3 || fail=1
 step "glissando and waveforms, sound against the editor"; for k in 0 1 2 3; do python3 host/tests/make_ptfx_mod.py $O/ptw.mod wave$k && $B/ilarender bake $O/ptw.mod $O/ptw.ilb >/dev/null && $B/ilarender ilbplay $O/ptw.ilb $O/ptw_ilb.wav 0 8 >/dev/null && $B/ilarender render $O/ptw.mod $O/ptw.wav 8 >/dev/null && python3 host/tests/compare_wav.py $O/ptw.wav $O/ptw_ilb.wav 0.9 1.3 || fail=1; done
@@ -68,6 +69,11 @@ fi
 step "demo song build";                      $B/ilarender demo $O/demo.ilmd >/dev/null && ok || ko
 step ".ilmd round trip byte-identical";      $B/ilarender toilmd $O/demo.ilmd $O/demo_rt.ilmd && cmp -s $O/demo.ilmd $O/demo_rt.ilmd && ok || ko
 step "render .ilmd";                         $B/ilarender render $O/demo.ilmd $O/demo.wav 60 >/dev/null && ok || ko
+step "Export > WAV: the song once, as rendered"; $B/ilarender wav $O/demo.ilmd $O/demo_x.wav >/dev/null && python3 -c "
+import sys,wave
+a,b=wave.open(sys.argv[1]),wave.open(sys.argv[2])
+n=b.getnframes(); x,y=a.readframes(n),b.readframes(n)
+sys.exit(not(b.getframerate()==44100 and b.getnchannels()==2 and 18*44100<n<21*44100 and x==y))" $O/demo.wav $O/demo_x.wav && ok || ko
 step "export MOD (M.K.)";                    $B/ilarender tomod $O/demo.ilmd $O/demo.mod mk4 >$O/modwarn.txt && ok || ko
 step "export MOD (8CHN)";                    $B/ilarender tomod $O/demo.ilmd $O/demo8.mod 8chn >/dev/null && ok || ko
 step "render exported MOD (ours)";           $B/ilarender render $O/demo.mod $O/demo_mod_ila.wav 60 >/dev/null && ok || ko
@@ -106,6 +112,8 @@ if { command -v "${VAMOS:-vamos}" >/dev/null; } && [ -x "${AMIGA_PREFIX:-/opt/am
   [ $l = 0 ] && ok || ko "(LINEAR=1 sh host/tests/ilb_asm_check.sh on the files above)"
   step "68k players: instruments without a note, E9x, EFx, 4 and 8 tracks"; python3 host/tests/make_swap_mod.py $O/sw4.mod 5 4 && $B/ilarender bake $O/sw4.mod $O/sw4.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/sw4.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/e9.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/e9.ilb 0 2000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/dl.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/dl.ilb 0 1000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/sw.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw4.ilb 0 2000 0 17 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/sw.ilb 0 2000 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/iv.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/iv8.ilb >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/iv8.ilb 0 11374 >/dev/null 2>&1 && sh host/tests/ilb_asm_check.sh $O/sw.ilb 0 5000 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/iv.ilb 0 2000 >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/iv8.ilb 0 2000 >/dev/null 2>&1 && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/sw4.ilb and $O/sw.ilb)"
   step "68k players: moving loops (ILB_F_WAVE), 4 and 8 tracks"; l=0; for k in sw sw4 iv iv8; do python3 host/tests/make_wave_ilb.py $O/$k.ilb $O/wv_$k.ilb >/dev/null && sh host/tests/ilb_asm_check.sh $O/wv_$k.ilb >/dev/null 2>&1 && sh host/tests/ilb000_check.sh $O/wv_$k.ilb 0 2000 >/dev/null 2>&1 || { l=1; echo "different: wv_$k"; }; done; [ $l = 0 ] && ok || ko "(sh host/tests/ilb_asm_check.sh, ilb000_check.sh on $O/wv_*.ilb)"
+  step "stream player: 68020 identical to C, fill by fill"
+  sh host/tests/ils_asm_check.sh >$O/ils_asm.txt 2>&1 && ok || ko "(see $O/ils_asm.txt)"
   step "Paula drivers: C and 68020 write the same registers (needs machine68k, vamos' venv)"
   VPY="$(dirname "$(readlink -f "$(command -v "${VAMOS:-vamos}")")")/python3"
   if "$VPY" -c 'import machine68k' 2>/dev/null; then l=0; for k in sw4 wv_sw4 iv wv_iv; do "$VPY" host/tests/paula_regs.py $O/$k.ilb 2000 >>$O/paula_regs.txt 2>&1 || l=1; done; [ $l = 0 ] && ok || ko "(see $O/paula_regs.txt)"; else echo "skipped"; fi

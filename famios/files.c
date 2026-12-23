@@ -23,6 +23,7 @@
 #include "fmt_ilamed.h"
 #include "fmt_med.h"
 #include "fmt_bake.h"
+#include "fmt_stream.h"
 #include "fmt_sample.h"
 
 extern struct Library *AslBase;
@@ -579,4 +580,101 @@ void export_ilb_asked(void)
     text_wrap(ilb_report, 70);
     say2("Exported: ", file_part(path));
     ask_yes(asking(), "Export ILBK for games", ilb_report, "OK");
+}
+
+/* .ilastream: the current song already mixed into two channels, for the game player player/ils.c */
+static char stream_report[1000];
+static int stream_made, stream_bits4;
+
+static int write_stream(const char *path, void *data)
+{
+    uint8_t *d = NULL;
+    uint32_t n = 0;
+    StreamReport rep;
+    char err[160];
+    int ok;
+    (void)data;
+    freeze_chip_instruments();
+    audio_lock();
+    ok = stream_made = stream_from_song(app.song, stream_bits4, &d, &n, &rep, err, sizeof err);
+    audio_unlock();
+    if (ok) stream_report_text(&rep, stream_report, sizeof stream_report);
+    else copy_text(stream_report, err, sizeof stream_report);
+    ok = ok && save_whole(path, d, n, NULL);
+    ila_free(d);
+    return ok;
+}
+
+void export_stream_asked(int bits4)
+{
+    static struct SaveAsKind kind = {"Export as a stream, for games", "#?.ilastream", ".ilastream", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80];
+    int done;
+    if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
+    stream_bits4 = bits4;
+    if (playing()) play_stop();
+    safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 11);
+    add_text(untitled + text_length(untitled), ".ilastream");
+    kind.untitled = untitled;
+    kind.drawer = song_drawer[0] ? song_drawer : NULL;
+    copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
+    say("Exporting...");
+    stream_made = 1;
+    stream_report[0] = 0;
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_stream, NULL);
+    if (done == SAVEAS_FAILED) {
+        if (stream_made) tell("The music could not be exported to ", path, ": the disk may be full or write-protected.");
+        else tell("The music was not exported: ", stream_report, NULL);
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    text_wrap(stream_report, 70);
+    say2("Exported: ", file_part(path));
+    ask_yes(asking(), "Export stream for games", stream_report, "OK");
+}
+
+/* the current song as the editor plays it, once, as a 16-bit WAV at 44100 Hz */
+static int write_wav(const char *path, void *data)
+{
+    uint8_t *d = NULL;
+    uint32_t n = 0;
+    char err[160], note[200];
+    int ok;
+    (void)data;
+    freeze_chip_instruments();
+    audio_lock();
+    ok = stream_made = wav_from_song(app.song, &d, &n, note, sizeof note, err, sizeof err);
+    audio_unlock();
+    copy_text(stream_report, ok ? note : err, sizeof stream_report);
+    ok = ok && save_whole(path, d, n, NULL);
+    ila_free(d);
+    return ok;
+}
+
+void export_wav_asked(void)
+{
+    static struct SaveAsKind kind = {"Export as a WAV", "#?.wav", ".wav", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80];
+    int done;
+    if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
+    if (playing()) play_stop();
+    safe_file_name(app.song->name[0] ? app.song->name : "Untitled", untitled, sizeof untitled - 5);
+    add_text(untitled + text_length(untitled), ".wav");
+    kind.untitled = untitled;
+    kind.drawer = song_drawer[0] ? song_drawer : NULL;
+    copy_text(path, app.path[0] ? app.path : import_path, sizeof path);
+    say("Exporting...");
+    stream_made = 1;
+    stream_report[0] = 0;
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_wav, NULL);
+    if (done == SAVEAS_FAILED) {
+        if (stream_made) tell("The music could not be exported to ", path, ": the disk may be full or write-protected.");
+        else tell("The music was not exported: ", stream_report, NULL);
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    add_text(stream_report + text_length(stream_report), ". 16 bits stereo at 44100 Hz.");
+    text_wrap(stream_report, 70);
+    say2("Exported: ", file_part(path));
+    ask_yes(asking(), "Export WAV", stream_report, "OK");
 }

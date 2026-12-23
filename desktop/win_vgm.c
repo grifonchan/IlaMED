@@ -16,6 +16,7 @@
  * License: GPL-2.0-or-later
  */
 #include "dapp.h"
+#include "fmt_stream.h"
 #include "vgm/vgmplay.h"
 #include "vgm/vgm2song.h"
 #include "vgm/v2s_assist.h"
@@ -240,6 +241,30 @@ static int vgmed_marks(uint32_t *s, uint32_t *e)
     return 1;
 }
 
+/* the VGM as it plays (the chips, to its end): what 0 WAV, 1 stream 8 bits, 2 stream 4 bits */
+static void play_stop(void);
+
+int vgmed_export(const char *path, int what, char *report, int len)
+{
+    uint8_t *d = NULL;
+    uint32_t size = 0;
+    char err[160] = "", note[200] = "";
+    StreamReport rep;
+    int ok;
+    if (!loaded) { snprintf(report, len, "load a VGM first"); return 0; }
+    play_stop();
+    app_lock();
+    ok = what ? stream_from_vgm(&vf, what == 2, &d, &size, &rep, err, sizeof err) : wav_from_vgm(&vf, &d, &size, note, sizeof note, err, sizeof err);
+    app_unlock();
+    if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write the file"); }
+    free(d);
+    if (!ok) { snprintf(report, len, "%s", err); return 0; }
+    snprintf(report, len, "Exported %s\n", path);
+    if (what) stream_report_text(&rep, report + strlen(report), len - (int)strlen(report));
+    else snprintf(report + strlen(report), len - strlen(report), "%s, 16 bits stereo at 44100 Hz", note);
+    return 1;
+}
+
 void vgmed_save_file(const char *path)
 {
     IlaBuf b;
@@ -400,6 +425,17 @@ static void vgm_draw(DWin *w, Rect r)
         follow = ui_toggle(b, "Follow", follow);
         b.x += b.w + gap * 3; b.w = 12 * fw;
         if (ui_button(b, "To module...")) { if (loaded) win_open(&win_v2s); else app_status("Load a VGM first"); }
+        b.x += b.w + gap; b.w = 10 * fw;
+        if (ui_button(b, "Export...")) {     /* the chips' own sound: a WAV or a stream for the games (.ilastream) */
+            static const char *const q[4] = { "WAV", "Stream, 4 bits", "Stream, 8 bits", "Cancel" };
+            int c;
+            if (!loaded) app_status("Load a VGM first");
+            else if ((c = ui_choice("Export the chips' own sound, to the end of the VGM:\n\n"
+                                    "WAV: 16 bits stereo at 44100 Hz.\n"
+                                    "Stream: two channels for Paula, for the games (.ilastream),\n"
+                                    "with the VGM's loop; 4 bits is compressed, 8 bits is cleaner.", q, 4)) >= 0)
+                app_request_vgm_export(c == 0 ? 0 : c == 1 ? 2 : 1);
+        }
     }
     /* row 2: filters, value */
     y += bh + gap;
@@ -443,7 +479,7 @@ static void vgm_draw(DWin *w, Rect r)
         uint32_t ei = cur < nvis ? vis[cur] : 0;
         fmt_time(t1, sizeof(t1), cur < nvis ? vf.ev[ei].time : 0);
         fmt_time(t2, sizeof(t2), vf.total_samples);
-        snprintf(buf, sizeof(buf), "%s  ev %lu/%lu  %s / %s%s%s", vf.title[0] ? vf.title : vname, (unsigned long)ei, (unsigned long)vf.nev, t1, t2,
+        snprintf(buf, sizeof(buf), "%.100s  ev %lu/%lu  %s / %s%s%s", vf.title[0] ? vf.title : vname, (unsigned long)ei, (unsigned long)vf.nev, t1, t2,
                  vf.loop_ev >= 0 ? "  loop" : "", dirty ? "  *" : "");
     }
     ui_text(x, y + 2, PEN_BLACK, -1, buf);

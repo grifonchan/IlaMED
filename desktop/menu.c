@@ -22,6 +22,7 @@ enum {
     M_WPLUGINS, M_RESET_LAYOUT,
     M_EXTCOLS, M_EDIT, M_FOLLOW, M_FULLSCREEN, M_SAVEPREFS,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET,
+    M_EX_WAV, M_EX_STREAM4, M_EX_STREAM8, M_EX_MOD, M_EX_MED, M_EX_ILB,
     M_QUALITY = 100,    /* + MIX_INTERP_* */
     M_FONT = 120,       /* + font index */
     M_ZOOM = 140,       /* + 1..4 */
@@ -29,7 +30,7 @@ enum {
 };
 
 /* submenus */
-enum { SUB_NONE, SUB_QUALITY, SUB_FONT, SUB_ZOOM, SUB_MIDICH };
+enum { SUB_NONE, SUB_QUALITY, SUB_FONT, SUB_ZOOM, SUB_MIDICH, SUB_EXPORT };
 
 #define MI_SEP   1
 #define MI_CHECK 2      /* draws a tick when on */
@@ -69,7 +70,8 @@ static int build(int menu, MItem *it)
         ITEM("Load...", "Ctrl-O", M_LOAD);
         ITEM("Save", "Ctrl-S", M_SAVE);
         ITEM("Save As...", "Ctrl-Shift-S", M_SAVEAS);
-        ITEM("Export (MOD, OctaMED, ILBK)...", "Ctrl-E", M_EXPORT);
+        SUBM("Export", SUB_EXPORT);
+        ITEM("Export window...", "Ctrl-E", M_EXPORT);
         ITEM("Load sample...", NULL, M_SAMPLE);
         ITEM("Import VGM files as songs...", NULL, M_VGM_BATCH);
         SEP();
@@ -148,6 +150,14 @@ static int build_sub(int sub, MItem *it)
             CHECK(buf, zk[i - 1], M_ZOOM + i, app.zoom == i);
         }
         break;
+    case SUB_EXPORT:                    /* the current song; MOD with the Export window's options */
+        ITEM("WAV...", NULL, M_EX_WAV);
+        ITEM("Stream, 4 bits...", NULL, M_EX_STREAM4);
+        ITEM("Stream, 8 bits...", NULL, M_EX_STREAM8);
+        ITEM("MOD...", NULL, M_EX_MOD);
+        ITEM("OctaMED (MMD3)...", NULL, M_EX_MED);
+        ITEM("ILBK for games...", NULL, M_EX_ILB);
+        break;
     case SUB_MIDICH:
         CHECK("All", NULL, M_MIDI_CH, app.midi_in_ch == 0);
         for (i = 1; i <= 16; i++) {
@@ -170,6 +180,12 @@ static void run(int id)
     case M_EXPORT: case M_WEXPORT:
         if (id == M_EXPORT) win_open(&win_export); else win_toggle(&win_export);
         break;
+    case M_EX_WAV: app_request_export_wav(); break;
+    case M_EX_STREAM4: app_request_export_stream(1); break;
+    case M_EX_STREAM8: app_request_export_stream(0); break;
+    case M_EX_MOD: app_request_export(); break;
+    case M_EX_MED: app_request_export_med(3); break;
+    case M_EX_ILB: app_request_export_ilb(); break;
     case M_SAMPLE: app_request_sample(); break;
     case M_VGM_BATCH: app_request_vgm_batch(); break;
     case M_SONG_NEXT: app_select_song((s->cur_song + 1) % song_count(s)); break;

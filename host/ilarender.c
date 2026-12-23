@@ -31,6 +31,7 @@
  * License: GPL-2.0-or-later
  */
 #include "../core/fmt_bake.h"
+#include "../core/fmt_stream.h"
 #include "a500.h"
 #include "../player/ilb.h"
 #include "vgm/v2s_assist.h"
@@ -990,6 +991,94 @@ static int cmd_spc(const char *in, const char *out, int secs)
     return 0;
 }
 
+/* stream: a song, a VGM, an SPC or a WAV (a MAME recording) -> .ilastream, two ready-made channels for player/ils.c.
+ * bits 4 (compressed) or 8; for a WAV: start, loop (-1 none) and end in seconds */
+static int cmd_stream(int argc, char **argv)
+{
+    const char *in = argv[2], *outp = argv[3];
+    int bits4 = argc > 4 ? atoi(argv[4]) != 8 : 1, ok = 0;
+    uint32_t n, size = 0;
+    uint8_t *d = ila_load_file(in, &n), *f = NULL;
+    StreamReport rep;
+    char err[160] = "", text[800];
+    VgmFile v;
+    if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
+    if (n > 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WAVE", 4))
+        ok = stream_from_wav(d, n, argc > 5 ? atof(argv[5]) : 0, argc > 6 ? atof(argv[6]) : -1, argc > 7 ? atof(argv[7]) : 0,
+                             bits4, &f, &size, &rep, err, sizeof err);
+    else if (spc_probe(d, n)) ok = stream_from_spc(d, n, bits4, &f, &size, &rep, err, sizeof err);
+    else if (vgm_parse(&v, d, n, err, sizeof err)) {           /* a VGM: the chips to its end, the loop from its header */
+        ok = stream_from_vgm(&v, bits4, &f, &size, &rep, err, sizeof err);
+        vgm_free(&v);
+    } else {
+        Song *s = song_new();
+        err[0] = 0;
+        if (load_any(s, in)) {
+            if (getenv("ILA_SONG") && !song_select(s, atoi(getenv("ILA_SONG")))) snprintf(err, sizeof err, "no such song");
+            else ok = stream_from_song(s, bits4, &f, &size, &rep, err, sizeof err);
+        } else snprintf(err, sizeof err, "not a song, a VGM, an SPC or a WAV");
+        song_free(s);
+    }
+    free(d);
+    if (ok && !ila_save_file(outp, f, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", outp); }
+    free(f);
+    if (!ok) { fprintf(stderr, "%s: %s\n", in, err); return 1; }
+    stream_report_text(&rep, text, sizeof text);
+    printf("%s", text);
+    return 0;
+}
+
+/* wav: the same WAV as Export > WAV (a song, once, as the editor plays it) and the VGM editor's Export (a VGM to its end) */
+static int cmd_wav(const char *in, const char *outp)
+{
+    uint32_t n, size = 0;
+    uint8_t *d = ila_load_file(in, &n), *f = NULL;
+    char err[160] = "", note[200] = "";
+    VgmFile v;
+    int ok = 0;
+    if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
+    if (vgm_parse(&v, d, n, err, sizeof err)) { ok = wav_from_vgm(&v, &f, &size, note, sizeof note, err, sizeof err); vgm_free(&v); }
+    else {
+        Song *s = song_new();
+        err[0] = 0;
+        if (load_any(s, in)) {
+            if (getenv("ILA_SONG") && !song_select(s, atoi(getenv("ILA_SONG")))) snprintf(err, sizeof err, "no such song");
+            else ok = wav_from_song(s, &f, &size, note, sizeof note, err, sizeof err);
+        } else snprintf(err, sizeof err, "not a song or a VGM");
+        song_free(s);
+    }
+    free(d);
+    if (ok && !ila_save_file(outp, f, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", outp); }
+    free(f);
+    if (!ok) { fprintf(stderr, "%s: %s\n", in, err); return 1; }
+    printf("%s: %.2f s, 16 bits stereo at 44100 Hz. %s\n", outp, (size - 44) / 4 / 44100.0, note);
+    return 0;
+}
+
+/* streamplay: what the player plays, as a WAV at the Paula rate: the intro and the loop `loops` times */
+static int cmd_streamplay(const char *in, const char *outp, int loops)
+{
+    uint32_t n, ns, i, k = 0, total, ls;
+    uint8_t *d = ila_load_file(in, &n);
+    int8_t *l, *r;
+    int16_t *o;
+    int32_t loop;
+    int t;
+    if (!d || !stream_decode(d, n, &l, &r, &ns)) { fprintf(stderr, "%s: not a valid .ilastream\n", in); free(d); return 1; }
+    loop = (int32_t)((uint32_t)d[16] << 24 | (uint32_t)d[17] << 16 | (uint32_t)d[18] << 8 | d[19]);
+    free(d);
+    ls = loop >= 0 ? (uint32_t)loop : ns;
+    total = ns + (loop >= 0 && loops > 1 ? (uint32_t)(loops - 1) * (ns - ls) : 0);
+    o = (int16_t *)malloc((size_t)total * 4 + 4);
+    if (!o) { free(l); free(r); return 1; }
+    for (t = 0; t < (loop >= 0 && loops > 1 ? loops : 1); t++)
+        for (i = t ? ls : 0; i < ns; i++) { o[2 * k] = (int16_t)(l[i] * 256); o[2 * k + 1] = (int16_t)(r[i] * 256); k++; }
+    write_wav(outp, o, k, 10981);
+    printf("%.1f s at 10981 Hz%s\n", k / 10981.0, loop >= 0 ? ", the loop included" : "");
+    free(o); free(l); free(r);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     /* optional QSound DSP ROM (MAME qsound.zip: dl-1425.bin) */
@@ -1015,6 +1104,9 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc >= 4 && !strcmp(argv[1], "ilbplay")) return cmd_ilbplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, 44100);
+    if (argc >= 4 && !strcmp(argv[1], "stream")) return cmd_stream(argc, argv);
+    if (argc >= 4 && !strcmp(argv[1], "wav")) return cmd_wav(argv[2], argv[3]);
+    if (argc >= 4 && !strcmp(argv[1], "streamplay")) return cmd_streamplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 2);
     if (argc >= 4 && !strcmp(argv[1], "gamehq")) return cmd_gamehq(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "midi")) return cmd_midi(argv[2], atof(argv[3]));
@@ -1027,6 +1119,6 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
-    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|remix|gamehq|ilbplay|a500 ...\n");
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|remix|gamehq|ilbplay|a500|stream|streamplay|wav ...\n");
     return 2;
 }

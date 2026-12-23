@@ -20,7 +20,7 @@ HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MM
 
 INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc -Ithird_party/resid
 
-CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c player/ilb.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
+CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c core/fmt_stream.c player/ilb.c player/ils.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
          core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
          core/sampleops.c core/resample.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm_opl.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/vgm/v2s_compact.c core/vgm/v2s_remix.c core/sid/psid.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
@@ -141,7 +141,7 @@ PYTHON ?= python3
 chipdoc:
 	$(PYTHON) tools/chipdoc.py
 
-host: chipdoc $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/ptcmd_test $(H)/sid_test
+host: chipdoc $(H)/chip_smoke $(H)/ilarender $(H)/chiplab_test $(H)/vgm_test $(H)/sampleops_test $(H)/playfx_test $(H)/synthed_test $(H)/midi_test $(H)/multisong_test $(H)/ilb_test $(H)/modtick_test $(H)/ptcmd_test $(H)/sid_test $(H)/ils_test
 
 $(H)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -155,6 +155,10 @@ $(H)/chip_smoke: $(H)/host/tests/chip_smoke.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/multisong_test: $(H)/host/tests/multisong_test.o $(H)/libilacore.a
+	$(HOST_CXX) $^ -lm -o $@
+
+$(H)/host/tests/ils_test.o $(H)/player/ils_read.o: HOST_FLAGS += -Iplayer -Ihost/tests
+$(H)/ils_test: $(H)/host/tests/ils_test.o $(H)/player/ils_read.o $(H)/libilacore.a
 	$(HOST_CXX) $^ -lm -o $@
 
 $(H)/sid_test: $(H)/host/tests/sid_test.o $(H)/libilacore.a
