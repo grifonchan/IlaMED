@@ -553,7 +553,7 @@ static int cmd_vgmbatch(int argc, char **argv)
     return ok ? 0 : 1;
 }
 
-/* assist in.vgm out.mod [bpm tpl maxpatterns maxkb]: 0 or missing = as proposed */
+/* assist in.vgm out.mod [bpm tpl maxpatterns maxkb channels]: 0 or missing = as proposed (channels: all the song's) */
 static int cmd_assist(int argc, char **argv)
 {
     uint32_t n;
@@ -573,12 +573,13 @@ static int cmd_assist(int argc, char **argv)
     if (getenv("ILA_V2S_QUALITY")) o.quality = atoi(getenv("ILA_V2S_QUALITY"));
     s = song_new();
     if (!v2s_assist_propose(&v, &o, s, &pr, msg, sizeof(msg))) { fprintf(stderr, "%s\n", msg); return 1; }
-    printf("proposed: bpm %d speed %d patterns %d size %d KB (%.1f s)\n", pr.bpm, pr.tpl, pr.patterns, pr.max_kb, pr.seconds);
+    printf("proposed: bpm %d speed %d patterns %d channels %d size %d KB (%.1f s)\n", pr.bpm, pr.tpl, pr.patterns, pr.channels, pr.max_kb, pr.seconds);
     want = pr;
     if (argc > 4 && atoi(argv[4])) want.bpm = atoi(argv[4]);
     if (argc > 5 && atoi(argv[5])) want.tpl = atoi(argv[5]);
     want.patterns = argc > 6 && atoi(argv[6]) ? atoi(argv[6]) : V2S_MOD_MAX_PATTERNS;
     want.max_kb = argc > 7 ? atoi(argv[7]) : 0;
+    if (argc > 8 && atoi(argv[8])) want.channels = atoi(argv[8]);
     memset(&w, 0, sizeof(w));
     if (argc > 6 && atoi(argv[6]) && !atoi(argv[4]) && !atoi(argv[5])) {     /* only a pattern cap: as the window does */
         v2s_assist_fit(&pr, &want);
@@ -1055,7 +1056,22 @@ static int cmd_wav(const char *in, const char *outp)
     return 0;
 }
 
-/* streamplay: what the player plays, as a WAV at the Paula rate: the intro and the loop `loops` times */
+/* speech: a WAV (16 bits, mono or stereo, any rate) -> a mono .ilastream at about hz, played once, for a second player
+ * context on the free Paula channels (player/ils.h) */
+static int cmd_speech(int argc, char **argv)
+{
+    uint32_t hz = argc > 5 ? (uint32_t)atoi(argv[5]) : 0, piece = argc > 6 ? (uint32_t)atoi(argv[6]) : 0;
+    char text[800];
+    if (!stream_speech_file(argv[2], argv[3], argc > 4 ? atoi(argv[4]) != 8 : 1, hz, piece, text, sizeof text)) {
+        fprintf(stderr, "%s: %s\n", argv[2], text);
+        return 1;
+    }
+    printf("%s", text);
+    return 0;
+}
+
+/* streamplay: what the player plays, as a WAV at the Paula rate: the intro and the loop `loops` times (a mono file: once,
+ * at its own rate, on both sides) */
 static int cmd_streamplay(const char *in, const char *outp, int loops)
 {
     uint32_t n, ns, i, k = 0, total, ls;
@@ -1064,6 +1080,17 @@ static int cmd_streamplay(const char *in, const char *outp, int loops)
     int16_t *o;
     int32_t loop;
     int t;
+    if (d && n > 12 && stream_decode_mono(d, n, &l, &ns)) {
+        uint32_t hz = (uint32_t)(3546895.0 / (d[8] << 8 | d[9]) + 0.5);
+        free(d);
+        o = (int16_t *)malloc((size_t)ns * 4 + 4);
+        if (!o) { free(l); return 1; }
+        for (i = 0; i < ns; i++) o[2 * i] = o[2 * i + 1] = (int16_t)(l[i] * 256);
+        write_wav(outp, o, ns, hz);
+        printf("%.2f s at %u Hz, mono\n", ns / (double)hz, (unsigned)hz);
+        free(o); free(l);
+        return 0;
+    }
     if (!d || !stream_decode(d, n, &l, &r, &ns)) { fprintf(stderr, "%s: not a valid .ilastream\n", in); free(d); return 1; }
     loop = (int32_t)((uint32_t)d[16] << 24 | (uint32_t)d[17] << 16 | (uint32_t)d[18] << 8 | d[19]);
     free(d);
@@ -1106,6 +1133,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "ilbplay")) return cmd_ilbplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 0, argc > 5 ? atoi(argv[5]) : 60, 44100);
     if (argc >= 4 && !strcmp(argv[1], "stream")) return cmd_stream(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "wav")) return cmd_wav(argv[2], argv[3]);
+    if (argc >= 4 && !strcmp(argv[1], "speech")) return cmd_speech(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "streamplay")) return cmd_streamplay(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 2);
     if (argc >= 4 && !strcmp(argv[1], "gamehq")) return cmd_gamehq(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "info")) return cmd_info(argv[2]);
@@ -1119,6 +1147,6 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "spc2ilmd")) return cmd_spc2ilmd(argv[2], argv[3]);
     if (argc >= 4 && !strcmp(argv[1], "spc")) return cmd_spc(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 30);
     if (argc >= 4 && !strcmp(argv[1], "vgm")) return cmd_vgm(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 600);
-    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|remix|gamehq|ilbplay|a500|stream|streamplay|wav ...\n");
+    fprintf(stderr, "usage: ilarender render|tomod|toilmd|demo|bake|remix|gamehq|ilbplay|a500|stream|speech|streamplay|wav ...\n");
     return 2;
 }

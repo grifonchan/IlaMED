@@ -63,6 +63,7 @@ Song *convert_spc(const UBYTE *d, ULONG size)
     say("Converting the SNES music: this takes a while...");
     progress_work_begin(app.screen, app.info, "Converting the SNES music");
     ok = worker_run(spc_job, &j, CONVERT_STACK, 0);
+    if (progress_work_stopped()) ok = 0, copy_text(j.msg, "Stopped: the conversion was not kept.", sizeof j.msg);
     progress_work_end();
     if (ok != 1) {
         song_free(j.song);
@@ -109,13 +110,16 @@ static LONG apply_job(void *data)
     return v2s_assist_apply(vgm, &options, &plan, &want, song, &module, &warnings, message, sizeof message);
 }
 
+/* Stop (or Esc) cannot break into the conversion, which goes on to its end: what it made is then thrown away */
+static int stopped;
 static int run(WorkerJob *job, const char *title)
 {
     LONG ok;
     progress_work_begin(app.screen, app.info, title);
     ok = worker_run(job, NULL, CONVERT_STACK, 0);
+    stopped = progress_work_stopped();
     progress_work_end();
-    return ok == 1;
+    return ok == 1 && !stopped;
 }
 
 /* The VGM stays in the project, as in the other versions. */
@@ -147,10 +151,12 @@ static int assisted(void)
     char *p;
     int refitted = 0;
     if (!run(propose_job, "Looking at the VGM")) {
+        if (stopped) return 0;
         tell_text("IlaMED - Assisted conversion", message[0] ? message : "The conversion could not run: memory may be short.");
         return 0;
     }
     want = plan;
+    if (want.channels > 4) want.channels = 4;             /* a ProTracker MOD */
     if (want.patterns > V2S_MOD_MAX_PATTERNS) {           /* a MOD holds 100: the tempo is lowered, in sight */
         want.patterns = V2S_MOD_MAX_PATTERNS;
         v2s_assist_fit(&plan, &want);
@@ -159,7 +165,8 @@ static int assisted(void)
         p = add_number(add_text_room(intro, end, "I would use BPM "), (ULONG)plan.bpm);
         p = add_number(add_text_room(p, end, ", speed "), (ULONG)plan.tpl);
         p = add_number(add_text_room(p, end, ", "), (ULONG)plan.patterns);
-        p = add_number(add_text_room(p, end, " patterns, "), (ULONG)plan.max_kb);
+        p = add_number(add_text_room(p, end, " patterns, "), (ULONG)plan.channels);
+        p = add_number(add_text_room(p, end, " channels, "), (ULONG)plan.max_kb);
         p = add_text_room(p, end, " KB.");
         if (refitted || ((want.bpm != plan.bpm || want.tpl != plan.tpl) && plan.patterns > V2S_MOD_MAX_PATTERNS))
             add_text_room(p, end, " Tempo set for the pattern limit.");
@@ -171,10 +178,21 @@ static int assisted(void)
         field(&panel.fields[1], "Speed", "TPL", "Ticks per row", 1, 31, plan.tpl, want.tpl);
         field(&panel.fields[2], "Max patterns", NULL, "A MOD holds at most 100", 1, V2S_MOD_MAX_PATTERNS, plan.patterns, want.patterns);
         field(&panel.fields[3], "Max size", "KB", "Of the .mod file; 0 for any size", 0, 65535, plan.max_kb, want.max_kb);
-        panel.count = 4;
+        field(&panel.fields[4], "Channels", NULL, "4 = a ProTracker M.K.; fewer than the song's voices: they share channels", 1, MODEXP_MAX_CH, plan.channels, want.channels);
+        panel.count = 5;
         if (!params_ask(app.screen, app.info, &panel)) return 0;
         want.bpm = (int)panel.fields[0].value, want.tpl = (int)panel.fields[1].value;
         want.patterns = (int)panel.fields[2].value, want.max_kb = (int)panel.fields[3].value;
+        want.channels = (int)panel.fields[4].value;
+        if (want.channels < plan.channels) {                /* said before converting */
+            static char warn[300];
+            char *q = add_number(add_text_room(warn, warn + sizeof warn, "The song has "), (ULONG)plan.channels);
+            q = add_number(add_text_room(q, warn + sizeof warn, " voices: on "), (ULONG)want.channels);
+            add_text_room(q, warn + sizeof warn, " channels they share them. A later note cuts the one before, chords become one sound, "
+                                                  "and notes that do not fit are lost.");
+            text_wrap(warn, 64);
+            if (ask_yes(asking(), "IlaMED - Assisted conversion", warn, "Convert|Back") != 1) continue;
+        }
         /* too many patterns at this tempo: lower it, in sight, as the other versions do when the limit is set */
         refitted = 0;
         if (v2s_assist_patterns(&plan, want.bpm, want.tpl) > want.patterns && v2s_assist_fit(&plan, &want)) {
@@ -185,6 +203,7 @@ static int assisted(void)
         buf_free(&module);
         message[0] = 0;
         if (run(apply_job, "Converting the VGM")) return 1;
+        if (stopped) return 0;
         tell_text("IlaMED - Assisted conversion", message[0] ? message : "The conversion could not run: memory may be short.");
         /* back to the panel: v2s_assist_apply has converted into the song, which it clears again each time */
     }
@@ -233,7 +252,7 @@ Song *convert_vgm(const VgmFile *file, const V2SOptions *given, int assisted_way
     if (!assisted_way) {
         report.msg[0] = 0;
         ok = run(plain_job, "Converting the VGM");
-        if (!ok) tell_text("IlaMED - VGM", report.msg[0] ? report.msg : "The conversion could not run: memory may be short.");
+        if (!ok) tell_text("IlaMED - VGM", stopped ? "Stopped: the conversion was not kept." : report.msg[0] ? report.msg : "The conversion could not run: memory may be short.");
         else say(report.msg);
     } else {
         ok = assisted();
@@ -259,7 +278,7 @@ Song *convert_vgm_compact(const VgmFile *file, const V2SOptions *given, const V2
     if (!song) { say("There is not enough memory to convert."); return NULL; }
     report.msg[0] = 0;
     ok = run(compact_job, "Making the compact module");
-    copy_text(msg, report.msg[0] ? report.msg : "The conversion could not run: memory may be short.", (ULONG)size);
+    copy_text(msg, stopped ? "Stopped: the compact module was not kept." : report.msg[0] ? report.msg : "The conversion could not run: memory may be short.", (ULONG)size);
     if (ok) { keep_vgm(); say(msg); return song; }
     tell_text("IlaMED - Compact module", msg);
     song_free(song);

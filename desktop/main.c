@@ -268,7 +268,8 @@ int app_save_song(const char *path)
 
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
-       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB, REQ_EXPORT_STREAM, REQ_EXPORT_WAV, REQ_VGM_EXPORT };
+       REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB, REQ_EXPORT_STREAM, REQ_EXPORT_WAV, REQ_VGM_EXPORT,
+       REQ_SPEECH_IN, REQ_SPEECH_OUT };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -487,6 +488,32 @@ void app_request_export_stream(int bits4)
 static int vgm_export_what;
 static const SDL_DialogFileFilter wav_filter[] = { { "WAV", "wav" } };
 void app_request_export_wav(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_EXPORT_WAV, window, wav_filter, 1, NULL); }
+/* Export > Speech: a WAV (a voice) made a mono .ilastream for the free channels (player/README.md); asks the WAV, then 4 or 8
+ * bits, then where */
+static char speech_in[1024];
+static int  speech_bits4 = 1;
+void app_request_speech(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SPEECH_IN, window, wav_filter, 1, NULL, false); }
+static void speech_chosen(const char *path)
+{
+    static const char *const lab[] = { "4 bits (smaller)", "8 bits", "Cancel" };
+    int r = ui_choice("Speech stream: 4 bits takes about half the disk and memory of 8 bits.", lab, 3);
+    if (r < 0 || r > 1) return;
+    speech_bits4 = r == 0;
+    snprintf(speech_in, sizeof speech_in, "%s", path);
+    SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SPEECH_OUT, window, stream_filter, 1, NULL);
+}
+static void speech_export(const char *path)
+{
+    char p[1040];
+    size_t n = strlen(path);
+    int ok;
+    snprintf(p, sizeof(p), "%s%s", path, (n < 10 || SDL_strcasecmp(path + n - 10, ".ilastream")) ? ".ilastream" : "");
+    snprintf(pending_report, sizeof pending_report, "Exported %s\n", p);
+    n = strlen(pending_report);
+    ok = stream_speech_file(speech_in, p, speech_bits4, 0, 0, pending_report + n, (int)(sizeof pending_report - n));
+    if (!ok) memmove(pending_report, pending_report + n, strlen(pending_report + n) + 1);
+    app_status(ok ? "Exported %s (speech)" : "%s", ok ? p : pending_report);
+}
 void app_request_vgm_export(int what)
 {
     vgm_export_what = what;
@@ -680,6 +707,8 @@ static void handle_requests(void)
     case REQ_EXPORT_STREAM: export_stream(p); break;
     case REQ_EXPORT_WAV: export_wav(p); break;
     case REQ_VGM_EXPORT: vgm_export(p); break;
+    case REQ_SPEECH_IN: speech_chosen(p); break;
+    case REQ_SPEECH_OUT: speech_export(p); break;
     case REQ_MIDIMSG_LOAD: midiwin_load_msg(p); break;
     case REQ_MIDIMSG_SAVE: midiwin_save_msg(p); break;
     }

@@ -45,6 +45,8 @@ typedef enum {
 #define CHIP_CORE_Y8950    ((ChipType)(CHIP_COUNT + 3))
 #define CHIP_CORE_OPL3BANK ((ChipType)(CHIP_COUNT + 4))
 #define CHIP_CORE_YM2413   ((ChipType)(CHIP_COUNT + 5))   /* clock bit 31: a VRC7 */
+/* the OPL4 of VGM files: its OPL3 on ports 0-1, its 24 wavetable voices on port 2 (ROM: CHIPROM_MAIN, RAM: CHIPROM_RAM) */
+#define CHIP_CORE_YMF278B  ((ChipType)(CHIP_COUNT + 6))
 
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM, CHIPFAM_SID
@@ -54,7 +56,8 @@ typedef enum {
 typedef enum {
     CHIPROM_MAIN = 0,      /* OKI, SegaPCM, QSound, K007232 sample ROM */
     CHIPROM_ADPCM_A,       /* YM2610 ADPCM-A */
-    CHIPROM_ADPCM_B        /* YM2610 ADPCM-B (delta-T) */
+    CHIPROM_ADPCM_B,       /* YM2610 ADPCM-B (delta-T) */
+    CHIPROM_RAM            /* OPL4: its sample RAM, from 2 MB (or the end of a bigger ROM) */
 } ChipRomType;
 
 typedef struct ChipInfo {

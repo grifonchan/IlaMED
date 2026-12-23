@@ -24,7 +24,7 @@ same windows, drawn in the same style (see the manual, section 19).
   - SID 6581/8580 (played, no editor).
   - PSG: AY-3-8910, SN76489.
   - Wavetable: Namco WSG, Konami SCC.
-  - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232.
+  - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232, YMF278B (OPL4, FM e wavetable).
   - The full list is in `docs/chip_supportati.md`, written by the build.
   - Patches are saved as `.ilpatch`; TFI files can be imported and exported.
 - **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores.

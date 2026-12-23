@@ -27,6 +27,7 @@ typedef enum {
     VC_AY8910, VC_OKIM6295, VC_K051649, VC_QSOUND,
     VC_SID,             /* the C64's SID: from a SID music file (no VGM slot; private command 0xD7) */
     VC_K007232,         /* Konami PCM (VGM 1.72). Appended: InstrSrc.chip is stored in projects */
+    VC_YMF278B,         /* OPL4: an OPL3 and 24 wavetable voices (command 0xD0, ROM block 0x84, RAM block 0x87). Appended */
     VC_COUNT,
     VC_NONE = 0xff
 } VgmChip;

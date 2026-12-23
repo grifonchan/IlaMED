@@ -22,7 +22,7 @@ enum {
     M_WPLUGINS, M_RESET_LAYOUT,
     M_EXTCOLS, M_EDIT, M_FOLLOW, M_FULLSCREEN, M_SAVEPREFS,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET,
-    M_EX_WAV, M_EX_STREAM4, M_EX_STREAM8, M_EX_MOD, M_EX_MED, M_EX_ILB,
+    M_EX_WAV, M_EX_STREAM4, M_EX_STREAM8, M_EX_SPEECH, M_EX_MOD, M_EX_MED, M_EX_ILB,
     M_QUALITY = 100,    /* + MIX_INTERP_* */
     M_FONT = 120,       /* + font index */
     M_ZOOM = 140,       /* + 1..4 */
@@ -154,6 +154,7 @@ static int build_sub(int sub, MItem *it)
         ITEM("WAV...", NULL, M_EX_WAV);
         ITEM("Stream, 4 bits...", NULL, M_EX_STREAM4);
         ITEM("Stream, 8 bits...", NULL, M_EX_STREAM8);
+        ITEM("Speech from a WAV...", NULL, M_EX_SPEECH);
         ITEM("MOD...", NULL, M_EX_MOD);
         ITEM("OctaMED (MMD3)...", NULL, M_EX_MED);
         ITEM("ILBK for games...", NULL, M_EX_ILB);
@@ -183,6 +184,7 @@ static void run(int id)
     case M_EX_WAV: app_request_export_wav(); break;
     case M_EX_STREAM4: app_request_export_stream(1); break;
     case M_EX_STREAM8: app_request_export_stream(0); break;
+    case M_EX_SPEECH: app_request_speech(); break;
     case M_EX_MOD: app_request_export(); break;
     case M_EX_MED: app_request_export_med(3); break;
     case M_EX_ILB: app_request_export_ilb(); break;

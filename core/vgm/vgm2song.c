@@ -80,7 +80,7 @@ typedef struct {
     int      nchan;
     V2SChannel *info;
     ChState  st[V2S_MAX_CHAN];
-    int      key[VC_COUNT][2][18];              /* -> channel index + 1 */
+    int      key[VC_COUNT][2][24];              /* -> channel index + 1 */
     /* output */
     Note    *notes; int nnotes, capnotes;
     VolEv   *vols; int nvols, capvols;
@@ -98,6 +98,9 @@ typedef struct {
     uint16_t spcm_newaddr[2];        /* channels whose play address was written since their last start */
     uint16_t qs_reg[256], qs_bank[16];
     ChipRom  rom_k7[2];
+    ChipRom  rom_opl4[2], ram_opl4[2];   /* YMF278B: its ROM, and its RAM right after it (as libvgm, see chip_ymfm.cpp) */
+    uint8_t  opl4[2][256];               /* YMF278B wavetable registers */
+    uint32_t opl4_addr[2];               /* its memory address for register 6 */
     uint8_t  k7[2][32];              /* K007232 registers */
     uint32_t k7_on[2][2];            /* the event of each voice's last key on, + 1 */
     uint32_t k7_start[2][2];         /* and its start address, with the bank */
@@ -283,6 +286,8 @@ static uint64_t sid_cycle(const Ctx *x, const VgmEvent *e)
     uint32_t clk = x->v->clock[VC_SID] ? x->v->clock[VC_SID] : 985248;
     return ((uint64_t)e->time * clk + 44099) / 44100 + (e->port & 31);
 }
+
+static uint32_t opl4_ram_base(const Ctx *x, int in);
 
 static void on_write(Ctx *x, const VgmEvent *e)
 {
@@ -487,6 +492,25 @@ static void on_write(Ctx *x, const VgmEvent *e)
         } else if ((r & 0x87) == 0x02 || (r & 0x87) == 0x03 || (r & 0x87) == 0x07) {
             int i = x->key[VC_SEGAPCM][in][c] - 1;
             if (i >= 0) x->st[i].dirty = x->st[i].pdirty = 1;
+        }
+        break;
+    }
+    case VC_YMF278B: {
+        uint8_t old;
+        if (e->port != 2) break;                    /* its FM is not converted yet */
+        old = x->opl4[in][r];
+        x->opl4[in][r] = (uint8_t)val;
+        if (r >= 0x03 && r <= 0x05) x->opl4_addr[in] = ((uint32_t)(x->opl4[in][3] & 0x3F) << 16) | ((uint32_t)x->opl4[in][4] << 8) | x->opl4[in][5];
+        else if (r == 0x06) {                       /* the CPU writes the RAM a byte at a time (MoonSound software) */
+            uint32_t a = x->opl4_addr[in]++, b = opl4_ram_base(x, in);
+            if (a >= b) { uint8_t d = (uint8_t)val; chiprom_write(&x->ram_opl4[in], 0, a - b, &d, 1); }
+        } else if (r >= 0x08 && r < 0xF8) {
+            int c = (r - 0x08) % 24, g = (r - 0x08) / 24, i = x->key[VC_YMF278B][in][c] - 1;
+            if (g == 4) {                           /* key on, damp, pan */
+                if ((val & 0x80) && !(old & 0x80)) mark(x, VC_YMF278B, in, c, 1);
+                else if (!(val & 0x80) && (old & 0x80) && i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; }
+                if (((val ^ old) & 15) && i >= 0) x->st[i].pdirty = 1;
+            } else if (i >= 0 && g >= 1 && g <= 3) x->st[i].dirty = 1;    /* pitch, level */
         }
         break;
     }
@@ -1646,6 +1670,13 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
     case VC_K007232:
         *l = x->k7[in][0x10 + c * 2] * 64 / 255.0; *r = x->k7[in][0x11 + c * 2] * 64 / 255.0;
         break;
+    case VC_YMF278B: {                   /* 0-7: right side down 3 dB a step (7: right off), 9-15: the left, 8: off */
+        int pan = x->opl4[in][0x68 + c] & 15;
+        double dl = pan >= 9 ? (pan == 9 ? 96 : (16 - pan) * 3.0) : 0, dr = pan >= 1 && pan <= 7 ? (pan == 7 ? 96 : pan * 3.0) : 0;
+        if (pan == 8) break;
+        *l = 64.0 * ila_exp2(-dl / 6.0206); *r = 64.0 * ila_exp2(-dr / 6.0206);
+        break;
+    }
     case VC_QSOUND: {                    /* a constant power pan of 33 places; the second table is the same without effect */
         static const uint8_t lv[33] = { 91, 90, 90, 90, 89, 88, 87, 85, 84, 82, 80, 78, 75, 73, 70, 67, 64,
                                         61, 57, 54, 50, 47, 43, 39, 35, 30, 26, 22, 18, 13, 9, 4, 0 };
@@ -1730,6 +1761,7 @@ static int pan_setup(Ctx *x, int8_t *p0, uint8_t *gain)
 static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_Y8950 || c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND || c->chip == VC_K007232 ||
+           c->chip == VC_YMF278B ||
            (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
            (IS_OPL(c->chip) && c->ch > 9);        /* the bass drum is an FM voice */
 }
@@ -1784,6 +1816,14 @@ static void pcm_vol(Ctx *x, int ci, uint32_t t, int nv)
     if (!st->on || st->note < 0) return;
     if (t - x->notes[st->note].t0 < 4410) { x->notes[st->note].vol = (int8_t)nv; st->vol = nv; return; }
     if (vol_moved(nv, st->vol)) add_vol(x, ci, t, nv);
+}
+
+/* the YMF278B's memory: ROM, then RAM from 2 MB (see chip_ymfm.cpp) */
+static uint32_t opl4_ram_base(const Ctx *x, int in) { return x->rom_opl4[in].size > 0x200000 ? x->rom_opl4[in].size : 0x200000; }
+static uint8_t opl4_rd(const Ctx *x, int in, uint32_t a)
+{
+    uint32_t b = opl4_ram_base(x, in);
+    return a < b ? chiprom_rd(&x->rom_opl4[in], a) : chiprom_rd(&x->ram_opl4[in], a - b);
 }
 
 static uint32_t qs_rate_hz(const VgmFile *v)
@@ -1898,6 +1938,29 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         x->k7_loop[in][c] = lp != ~0u;
         /* the loop target is part of a sample's identity (param): the same start loops to different places */
         if (b > a) si = find_smp(x, VC_K007232, in, a, b, lp, lp, rate);
+        break;
+    }
+    case VC_YMF278B: {
+        const uint8_t *R = x->opl4[in];
+        int oct = R[0x38 + c] >> 4, tl = R[0x50 + c] >> 1;
+        uint32_t fn = ((uint32_t)(R[0x38 + c] & 7) << 7) | (R[0x20 + c] >> 1), wn = R[0x08 + c] | ((uint32_t)(R[0x20 + c] & 1) << 8);
+        uint32_t h = 12 * wn, a, n, lp, bank = (R[0x02] >> 2) & 7;
+        if (oct >= 8) oct -= 16;
+        rate = 22050.0 * ila_exp2(oct) * (1024 + fn) / 1024.0;     /* octave 0, F-number 0: a wave sample every two output samples */
+        vol = (int)(64.0 * ila_exp2(-tl * 0.375 / 6.0206) + 0.5);
+        if (st->keyon != 1) { add_pitch(x, ci, t, rate); pcm_vol(x, ci, t, vol); return; }
+        if (wn >= 384 && bank) h = 512u * 1024 * bank + (wn - 384) * 12;
+        /* the header: format and address, loop, end (negative); start = byte address, end = start + samples */
+        a = ((uint32_t)(opl4_rd(x, in, h) & 0x3F) << 16) | ((uint32_t)opl4_rd(x, in, h + 1) << 8) | opl4_rd(x, in, h + 2);
+        lp = ((uint32_t)opl4_rd(x, in, h + 3) << 8) | opl4_rd(x, in, h + 4);
+        n = 0x10000u - (((uint32_t)opl4_rd(x, in, h + 5) << 8) | opl4_rd(x, in, h + 6));
+        if (n > 0xFFFF) n = 0;
+        if (n && lp >= n) lp = ~0u;
+        if (n) si = find_smp(x, VC_YMF278B, in, a, a + n, lp, (uint32_t)(opl4_rd(x, in, h) >> 6), rate);
+        if (si >= 0 && x->smp[si].uses == 1) {           /* and how the first note plays it */
+            x->smp[si].regs[0] = R[0x02]; x->smp[si].regs[1] = (uint8_t)wn; x->smp[si].regs[2] = (uint8_t)(wn >> 8);
+            x->smp[si].regs[3] = R[0x38 + c]; x->smp[si].regs[4] = R[0x20 + c];
+        }
         break;
     }
     case VC_YM2610: {
@@ -2019,6 +2082,8 @@ static void load_blocks(Ctx *x)
         case 0x8B: rom = &x->rom_oki[inst]; break;
         case 0x8F: rom = &x->rom_qs; break;
         case 0x94: rom = &x->rom_k7[inst]; break;
+        case 0x84: rom = &x->rom_opl4[inst]; break;
+        case 0x87: rom = &x->ram_opl4[inst]; break;
         default: break;
         }
         if (rom && size >= 8) chiprom_write(rom, rd_le32(r + 7), rd_le32(r + 11), r + 15, size - 8);
@@ -2089,6 +2154,49 @@ static void setup_drum(ChipCore *c, const PcmSmp *p)
     chip_write(c, 0, 0xBD, 0x20 | (0x10 >> p->param));
 }
 
+/* a YMF278B wave as the chip plays it for the first note that uses it: one voice keyed on with that note's octave
+ * and F-number (the envelope's speed depends on them), the envelope and LFO the wave's header gives, at the chip's
+ * 44.1 kHz. Up to 6 s, until silent; a sound still held then loops a stretch as long as its wave's loop */
+static void opl4_sample(Ctx *x, PcmSmp *p, uint32_t n)
+{
+    ChipCore *c = chip_create(CHIP_CORE_YMF278B, 33868800, 44100);
+    const ChipRom *rom = &x->rom_opl4[p->inst], *ram = &x->ram_opl4[p->inst];
+    uint32_t max = 44100 * 6, len = 0, quiet = 0, k, wn = p->regs[1] | ((uint32_t)p->regs[2] << 8);
+    int16_t st[2 * 512];
+    int peak = 1;
+    if (!c) return;
+    if (rom->data) chip_write_rom(c, CHIPROM_MAIN, rom->size, 0, rom->data, rom->size);
+    if (ram->data) chip_write_rom(c, CHIPROM_RAM, ram->size, 0, ram->data, ram->size);
+    p->data = (int16_t *)malloc((size_t)max * 2);
+    if (!p->data) { chip_destroy(c); return; }
+    chip_write(c, 1, 0x05, 0x03);                           /* NEW, NEW2: the wavetable answers */
+    chip_write(c, 2, 0x02, p->regs[0]);
+    chip_write(c, 2, 0x38, p->regs[3]);
+    chip_write(c, 2, 0x20, (p->regs[4] & 0xFE) | ((wn >> 8) & 1));
+    chip_write(c, 2, 0x08, wn & 255);                       /* the wave: its header sets the envelope */
+    chip_write(c, 2, 0x50, 0x01);                           /* level 0 at once (level direct), not a glide to it */
+    chip_write(c, 2, 0x68, 0x80);                           /* key on, both sides */
+    while (len < max) {
+        uint32_t m = max - len < 512 ? max - len : 512;
+        chip_render(c, st, m);
+        for (k = 0; k < m; k++) {
+            int v = (st[k * 2] + st[k * 2 + 1]) / 2, a = v < 0 ? -v : v;
+            p->data[len + k] = (int16_t)v;
+            if (a > peak) peak = a;
+            quiet = a * 2000 < peak ? quiet + 1 : 0;        /* -66 dB of its peak */
+        }
+        len += m;
+        if (quiet >= 4410 && len > n / 4) { len -= quiet - 64; break; }
+    }
+    chip_destroy(c);
+    p->len = len;
+    p->srate = 44100;
+    if (len == max && p->loop != ~0u && p->loop < n) {
+        uint32_t ll = (uint32_t)((n - p->loop) * 44100.0 / p->rate + 0.5);       /* the wave's loop, in output samples */
+        if (ll && ll < len / 2) { p->llen = ll; p->lstart = len - ll; }
+    }
+}
+
 static void trim_tail(PcmSmp *p)
 {
     while (p->len > 64 && p->data[p->len - 1] > -64 && p->data[p->len - 1] < 64 && !p->llen) p->len--;
@@ -2142,6 +2250,9 @@ static void extract_pcm(Ctx *x)
             if (p->loop != ~0u && p->loop >= p->start && p->loop < p->end) { p->lstart = p->loop - p->start; p->llen = n - p->lstart; }
             break;
         }
+        case VC_YMF278B:
+            opl4_sample(x, p, n);
+            break;
         case VC_OKIM6295:
             p->data = render_core(CHIP_OKIM6295, v->clock[VC_OKIM6295] | ((v->clkflag[VC_OKIM6295] & 1) ? 0x80000000u : 0),
                                   &x->rom_oki[p->inst], CHIPROM_MAIN, setup_oki, p, n * 2 + 64, &p->srate);
@@ -2214,7 +2325,7 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         Eval ev;
         int fm;
         VgmChip chip = x->info[ci].chip;
-        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232) != pcm) continue;
+        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232 || chip == VC_YMF278B) != pcm) continue;
         if (s->pdirty) pan_settle(x, ci, t);
         if (!s->dirty) continue;
         s->dirty = 0;
@@ -2549,6 +2660,7 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_SEGAPCM:  db = 0.0; break;
     case VC_QSOUND:   db = -9.2; break;
     case VC_K007232:  db = 6.0; break;
+    case VC_YMF278B:  db = 11.8; break;     /* the waves as the chip renders them (opl4_sample) */
     case VC_OKIM6295: db = 5.8; break;
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
     case VC_YM2608:   db = 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip */
@@ -2611,6 +2723,7 @@ static void ctx_free(Ctx *x)
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
     chiprom_free(&x->rom_k7[0]); chiprom_free(&x->rom_k7[1]);
+    chiprom_free(&x->rom_opl4[0]); chiprom_free(&x->rom_opl4[1]); chiprom_free(&x->ram_opl4[0]); chiprom_free(&x->ram_opl4[1]);
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb); chiprom_free(&x->rom_y8950[0]); chiprom_free(&x->rom_y8950[1]);
     free(x->dac);
 }

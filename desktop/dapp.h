@@ -206,6 +206,7 @@ void app_request_export_med(int version);   /* OctaMED MMD1/2/3 */
 void app_request_export_ilb(void);          /* ILBK: every song of the project for the game player */
 void app_request_export_stream(int bits4);  /* .ilastream: the current song already mixed, for player/ils.c */
 void app_request_export_wav(void);          /* the current song as a WAV */
+void app_request_speech(void);              /* a WAV made a mono .ilastream (speech for games) */
 void app_request_vgm_export(int what);       /* the VGM editor's VGM: 0 WAV, 1 stream 8 bits, 2 stream 4 bits */
 void app_request_assist_save(void);
 void assist_save_mod(const char *path);           /* win_vgm.c */

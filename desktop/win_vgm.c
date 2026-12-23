@@ -243,6 +243,7 @@ static int vgmed_marks(uint32_t *s, uint32_t *e)
 
 /* the VGM as it plays (the chips, to its end): what 0 WAV, 1 stream 8 bits, 2 stream 4 bits */
 static void play_stop(void);
+static int export_step(void *ud, int percent) { app_progress((const char *)ud, percent); return 1; }
 
 int vgmed_export(const char *path, int what, char *report, int len)
 {
@@ -253,9 +254,11 @@ int vgmed_export(const char *path, int what, char *report, int len)
     int ok;
     if (!loaded) { snprintf(report, len, "load a VGM first"); return 0; }
     play_stop();
+    stream_progress(export_step, (void *)(what ? "Exporting the VGM as a stream..." : "Exporting the VGM as a WAV..."));
     app_lock();
     ok = what ? stream_from_vgm(&vf, what == 2, &d, &size, &rep, err, sizeof err) : wav_from_vgm(&vf, &d, &size, note, sizeof note, err, sizeof err);
     app_unlock();
+    stream_progress(NULL, NULL);
     if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write the file"); }
     free(d);
     if (!ok) { snprintf(report, len, "%s", err); return 0; }
@@ -702,7 +705,7 @@ static void convert(void)
 static Song      *as_song;             /* the proposed (later the limited) conversion */
 static V2SOptions as_opts;
 static V2SPlan    as_plan;
-static long       as_bpm, as_tpl, as_pat, as_kb;
+static long       as_bpm, as_tpl, as_pat, as_kb, as_ch;
 static char       as_msg[256];
 static IlaBuf     as_mod;              /* the module waiting for a file name */
 
@@ -740,7 +743,7 @@ static void assist_open(void)
         return;
     }
     as_bpm = as_plan.bpm; as_tpl = as_plan.tpl; as_kb = as_plan.max_kb;
-    as_pat = as_plan.patterns;
+    as_pat = as_plan.patterns; as_ch = as_plan.channels > 4 ? 4 : as_plan.channels;    /* a ProTracker MOD: 4 */
     as_msg[0] = 0;
     if (as_pat > V2S_MOD_MAX_PATTERNS) {
         V2SPlan want = as_plan;
@@ -763,6 +766,7 @@ static void assist_go(void)
     if (app.modified && !ui_confirm("Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
     want = as_plan;
     want.bpm = (int)as_bpm; want.tpl = (int)as_tpl; want.patterns = (int)as_pat; want.max_kb = (int)as_kb;
+    want.channels = (int)as_ch;
     memset(&w, 0, sizeof(w));
     buf_free(&as_mod);
     if (!v2s_assist_apply(&vf, &as_opts, &as_plan, &want, as_song, &as_mod, &w, as_msg, sizeof(as_msg))) return;
@@ -792,12 +796,12 @@ void assist_save_mod(const char *path)
 static void assist_draw(DWin *w, Rect r)
 {
     int fw = ui_fw(), bh = ui_fh() + 6, gap = 4, x = r.x + 6, y = r.y + 6, need;
-    static char id_bpm, id_tpl, id_pat, id_kb;
+    static char id_bpm, id_tpl, id_pat, id_kb, id_ch;
     char buf[256], *line, *nl;
     (void)w;
     if (!as_song) { ui_text(x, y, PEN_BLACK, -1, "Open it from VGM to module."); return; }
-    snprintf(buf, sizeof(buf), "I would use: BPM %d, speed %d, %d patterns, %d KB (%d:%02d).",
-             as_plan.bpm, as_plan.tpl, as_plan.patterns, as_plan.max_kb, (int)as_plan.seconds / 60, (int)as_plan.seconds % 60);
+    snprintf(buf, sizeof(buf), "I would use: BPM %d, speed %d, %d patterns, %d channels, %d KB (%d:%02d).",
+             as_plan.bpm, as_plan.tpl, as_plan.patterns, as_plan.channels, as_plan.max_kb, (int)as_plan.seconds / 60, (int)as_plan.seconds % 60);
     ui_text(x, y + 3, PEN_BLACK, -1, buf);
     y += bh + gap;
     ui_text(x, y + 3, PEN_BLACK, -1, "BPM (32-255)");
@@ -816,10 +820,20 @@ static void assist_draw(DWin *w, Rect r)
     ui_text(x, y + 3, PEN_BLACK, -1, "Max size KB (0=any)");
     ui_int_field((Rect){ x + 21 * fw, y, 8 * fw, bh }, &id_kb, &as_kb, 0, 65535);
     y += bh + gap;
+    ui_text(x, y + 3, PEN_BLACK, -1, "Channels (4 = M.K.)");
+    ui_int_field((Rect){ x + 21 * fw, y, 8 * fw, bh }, &id_ch, &as_ch, 1, MODEXP_MAX_CH);
+    y += bh + gap;
     need = v2s_assist_patterns(&as_plan, (int)as_bpm, (int)as_tpl);
     snprintf(buf, sizeof(buf), "With these values: %d patterns, %.2f s each.", need, 64 * 2.5 * as_tpl / as_bpm);
     ui_text(x, y + 3, need > as_pat ? PEN_RED : PEN_BLACK, -1, buf);
     y += bh + gap;
+    if (as_ch < as_plan.channels) {             /* fewer channels than the song's voices: said before converting */
+        snprintf(buf, sizeof(buf), "The song's %d voices go on %d channels: voices share a channel,", as_plan.channels, (int)as_ch);
+        ui_text(x, y + 3, PEN_RED, -1, buf);
+        y += bh;
+        ui_text(x, y + 3, PEN_RED, -1, "the later note cuts the earlier one, notes can be lost.");
+        y += bh + gap;
+    }
     {
         Rect b = { x, y, 22 * fw, bh };
         if (ui_button(b, "Convert + save MOD")) assist_go();
@@ -836,7 +850,7 @@ static void assist_draw(DWin *w, Rect r)
     }
 }
 
-DWin win_assist = { "vgmassist", "Assisted conversion", 0, 0, 0, 0, 24, 12, 62, 21, 56, 20, 0, 1, assist_draw, NULL, NULL, NULL };
+DWin win_assist = { "vgmassist", "Assisted conversion", 0, 0, 0, 0, 24, 12, 62, 25, 56, 24, 0, 1, assist_draw, NULL, NULL, NULL };
 
 /* ---------------- compact module: the chip's channels on four, whole chords as samples (core/vgm/v2s_compact.c) ---------------- */
 static V2SReport  co_rep;

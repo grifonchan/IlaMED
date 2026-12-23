@@ -485,9 +485,11 @@ L'elenco completo dei chip, con macchine tipiche, ascolto, conversione e limiti 
 
 Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e la musica del Commodore 64 (**.sid**, vedi [File SID](#file-sid-commodore-64)), e li suona con i core dei chip di IlaMED. Un VGM o un SID caricato con **Load** dal pannello principale si apre direttamente qui.
 
-**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, Y8950 (MSX-Audio, con l'ADPCM), YMF262 (OPL3), YM2413 (e VRC7), AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
+**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, Y8950 (MSX-Audio, con l'ADPCM), YMF262 (OPL3), YM2413 (e VRC7), AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, YMF278B (OPL4: FM e 24 voci wavetable), anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
 
 **Konami K007232** (2 voci PCM a 7 bit; per esempio Chequered Flag, che ne ha due accanto allo YM2151): servono un VGM 1.72, con i campioni dentro. Volume sinistro e destro, banchi, loop e cambi di altezza sono riprodotti. IlaMED legge il volume del chip dall'intestazione estesa del file. Un volume relativo vale per ciascun chip così com'è (0,4 è il livello della scheda di Chequered Flag, lo stesso di MAME): altri player VGM, quando i chip sono due, possono suonare il PCM più piano. Nel modulo ogni voce del chip è una traccia e i campioni diventano strumenti sample, compresi l'attacco seguito dal loop di un altro punto della ROM.
+
+**YMF278B (OPL4)** (arcade Psikyo come Strikers 1945 e Gunbird 2, Fuuki FG-3, MSX con la MoonSound): si sentono l'FM e le 24 voci wavetable, con i campioni della ROM (blocco 0x84) e della RAM (blocco 0x87, e quello che il programma ci scrive durante il brano). La RAM sta a 2 MB, come sulla MoonSound. I brani MSX che usano i suoni della ROM della MoonSound (che nel VGM non c'è) suonano senza di quelli. Nella conversione ogni voce wavetable diventa una traccia; ogni wave diventa uno strumento sample registrato dal chip stesso, alla prima altezza con cui il brano la suona, con il suo inviluppo. La parte FM per ora non si converte. Altri player VGM (libvgm) applicano il volume dell'intestazione del file e possono suonare il brano più forte o più piano; IlaMED no, per nessun chip.
 
 ### Controlli
 
@@ -504,7 +506,7 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 | **Hide waits** | Nasconde le attese (vista "tutti i chip"). |
 | **Value** | Valore dell'evento sotto il cursore: valore del registro, oppure lunghezza dell'attesa in campioni a 44,1 kHz. |
 | **Module...** | Apre la conversione in modulo (sezione 11). |
-| **Export...** | Il suono dei chip fino alla fine del VGM: un **WAV** (16 bit, 44100 Hz) o uno **stream** per i giochi a 4 o 8 bit (`.ilastream`, sezione 22b), con il loop del VGM. Chiede che cosa: **WAV**, **Stream, 4 bits** o **Stream, 8 bits**. Vale anche per un file SID. |
+| **Export...** | Il suono dei chip fino alla fine del VGM: un **WAV** (16 bit, 44100 Hz) o uno **stream** per i giochi a 4 o 8 bit (`.ilastream`, sezione 22b), con il loop del VGM. Chiede che cosa: **WAV**, **Stream, 4 bits** o **Stream, 8 bits**. Vale anche per un file SID. Mentre lavora mostra una barra di avanzamento: su Amiga in fondo alla finestra, sul desktop al centro, su FamiOS nella finestra di avanzamento di sistema, il cui **Stop** interrompe l'export senza scrivere il file. |
 | Griglia **Mute** | Con un chip scelto, un clic su un numero mette in mute quel canale (rosso) o lo riattiva (verde), anche mentre suona. |
 | Lista | Indice, tempo (mm:ss.mmm), chip, porta, registro, valore, canale e significato ("KEY ON", "KC (note)", "TL op2", …). Le note accese sono in verde; `L` segna il punto di loop. |
 
@@ -578,7 +580,7 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
    - **block dell'originale**: la stessa nota si scrive nel chip con più coppie block/F-number, e la key code che ne risulta cambia la velocità dell'inviluppo (key scale). Lo strumento ricorda il block che il brano usava e viene renderizzato con quello;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY. Lo strumento è renderizzato al volume più alto che il brano usa su quel chip, così anche i brani che stanno nei volumi bassi hanno abbastanza gradini per le dissolvenze;
    - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce. La cassa è uno strumento chip (i due operatori del canale 7) e, come nell'originale, dura finché il brano tiene il suo tasto e poi sfuma; gli altri quattro sono sample, uno per ogni impostazione;
-   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, K007232, ADPCM-A/B del Neo Geo) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
+   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, K007232, ADPCM-A/B del Neo Geo, le wave dello YMF278B) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
 4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota. Per tutti i chip, se il volume cambia sulla stessa riga in cui parte la nota, un aumento diventa il volume della nota e un calo va sulla riga dopo.
 5. **Condensa le tracce**: invece di lasciare una traccia per ogni canale del chip, divide ogni canale in frasi e le ridistribuisce, perché ogni blocco usi meno tracce possibile. Una frase comincia con una nota con il suo strumento e dura finché il suono è finito: lo stop, il volume a 0 (i chip PSG tacciono così), oppure la fine del sample se nessuno lo ferma; i valori di volume, gli stop, i cambi di altezza (0FFD) e le note senza strumento restano con la frase del loro canale. Ogni frase va sulla traccia **più bassa** che a quel punto è libera; se non ce n'è una libera, o se quella libera allargherebbe il blocco, IlaMED cerca prima una traccia su cui resta solo una **coda** sotto la soglia di udibilità (-54 dB: la coda di un sample che si spegne, la fine di una dissolvenza) e la taglia con la nota nuova; solo se non la trova usa una traccia in più. Una frase va solo su tracce che suonano come quella del suo canale: stesso volume, stesso **pan** (lato sinistro o destro), mute ed eco. Un suono che alla fine del brano prosegue dopo il salto al loop ritrova la sua traccia; se non si può, il brano resta con una traccia per canale. Alla fine ogni blocco prende come **tracce del blocco** (sezione 4) la sua ultima traccia usata: le tracce vuote dopo di essa non vengono salvate. Sui 208 brani di prova le tracce-blocco salvate scendono del 10,5% (da 95061 a 85119), e nei 178 brani cambiati il suono è identico, campione per campione, su entrambi i canali. Le code da tagliare sono rarissime: il numero di tracce del brano resta quello dei canali che suonano insieme nel punto più denso, ma molti blocchi diventano più stretti.
 
@@ -657,13 +659,14 @@ Limiti: 64 brani e 255 strumenti per progetto. Un file che non ci sta, o che non
 
 ### Assisted conversion (conversione assistita)
 
-Accanto a **Convert** c'è **Assisted conversion**. IlaMED fa prima una conversione di prova (con i canali, la riga e l'intervallo scelti) e apre una finestra che dice che cosa userebbe: **BPM**, **speed** (TPL), numero di **pattern** e **dimensione** del MOD. I campi sono già compilati con quei valori: si accettano o si correggono.
+Accanto a **Convert** c'è **Assisted conversion**. IlaMED fa prima una conversione di prova (con i canali, la riga e l'intervallo scelti) e apre una finestra che dice che cosa userebbe: **BPM**, **speed** (TPL), numero di **pattern**, numero di **canali** (le voci del brano) e **dimensione** del MOD. I campi sono già compilati con quei valori: si accettano o si correggono.
 
 | Campo | Effetto |
 |---|---|
 | **BPM** (32-255), **Speed** (1-31) | Il brano viene riconvertito con righe che durano 2,5 × speed / BPM secondi: la durata del brano non cambia, cambiano il numero di righe e di pattern. |
 | **Max patterns** (1-100) | Il massimo di pattern da 64 righe. Cambiandolo, BPM (e se serve speed) si adeguano da soli nei loro campi quando il brano non ci starebbe (BPM più basso, speed più alta). Alzando il limite non cambiano. |
 | **Max KB** (0 = nessun limite) | La dimensione massima del file MOD. Per starci l'export abbassa di ottave la frequenza dei sample più grandi e poi, se serve, accorcia i sample senza loop. |
+| **Channels** (1-32) | Quanti canali ha il MOD. Parte da **4**, un MOD di ProTracker (M.K.), anche quando il brano ha più voci; più di 4 fa un MOD multicanale (6CHN, 8CHN...), che ProTracker non suona. Con meno canali delle voci del brano, le voci vengono messe insieme come fa il limite di tracce di **Convert**: due voci dividono un canale, la nota che arriva dopo taglia quella prima, gli accordi diventano un suono solo e le note che non ci stanno si perdono. La finestra lo avverte in rosso prima di convertire (su FamiOS chiede conferma). |
 
 **31 strumenti**: la conversione assistita fa al massimo 31 strumenti, quanti sample ha un MOD. Se il brano ne chiede di più, i suoni usati meno volte prendono il posto del suono più simile dello stesso chip che resta (per il SID: stesso ADSR, forma d'onda, filtro, larghezza d'impulso vicina): le note restano tutte, cambia il loro timbro. I sample PCM contano nei 31 ma non vengono uniti. Nei brani SID di prova il MOD è venuto simile al modulo IlaMED completo (mopi 0,65 contro 0,63, Teen Spirit 0,57 contro 0,58, Commando 0,63; 1 = identico all'originale).
 
@@ -934,6 +937,7 @@ La conversione richiede qualche secondo di calcolo, e più tempo sulle macchine 
 | Save As... | Amiga-A |
 | Export ▸ WAV... | |
 | Export ▸ Stream, 4 bits... / Stream, 8 bits... | |
+| Export ▸ Speech from a WAV... | |
 | Export ▸ ProTracker MOD... | Amiga-E |
 | Export ▸ OctaMED module... | |
 | Export ▸ ILBK for games... | |
@@ -1332,6 +1336,7 @@ ilarender stream brano.spc brano.ilastream [4|8]           # un SPC: il chip SNE
 ilarender wav brano.ilmd brano.wav                         # lo stesso WAV di Export > WAV (anche da un VGM, come Export... del VGM Editor)
 ilarender stream mame.wav brano.ilastream 4 inizio loop fine   # un WAV a 16 bit (una registrazione di MAME): secondi; loop -1 = nessuno, fine 0 = fino in fondo
 ilarender streamplay brano.ilastream prova.wav [giri]      # quello che suona il player, a 10981 Hz, con il loop ripetuto (2 giri)
+ilarender speech voce.wav voce.ilastream [4|8] [Hz] [byte]  # parlato: mono, una volta sola (sotto); di serie 4 bit, 8007 Hz, pezzi di 4 KB
 ```
 
 Per catturare un brano da MAME, un comando sonoro alla volta e con il punto di loop esatto, vedi `docs/CONVERSIONI.md` (2h).
@@ -1344,10 +1349,35 @@ legge con pacchetti DOS senza aspettare (`ils_dos.c`). Se un pezzo non è ancora
 il contatore `waits` lo dice. Per leggere dal disco **il sistema deve girare accanto al gioco** (niente Forbid, gli interrupt del disco
 lasciati al sistema): come si fa è nel README del player. `example_stream.c` suona un file dalla memoria o dal disco.
 
+### Caricare altro e far parlare mentre la musica suona
+
+**Caricare i file del gioco mentre il brano arriva dal disco.** Il gioco non legge più da sé: dà i suoi caricamenti (un file, un
+pezzo di file, verso un buffer suo) al **disco condiviso** del player (`IlsDisk`, `ils_load_begin`), che lo chiama una volta per frame
+al posto del lettore. Il disco fa **una lettura alla volta**: prima i pezzi di uno stream che ha uno slot libero, poi un **pezzo**
+del caricamento (16 KB di serie, si sceglie). Così il brano non resta mai senza: gli manca al massimo il tempo di un pezzo del gioco,
+mentre ne ha circa 4 s già letti. Il gioco guarda `state` (in corso, arrivato, fallito) e può mettere in coda più caricamenti o
+annullarne uno.
+
+**Parlato su un canale libero.** Una voce (una frase, un annuncio) si prepara da un WAV con **Export ▸ Speech from a WAV...** (chiede il WAV, 4 o 8 bit e dove salvare, poi mostra il resoconto) o con `ilarender speech`: un file `.ilastream`
+**mono**, a una frequenza più bassa (di serie 8007 Hz, a 4 bit: 4,4 KB al secondo), in pezzi piccoli (4 KB), suonato **una volta**.
+`ilarender streamplay voce.ilastream prova.wav` la fa sentire come la suona il player. Il gioco la suona con un **secondo player**
+sui canali liberi, avviato con una chiamata sua quando serve (`ils_start`) mentre la musica suona già, e la voce **finisce da sola**.
+Con i due canali liberi (2 e 3) sullo stesso anello la voce esce **al centro**; con uno solo esce da un lato, perché Paula ha due canali
+a sinistra e due a destra. Musica, voce e caricamenti del gioco passano dallo stesso disco condiviso, a turno. I file mono sono la
+versione 2 del formato: i player fino alla 0.68 non li suonano.
+
+**Quanto ci sta** (dettagli nel README del player): la musica chiede 12,1 KB al secondo a 4 bit (21,4 a 8), la voce 4,4. In una
+prova sul PC, con un disco **simulato** da 400 KB/s (circa quello misurato nel port di Chequered Flag), musica, voce quasi continua e
+caricamento insieme: il gioco carica a circa 250 KB/s, e musica e voce non aspettano mai; una frase parte 3 frame dopo la chiamata
+(fino a 8 con pezzi del gioco da 64 KB). Da un disco simulato come un floppy (20 KB/s) la musica a 4 bit prende quasi tutto, e con la
+voce non resta niente per il gioco: lì musica e voce vanno tenute in memoria. Non è ancora stato provato su un Amiga.
+
 **Verifiche** (`make test`): un brano inventato (accordi, rumore, un'onda quadra al massimo) scritto a 4 e 8 bit, riletto (ogni
 campione dentro gli 8 bit, lo stato del decoder al loop giusto) e suonato dal player C con una Paula simulata: dalla memoria, dal disco
 con letture subito o lente, e con un nuovo brano avviato mentre gli slot sono pieni di quello vecchio. Il player 68020 è identico al C,
-fill per fill, sotto vamos. **Sull'A1200 vero** (23-12-2026) `example_stream` ha suonato dal disco un brano di SRW4 a 4 e a 8 bit,
-alla velocità giusta, senza letture fallite. Attenzione: con il sistema acceso il vertical blank non è sempre a 50 Hz (sull'A1200 con
+fill per fill, sotto vamos, anche sulla voce mono. Il parlato da solo (scritto, riletto, suonato dalla memoria e dal disco) e
+musica, voce e caricamenti insieme sul disco simulato (byte caricati identici, nessuna attesa dopo l'avvio). **Sull'A1200 vero** (23-12-2026) `example_stream` ha suonato dal disco un brano di SRW4 a 4 e a 8 bit,
+alla velocità giusta, senza letture fallite; poi lo stesso brano con una frase ripetuta sui canali 3 e 2 (sentita al centro) e, insieme,
+un file da 1,5 MB ricaricato di continuo a 2274 KB/s: nessuna lettura fallita, la voce parte 3 vblank dopo la chiamata. Attenzione: con il sistema acceso il vertical blank non è sempre a 50 Hz (sull'A1200 con
 FamiOS arrivava a 57-70 Hz), e il player va informato del tempo vero fra due chiamate: come si fa è nel README del player.
 La lettura dal disco mentre il gioco gira è stata misurata anche nel port di Chequered Flag, con il suo codice in assembler.

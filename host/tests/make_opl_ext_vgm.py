@@ -3,7 +3,8 @@
    make_opl_ext_vgm.py opl3 out.vgm    four-operator voices, waveforms 4-7, both banks, panning, the shared depths
    make_opl_ext_vgm.py opl3x2 out.vgm  the same on two YMF262
    make_opl_ext_vgm.py adpcm out.vgm   eight notes of a Y8950 ADPCM sample
-   make_opl_ext_vgm.py opll out.vgm    a user instrument and eight built-in ones of a YM2413, one a channel"""
+   make_opl_ext_vgm.py opll out.vgm    a user instrument and eight built-in ones of a YM2413, one a channel
+   make_opl_ext_vgm.py opl4 out.vgm    eight notes of a YMF278B wave held in its RAM (as the MSX MoonSound files)"""
 import struct, sys
 
 body = bytearray()
@@ -39,6 +40,21 @@ elif sys.argv[1] == 'opll':
         wait(9000)
         w(0x20 + ch, ((i & 1) << 5) | (b << 1) | (f >> 8))                                  # key off, with and without sustain
         wait(2025)
+elif sys.argv[1] == 'opl4':
+    def w(port, r, v): body.extend((0xD0, port, r, v))
+    at, clock = 0x60, 33868800
+    ram = bytearray(0x200)
+    # wave 384: header in bank 4 (the RAM's start, 2 MB), 8 bits at 0x200100, 64 samples, all looped; AR 15, RR 15
+    ram[0:12] = bytes((0x20, 0x01, 0x00, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0xF0, 0x00, 0x0F, 0x00))
+    for i in range(64): ram[0x100 + i] = (0x60 if (i // 8) % 2 else 0xA0)
+    body.extend((0x67, 0x66, 0x87)); body.extend(struct.pack('<III', len(ram) + 8, 0x10000, 0)); body.extend(ram)
+    w(1, 0x05, 0x03); w(2, 0x02, 0x10)                          # NEW2: the wavetable; headers of 384 on in bank 4
+    for i in range(8):
+        fn = 0x100 + i * 90
+        w(2, 0x38, 0x10 | (fn >> 7)); w(2, 0x20, ((fn & 0x7F) << 1) | 1); w(2, 0x08, 0x80)
+        w(2, 0x50, (i * 4) << 1 | 1); w(2, 0x68, 0x80)
+        wait(8000)
+        w(2, 0x68, 0x00); wait(3025)
 else:
     def w(r, v): body.extend((0x5C, r, v))
     at, clock = 0x58, 3579545

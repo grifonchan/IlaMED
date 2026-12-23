@@ -219,3 +219,23 @@ void export_wav_dialog(void)
     choose("Export WAV", "OK", text);
     app_status(ok ? "WAV exported" : "WAV export failed");
 }
+
+/* Export > Speech: a WAV (a voice) made a mono .ilastream for the free channels of the game player (player/README.md) */
+void export_speech_dialog(void)
+{
+    static char text[800], in[256], out[256];
+    int bits, ok, n;
+    if (!req_file("Speech: the WAV to convert", in, sizeof(in), NULL, FALSE, app.prefs.song_dir)) return;
+    bits = req_choice("Speech stream", "4 bits|8 bits|Cancel", "4 bits takes about half the disk and memory of 8 bits.");
+    if (bits != 1 && bits != 2) return;
+    snprintf(out, sizeof(out), "%s", in);
+    n = (int)strlen(out);
+    if (n > 4 && out[n - 4] == '.' && (out[n - 3] | 32) == 'w' && (out[n - 2] | 32) == 'a' && (out[n - 1] | 32) == 'v') out[n - 4] = 0;
+    strncat(out, ".ilastream", sizeof(out) - strlen(out) - 1);
+    if (!req_file("Save the speech stream as", out, sizeof(out), NULL, TRUE, app.prefs.song_dir)) return;
+    app_status("Making the speech stream...");
+    n = snprintf(text, sizeof text, "Exported to %s\n\n", out);
+    ok = stream_speech_file(in, out, bits == 1, 0, 0, text + n, (int)sizeof text - n);
+    choose("Speech stream for games", "OK", ok ? text : text + n);
+    app_status(ok ? "Speech stream exported" : "Speech stream not made");
+}

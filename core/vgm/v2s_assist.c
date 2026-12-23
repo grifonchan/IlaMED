@@ -42,6 +42,7 @@ int v2s_assist_propose(const VgmFile *v, const V2SOptions *o0, Song *s, V2SPlan 
     for (i = 0; i < s->seq_len; i++) p->seconds += s->blocks[s->seq[i]]->rows;
     p->seconds *= 2.5 * s->tpl / (s->bpm + s->bpm_frac / 100.0);
     p->patterns = s->num_blocks;
+    p->channels = s->tracks;
     if (v->clock[VC_SID]) p->frame_bpm = (int)(r.bpm / r.tpl + 0.5);
     if (v->loop_ev >= 0 && v->loop_samples && v->loop_samples < v->total_samples && !o->end)
         p->loop_at = (v->total_samples - v->loop_samples) / 44100.0 - (v->total_samples / 44100.0 - p->seconds);
@@ -87,17 +88,20 @@ int v2s_assist_apply(const VgmFile *v, const V2SOptions *o0, const V2SPlan *prop
     V2SOptions mo = mod_options(o0);
     const V2SOptions *o = &mo;
     V2SReport r;
-    int need, maxpat = want->patterns, dropped = 0, ok;
+    int need, maxpat = want->patterns, dropped = 0, ok, ch = want->channels;
     memset(mod, 0, sizeof(*mod));
     if (want->bpm < 32 || want->bpm > 255) { snprintf(msg, msglen, "BPM must be 32 to 255"); return 0; }
     if (want->tpl < 1 || want->tpl > 31) { snprintf(msg, msglen, "Speed must be 1 to 31"); return 0; }
     if (maxpat < 1) { snprintf(msg, msglen, "At least one pattern is needed"); return 0; }
+    if (ch < 1 || ch > MODEXP_MAX_CH) { snprintf(msg, msglen, "Channels must be 1 to %d", MODEXP_MAX_CH); return 0; }
+    if (ch > proposal->channels) ch = proposal->channels;
     if (maxpat > V2S_MOD_MAX_PATTERNS) maxpat = V2S_MOD_MAX_PATTERNS;
     need = v2s_assist_patterns(proposal, want->bpm, want->tpl);
     if (need > maxpat) goto patterns;
     /* does s already hold these settings? (it may be left from an earlier try) */
-    if ((s->bpm * 100 + s->bpm_frac + 50) / 100 != want->bpm || s->tpl != want->tpl) {
+    if ((s->bpm * 100 + s->bpm_frac + 50) / 100 != want->bpm || s->tpl != want->tpl || s->tracks != ch) {
         V2SOptions f = *o;
+        if (ch < proposal->channels) f.max_tracks = ch;     /* the voices packed into fewer tracks */
         if (want->bpm != proposal->bpm || want->tpl != proposal->tpl) {   /* else: exactly the proposal */
             if (proposal->frame_bpm && want->bpm == proposal->frame_bpm)
                 f.sid_calls = want->tpl;      /* SID: rows of whole player calls, on the music's own clock */
@@ -128,8 +132,9 @@ int v2s_assist_apply(const VgmFile *v, const V2SOptions *o0, const V2SPlan *prop
         buf_free(mod);
         return 0;
     }
-    need = snprintf(msg, msglen, "BPM %d, speed %d, %d patterns, %lu KB", want->bpm, want->tpl, need, (unsigned long)((mod->size + 1023) / 1024));
-    if (dropped && need < msglen) snprintf(msg + need, msglen - need, "\n%d notes did not fit on the coarser rows", dropped);
+    need = snprintf(msg, msglen, "BPM %d, speed %d, %d patterns, %d channels, %lu KB", want->bpm, want->tpl, need, s->tracks,
+                    (unsigned long)((mod->size + 1023) / 1024));
+    if (dropped && need < msglen) snprintf(msg + need, msglen - need, "\n%d notes did not fit (coarser rows or fewer channels)", dropped);
     return 1;
 patterns:
     snprintf(msg, msglen, "With BPM %d and speed %d the song needs %d patterns (at most %d):\nlower the BPM or raise the speed.",

@@ -174,8 +174,8 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[C_INFO], w->win, NULL, GTTX_Text, (ULONG)info, TAG_END);
 }
 
-/* progress bar, drawn over the info line while the conversion runs */
-static void bar(IlaWin *w, struct Gadget *g, int percent)
+/* progress bar, drawn over an info line while a long job runs (also the VGM editor's export) */
+void gui_bar(IlaWin *w, struct Gadget *g, int percent)
 {
     struct RastPort *rp;
     char txt[8];
@@ -195,7 +195,7 @@ static void bar(IlaWin *w, struct Gadget *g, int percent)
     Text(rp, (CONST_STRPTR)txt, n);
 }
 
-static void progress(void *ud, int percent) { bar((IlaWin *)ud, gad[C_INFO], percent); }
+static void progress(void *ud, int percent) { gui_bar((IlaWin *)ud, gad[C_INFO], percent); }
 
 static void convert(IlaWin *w)
 {
@@ -233,14 +233,14 @@ static void convert(IlaWin *w)
 }
 
 /* ---------------- assisted conversion: propose, let the user limit, convert and save a MOD ---------------- */
-enum { A_PROP = 1, A_BPM, A_TPL, A_PAT, A_KB, A_NEED, A_MSG1, A_MSG2, A_GO, A_CANCEL, A_COUNT };
+enum { A_PROP = 1, A_BPM, A_TPL, A_PAT, A_KB, A_CH, A_NEED, A_WARN, A_MSG1, A_MSG2, A_GO, A_CANCEL, A_COUNT };
 
 static struct Gadget *agad[A_COUNT];
 static Song      *as_song;            /* the proposed (later the limited) conversion */
 static V2SOptions as_opts;
 static V2SPlan    as_plan;
-static long       as_bpm, as_tpl, as_pat, as_kb;
-static char       as_prop[128], as_need[80], as_msg1[128], as_msg2[128];
+static long       as_bpm, as_tpl, as_pat, as_kb, as_ch;
+static char       as_prop[128], as_need[80], as_warn[128], as_msg1[128], as_msg2[128];
 
 static void set_msg(const char *m)
 {
@@ -256,6 +256,10 @@ static void need_line(void)
     int need = as_bpm > 0 && as_tpl > 0 ? v2s_assist_patterns(&as_plan, (int)as_bpm, (int)as_tpl) : 0;
     snprintf(as_need, sizeof(as_need), "With these: %d patterns, %ld.%02ld s each%s", need, cs / 100, cs % 100,
              need > as_pat ? " - TOO MANY" : "");
+    /* fewer channels than the song's voices: said before converting */
+    if (as_ch < as_plan.channels)
+        snprintf(as_warn, sizeof(as_warn), "%d voices on %ld channels: they share them, notes can be lost", as_plan.channels, as_ch);
+    else as_warn[0] = 0;
 }
 
 static struct Gadget *amk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w, const char *label, UWORD id, ULONG t1, ULONG v1)
@@ -285,8 +289,10 @@ static BOOL a_create(IlaWin *w)
     g = amk(g, INTEGER_KIND, xf, y, fw * 10, "BPM (32-255)", A_BPM, GTIN_Number, as_bpm); y += gh + 3;
     g = amk(g, INTEGER_KIND, xf, y, fw * 10, "Speed (1-31)", A_TPL, GTIN_Number, as_tpl); y += gh + 3;
     g = amk(g, INTEGER_KIND, xf, y, fw * 10, "Max patterns", A_PAT, GTIN_Number, as_pat); y += gh + 3;
-    g = amk(g, INTEGER_KIND, xf, y, fw * 10, "Max KB (0=any)", A_KB, GTIN_Number, as_kb); y += gh + 4;
-    g = amk(g, TEXT_KIND, x0, y, wd, NULL, A_NEED, GTTX_Text, (ULONG)as_need); y += gh + 4;
+    g = amk(g, INTEGER_KIND, xf, y, fw * 10, "Max KB (0=any)", A_KB, GTIN_Number, as_kb); y += gh + 3;
+    g = amk(g, INTEGER_KIND, xf, y, fw * 10, "Channels (4=M.K.)", A_CH, GTIN_Number, as_ch); y += gh + 4;
+    g = amk(g, TEXT_KIND, x0, y, wd, NULL, A_NEED, GTTX_Text, (ULONG)as_need); y += gh + 2;
+    g = amk(g, TEXT_KIND, x0, y, wd, NULL, A_WARN, GTTX_Text, (ULONG)as_warn); y += gh + 4;
     g = amk(g, BUTTON_KIND, x0, y, fw * 22, "Convert + save MOD", A_GO, TAG_IGNORE, 0);
     g = amk(g, BUTTON_KIND, x0 + fw * 24, y, fw * 10, "Cancel", A_CANCEL, TAG_IGNORE, 0); y += gh + 4;
     g = amk(g, TEXT_KIND, x0, y, wd, NULL, A_MSG1, GTTX_Text, (ULONG)as_msg1); y += gh + 2;
@@ -301,6 +307,7 @@ static void a_update(IlaWin *w)
     GT_SetGadgetAttrs(agad[A_BPM], w->win, NULL, GTIN_Number, as_bpm, TAG_END);
     GT_SetGadgetAttrs(agad[A_TPL], w->win, NULL, GTIN_Number, as_tpl, TAG_END);
     GT_SetGadgetAttrs(agad[A_NEED], w->win, NULL, GTTX_Text, (ULONG)as_need, TAG_END);
+    GT_SetGadgetAttrs(agad[A_WARN], w->win, NULL, GTTX_Text, (ULONG)as_warn, TAG_END);
     GT_SetGadgetAttrs(agad[A_MSG1], w->win, NULL, GTTX_Text, (ULONG)as_msg1, TAG_END);
     GT_SetGadgetAttrs(agad[A_MSG2], w->win, NULL, GTTX_Text, (ULONG)as_msg2, TAG_END);
 }
@@ -314,6 +321,9 @@ static void a_read(void)
     as_kb = ((struct StringInfo *)agad[A_KB]->SpecialInfo)->LongInt;
     if (as_kb < 0) as_kb = 0;
     if (as_kb > 65535) as_kb = 65535;
+    as_ch = ((struct StringInfo *)agad[A_CH]->SpecialInfo)->LongInt;
+    if (as_ch < 1) as_ch = 1;
+    if (as_ch > MODEXP_MAX_CH) as_ch = MODEXP_MAX_CH;
 }
 
 static void assist_drop(void)
@@ -348,6 +358,7 @@ static void assist_open(IlaWin *w)
     update(w);
     if (!ok) { req_message("IlaMED", "Conversion failed:\n%s", as_msg1); assist_drop(); return; }
     as_bpm = as_plan.bpm; as_tpl = as_plan.tpl; as_kb = as_plan.max_kb; as_pat = as_plan.patterns;
+    as_ch = as_plan.channels > 4 ? 4 : as_plan.channels;          /* a ProTracker MOD: 4 */
     set_msg("");
     if (as_pat > V2S_MOD_MAX_PATTERNS) {
         V2SPlan want = as_plan;
@@ -356,8 +367,8 @@ static void assist_open(IlaWin *w)
         as_bpm = want.bpm; as_tpl = want.tpl; as_pat = V2S_MOD_MAX_PATTERNS;
         set_msg("A MOD holds 100 patterns: tempo already lowered.");
     }
-    snprintf(as_prop, sizeof(as_prop), "I would use: BPM %d, speed %d, %d patterns, %d KB",
-             as_plan.bpm, as_plan.tpl, as_plan.patterns, as_plan.max_kb);
+    snprintf(as_prop, sizeof(as_prop), "I would use: BPM %d, speed %d, %d patterns, %d channels, %d KB",
+             as_plan.bpm, as_plan.tpl, as_plan.patterns, as_plan.channels, as_plan.max_kb);
     app_status("Proposal ready");
     winmgr_open(&win_assist);
 }
@@ -376,6 +387,7 @@ static void assist_go(IlaWin *w)
     if (app.modified && !req_confirm("IlaMED", "Replace the current song with the conversion?\nUnsaved changes are lost.")) return;
     want = as_plan;
     want.bpm = (int)as_bpm; want.tpl = (int)as_tpl; want.patterns = (int)as_pat; want.max_kb = (int)as_kb;
+    want.channels = (int)as_ch;
     memset(&mw, 0, sizeof(mw));
     as_opts.progress_ud = &win_v2s;
     SetWindowPointer(w->win, WA_BusyPointer, TRUE, TAG_END);
@@ -406,7 +418,7 @@ static void a_handle(IlaWin *w, struct IntuiMessage *m)
     if (m->Class == IDCMP_RAWKEY) { app_handle_key(m); return; }
     if (m->Class != IDCMP_GADGETUP) return;
     switch (g->GadgetID) {
-    case A_BPM: case A_TPL: case A_KB: a_read(); a_update(w); break;
+    case A_BPM: case A_TPL: case A_KB: case A_CH: a_read(); a_update(w); break;
     case A_PAT: {                       /* a new pattern limit moves the tempo, in sight */
         V2SPlan want = as_plan;
         a_read();
@@ -424,7 +436,7 @@ static void a_render(IlaWin *w) { a_update(w); }
 
 IlaWin win_assist = {
     "vgmassist", "IlaMED - Assisted conversion",
-    140, 100, 460, 290, 400, 265, TRUE,
+    140, 100, 460, 335, 400, 310, TRUE,
     0,
     a_create, NULL, a_render, a_handle, a_update,
     NULL, NULL, NULL, NULL
@@ -525,7 +537,7 @@ static void compact_drop(void)
     co_rep.nchan = 0; co_sel = -1; co_msg[0] = 0;
 }
 
-static void k_progress(void *ud, int percent) { (void)ud; bar(&win_compact, kgad[K_MSG], percent); }
+static void k_progress(void *ud, int percent) { (void)ud; gui_bar(&win_compact, kgad[K_MSG], percent); }
 
 static void compact_options(V2SOptions *o)
 {

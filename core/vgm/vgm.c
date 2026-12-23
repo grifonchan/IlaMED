@@ -12,11 +12,11 @@
 /* header clock slot of each chip */
 static const uint8_t clk_off[VC_COUNT] = {
     0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C,
-    0x74, 0x98, 0x9C, 0xB4, 0, 0xE8
+    0x74, 0x98, 0x9C, 0xB4, 0, 0xE8, 0x60
 };
 static const char *const chip_names[VC_COUNT] = {
     "SN76489", "YM2413", "YM2612", "YM2151", "SegaPCM", "YM2203", "YM2608", "YM2610",
-    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound", "SID", "K007232"
+    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound", "SID", "K007232", "YMF278B"
 };
 
 const char *vgm_chip_name(VgmChip c) { return c < VC_COUNT ? chip_names[c] : "?"; }
@@ -41,6 +41,7 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_QSOUND: return CHIP_QSOUND;
     case VC_SID: return CHIP_SID;
     case VC_K007232: return CHIP_K007232;
+    case VC_YMF278B: return CHIP_CORE_YMF278B;
     default: return CHIP_COUNT;
     }
 }
@@ -65,6 +66,7 @@ int vgm_chip_channels(VgmChip c)
     case VC_QSOUND: return 16;
     case VC_SID: return 3;
     case VC_K007232: return 2;
+    case VC_YMF278B: return 24;                        /* the wavetable voices (its FM is an OPL3's) */
     default: return 0;
     }
 }
@@ -310,6 +312,8 @@ static int decode_write(const uint8_t *p, VgmEvent *e)
     if (op == 0xB8) { e->chip = VC_OKIM6295; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
     if (op == 0xC0) { e->chip = VC_SEGAPCM; e->inst = p[2] >> 7; e->reg = (uint16_t)((p[1] | (p[2] << 8)) & 0x7fff); e->val = p[3]; return 1; }
     if (op == 0xC4) { e->chip = VC_QSOUND; e->reg = p[3]; e->val = ((uint32_t)p[1] << 8) | p[2]; return 1; }
+    /* OPL4: port 0-1 its OPL3, port 2 the wavetable; bit 7 the second chip */
+    if (op == 0xD0) { e->chip = VC_YMF278B; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
     if (op == 0xD2) { e->chip = VC_K051649; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
     /* IlaMED's own: bit 0 = which SID, bits 1-5 = the cycle in the sample (see chip_sid.cpp) */
     if (op == 0xD7) { e->chip = VC_SID; e->inst = p[1] & 1; e->port = (p[1] >> 1) & 31; e->reg = p[2]; e->val = p[3]; return 1; }
@@ -325,7 +329,7 @@ static uint32_t encode_write(const VgmEvent *e, uint8_t *o)
     case 0xA0: case 0xB8: case 0x41: o[1] = (uint8_t)((e->reg & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->val; return 3;
     case 0xC0: o[1] = (uint8_t)e->reg; o[2] = (uint8_t)(((e->reg >> 8) & 0x7f) | (e->inst << 7)); o[3] = (uint8_t)e->val; return 4;
     case 0xC4: o[1] = (uint8_t)(e->val >> 8); o[2] = (uint8_t)e->val; o[3] = (uint8_t)e->reg; return 4;
-    case 0xD2: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
+    case 0xD0: case 0xD2: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
     case 0xD7: o[1] = (uint8_t)((e->inst & 1) | ((e->port & 31) << 1)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
     default:   o[1] = (uint8_t)e->reg; o[2] = (uint8_t)e->val; return 3;   /* 0x5x / 0xAx */
     }
@@ -375,7 +379,7 @@ static void list_missing(VgmFile *v, const uint8_t *d, uint32_t len)
 {
     static const struct { uint16_t off, ver; const char *name; } other[] = {
         { 0x40, 0x151, "RF5C68" },
-        { 0x60, 0x151, "YMF278B" }, { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
+        { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
         { 0x6C, 0x151, "RF5C164" }, { 0x70, 0x151, "PWM" }, { 0x80, 0x161, "Game Boy" }, { 0x84, 0x161, "NES" },
         { 0x88, 0x161, "MultiPCM" }, { 0x8C, 0x161, "uPD7759" }, { 0x90, 0x161, "OKIM6258" }, { 0xA0, 0x161, "K054539" },
         { 0xA4, 0x161, "HuC6280" }, { 0xA8, 0x161, "C140" }, { 0xAC, 0x161, "K053260" }, { 0xB0, 0x161, "Pokey" },
@@ -697,6 +701,13 @@ void vgm_retime(VgmFile *v)
             else if (e->reg >= 0x10 && e->reg < 0x14) e->ch = (int8_t)((e->reg - 0x10) / 2);
             else if (e->reg == 0x14 || e->reg == 0x15) e->ch = (int8_t)(e->reg - 0x14);
             break;
+        case VC_YMF278B: {
+            int r = e->reg;
+            if (e->port == 2) {
+                if (r >= 0x08 && r < 0xF8) { int c = (r - 0x08) % 24; e->ch = (int8_t)c; }   /* 24 voices per register group */
+            }
+            break;
+        }
         case VC_K051649:
             if (e->port == 0 || e->port == 4) e->ch = (int8_t)(e->port == 4 ? 4 : e->reg >> 5);
             else if (e->port == 1) e->ch = (int8_t)(e->reg >> 1);
@@ -843,6 +854,23 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
         else if (r == 0x14 || r == 0x15) snprintf(out, n, "%s bank %lu", r == 0x14 ? "A" : "B", (unsigned long)e->val);
         break;
     }
+    case VC_YMF278B:
+        if (e->port < 2) {
+            if ((r >= 0xA0 && r <= 0xA8) || (r >= 0xB0 && r <= 0xB8)) snprintf(out, n, "FM %s", r < 0xB0 ? "FNUM lo" : (e->val & 0x20) ? "KEY ON/BLOCK" : "KEY OFF/BLOCK");
+            else if (e->port == 1 && r == 0x05) snprintf(out, n, "FM NEW/NEW2");
+            else snprintf(out, n, "FM reg %02X", r);
+        } else {
+            static const char *const gn[] = { "wave lo", "FNUM lo/wave hi", "OCT/FNUM hi", "TL", "KEY/DAMP/PAN", "LFO/VIB",
+                                              "AR/D1R", "DL/D2R", "RC/RR", "AM" };
+            if (r >= 0x68 && r < 0x80) snprintf(out, n, "%s pan %lu", (e->val & 0x80) ? "KEY ON" : "key off", (unsigned long)(e->val & 15));
+            else if (r >= 0x08 && r < 0xF8) snprintf(out, n, "%s", gn[(r - 0x08) / 24]);
+            else if (r == 0xF8 || r == 0xF9) snprintf(out, n, "mix %s", r == 0xF8 ? "FM" : "PCM");
+            else if (r >= 0x03 && r <= 0x05) snprintf(out, n, "memory address");
+            else if (r == 0x06) snprintf(out, n, "memory data");
+            else if (r == 0x02) snprintf(out, n, "memory/wave headers");
+            else snprintf(out, n, "PCM reg %02X", r);
+        }
+        break;
     case VC_K051649: {
         static const char *pn[] = { "waveform", "frequency", "volume", "key on", "wave ch5" };
         snprintf(out, n, "%s", e->port < 5 ? pn[e->port] : "?");

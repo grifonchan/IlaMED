@@ -48,6 +48,8 @@ static void load_blocks(VgmPlayer *p)
         case 0x8B: vc = VC_OKIM6295; break;
         case 0x8F: vc = VC_QSOUND; break;
         case 0x94: vc = VC_K007232; break;
+        case 0x84: vc = VC_YMF278B; break;
+        case 0x87: vc = VC_YMF278B; rt = CHIPROM_RAM; break;
         default: break;
         }
         if (vc != VC_NONE && size >= 8 && p->chip[vc][inst].core)
@@ -87,6 +89,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* QSound   */ { 256, 0x100, 0x100 },
     /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
     /* K007232  */ { 256, 0x100, 0x100 },     /* and the extra header's volume (gain_of) */
+    /* YMF278B  */ { 102, 0x100, 0x100 },     /* libvgm on six packs, its header volume (0x7C) left out as for every chip */
 };
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */

@@ -659,6 +659,8 @@ static void save_file(void)
     buf_free(&b);
 }
 
+static int export_step(void *ud, int percent) { gui_bar((IlaWin *)ud, gad[V_INFO], percent); return 1; }
+
 /* the chips' own sound, to the VGM's end: a WAV, or a stream for the games (.ilastream) */
 static void export_file(void)
 {
@@ -679,10 +681,14 @@ static void export_file(void)
     if (!req_file(what == 1 ? "Export WAV as" : "Export stream as", path, sizeof(path), NULL, TRUE, app.prefs.song_dir)) return;
     play_stop();
     app_status("Rendering...");
+    if (win_vgm.win) SetWindowPointer(win_vgm.win, WA_BusyPointer, TRUE, TAG_END);
+    stream_progress(export_step, &win_vgm);
     app_lock();
     ok = what == 1 ? wav_from_vgm(&vf, &d, &size, note, sizeof note, err, sizeof err)
                    : stream_from_vgm(&vf, what == 2, &d, &size, &rep, err, sizeof err);
     app_unlock();
+    stream_progress(NULL, NULL);
+    if (win_vgm.win) { SetWindowPointer(win_vgm.win, TAG_END); update(&win_vgm); }
     if (ok && !ila_save_file(path, d, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", path); }
     free(d);
     if (!ok) { req_message("Export the VGM", "Export failed: %s", err); app_status("Export failed"); return; }

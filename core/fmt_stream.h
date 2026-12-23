@@ -41,9 +41,28 @@ int  stream_from_spc(const uint8_t *spc, uint32_t n, int bits4, uint8_t **out, u
  * back, or of a VGM to its end; note says which */
 int  wav_from_song(Song *s, uint8_t **out, uint32_t *size, char *note, int nlen, char *err, int elen);
 int  wav_from_vgm(const void *vgm, uint8_t **out, uint32_t *size, char *note, int nlen, char *err, int elen);
+/* progress for the exports from a VGM (stream_from_vgm, wav_from_vgm): cb gets 0..100 while they work
+ * and answers 0 to stop them (they then fail with "stopped"). NULL: none. Set it before, clear it after. */
+void stream_progress(int (*cb)(void *ud, int percent), void *ud);
 /* both sides as the player gives them, the loop played once: malloc'd l and r of *samples each. 0 = not a valid file */
 int  stream_decode(const uint8_t *f, uint32_t n, int8_t **l, int8_t **r, uint32_t *samples);
 void stream_report_text(const StreamReport *r, char *out, int len);
+
+/* speech (ILS_F_MONO): one side at about hz (0 = STREAM_SPEECH_HZ; rounded to a Paula period), played once, in pieces of
+ * piece bytes at most (0 = STREAM_SPEECH_PIECE). x: 16-bit mono at rate */
+#define STREAM_SPEECH_HZ    8000
+#define STREAM_SPEECH_PIECE 4096
+uint32_t stream_speech_period(uint32_t hz, int ntsc);
+int  stream_make_mono(const int16_t *x, uint32_t frames, uint32_t rate, uint32_t hz, uint32_t piece, int bits4,
+                      uint8_t **out, uint32_t *size, StreamReport *rep);
+/* a 16-bit WAV, mono or stereo (the two sides mixed), any rate */
+int  stream_speech_from_wav(const uint8_t *wav, uint32_t n, uint32_t hz, uint32_t piece, int bits4,
+                            uint8_t **out, uint32_t *size, StreamReport *rep, char *err, int elen);
+/* the one side as the player gives it: malloc'd m of *samples. 0 = not a valid mono file */
+int  stream_decode_mono(const uint8_t *f, uint32_t n, int8_t **m, uint32_t *samples);
+void stream_speech_report_text(const StreamReport *r, uint32_t per, char *out, int len);
+/* Export > Speech: the WAV at in made a mono .ilastream at out (hz, piece: 0 = the defaults); text gets the report, or why not */
+int  stream_speech_file(const char *in, const char *out, int bits4, uint32_t hz, uint32_t piece, char *text, int tlen);
 #ifdef __cplusplus
 }
 #endif

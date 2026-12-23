@@ -498,6 +498,30 @@ risulta 1,2-1,35 perché ogni traccia sta su un lato. La grancassa resta a 0,50 
 
 **strict.py**: per questi chip le colonne si danno con la numerazione della vista.
 
+### YMF278B (OPL4), 23-12-2026
+
+Psikyo (Strikers 1945, Gunbird 2, Tetris TGM2), Fuuki FG-3, MSX con la MoonSound. Si ascolta con il core di ymfm; si
+convertono le 24 voci wavetable, non ancora l'FM (nelle 19 raccolte di VGMRips quasi nessun brano lo usa).
+
+- **Memoria**: ROM da 0, RAM da 2 MB (dalla fine di una ROM più grande), come sulla MoonSound. I file MSX mettono le
+  intestazioni delle wave nel banco 4 (registro 2 = 0x10, cioè a 2 MB) e i campioni a 0x200000 e oltre. **libvgm (`vgm2wav`)
+  senza la ROM `yrw801` mette la RAM a 0 e suona male questi file: sui brani MSX non è un riferimento.** Sui brani arcade sì
+  (correlazione 0,97-0,98).
+- Le wave sotto la 384 dei brani MSX stanno nella ROM della MoonSound, che nel VGM non c'è: mute nell'ascolto e nella conversione.
+- **Altezza**: 22050 Hz × 2^ottava × (1024 + F-number) / 1024 (ottava 0, F-number 0 = metà della frequenza del chip).
+- **Livello**: 102 nella tabella di `vgmplay.c`, misurato con libvgm su quattro raccolte arcade. IlaMED non applica il
+  volume dell'intestazione (0x7C), per nessun chip: contro `vgm2wav` la differenza è 0,188 dB per unità di quel valore.
+- **Il suono di una wave si prende dal chip** (`opl4_sample`): una voce suonata con l'ottava e l'F-number della prima nota
+  che la usa (la velocità dell'inviluppo ne dipende), con l'inviluppo e l'LFO dell'intestazione, fino al silenzio o a 6 s. Il
+  campione crudo con il loop teneva le note ferme dove il chip le fa decadere (inviluppo 0,70 contro 0,95).
+- **La voce del render va accesa con il bit "level direct"** (registro 0x50 bit 0): senza, il livello scivola dal massimo
+  dell'attenuazione e ogni attacco esce smorzato (Gunbird 2: inviluppo da 0,95 a -0,08).
+- Va acceso NEW2 (porta 1, registro 5 = 3), altrimenti la parte wavetable tace.
+- Risultati al 23-12 (inviluppo / spettrogramma, contro il chip): Strikers 1945 0,97 / 0,81, Gunbird 2 0,95 / 0,65, Tetris
+  TGM2 0,73 / 0,68, Metal Dragon (MSX) 0,66 / 0,63, Bombaman (MSX) 0,52 / 0,66 e 6 dB sotto (non ancora visto perché).
+  Un riferimento: Last Wave (Out Run) dà 0,94 / 0,75. Non ancora ascoltati.
+- Prova: `host/tests/make_opl_ext_vgm.py opl4` (una wave nella RAM, otto note).
+
 ## 2h. Brani già mixati (stream, `.ilastream`): da MAME, da un VGM o da un brano (23-12-2026)
 
 Dal port di Chequered Flag (`docs/STREAM_DA_MAME.md`, repository `ChessFlag`): quando un brano non sta come modulo o non si rifà bene,

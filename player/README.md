@@ -20,8 +20,8 @@ ilarender bake brano.ilmd brano.ilb        # o .mod, .med...: ogni formato che I
 | `ilb000.h` | prototipi C del player 68000 (argomenti a registro, gcc di bebbo) |
 | `ils.h` | **brani già mixati** (`.ilastream`, ILST): formato e API, sezione qui sotto |
 | `ils.c` / `ils_play.s` | il loro player, in C e in assembler 68020 (identici) |
-| `ils_read.c`, `ils_dos.c` | il lettore che riempie gli slot dal disco mentre il brano suona; il back end AmigaOS (pacchetti DOS) |
-| `example_stream.c` | esempio AmigaOS: un `.ilastream` dalla memoria o dal disco |
+| `ils_read.c`, `ils_dos.c` | il lettore che riempie gli slot dal disco mentre il brano suona, il disco condiviso con il parlato e i caricamenti del gioco (`IlsDisk`); il back end AmigaOS (pacchetti DOS) |
+| `example_stream.c` | esempio AmigaOS: un `.ilastream` dalla memoria o dal disco, con il parlato e un file caricato nel frattempo |
 | `ilb000_ref.c/.h` | lo stesso player 68000 in C, come riferimento (`ilarender a500`); non è da usare nei giochi |
 
 ## Come si usa
@@ -280,10 +280,124 @@ ils_volume(&s, 40);  ils_stop(&s);
   Non c'è mixaggio: a 8 bit una copia di 220 byte per lato a frame, a 4 bit la decodifica degli stessi (2 somme e una lettura di
   tabella ogni 2 campioni). Cicli non ancora misurati.
 
+### Caricare altro e far parlare mentre la musica suona
+
+Dopo la 0.68 il gioco può **caricare i suoi file** (livelli, grafica) mentre il brano arriva dal disco, e **far parlare** una voce
+sui due canali liberi mentre la musica suona. Le letture sono tutte del disco condiviso **`IlsDisk`** (`ils_read.c`): **una sola
+lettura alla volta** per tutto il disco, perché il disco fa comunque una cosa alla volta, e una scelta fatta a ogni risposta:
+
+1. un lettore di stream (musica o parlato) che ha uno **slot libero** passa per primo; se ce l'hanno tutti e due, passa
+   quello con meno pezzi già letti;
+2. se nessuno stream ha bisogno, il primo caricamento della coda legge il suo **pezzo** successivo (`chunk`, 16 KB di serie).
+
+Uno stream chiede solo quando ha uno slot libero, cioè uno ogni 1,3 s per la musica a 4 bit: non può prendersi tutto il disco, e
+il gioco prende il resto. La musica, con tre pezzi letti davanti (circa 4 s a 4 bit), aspetta al massimo un pezzo del gioco;
+il pezzo va quindi scelto in modo che il disco lo legga in molto meno di 4 s (16 KB: 40 ms su un disco rigido, quasi 1 s su un
+floppy).
+
+```c
+IlsDisk disk;
+IlsLoad lv;                                                    // un caricamento: il gioco lo tiene finché state non è 1
+ils_disk_init(&disk, &r_musica, &r_voce, 16384);               // i lettori di ils_reader_init (NULL se non c'è), chunk
+...una volta per frame, al posto di ogni ils_poll:   ils_disk_poll(&disk);
+ils_load_begin(&disk, &lv, io, offset, buffer, byte);          // in coda; io: ils_dos_open del file del gioco
+if (lv.state == 0) ...arrivato   (1 in corso, -1 fallito: lv.got byte arrivati)
+while (!ils_load_cancel(&disk, &lv)) ils_disk_poll(&disk);     // annullare: 0 = un pezzo sta ancora arrivando nel buffer
+```
+
+- **Più caricamenti** si mettono in coda (uno dopo l'altro, nell'ordine). Un `IlsLoad` non si riusa finché `state` è 1.
+- **Un file solo o tanti**: ogni caricamento ha il suo `io`. Può essere lo stesso handle di uno stream (un unico file che contiene
+  tutto, con `r.base` per lo stream): con una lettura alla volta `ils_dos.c` sa sempre dov'è rimasto, e fa un seek solo quando serve.
+- **Le letture del gioco passano tutte di qui.** Un `Read()` di dos.library fatto dal gioco sullo stesso disco non aspetta il suo
+  turno: blocca il task finché finisce, e intanto nessuno fa `ils_disk_poll`.
+- **Una volta per frame** basta per gli stream; un caricamento ne risente, perché la risposta si vede solo al giro dopo (sotto,
+  266 KB/s da un disco da 400). Con una schermata di caricamento si può chiamare `ils_disk_poll` più spesso, o usare pezzi più grandi.
+
+**Il parlato** è un `.ilastream` **mono** (`ilarender speech voce.wav voce.ilastream [4|8] [Hz] [byte del pezzo]`: un WAV a 16
+bit, mono o stereo, a qualunque frequenza; di serie 4 bit, 8007 Hz (periodo 443), pezzi di 4 KB). Un lato solo, la frequenza
+scritta nell'intestazione (periodo PAL e NTSC), suonato una volta. È la versione 2 del formato con il flag `ILS_F_MONO`: i player
+fino alla 0.68 lo rifiutano invece di suonarlo come due lati. Lo suona un **secondo contesto** `Ils`, con lo stesso server di
+vertical blank della musica:
+
+```c
+static Ils voce;                                               // 144 byte
+int8_t *ring = AllocMem(ILS_RING, MEMF_CHIP | MEMF_CLEAR);     // mono: un anello solo, 1 KB
+ils_init(&voce, ring, 3, 2, custom, tab);                      // canali 3 (sinistra) e 2 (destra) sullo stesso anello: al centro
+                                                               // (3, 3: un canale solo, e la voce esce da un lato)
+...nel server:   ils_fill(&musica); ils_fill(&voce);           // (cck4 vero a tutti e due)
+...per dire una frase:
+Disable(); ils_rate(&voce, 71051 * 4, ntsc); ils_start(&voce, intestazione, NULL); Enable();
+...finisce da sola: voce.state == 3, i suoi canali spenti.     ils_volume(&musica, 40) per abbassare la musica intanto
+```
+
+- Paula manda i canali 0 e 3 a sinistra, 1 e 2 a destra: un canale solo è tutto da un lato. Due canali sullo stesso anello, accesi
+  insieme, danno la voce al centro senza costare niente in più (il player scrive un anello solo); restano però senza canali gli
+  effetti del gioco.
+- `tab` (16 KB) è la stessa per i due contesti. `ils_init` la riscrive uguale: meglio chiamarla per tutti e due prima di accendere il server.
+- **`ils_start` a brano acceso**: con gli interrupt fermi (Disable/Enable: `ils_start` scrive solo qualche campo), o dal livello del fill, così il
+  fill non vede una partenza a metà; e dopo `ils_rate`, che dice quanto scrivere avanti (un server che mette in `cck4` il tempo vero
+  lo cambia a ogni frame). Il pezzo che manca all'inizio è silenzio, come per la musica.
+- **Novità per tutti i brani**: `ils_start` lascia spenti i canali per **un fill intero** (stato 4, poi 1), il tempo che serve a
+  Paula per vederli spenti (1,1 ms; `amiga-port-lessons.md`, il riavvio di Paula). Prima toccava al chiamante non chiamare `ils_fill`
+  subito dopo: una frase che parte in un momento qualunque del frame sarebbe caduta meno di 1,1 ms prima del fill circa una volta su
+  18 (calcolato, con il fill a 50 Hz; non osservato). Costa un frame di ritardo all'avvio. Un lettore proprio del gioco (al posto di
+  `ils_read.c`) deve leggere anche nello stato 4, oltre che nell'1 e nel 2.
+- Una frase dalla memoria (body non NULL) va bene lo stesso; il disco serve solo se è lunga.
+
+**Quanto chiede al disco** (calcolato; fill a 50 Hz):
+
+| Stream | Byte al secondo | Un pezzo | Quanto suona un pezzo |
+|---|---|---|---|
+| Musica, 4 bit (10981 Hz, due lati) | 12354 | 16380 byte | 1,33 s |
+| Musica, 8 bit | 21962 | 16384 | 0,75 s |
+| Parlato, 4 bit, 8007 Hz | 4504 | 4095 | 0,91 s |
+| Parlato, 8 bit, 8007 Hz | 8007 | 4096 | 0,51 s |
+| Parlato, 4 bit, 5499 Hz (`ilarender speech ... 4 5500`) | 3093 | 4095 | 1,32 s |
+
+Anello: 1 KB per lato, 93 ms a 10981 Hz (128 ms a 8 kHz), riscritto a ogni fill. Slot: 4 pezzi per stream; uno è quello che
+suona, quindi davanti ce ne sono 3: circa 4 s alla musica a 4 bit, 2,2 s a quella a 8 bit, 2,7 s al parlato a 4 bit.
+Memoria del parlato: contesto 144 byte, anello 1 KB in chip RAM, 4 slot da 4 KB (16 KB), l'intestazione della frase.
+
+**Prova sul PC** (`ils_test -mix`, in `make test`): la musica a 4 bit dal disco, una frase di 2,5 s ridetta 0,2 s dopo la fine
+(parlato quasi continuo, molto più di un gioco), e due caricamenti di seguito (360 KB l'uno sul disco rigido, 200 sul disco lento, 30
+sul floppy; uno non multiplo del pezzo), uno annullato in coda e uno annullato mentre un suo pezzo arriva.
+Il disco è **simulato**: i KB/s, i ms per comando e per seek sono ipotesi, non misure (il disco rigido è più o meno quello di
+Chequered Flag, 16 KB in 2-3 frame).
+
+| Disco simulato | Pezzo del gioco | Caricamento | Attese della musica dopo l'avvio | Frasi in ritardo | Partenza di una frase (media / max) |
+|---|---|---|---|---|---|
+| 400 KB/s, seek 12 ms: il gioco da solo | 16 KB | 266 KB/s | – | – | – |
+| ... con la musica | 16 KB | 255 KB/s | 0 | – | – |
+| ... musica e parlato | 4 KB | 176 KB/s | 0 | 0 su 9 | 3,0 / 3 frame |
+| ... musica e parlato | 16 KB | 248 KB/s | 0 | 0 su 9 | 3,2 / 5 frame |
+| ... musica e parlato | 64 KB | 328 KB/s | 0 | 0 su 9 | 3,7 / 8 frame |
+| ... musica a 8 bit e parlato | 16 KB | 237 KB/s | 0 | 0 su 9 | 3,2 / 5 frame |
+| 100 KB/s, seek 20 ms: il gioco da solo | 16 KB | 88 KB/s | – | – | – |
+| ... con la musica | 16 KB | 72 KB/s | 0 | – | – |
+| ... musica e parlato | 16 KB | 67 KB/s | 0 | 0 su 9 | 6,1 / 13 frame |
+| ... musica a 8 bit e parlato | 16 KB | 56 KB/s | 0 | 0 su 9 | 8,3 / 13 frame |
+| 20 KB/s, seek 120 ms (come un floppy): il gioco da solo | 16 KB | 18 KB/s | – | – | – |
+| ... con la musica | 16 KB | 4 KB/s | 0 | – | – |
+| ... musica e parlato | 16 KB | circa 1 KB/s, non finisce | 0 | 0 su 8 | 27,6 / 42 frame |
+| ... musica a 8 bit e parlato | 16 KB | 0 | 518 | 6 su 6 | – |
+
+Da un disco rigido la musica e la voce non aspettano mai, e il gioco carica a 250 KB/s circa: più di metà del disco simulato.
+Il costo maggiore viene dal leggere solo una volta per frame. Un pezzo più grande carica più in fretta ma ritarda la partenza di una
+frase (fino a 8 frame con 64 KB). Da un floppy la musica a 4 bit da sola prende già due terzi del disco; con il parlato non
+resta niente per il gioco, e la musica a 8 bit non ci sta. Lì musica e voce vanno in memoria, o si carica a musica ferma.
+
 **Verifiche**: `host/tests/ils_test.c` (in `make test`) scrive un brano inventato a 4 e 8 bit, lo rilegge e lo fa suonare al player
 C con una Paula simulata (dalla memoria, dal disco con letture subito o lente, un brano nuovo avviato a slot pieni); quello che Paula
 suona deve essere il brano, con al più dei silenzi dove un pezzo era in ritardo. `host/tests/ils_asm_check.sh` confronta sotto vamos
-il player 68020 con quello C, fill per fill (anelli, registri di Paula, contesto), e compila `example_stream.c` con tutti e due.
+il player 68020 con quello C, fill per fill (anelli, registri di Paula, contesto), anche sui file mono del parlato (4 e 8 bit,
+dalla memoria, dal disco, NTSC, ripartito mentre parla), e compila `example_stream.c` con tutti e due. `ils_test` prova anche il
+parlato da solo (scritto, riletto, suonato dalla memoria e dal disco: il player mono non tocca il secondo anello) e il disco condiviso
+(sopra: byte caricati identici, nessuna scrittura oltre il buffer, l'annullamento). `example_stream tune.ilastream speech=voce.ilastream
+load=file` fa lo stesso su AmigaOS: la musica dal disco, una frase ogni volta che finisce la precedente (1 s dopo) e il file
+caricato di continuo; alla fine dice le attese e i KB/s dei caricamenti. **Sull'A1200 vero** (PiStorm/Emu68, 23-12-2026), il
+brano 00 di SRW4 a 4 bit dal disco con una frase a 4 bit e 8 kHz ripetuta sui canali 3 e 2, sentita al centro: in 21 s (player
+68020) e in 36 s (player C, con un file da 1,5 MB ricaricato di continuo) nessuna lettura fallita; la musica ha aspettato 1-2
+volte (l'avvio), la voce 3 vblank all'inizio di ogni frase; i caricamenti sono andati a 2274 KB/s accanto ai due stream.
 **Sull'A1200 vero** (PiStorm/Emu68, FamiOS, 23-12-2026) `example_stream` ha suonato il brano 00 di SRW4 (68,7 s, 830 KB a 4 bit,
 1475 KB a 8) dal disco, con tutti e due i player, alla velocità giusta all'ascolto: nessuna lettura fallita; le sole attese sono le
 2-3 dell'avvio (40-60 ms di silenzio prima del primo pezzo). Anche un brano senza loop, dalla memoria e dal disco, finisce da

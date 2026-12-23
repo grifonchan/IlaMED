@@ -1,6 +1,6 @@
 /*
  * IlaMED - assisted VGM conversion: the converter says what it would use
- * (tempo, speed, patterns, MOD size), the user accepts or sets limits, and
+ * (tempo, speed, patterns, MOD size, channels), the user accepts or sets limits, and
  * the song is converted and written as a MOD inside them.
  *
  * License: GPL-2.0-or-later
@@ -22,6 +22,8 @@ typedef struct {
     int    tpl;               /* ticks per row, 1..31 */
     int    patterns;          /* proposal: used; request: at most */
     int    max_kb;            /* proposal: size of the MOD; request: at most */
+    int    channels;          /* proposal: the tracks the song takes; request: at most (4 = a ProTracker M.K., more = xCHN),
+                               * the voices packed into them as Convert does with its track limit */
     double seconds;           /* proposal only: length of the song */
     double loop_at;           /* proposal only: where the loop starts (a block starts there), 0 = none */
     int    frame_bpm;         /* proposal only: SID music, the BPM at which a tick is one call of its player

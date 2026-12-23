@@ -122,8 +122,9 @@ se l'export normale ne perderebbe, il programma lo dice prima e lo propone. Vedi
 
 Le esportazioni stanno nel sottomenu **File ▸ Export**: **WAV...** (il brano corrente come lo suona l'editor, 16 bit a 44100 Hz),
 **Stream, 4 bits...** e **Stream, 8 bits...** (il brano corrente già mixato in due canali, `.ilastream`, per il player che lo legge
-dalla memoria o dal disco mentre suona: sezione 22b di `docs/MANUAL.md`), **ProTracker MOD...**, **OctaMED module...**, **ILBK for
-games...**. Nella vista VGM, **Export...** salva il suono dei chip del VGM come WAV o come stream.
+dalla memoria o dal disco mentre suona: sezione 22b di `docs/MANUAL.md`), **Speech from a WAV...** (una voce da un WAV, a 4 o 8
+bit, come `.ilastream` mono che il gioco suona sui canali liberi mentre va la musica), **ProTracker MOD...**, **OctaMED module...**, **ILBK for
+games...**. Nella vista VGM, **Export...** salva il suono dei chip del VGM come WAV o come stream, con la finestra di avanzamento: il suo **Stop** interrompe l'export e non scrive niente. Nelle conversioni (To module..., Compact..., SPC) lo **Stop** non può fermare il calcolo, che arriva in fondo: il risultato però viene scartato e il brano resta com'era.
 
 ## Sample Editor
 

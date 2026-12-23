@@ -6,7 +6,8 @@
 ; Calls are C-callable (arguments on the stack as longs, d0 returns, d0-d1/a0-a1 scratch, the rest preserved):
 ;   ils_init(s, rings, chl, chr, custom, tab)   tab: ILS_TAB_BYTES (16 KB) for the 4-bit files, built here; 0 = none
 ;   ils_rate(s, cck4, ntsc)                     colour clocks x 4 between two ils_fill; ntsc 1 = the NTSC period
-;   ils_start(s, file, body)  -> d0 = 1 (0: not an ILST file, or 4 bits and no table). body 0 = pieces from the slots
+;   ils_start(s, file, body)  -> d0 = 1 (0: not an ILST file, or 4 bits and no table). body 0 = pieces from the slots.
+;                             Paula's channels stay off until the fill after the next one (state 4, then 1)
 ;   ils_fill(s)               at a steady rate, from an interrupt: starts Paula (the first time), keeps the rings full
 ;   ils_volume(s, vol)   ils_stop(s)
 ; A game in assembler pushes the arguments, jsr, add.l #n*4,sp.
@@ -50,11 +51,11 @@ s_pslot         rs.w 1
 s_gen           rs.w 1
 s_chl           rs.b 1
 s_chr           rs.b 1
-s_state         rs.b 1                  ; 0 quiet, 1 to start at the next fill, 2 plays, 3 played out
+s_state         rs.b 1                  ; 0 quiet, 1 to start at the next fill, 2 plays, 3 played out, 4 started (off a fill)
 s_bits4         rs.b 1
 s_ntsc          rs.w 1
 s_bpf           rs.w 1
-s_pad           rs.w 1
+s_mono          rs.w 1                  ; 1: one ring for both channels (ILS_F_MONO)
 s_slot          rs.b 12*NSLOT           ; state.b, 0.b, piece.w, generation.w, 0.w, data.l
 ILS_SIZE        rs.b 0
 
@@ -167,16 +168,23 @@ ils_start:
         move.l  8(sp),a1
         cmp.l   #$494C5354,(a1)         ; "ILST"
         bne     .no
-        cmp.w   #1,4(a1)
-        bne     .no
+        move.w  4(a1),d0
+        subq.w  #1,d0
+        cmp.w   #1,d0
+        bhi     .no                     ; versions 1 and 2 (mono)
         moveq   #1,d0
         and.w   6(a1),d0
-        move.b  d0,s_bits4(a0)
         beq.s   .t
         tst.l   s_tab(a0)
         beq     .no
-.t:     moveq   #0,d0
-        bsr     dma                     ; Paula's channels off now, on again at the next fill
+.t:     clr.b   s_state(a0)             ; a fill that comes now leaves it alone
+        move.b  d0,s_bits4(a0)
+        move.w  6(a1),d0
+        lsr.w   #1,d0
+        and.w   #1,d0
+        move.w  d0,s_mono(a0)
+        moveq   #0,d0
+        bsr     dma                     ; Paula's channels off now, on again a whole fill later
         move.l  a1,s_hdr(a0)
         move.l  12(sp),s_body(a0)
         move.w  8(a1),d0
@@ -201,7 +209,7 @@ ils_start:
         move.l  s_cck4(a0),d0
         divu.l  d1,d0
         move.w  d0,s_bpf(a0)
-        move.b  #1,s_state(a0)
+        move.b  #4,s_state(a0)
         moveq   #1,d0
         rts
 .no:    moveq   #0,d0
@@ -213,7 +221,11 @@ ils_fill:
         movem.l d2-d7/a2-a6,-(sp)
         move.l  4+44(sp),a5
         move.b  s_state(a5),d0
-        cmp.b   #1,d0
+        cmp.b   #4,d0
+        bne.s   .n4
+        move.b  #1,s_state(a5)          ; the channels stay off one whole fill: Paula sees them off
+        bra     .x
+.n4:    cmp.b   #1,d0
         beq.s   .st
         cmp.b   #2,d0
         bne     .x
@@ -256,8 +268,10 @@ ils_fill:
         bsr     regs
         moveq   #0,d0
         move.b  s_chr(a5),d0
+        tst.w   s_mono(a5)
+        bne.s   .r1
         lea     RING(a1),a1
-        bsr     regs
+.r1:    bsr     regs
         move.w  #$8000,d0
         bsr     dma
         move.b  #2,s_state(a5)
@@ -283,6 +297,10 @@ regs:   move.l  s_custom(a5),a0
 
 ; write: a5 = s, d7.l = bytes of each side to write from wpos on (a multiple of 16)
 write:  move.l  s_ring(a5),a2
+        lea     RING(a2),a6             ; the right ring (mono: the left one, given only silence)
+        tst.w   s_mono(a5)
+        beq.s   .loop
+        move.l  a2,a6
 .loop:  tst.l   d7
         beq     .done
         moveq   #0,d6
@@ -298,7 +316,7 @@ write:  move.l  s_ring(a5),a2
         tst.l   s_loop(a5)
         bpl.s   .lp
         lea     (a2,d6.l),a0            ; over: silence, then the channels off
-        lea     RING(a0),a1
+        lea     (a6,d6.l),a1
         move.w  d5,d1
         subq.w  #1,d1
 .z:     clr.b   (a0)+
@@ -325,7 +343,7 @@ write:  move.l  s_ring(a5),a2
         addq.l  #1,s_waits(a5)          ; not read yet: the rest of this fill silent, the tune waits
         move.w  s_wpos(a5),d6
 .wz:    clr.b   (a2,d6.w)
-        clr.b   RING(a2,d6.w)
+        clr.b   (a6,d6.w)
         addq.w  #1,d6
         and.w   #RING-1,d6
         subq.l  #1,d7
@@ -351,6 +369,8 @@ write:  move.l  s_ring(a5),a2
         move.l  a3,a1
         lea     s_lp(a5),a4
         bsr     dec4
+        tst.w   s_mono(a5)
+        bne.s   .moved
         move.l  s_cr(a5),a0
         add.l   d4,a0
         lea     RING(a3),a1
@@ -365,9 +385,14 @@ write:  move.l  s_ring(a5),a2
         move.w  d5,d1
         lsr.w   #2,d1
         subq.w  #1,d1
+        tst.w   s_mono(a5)
+        bne.s   .c8m
 .c8:    move.l  (a0)+,(a3)+
         move.l  (a1)+,(a4)+
         dbra    d1,.c8
+        bra.s   .moved
+.c8m:   move.l  (a0)+,(a3)+
+        dbra    d1,.c8m
 .moved: add.l   d5,s_pos(a5)
         clr.w   s_zero(a5)
 .adv:   add.w   d5,d6

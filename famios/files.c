@@ -633,6 +633,50 @@ void export_stream_asked(int bits4)
     ask_yes(asking(), "Export stream for games", stream_report, "OK");
 }
 
+/* Export > Speech: a WAV (a voice) made a mono .ilastream for the free channels of the game player (player/README.md) */
+static char speech_in[PATH_BYTES];
+
+static int write_speech(const char *path, void *data)
+{
+    (void)data;
+    return stream_made = stream_speech_file(speech_in, path, stream_bits4, 0, 0, stream_report, sizeof stream_report);
+}
+
+void export_speech_asked(void)
+{
+    static struct SaveAsKind kind = {"Save the speech stream", "#?.ilastream", ".ilastream", NULL, NULL, 1};
+    static char path[PATH_BYTES], untitled[80];
+    int done, choice;
+    if (!AslBase) { say("Exporting needs asl.library, which comes with AmigaOS."); return; }
+    if (!asl_ask_file(asking(), "Speech: the WAV to convert", speech_in, sizeof speech_in, 0, NULL, sample_drawer[0] ? sample_drawer : NULL)) {
+        if (asl_failed()) say("The file requester could not be opened: memory may be short.");
+        return;
+    }
+    choice = ask_yes(asking(), "Speech stream", "4 bits takes about half the disk and memory of 8 bits.", "4 bits|8 bits|Cancel");
+    if (choice != 1 && choice != 2) return;
+    stream_bits4 = choice == 1;
+    safe_file_name(file_part(speech_in), untitled, sizeof untitled - 11);
+    done = text_length(untitled);
+    if (done > 4 && untitled[done - 4] == '.' && (untitled[done - 3] | 32) == 'w') untitled[done - 4] = 0;
+    add_text(untitled + text_length(untitled), ".ilastream");
+    kind.untitled = untitled;
+    kind.drawer = song_drawer[0] ? song_drawer : NULL;
+    copy_text(path, speech_in, sizeof path);
+    say("Exporting...");
+    stream_made = 1;
+    stream_report[0] = 0;
+    done = saveas_ask(asking(), &kind, path, sizeof path, write_speech, NULL);
+    if (done == SAVEAS_FAILED) {
+        if (stream_made) tell("The speech could not be saved to ", path, ": the disk may be full or write-protected.");
+        else tell("The speech was not made. ", stream_report, NULL);
+        return;
+    }
+    if (done != SAVEAS_SAVED) { say("Not exported."); return; }
+    text_wrap(stream_report, 70);
+    say2("Exported: ", file_part(path));
+    ask_yes(asking(), "Speech stream for games", stream_report, "OK");
+}
+
 /* the current song as the editor plays it, once, as a 16-bit WAV at 44100 Hz */
 static int write_wav(const char *path, void *data)
 {

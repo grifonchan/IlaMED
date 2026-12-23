@@ -45,7 +45,7 @@ static int differ(int fill)
     int i;
 #define F(x) if (c->x != a->x) { printf("DIFFERENT at fill %d: %s %ld against %ld\n", fill, #x, (long)c->x, (long)a->x); return 1; }
     F(rem4) F(n) F(loop) F(pos) F(cstart) F(cend) F(waits) F(lp) F(lv) F(rp) F(rv) F(per) F(vol) F(wpos) F(lead) F(zero)
-    F(ck) F(cslot) F(pslot) F(gen) F(state) F(bits4) F(bpf)
+    F(ck) F(cslot) F(pslot) F(gen) F(state) F(bits4) F(bpf) F(mono)
     if ((c->cl - c->body) != (a->cl - a->body) && c->body) { printf("DIFFERENT at fill %d: the piece in hand\n", fill); return 1; }
     for (i = 0; i < ILS_NSLOT; i++) if (c->slot[i].state != a->slot[i].state) { printf("DIFFERENT at fill %d: slot %d\n", fill, i); return 1; }
     if (memcmp(ring[0], ring[1], sizeof ring[0])) { printf("DIFFERENT at fill %d: the rings\n", fill); return 1; }
@@ -94,11 +94,12 @@ static int run(const uint8_t *a, const uint8_t *b, int disk, int delay, int fill
 
 int main(int argc, char **argv)
 {
-    static const char *names[5] = { "a4.ilastream", "b4.ilastream", "a8.ilastream", "b8.ilastream", "once.ilastream" };
-    uint8_t *f[5];
+    static const char *names[7] = { "a4.ilastream", "b4.ilastream", "a8.ilastream", "b8.ilastream", "once.ilastream",
+                                    "sp4.ilastream", "sp8.ilastream" };
+    uint8_t *f[7];
     uint32_t n;
     int i, bad = 0;
-    for (i = 0; i < 5; i++) if (!(f[i] = load(names[i], &n))) { printf("no such file: %s\n", names[i]); return 2; }
+    for (i = 0; i < 7; i++) if (!(f[i] = load(names[i], &n))) { printf("no such file: %s\n", names[i]); return 2; }
     for (i = 0; i < 2; i++) {
         const uint8_t *a = f[2 * i], *b = f[2 * i + 1];
         printf("%d bits\n", i ? 8 : 4);
@@ -110,6 +111,14 @@ int main(int argc, char **argv)
         bad |= run(a, b, 1, 3, 400, 20, 0, "another tune, the slots full");
     }
     bad |= run(f[4], f[4], 1, 2, 200, -1, 0, "played once");
+    for (i = 5; i < 7; i++) {                         /* speech: mono, its own period, small pieces, played once */
+        printf("speech, %d bits\n", i == 5 ? 4 : 8);
+        bad |= run(f[i], f[i], 0, 0, 200, -1, 0, "from memory");
+        bad |= run(f[i], f[i], 0, 0, 200, -1, 1, "from memory, NTSC");
+        bad |= run(f[i], f[i], 1, 0, 200, -1, 0, "from the disk at once");
+        bad |= run(f[i], f[i], 1, 40, 200, -1, 0, "from the disk, slow reads");
+        bad |= run(f[i], f[i], 1, 3, 200, 60, 0, "started again while it speaks");
+    }
     printf(bad ? "SOME DIFFERENT\n" : "all identical\n");
     return bad;
 }

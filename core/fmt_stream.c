@@ -112,6 +112,37 @@ static double snr(const int8_t *a, const int8_t *b, uint32_t n)
     return 10 * ila_log2(s / e) * 0.30102999566398120;
 }
 
+/* ---- progress -------------------------------------------------------------------------------------------------- */
+static int (*prog_cb)(void *ud, int percent);
+static void *prog_ud;
+static int prog_last, prog_stop;
+
+void stream_progress(int (*cb)(void *ud, int percent), void *ud) { prog_cb = cb; prog_ud = ud; prog_last = -1; prog_stop = 0; }
+
+/* percent done; 0 once stopped. Calls cb only when the number moves */
+static int step(int percent)
+{
+    if (prog_stop) return 0;
+    if (!prog_cb || percent == prog_last) return 1;
+    prog_last = percent;
+    if (!prog_cb(prog_ud, percent)) prog_stop = 1;
+    return !prog_stop;
+}
+
+/* a VGM through its chips into buf, the progress going from lo to hi; 0 = stopped */
+static int render_vgm(VgmPlayer *p, int16_t *buf, uint32_t frames, int lo, int hi)
+{
+    uint32_t pos = 0;
+    while (pos < frames) {
+        uint32_t k = frames - pos < 22050 ? frames - pos : 22050;
+        vgmplay_render(p, buf + 2 * pos, k);
+        pos += k;
+        if (!step(lo + (int)((uint64_t)(hi - lo) * pos / frames))) return 0;
+    }
+    return 1;
+}
+
+/* the stream's own work, after a render: 75..100 */
 int stream_make(const int16_t *lr, uint32_t frames, uint32_t rate, int64_t loop, int bits4,
                 uint8_t **out, uint32_t *size, StreamReport *rep)
 {
@@ -134,6 +165,7 @@ int stream_make(const int16_t *lr, uint32_t frames, uint32_t rate, int64_t loop,
     for (c = 0; c < 2; c++) {                                /* each side at the Paula rate; the filter runs on into the loop */
         for (i = 0; i < frames; i++) in[i] = lr[2 * i + c];
         if (!ila_downsample(in, frames, loop >= 0 ? (uint32_t)loop : 0, loop >= 0 ? frames - (uint32_t)loop : 0, step16, y[c], n)) goto done;
+        if (!step(c ? 88 : 82)) goto done;
     }
     free(in); in = NULL;
     if (loop >= 0) {
@@ -193,6 +225,7 @@ int stream_make(const int16_t *lr, uint32_t frames, uint32_t rate, int64_t loop,
             if (c) rep->snr_r = snr(q[c], d, n2); else rep->snr_l = snr(q[c], d, n2);
             free(d);
         } else memcpy(enc[c], q[c], n2);
+        if (!step(c ? 100 : 94)) goto done;
     }
     /* the pieces: the intro's end at the loop's start */
     cb = bits4 ? CB4 : CB8;
@@ -444,8 +477,9 @@ int wav_from_vgm(const void *vgm, uint8_t **out, uint32_t *size, char *note, int
     if (!buf) { snprintf(err, elen, "out of memory"); return 0; }
     if (!vgmplay_open(&p, v, 44100)) { snprintf(err, elen, "no player for these chips"); free(buf); return 0; }
     vgmplay_start(&p, 0, 0);
-    vgmplay_render(&p, buf, frames);
+    ok = render_vgm(&p, buf, frames, 0, 100);
     vgmplay_close(&p);
+    if (!ok) { snprintf(err, elen, "stopped"); free(buf); return 0; }
     ok = wav_bytes(buf, frames, out, size);
     if (!ok) snprintf(err, elen, "out of memory");
     else { char a[24]; snprintf(note, nlen, "%s s, the VGM once to its end", fx(a, frames / 44100.0, 1)); }
@@ -521,11 +555,12 @@ int stream_from_vgm(const void *vgm, int bits4, uint8_t **out, uint32_t *size, S
     if (!buf) { snprintf(err, elen, "out of memory"); return 0; }
     if (!vgmplay_open(&p, v, 44100)) { snprintf(err, elen, "no player for these chips"); free(buf); return 0; }
     vgmplay_start(&p, 0, 0);
-    vgmplay_render(&p, buf, frames);
+    ok = render_vgm(&p, buf, frames, 0, 75);
     vgmplay_close(&p);
+    if (!ok) { snprintf(err, elen, "stopped"); free(buf); return 0; }
     ok = stream_make(buf, frames, 44100, v->loop_samples && v->loop_samples < frames && frames == v->total_samples ? (int64_t)(frames - v->loop_samples) : -1,
                      bits4, out, size, rep);
-    if (!ok) snprintf(err, elen, "out of memory, or the VGM is silent");
+    if (!ok) snprintf(err, elen, prog_stop ? "stopped" : "out of memory, or the VGM is silent");
     else if (v->loop_samples && frames == v->total_samples) { char x[24]; snprintf(rep->note, sizeof rep->note, "The VGM's loop, from %s s", fx(x, (frames - v->loop_samples) / 44100.0, 2)); }
     else snprintf(rep->note, sizeof rep->note, v->loop_samples ? "The VGM is cut at %d s: played once" : "The VGM has no loop: played once", STREAM_MAX_SEC);
     free(buf);
@@ -556,4 +591,182 @@ int stream_from_spc(const uint8_t *d, uint32_t n, int bits4, uint8_t **out, uint
     else snprintf(rep->note, sizeof rep->note, "%s", msg);
     free(buf);
     return ok;
+}
+
+/* ---- speech: one side at its own rate (ILS_F_MONO, version 2) -------------------------------------------------------- */
+uint32_t stream_speech_period(uint32_t hz, int ntsc)
+{
+    uint32_t per;
+    if (!hz) hz = STREAM_SPEECH_HZ;
+    per = (uint32_t)(PAULA_PAL / hz + 0.5);
+    if (per < 124) per = 124;
+    if (per > 2000) per = 2000;
+    return ntsc ? (uint32_t)(per * 3579545.0 / PAULA_PAL + 0.5) : per;
+}
+
+int stream_make_mono(const int16_t *x, uint32_t frames, uint32_t rate, uint32_t hz, uint32_t piece, int bits4,
+                     uint8_t **out, uint32_t *size, StreamReport *rep)
+{
+    uint32_t per = stream_speech_period(hz, 0), bpb = bits4 ? 9 : 16, n, n2, nb, cb, np, hb, body, i, a, pos, big = 0;
+    const double r = PAULA_PAL / per;
+    uint64_t step16 = (uint64_t)(rate / r * 65536.0 + 0.5);
+    int16_t *y = NULL, st0 = 0, st1 = 0;
+    int8_t *q = NULL;
+    uint8_t *enc = NULL, *f = NULL;
+    int pk = 0, ok = 0;
+    memset(rep, 0, sizeof *rep);
+    *out = NULL; *size = 0;
+    if (!piece) piece = STREAM_SPEECH_PIECE;
+    if (piece > ILS_PIECE) piece = ILS_PIECE;
+    if (piece < 512) piece = 512;
+    n = (uint32_t)((double)frames * r / rate + 0.5);
+    if (n < 32 || !step16 || !rate) return 0;
+    y = (int16_t *)malloc((size_t)n * 2);
+    if (!y || !ila_downsample(x, frames, 0, 0, step16, y, n)) goto done;
+    for (i = 0; i < n; i++) { int v = y[i] < 0 ? -y[i] : y[i]; if (v > pk) pk = v; }
+    if (!pk) goto done;                                      /* silence */
+    n2 = (n + 15) / 16 * 16;
+    nb = n2 / 16;
+    q = (int8_t *)calloc(n2, 1);
+    enc = (uint8_t *)malloc((size_t)nb * bpb);
+    if (!q || !enc) goto done;
+    for (i = 0; i < n; i++) q[i] = (int8_t)clamp8((int)even(y[i] * 127.0 / pk));
+    if (bits4) {
+        int8_t *d = (int8_t *)malloc(n2);
+        int p = 0, v = 0;
+        if (!d) goto done;
+        encode4(q, n2, nb, enc, &st0, &st1);
+        decode4(enc, nb, d, &p, &v);
+        rep->snr_l = rep->snr_r = snr(q, d, n2);
+        free(d);
+    } else memcpy(enc, q, n2);
+    cb = piece / bpb;
+    np = (nb + cb - 1) / cb;
+    hb = (ILS_HEAD + 12 * np + 3) & ~3u;
+    body = nb * bpb;
+    if (np > 0xFFFF) goto done;
+    f = (uint8_t *)calloc(hb + body, 1);
+    if (!f) goto done;
+    put32(f, ILS_MAGIC); put16(f + 4, 2); put16(f + 6, ILS_F_MONO | (bits4 ? ILS_F_4BIT : 0));
+    put16(f + 8, per); put16(f + 10, stream_speech_period(hz, 1));
+    put32(f + 12, n2); put32(f + 16, 0xFFFFFFFFu); put32(f + 20, (uint32_t)pk * 2);
+    put16(f + 32, np); put16(f + 34, 0xFFFF);
+    put32(f + 36, hb); put32(f + 40, body);
+    for (a = 0, pos = 0, i = 0; a < nb; a += cb, i++) {
+        uint32_t k = nb - a < cb ? nb - a : cb;
+        uint8_t *t = f + ILS_HEAD + 12 * i;
+        put32(t, pos); put32(t + 4, a); put16(t + 8, k);
+        memcpy(f + hb + pos, enc + a * bpb, k * bpb);
+        pos += k * bpb;
+        if (k * bpb > big) big = k * bpb;
+    }
+    put32(f + 44, big);
+    rep->bits4 = bits4;
+    rep->samples = n2;
+    rep->loop = 0xFFFFFFFFu;
+    rep->bytes = hb + body;
+    rep->pieces = np;
+    rep->slot = big;
+    rep->peak = (uint32_t)pk * 2;
+    *out = f; *size = hb + body; f = NULL;
+    ok = 1;
+done:
+    free(y); free(q); free(enc); free(f);
+    return ok;
+}
+
+int stream_speech_from_wav(const uint8_t *d, uint32_t n, uint32_t hz, uint32_t piece, int bits4,
+                           uint8_t **out, uint32_t *size, StreamReport *rep, char *err, int elen)
+{
+    uint32_t o = 12, rate = 0, ch = 0, bits = 0, fmt = 0, frames = 0, i;
+    const uint8_t *pcm = NULL;
+    int16_t *m;
+    int ok;
+    *out = NULL; *size = 0;
+    if (n < 12 || memcmp(d, "RIFF", 4) || memcmp(d + 8, "WAVE", 4)) { snprintf(err, elen, "not a WAV file"); return 0; }
+    while (o + 8 <= n) {
+        uint32_t len = le32(d + o + 4);
+        if (!memcmp(d + o, "fmt ", 4) && len >= 16 && o + 24 <= n) {
+            fmt = le16(d + o + 8); ch = le16(d + o + 10); rate = le32(d + o + 12); bits = le16(d + o + 22);
+        } else if (!memcmp(d + o, "data", 4)) {
+            pcm = d + o + 8;
+            if (len > n - o - 8) len = n - o - 8;
+            frames = ch ? len / (2 * ch) : 0;
+            break;
+        }
+        o += 8 + len + (len & 1);
+    }
+    if (!pcm || !rate || (fmt != 1 && fmt != 0xFFFE) || bits != 16 || ch < 1 || ch > 2) {
+        snprintf(err, elen, "only 16-bit PCM WAV files, mono or stereo");
+        return 0;
+    }
+    m = (int16_t *)malloc((size_t)frames * 2 + 2);
+    if (!m) { snprintf(err, elen, "out of memory"); return 0; }
+    for (i = 0; i < frames; i++) {                          /* stereo: the two sides' mean */
+        const uint8_t *s = pcm + (size_t)i * 2 * ch;
+        m[i] = (int16_t)(((int)(int16_t)le16(s) + (int16_t)le16(s + 2 * (ch - 1))) >> 1);
+    }
+    ok = stream_make_mono(m, frames, rate, hz, piece, bits4, out, size, rep);
+    if (!ok) snprintf(err, elen, "out of memory, too short, or silent");
+    else snprintf(rep->note, sizeof rep->note, "From a WAV of %u Hz, %u channel%s", (unsigned)rate, (unsigned)ch, ch > 1 ? "s (mixed)" : "");
+    free(m);
+    return ok;
+}
+
+int stream_decode_mono(const uint8_t *f, uint32_t n, int8_t **m, uint32_t *samples)
+{
+    uint32_t ns, np, hb, i, bpb;
+    int bits4, p = 0, v = 0;
+    *m = NULL;
+    if (n < ILS_HEAD || get32(f) != ILS_MAGIC || get16(f + 4) != 2 || !(get16(f + 6) & ILS_F_MONO)) return 0;
+    bits4 = get16(f + 6) & ILS_F_4BIT;
+    bpb = bits4 ? 9 : 16;
+    ns = get32(f + 12); np = get16(f + 32); hb = get32(f + 36);
+    if (ns % 16 || (int32_t)get32(f + 16) >= 0 || ILS_HEAD + 12 * np > n || hb + get32(f + 40) > n || !get16(f + 8)) return 0;
+    *m = (int8_t *)malloc(ns ? ns : 1);
+    if (!*m) return 0;
+    for (i = 0; i < np; i++) {
+        const uint8_t *t = f + ILS_HEAD + 12 * i, *d = f + hb + get32(t);
+        uint32_t a = get32(t + 4), k = get16(t + 8);
+        if ((a + k) * 16 > ns || d + k * bpb > f + n) goto bad;
+        if (bits4) { if (!decode4(d, k, *m + a * 16, &p, &v)) goto bad; }
+        else memcpy(*m + a * 16, d, k * 16);
+    }
+    *samples = ns;
+    return 1;
+bad:
+    free(*m); *m = NULL;
+    return 0;
+}
+
+void stream_speech_report_text(const StreamReport *r, uint32_t per, char *out, int len)
+{
+    const double rate = PAULA_PAL / per;
+    char a[24], b[24];
+    int o = snprintf(out, len, "Speech, mono, %s, %s s at %u Hz (period %u), %u KB in %u pieces of %u bytes at most\n",
+                     r->bits4 ? "4 bits" : "8 bits", fx(a, r->samples / rate, 2), (unsigned)(rate + 0.5), (unsigned)per,
+                     (unsigned)((r->bytes + 1023) / 1024), (unsigned)r->pieces, (unsigned)r->slot);
+    if (o < 0 || o >= len) return;
+    o += snprintf(out + o, len - o, "%s bytes a second from the disk\n", fx(b, rate * (r->bits4 ? 9.0 : 16.0) / 16, 0));
+    if (o < len && r->bits4) o += snprintf(out + o, len - o, "4 bits against 8: %s dB\n", fx(a, r->snr_l, 1));
+    if (o < len) o += snprintf(out + o, len - o, "Peak %s: Paula volume %d gives the level of the source\n",
+                               fx(a, r->peak / 65536.0, 3), (int)(64.0 * r->peak / 65536 + 0.5));
+    if (o < len && r->note[0]) snprintf(out + o, len - o, "%s\n", r->note);
+}
+
+int stream_speech_file(const char *in, const char *out, int bits4, uint32_t hz, uint32_t piece, char *text, int tlen)
+{
+    uint32_t n, size = 0;
+    uint8_t *d = ila_load_file(in, &n), *f = NULL;
+    StreamReport rep;
+    char err[160] = "";
+    int ok;
+    if (!d) { snprintf(text, tlen, "Cannot read %s", in); return 0; }
+    ok = stream_speech_from_wav(d, n, hz, piece, bits4, &f, &size, &rep, err, sizeof err);
+    free(d);
+    if (ok && !ila_save_file(out, f, size)) { ok = 0; snprintf(err, sizeof err, "cannot write %s", out); }
+    free(f);
+    if (!ok) { snprintf(text, tlen, "Speech not made: %s", err); return 0; }
+    stream_speech_report_text(&rep, stream_speech_period(hz, 0), text, tlen);
+    return 1;
 }

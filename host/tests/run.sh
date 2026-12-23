@@ -18,6 +18,13 @@ step "several songs in one project (.ilmd, merge)"; $B/multisong_test >$O/multis
 step "MOD export, one row per tick"; $B/modtick_test >$O/modtick.txt && ok || ko "(see $O/modtick.txt)"
 step "baked game music (ILBK converter and C player)"; $B/ilb_test $O/fx8.ilb $O/echo >$O/ilb.txt && ok || ko "(see $O/ilb.txt)"
 step "stream for games (.ilastream: writer, C player, reader)"; $B/ils_test >$O/ils.txt && ok || ko "(see $O/ils.txt)"
+step "stream + speech + game loads on one disk"; $B/ils_test -mix >$O/ils_mix.txt && ok || ko "(see $O/ils_mix.txt)"
+step "speech for games (ilarender speech, streamplay)"
+python3 -c 'import wave,math,struct,sys
+w=wave.open(sys.argv[1],"wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
+w.writeframes(b"".join(struct.pack("<h",int(12000*math.sin(i*0.07)*max(0,math.sin(i*0.0006)))) for i in range(33075))); w.close()' $O/voice.wav &&
+$B/ilarender speech $O/voice.wav $O/voice.ilastream 4 8000 >$O/speech.txt && grep -q 'mono, 4 bits, 1.50 s at 8007 Hz' $O/speech.txt &&
+$B/ilarender streamplay $O/voice.ilastream $O/voice_play.wav | grep -q '1.50 s at 8007 Hz, mono' && ok || ko "(see $O/speech.txt)"
 step "ProTracker E0x, E3x-E7x, EDx, EEx in the game player"; $B/ptcmd_test 2 60 $O/ptcmd.ilb >$O/ptcmd.txt && ok || ko "(see $O/ptcmd.txt)"
 step "the same commands, sound against the editor"; python3 host/tests/make_ptfx_mod.py $O/ptc.mod cmds && $B/ilarender bake $O/ptc.mod $O/ptc.ilb >/dev/null && $B/ilarender ilbplay $O/ptc.ilb $O/ptc_ilb.wav 0 12 >/dev/null && $B/ilarender render $O/ptc.mod $O/ptc.wav 12 >/dev/null && python3 host/tests/compare_wav.py $O/ptc.wav $O/ptc_ilb.wav 0.9 1.3 || fail=1
 step "glissando and waveforms, sound against the editor"; for k in 0 1 2 3; do python3 host/tests/make_ptfx_mod.py $O/ptw.mod wave$k && $B/ilarender bake $O/ptw.mod $O/ptw.ilb >/dev/null && $B/ilarender ilbplay $O/ptw.ilb $O/ptw_ilb.wav 0 8 >/dev/null && $B/ilarender render $O/ptw.mod $O/ptw.wav 8 >/dev/null && python3 host/tests/compare_wav.py $O/ptw.wav $O/ptw_ilb.wav 0.9 1.3 || fail=1; done
@@ -40,6 +47,10 @@ done
 $B/ilarender compact $O/opl3.vgm $O/opl3.ilmd auto 0 | grep -q '^16 notes' || r="ko: opl3 notes"
 $B/ilarender compact $O/opl3x2.vgm $O/opl3x2.ilmd auto 0 | grep -q '^32 notes' || r="ko: two opl3 notes"
 $B/ilarender compact $O/adpcm.vgm $O/adpcm.ilmd auto 0 | grep -q '^8 notes' || r="ko: adpcm notes"
+# YMF278B: a wave in the RAM at 2 MB heard, and its eight notes converted with the chip's own sound of the wave
+python3 host/tests/make_opl_ext_vgm.py opl4 $O/opl4.vgm && $B/ilarender vgm $O/opl4.vgm $O/opl4.wav > /dev/null &&
+    python3 -c "import sys,wave,array; w=wave.open(sys.argv[1]); a=array.array('h',w.readframes(w.getnframes())); sys.exit(0 if max(map(abs,a))>1000 else 1)" $O/opl4.wav || r="ko: opl4 silent"
+$B/ilarender compact $O/opl4.vgm $O/opl4.ilmd auto 0 | grep -q '^8 notes' || r="ko: opl4 notes"
 [ "$r" = ok ] && ok || ko "($r)"
 step "FM note held 12 s: the faithful conversion keeps it sounding"
 python3 host/tests/make_opl_long_vgm.py $O/long.vgm && $B/ilarender vgm2ilmd $O/long.vgm $O/long.ilmd > /dev/null 2>&1 && $B/ilarender render $O/long.ilmd $O/long.wav > /dev/null &&
@@ -74,6 +85,10 @@ import sys,wave
 a,b=wave.open(sys.argv[1]),wave.open(sys.argv[2])
 n=b.getnframes(); x,y=a.readframes(n),b.readframes(n)
 sys.exit(not(b.getframerate()==44100 and b.getnchannels()==2 and 18*44100<n<21*44100 and x==y))" $O/demo.wav $O/demo_x.wav && ok || ko
+step "assisted conversion: the song's voices packed on the channels asked"
+python3 host/tests/make_opl_ext_vgm.py opl3 $O/as.vgm && $B/ilarender assist $O/as.vgm $O/as1.mod 0 0 100 0 1 | grep -q 'done: .* 1 channels' &&
+    $B/ilarender assist $O/as.vgm $O/as2.mod 0 0 100 0 | grep -q 'proposed: .* channels 2' && ok || ko
+
 step "Export > WAV: a song of one block ends where it starts over"; python3 -c "
 import struct,sys
 h=b'empty'.ljust(20,b'\\0')+(bytes(22)+struct.pack('>HBBHH',0,0,0,0,1))*31+bytes([1,127])+bytes(128)+b'M.K.'+bytes(1024)

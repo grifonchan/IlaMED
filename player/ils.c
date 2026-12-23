@@ -75,10 +75,12 @@ void ils_stop(Ils *s)
 
 int ils_start(Ils *s, const uint8_t *f, const uint8_t *body)
 {
-    if (be32(f) != ILS_MAGIC || be16(f + 4) != 1) return 0;
+    if (be32(f) != ILS_MAGIC || be16(f + 4) < 1 || be16(f + 4) > 2) return 0;
+    if ((be16(f + 6) & ILS_F_4BIT) && !s->tab) return 0;
+    *(volatile uint8_t *)&s->state = 0;  /* a fill that comes now leaves it alone */
     s->bits4 = (uint8_t)(be16(f + 6) & ILS_F_4BIT);
-    if (s->bits4 && !s->tab) return 0;
-    dma(s, 0);                          /* Paula's channels off now, on again at the next fill */
+    s->mono = (uint16_t)(be16(f + 6) >> 1 & 1);
+    dma(s, 0);                          /* Paula's channels off now, on again a whole fill later */
     s->hdr = f;
     s->body = body;
     s->per = be16(f + (s->ntsc ? 10 : 8));
@@ -92,7 +94,7 @@ int ils_start(Ils *s, const uint8_t *f, const uint8_t *body)
     s->pslot = -1;
     s->gen++;
     s->bpf = (uint16_t)(s->cck4 / (4u * s->per));
-    s->state = 1;
+    *(volatile uint8_t *)&s->state = 4;
     return 1;
 }
 
@@ -147,13 +149,14 @@ static void decode(const uint8_t *src, int8_t *out, uint32_t blocks, int16_t *pp
 /* k bytes of each side (a multiple of 16) from wpos on */
 static void write(Ils *s, uint32_t k)
 {
-    int8_t *L = s->ring, *R = s->ring + ILS_RING;
+    int8_t *L = s->ring, *R = s->ring + ILS_RING;     /* (mono: R is not written) */
     while (k) {
         uint32_t m = ILS_RING - s->wpos, i;
         if (m > k) m = k;
         if (s->pos >= s->n) {
             if ((int32_t)s->loop < 0) {                          /* over: silence, then the channels off */
-                for (i = 0; i < m; i++) L[s->wpos + i] = R[s->wpos + i] = 0;
+                for (i = 0; i < m; i++) L[s->wpos + i] = 0;
+                if (!s->mono) for (i = 0; i < m; i++) R[s->wpos + i] = 0;
                 s->zero = (uint16_t)(s->zero + m);
                 goto adv;
             }
@@ -164,7 +167,7 @@ static void write(Ils *s, uint32_t k)
         if (s->n - s->pos < m) m = s->n - s->pos;
         if ((s->pos < s->cstart || s->pos >= s->cend) && !next_piece(s)) {
             s->waits++;                                          /* not read yet: the rest of this fill silent, the tune waits */
-            for (i = 0; i < k; i++) { L[s->wpos] = R[s->wpos] = 0; s->wpos = (uint16_t)((s->wpos + 1) & (ILS_RING - 1)); }
+            for (i = 0; i < k; i++) { L[s->wpos] = 0; if (!s->mono) R[s->wpos] = 0; s->wpos = (uint16_t)((s->wpos + 1) & (ILS_RING - 1)); }
             return;
         }
         if (s->cend - s->pos < m) m = s->cend - s->pos;
@@ -172,8 +175,11 @@ static void write(Ils *s, uint32_t k)
             uint32_t o = s->pos - s->cstart;
             if (s->bits4) {
                 decode(s->cl + o / 16 * 9, L + s->wpos, m / 16, &s->lp, &s->lv);
-                decode(s->cr + o / 16 * 9, R + s->wpos, m / 16, &s->rp, &s->rv);
-            } else for (i = 0; i < m; i++) { L[s->wpos + i] = (int8_t)s->cl[o + i]; R[s->wpos + i] = (int8_t)s->cr[o + i]; }
+                if (!s->mono) decode(s->cr + o / 16 * 9, R + s->wpos, m / 16, &s->rp, &s->rv);
+            } else {
+                for (i = 0; i < m; i++) L[s->wpos + i] = (int8_t)s->cl[o + i];
+                if (!s->mono) for (i = 0; i < m; i++) R[s->wpos + i] = (int8_t)s->cr[o + i];
+            }
         }
         s->pos += m;
         s->zero = 0;
@@ -186,6 +192,7 @@ static void write(Ils *s, uint32_t k)
 void ils_fill(Ils *s)
 {
     int32_t k;
+    if (s->state == 4) { s->state = 1; return; }  /* the channels stay off one whole fill: Paula sees them off */
     if (s->state == 1) {
         s->wpos = s->lead = s->zero = 0;
         s->rem4 = 0;
@@ -202,7 +209,7 @@ void ils_fill(Ils *s)
     }
     if (s->state == 1) {
         regs(s, s->chl, s->ring);
-        regs(s, s->chr, s->ring + ILS_RING);
+        regs(s, s->chr, s->ring + (s->mono ? 0 : ILS_RING));
         dma(s, 1);
         s->state = 2;
     } else if (s->zero >= ILS_RING) {                            /* played out */

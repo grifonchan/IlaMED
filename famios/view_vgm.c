@@ -19,6 +19,7 @@
 #include "core/core.h"
 #include "core/core_list.h"
 #include "core/core_params.h"
+#include "core/core_progress.h"
 #include "core/core_saveas.h"
 #include "core/core_save.h"
 #include "core/core_worker.h"
@@ -568,6 +569,9 @@ static void save_vgm_asked(void)
 static int export_what, export_made;
 static char export_report[1000];
 
+/* the bar of FamiOS' progress window; its Stop (or Esc) ends the export */
+static int export_step(void *ud, int percent) { (void)ud; return progress_work_step((ULONG)percent, 100); }
+
 static int write_export(const char *path, void *data)
 {
     uint8_t *d = NULL;
@@ -576,10 +580,15 @@ static int write_export(const char *path, void *data)
     char err[160], note[200];
     int ok;
     (void)data;
+    progress_work_begin(app.screen, app.info, export_what == 1 ? "Exporting the VGM as a WAV" : "Exporting the VGM as a stream");
+    progress_work_say("The chips play the VGM to its end...");
+    stream_progress(export_step, NULL);
     audio_lock();
     ok = export_made = export_what == 1 ? wav_from_vgm(&vf, &d, &n, note, sizeof note, err, sizeof err)
                                         : stream_from_vgm(&vf, export_what == 2, &d, &n, &r, err, sizeof err);
     audio_unlock();
+    stream_progress(NULL, NULL);
+    progress_work_end();
     if (!ok) copy_text(export_report, err, sizeof export_report);
     else if (export_what == 1) { copy_text(export_report, note, sizeof export_report); add_text(export_report + text_length(export_report), ", 16 bits stereo at 44100 Hz"); }
     else stream_report_text(&r, export_report, sizeof export_report);

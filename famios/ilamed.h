@@ -70,7 +70,7 @@ enum {
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
     A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
     A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
-    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER, A_EXPORT_STREAM, A_EXPORT_STREAM8, A_EXPORT_WAV,
+    A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER, A_EXPORT_STREAM, A_EXPORT_STREAM8, A_EXPORT_WAV, A_EXPORT_SPEECH,
     A_PLUGIN = 700,
     A_QUIT = 900
 };
@@ -188,6 +188,7 @@ void export_med_asked(void);
 void export_ilb_asked(void);
 void export_stream_asked(int bits4);
 void export_wav_asked(void);
+void export_speech_asked(void);
 void take_drop(const char *path);
 /* convert.c: a song made from SNES music or a VGM (NULL when none was made); convert_vgm_save writes the assisted
  * conversion's .mod once the song is in the window */

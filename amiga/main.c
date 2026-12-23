@@ -423,7 +423,7 @@ enum {
     M_NEW = 1, M_VGM_BATCH, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_EXPORT_MED, M_EXPORT_ILB, M_SCREEN, M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
     M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
-    M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI, M_EXPORT_STREAM, M_EXPORT_STREAM8, M_EXPORT_WAV,
+    M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI, M_EXPORT_STREAM, M_EXPORT_STREAM8, M_EXPORT_WAV, M_EXPORT_SPEECH,
     M_MIDI_CH = 100,        /* + channel 0-16 */
     M_PLUGIN = 200          /* + index */
 };
@@ -438,6 +438,7 @@ static struct NewMenu newmenu[] = {
     { NM_SUB, (STRPTR)"WAV...", NULL, 0, 0, (APTR)M_EXPORT_WAV },
     { NM_SUB, (STRPTR)"Stream, 4 bits...", NULL, 0, 0, (APTR)M_EXPORT_STREAM },
     { NM_SUB, (STRPTR)"Stream, 8 bits...", NULL, 0, 0, (APTR)M_EXPORT_STREAM8 },
+    { NM_SUB, (STRPTR)"Speech from a WAV...", NULL, 0, 0, (APTR)M_EXPORT_SPEECH },
     { NM_SUB, (STRPTR)"ProTracker MOD...", (STRPTR)"E", 0, 0, (APTR)M_EXPORT },
     { NM_SUB, (STRPTR)"OctaMED module...", NULL, 0, 0, (APTR)M_EXPORT_MED },
     { NM_SUB, (STRPTR)"ILBK for games...", NULL, 0, 0, (APTR)M_EXPORT_ILB },
@@ -611,6 +612,7 @@ void app_handle_menu(UWORD code)
         case M_EXPORT_ILB: { extern void export_ilb_dialog(void); export_ilb_dialog(); break; }
         case M_EXPORT_STREAM: case M_EXPORT_STREAM8: { extern void export_stream_dialog(int); export_stream_dialog(id == M_EXPORT_STREAM); break; }
         case M_EXPORT_WAV: { extern void export_wav_dialog(void); export_wav_dialog(); break; }
+        case M_EXPORT_SPEECH: { extern void export_speech_dialog(void); export_speech_dialog(); break; }
         case M_SCREEN: if (screen_ask_mode()) { reopen_screen(); return; } break;
         case M_FONT:
             if (screen_ask_font()) {

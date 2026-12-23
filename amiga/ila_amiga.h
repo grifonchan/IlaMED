@@ -227,7 +227,8 @@ int  req_files(const char *title, char **out, int max, const char *pattern, char
 void app_import_vgm_files(char **paths, int n);   /* each VGM a song of the project, instruments shared */
 void req_message(const char *title, const char *fmt, ...);
 BOOL req_confirm(const char *title, const char *fmt, ...);
-LONG req_choice(const char *title, const char *gadgets, const char *body);   /* 1.. from the left, 0 = rightmost */
+LONG req_choice(const char *title, const char *gadgets, const char *body);
+void gui_bar(IlaWin *w, struct Gadget *g, int percent);   /* win_v2s.c: a progress bar over a gadget */   /* 1.. from the left, 0 = rightmost */
 
 /* drawing helpers */
 void draw_bevel(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, BOOL recessed);
