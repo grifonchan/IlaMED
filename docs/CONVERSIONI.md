@@ -519,7 +519,7 @@ convertono le 24 voci wavetable, non ancora l'FM (nelle 19 raccolte di VGMRips q
 - Va acceso NEW2 (porta 1, registro 5 = 3), altrimenti la parte wavetable tace.
 - Risultati al 23-12 (inviluppo / spettrogramma, contro il chip): Strikers 1945 0,97 / 0,81, Gunbird 2 0,95 / 0,65, Tetris
   TGM2 0,73 / 0,68, Metal Dragon (MSX) 0,66 / 0,63, Bombaman (MSX) 0,52 / 0,66 e 6 dB sotto (non ancora visto perché).
-  Un riferimento: Last Wave (Out Run) dà 0,94 / 0,75. Non ancora ascoltati.
+  Un riferimento: Last Wave (Out Run) dà 0,94 / 0,75. All'ascolto (23-12) Strikers 1945, Gunbird 2 e Metal Dragon «paiono buoni».
 - Prova: `host/tests/make_opl_ext_vgm.py opl4` (una wave nella RAM, otto note).
 
 ## 2h. Brani già mixati (stream, `.ilastream`): da MAME, da un VGM o da un brano (23-12-2026)
