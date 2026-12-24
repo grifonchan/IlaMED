@@ -501,7 +501,8 @@ risulta 1,2-1,35 perché ogni traccia sta su un lato. La grancassa resta a 0,50 
 ### YMF278B (OPL4), 23-12-2026
 
 Psikyo (Strikers 1945, Gunbird 2, Tetris TGM2), Fuuki FG-3, MSX con la MoonSound. Si ascolta con il core di ymfm; si
-convertono le 24 voci wavetable, non ancora l'FM (nelle 19 raccolte di VGMRips quasi nessun brano lo usa).
+convertono le 24 voci wavetable e, dal 24-12, l'FM (nelle 19 raccolte di VGMRips la suonano solo i due giochi Fuuki FG-3,
+Asura Blade e Asura Buster).
 
 - **Memoria**: ROM da 0, RAM da 2 MB (dalla fine di una ROM più grande), come sulla MoonSound. I file MSX mettono le
   intestazioni delle wave nel banco 4 (registro 2 = 0x10, cioè a 2 MB) e i campioni a 0x200000 e oltre. **libvgm (`vgm2wav`)
@@ -521,6 +522,42 @@ convertono le 24 voci wavetable, non ancora l'FM (nelle 19 raccolte di VGMRips q
   TGM2 0,73 / 0,68, Metal Dragon (MSX) 0,66 / 0,63, Bombaman (MSX) 0,52 / 0,66 e 6 dB sotto (non ancora visto perché).
   Un riferimento: Last Wave (Out Run) dà 0,94 / 0,75. All'ascolto (23-12) Strikers 1945, Gunbird 2 e Metal Dragon «paiono buoni».
 - Prova: `host/tests/make_opl_ext_vgm.py opl4` (una wave nella RAM, otto note).
+- **Il rilascio** (24-12-2026). Al key-off il chip non taglia la voce: la sfuma con il suo rilascio, e le note staccate suonano
+  legate. Il modulo invece la tagliava: «i legati dell'originale» mancavano (Asura Blade «20 Underground Prison Stage»:
+  120 ms suonati e 120 ms di coda, e nel modulo 100 ms di silenzio ogni 240 ms). Ora al key-off il convertitore misura sul
+  chip come quella voce sfuma (i suoi registri di rilascio, l'ottava, il pseudo-riverbero e il damp, su una wave costante), e
+  dalla riga del key-off il modulo segue quella curva con la colonna del volume, fino al silenzio (poi lo stop) o alla nota
+  dopo (`opl4_release`, `relrow`).
+- **I registri d'inviluppo vengono dall'intestazione della wave**: quando riceve il numero della wave il chip carica dalla sua
+  intestazione LFO, attacco, decadimenti, rilascio e AM (registri 0x80, 0x98, 0xB0, 0xC8, 0xE0). I driver Psikyo non li
+  scrivono mai: leggendo solo i registri scritti il rilascio era 0, «non si spegne mai», e le note restavano 4 s (Strikers 1945
+  01 da 0,93 a 0,37). Il convertitore ora fa come il chip.
+- Risultati del rilascio (inviluppo, 60 s, contro il chip): Asura Blade 20 da 0,59 a 0,89, 01 da 0,93 a 0,98, 02 da 0,97 a
+  0,99; Gunbird 2 02 da 0,84 a 0,97; Tetris TGM2 02 da 0,86 a 0,90; gli altri uguali. Prova: `make_opl_ext_vgm.py opl4rel` e
+  `host/tests/gaps.py` (le finestre dove il chip suona e il modulo è 9 dB sotto: 46% prima, 0 ora).
+
+**La parte FM** (porte 0 e 1, 24-12-2026) è un OPL3: `vgm_opl_view` la fa vedere come i due banchi di uno YMF262, e le onde
+wavetable (porta 2) restano allo YMF278B. Regole imparate, con il controllo della vista (`ILA_VGM_VIEW=1`, `opl_view.py`):
+
+- **Frequenza**: l'FM dell'OPL4 va a clock / 684 (49515 Hz, ymfm), non a clock / 768 come l'uscita (44100 Hz): con 768 le note
+  calavano e la correlazione era 0. Il clock dello YM3812 della vista è clock × 72 / 684.
+- **Livello**: il chip mescola l'FM con il registro 0xF8 della porta 2 (bit 0-2 il sinistro, passi di 3 dB, 7 spento; la scala di
+  ymfm su 2048). I Fuuki scrivono 0x1B: -9 dB. La vista lo porta come `fm4_gain` nel guadagno (`vgmplay.c`).
+- **Uscite**: l'OPL4 manda al mix solo le uscite A e B dell'FM (DO2); C e D vanno su un'uscita a parte che non si sente.
+- **Voci senza uscita**: una voce con C0 né su A né su B in modo OPL3 tace. Asura Blade tiene così le prime voci del banco 1, a
+  4 operatori, e ci suona note per tutto il brano. Il banco OPL3 della vista (`Opl3Bank`) mandava su tutti e due i lati una voce
+  senza A e B: ora solo una voce senza nessuna uscita (C0 mai scritto); la vista manda quelle voci sull'uscita C e trattiene i
+  loro key-on (li rimanda se la voce riceve un'uscita mentre il tasto è giù), così la conversione non ne fa note. Senza, il
+  modulo usciva 4,6 dB sopra.
+- NEW2 (porta 1, registro 5, bit 1) è della parte wavetable: la vista lo lascia anche allo YMF278B, altrimenti nella vista le
+  onde tacciono.
+- **Controllo della vista** su Asura Blade «19 Chinese Stage»: 0,9994 con le onde, 0,9934 con le sole note FM (il resto è un
+  campione di ritardo: l'OPL4 ricampiona il suo FM a 44100 Hz). Il banco 1 da solo: muto come nel chip.
+- **Conversione, la sola parte FM** (inviluppo / spettrogramma, contro il chip, livello): «19 Chinese Stage» 0,988 / 0,796,
+  +0,3 dB; «20 Underground Prison Stage» 0,975 / 0,795, +0,45 dB. Brani interi: 0,90 / 0,72 e 0,59 / 0,68 (il secondo è
+  basso per le onde, non per l'FM). Non ancora ascoltati.
+- Un secondo OPL4 (raro) o un OPL4 accanto a un altro OPL: la sua parte FM non si converte e lo dice il messaggio finale.
+- Prova: `host/tests/make_opl_ext_vgm.py opl4fm` (quattro note FM, il mix a -9 dB): la vista suona come il chip, quattro note.
 
 ## 2h. Brani già mixati (stream, `.ilastream`): da MAME, da un VGM o da un brano (23-12-2026)
 

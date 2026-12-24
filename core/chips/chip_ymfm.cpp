@@ -238,7 +238,9 @@ struct Opl3Bank : YmBase {
             return;
         }
         if (reg < 0x08 && reg != 0x01) return;             /* timers */
-        if (reg >= 0xC0 && reg <= 0xC8 && !(val & 0x30)) val |= 0x30;
+        /* a voice told no output at all is heard on both sides; one sent to C or D only (an OPL4's voice kept silent,
+         * vgm_opl.c) stays off A and B, the two this bank gives */
+        if (reg >= 0xC0 && reg <= 0xC8 && !(val & 0xF0)) val |= 0x30;
         put(0, reg, val);
     }
     void render(int16_t *out, uint32_t frames) override

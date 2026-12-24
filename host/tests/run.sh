@@ -51,6 +51,13 @@ $B/ilarender compact $O/adpcm.vgm $O/adpcm.ilmd auto 0 | grep -q '^8 notes' || r
 python3 host/tests/make_opl_ext_vgm.py opl4 $O/opl4.vgm && $B/ilarender vgm $O/opl4.vgm $O/opl4.wav > /dev/null &&
     python3 -c "import sys,wave,array; w=wave.open(sys.argv[1]); a=array.array('h',w.readframes(w.getnframes())); sys.exit(0 if max(map(abs,a))>1000 else 1)" $O/opl4.wav || r="ko: opl4 silent"
 $B/ilarender compact $O/opl4.vgm $O/opl4.ilmd auto 0 | grep -q '^8 notes' || r="ko: opl4 notes"
+python3 host/tests/make_opl_ext_vgm.py opl4rel $O/opl4rel.vgm && $B/ilarender vgm $O/opl4rel.vgm $O/opl4rel.wav > /dev/null &&
+    $B/ilarender vgm2ilmd $O/opl4rel.vgm $O/opl4rel.ilmd > /dev/null 2>&1 && $B/ilarender render $O/opl4rel.ilmd $O/opl4relm.wav > /dev/null 2>&1 &&
+    python3 host/tests/gaps.py $O/opl4rel.wav $O/opl4relm.wav > /dev/null || r="ko: opl4 release"
+# the FM part of a YMF278B: seen as an OPL3 at its own rate and level (the view sounds as the chip), its four notes converted
+python3 host/tests/make_opl_ext_vgm.py opl4fm $O/opl4fm.vgm && $B/ilarender vgm $O/opl4fm.vgm $O/opl4fm.wav > /dev/null &&
+    ILA_VGM_VIEW=1 $B/ilarender vgm $O/opl4fm.vgm $O/opl4fmv.wav > /dev/null && python3 host/tests/opl_view.py $O/opl4fm.wav $O/opl4fmv.wav 0.6 > /dev/null || r="ko: opl4 fm view"
+$B/ilarender vgm2ilmd $O/opl4fm.vgm $O/opl4fm.ilmd 2>&1 | grep -q 'YMF278B FM ch1 *notes *4 ' || r="ko: opl4 fm notes"
 [ "$r" = ok ] && ok || ko "($r)"
 step "FM note held 12 s: the faithful conversion keeps it sounding"
 python3 host/tests/make_opl_long_vgm.py $O/long.vgm && $B/ilarender vgm2ilmd $O/long.vgm $O/long.ilmd > /dev/null 2>&1 && $B/ilarender render $O/long.ilmd $O/long.wav > /dev/null &&

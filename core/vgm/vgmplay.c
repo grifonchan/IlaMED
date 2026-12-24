@@ -150,15 +150,17 @@ static int header_volume(const VgmFile *v, int id, int inst)
 static int gain_of(const VgmFile *v, int c, int inst, double norm)
 {
     double g;
+    int fm4 = 256;
     if (v->orig) {                  /* a view: an OPL plays at the level of the chip it stands for */
         if (IS_OPL(c)) {
             int pair = c == VC_YM3526;
             c = v->src_chip[pair][inst];
             inst = v->src_inst[pair][inst];
+            if (c == VC_YMF278B) fm4 = v->fm4_gain;         /* an OPL4's FM, played by an OPL3 */
         }
         v = v->orig;
     }
-    g = chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1);
+    g = chip_lvl[c].base * norm / (v->dual[c] ? 2 : 1) * fm4 / 256;
     /* K007232, extra header (chip 0x2A). A relative volume is the board's level of each chip against the full
      * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
      * YM2151. An absolute one replaces the chip's 0x100 */

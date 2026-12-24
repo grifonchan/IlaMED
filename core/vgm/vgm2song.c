@@ -20,8 +20,10 @@
 #include <string.h>
 
 /* ins >= 0: chip patch index; ins < 0: PCM sample -(ins + 1) */
-typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; uint8_t blk; float rate; float fp; uint8_t lvl0; uint16_t dly; int8_t pan; uint8_t pg; } Note;   /* blk: OPN/OPL block + 1 */   /* fp: midi pitch with its fraction */   /* lvl0: SID, envelope level + 1 at the gate-on (0: not known); dly: SID, output samples from the gate-on to the envelope's start (a hard restart's ADSR delay) */
+typedef struct { uint32_t t0, t1; int16_t midi; int8_t vol; int16_t ins; uint8_t chan; uint8_t blk; float rate; float fp; uint8_t lvl0; uint16_t dly; int8_t pan; uint8_t pg; uint8_t rel; } Note;   /* rel: YMF278B, its release after the key-off (Ctx relc) + 1, 0: cut */   /* blk: OPN/OPL block + 1 */   /* fp: midi pitch with its fraction */   /* lvl0: SID, envelope level + 1 at the gate-on (0: not known); dly: SID, output samples from the gate-on to the envelope's start (a hard restart's ADSR delay) */
 typedef struct { uint32_t t; int note; float fp; } PitchEv;     /* the pitch of a held note moved */
+#define REL_STEPS 400
+typedef struct { uint32_t key; uint16_t n; uint8_t db[REL_STEPS]; } RelCurve;  /* a release as the chip makes it: half dB under the key-off level every 10 ms */
 
 /* a PCM sample referenced by the music */
 typedef struct {
@@ -101,6 +103,7 @@ typedef struct {
     ChipRom  rom_opl4[2], ram_opl4[2];   /* YMF278B: its ROM, and its RAM right after it (as libvgm, see chip_ymfm.cpp) */
     uint8_t  opl4[2][256];               /* YMF278B wavetable registers */
     uint32_t opl4_addr[2];               /* its memory address for register 6 */
+    RelCurve *relc; int nrelc;           /* its releases, one per setting heard */
     uint8_t  k7[2][32];              /* K007232 registers */
     uint32_t k7_on[2][2];            /* the event of each voice's last key on, + 1 */
     uint32_t k7_start[2][2];         /* and its start address, with the bank */
@@ -144,10 +147,11 @@ static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
         else snprintf(i->name, sizeof(i->name), "%s ch%d", chname(c), ch + 1);
         if (IS_OPL(c) && ch >= 9) {
             static const char *const drum[5] = { "bass drum", "snare", "tom", "cymbal", "hi-hat" };
-            snprintf(i->name, sizeof(i->name), "%s%s %s", vgm_is_opl3(x->v, c) ? chname(VC_YMF262) : (x->v->opll >> inst) & 1 ? chname(VC_YM2413) : chname(c),
+            snprintf(i->name, sizeof(i->name), "%s%s %s", vgm_is_opl3(x->v, c) ? (x->v->src_chip[0][0] == VC_YMF278B ? "YMF278B FM" : chname(VC_YMF262)) : (x->v->opll >> inst) & 1 ? chname(VC_YM2413) : chname(c),
                      x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", drum[ch - 9]);
-        } else if (vgm_is_opl3(x->v, c)) snprintf(i->name, sizeof(i->name), "%s%s ch%d", chname(VC_YMF262),
-                                                  x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", inst * 9 + ch + 1);
+        } else if (vgm_is_opl3(x->v, c)) snprintf(i->name, sizeof(i->name), "%s%s ch%u",
+                                                  x->v->src_chip[0][0] == VC_YMF278B ? "YMF278B FM" : chname(VC_YMF262),
+                                                  x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", (unsigned)(uint8_t)(inst * 9 + ch + 1));
         else if (c == VC_YM3812 && ((x->v->opll >> inst) & 1)) snprintf(i->name, sizeof(i->name), "%s ch%d", chname(VC_YM2413), ch + 1);
         else if (c == VC_Y8950) snprintf(i->name, sizeof(i->name), "%s ADPCM", chname(c));
         else if ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && ch >= 6 && ch < 9)
@@ -288,6 +292,7 @@ static uint64_t sid_cycle(const Ctx *x, const VgmEvent *e)
 }
 
 static uint32_t opl4_ram_base(const Ctx *x, int in);
+static uint8_t opl4_rd(const Ctx *x, int in, uint32_t a);
 
 static void on_write(Ctx *x, const VgmEvent *e)
 {
@@ -497,7 +502,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
     }
     case VC_YMF278B: {
         uint8_t old;
-        if (e->port != 2) break;                    /* its FM is not converted yet */
+        if (e->port != 2) break;                    /* its FM comes as an OPL3 (vgm_opl_view), when converted */
         old = x->opl4[in][r];
         x->opl4[in][r] = (uint8_t)val;
         if (r >= 0x03 && r <= 0x05) x->opl4_addr[in] = ((uint32_t)(x->opl4[in][3] & 0x3F) << 16) | ((uint32_t)x->opl4[in][4] << 8) | x->opl4[in][5];
@@ -511,6 +516,11 @@ static void on_write(Ctx *x, const VgmEvent *e)
                 else if (!(val & 0x80) && (old & 0x80) && i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; }
                 if (((val ^ old) & 15) && i >= 0) x->st[i].pdirty = 1;
             } else if (i >= 0 && g >= 1 && g <= 3) x->st[i].dirty = 1;    /* pitch, level */
+            if (g == 0) {     /* a wave number: the chip loads its header's LFO, envelope rates (the release too) and AM */
+                uint32_t wn = val | ((uint32_t)(x->opl4[in][0x20 + c] & 1) << 8), h = 12 * wn, bank = (x->opl4[in][0x02] >> 2) & 7, k;
+                if (wn >= 384 && bank) h = 512u * 1024 * bank + (wn - 384) * 12;
+                for (k = 0; k < 5; k++) x->opl4[in][0x80 + k * 24 + c] = opl4_rd(x, in, h + 7 + k);
+            }
         }
         break;
     }
@@ -1613,7 +1623,7 @@ static void start_note(Ctx *x, int ci, uint32_t t, const Eval *ev)
     n->t0 = t; n->t1 = t; n->midi = (int16_t)hz_to_midi(ev->hz);
     n->vol = (int8_t)ev->vol; n->ins = (int16_t)pi; n->chan = (uint8_t)ci; n->rate = 0; n->blk = (uint8_t)ev->blk;
     n->fp = (float)hz_to_fmidi(ev->hz); s->fp = n->fp;
-    n->lvl0 = (uint8_t)ev->lvl0; n->dly = (uint16_t)ev->dly; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg;
+    n->lvl0 = (uint8_t)ev->lvl0; n->dly = (uint16_t)ev->dly; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg; n->rel = 0;
     s->note = x->nnotes++;
     s->on = 1; s->tail = 1; s->vol = ev->vol; s->hz = ev->hz;
     x->info[ci].notes++;
@@ -1799,7 +1809,7 @@ static void start_pcm(Ctx *x, int ci, uint32_t t, int si, double rate, int vol)
     }
     n = &x->notes[x->nnotes];
     n->t0 = n->t1 = t; n->ins = (int16_t)(-si - 1); n->chan = (uint8_t)ci; n->rate = (float)rate;
-    n->lvl0 = 0; n->dly = 0; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg;
+    n->lvl0 = 0; n->dly = 0; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg; n->rel = 0;
     n->midi = (int16_t)(48 + (int)ila_floor(12.0 * ila_log2(rate / x->smp[si].rate) + 0.5));
     n->vol = (int8_t)(vol < 0 ? 0 : vol > 64 ? 64 : vol);
     n->fp = (float)(48.0 + 12.0 * ila_log2(rate / x->smp[si].rate)); s->fp = n->fp;
@@ -1833,6 +1843,53 @@ static uint32_t qs_rate_hz(const VgmFile *v)
     return c / 2 / 1248;
 }
 
+/* how a YMF278B voice fades after its key-off, with these registers (octave and reverb, rates, damp): measured on the
+ * chip, a constant wave at full level, then the key-off. Gives the curve + 1 (0: none) */
+static int opl4_release(Ctx *x, uint8_t r38, uint8_t r20, uint8_t rc8, uint8_t r68)
+{
+    uint32_t key = ((uint32_t)(r68 & 0x40) << 24) | ((uint32_t)(r38 & 0xFC) << 16) | ((uint32_t)(r20 & 0x80) << 8) | rc8, k, len;
+    static uint8_t rom[0x1200];
+    int16_t buf[2 * 441];
+    double l0 = 0;
+    RelCurve *rc, *nr;
+    ChipCore *c;
+    int i;
+    for (i = 0; i < x->nrelc; i++) if (x->relc[i].key == key) return i + 1;
+    if (x->nrelc >= 255) return 0;
+    nr = (RelCurve *)realloc(x->relc, (size_t)(x->nrelc + 1) * sizeof *nr);
+    if (!nr) return 0;
+    x->relc = nr;
+    c = chip_create(CHIP_CORE_YMF278B, 33868800, 44100);
+    if (!c) return 0;
+    rc = &x->relc[x->nrelc]; rc->key = key; rc->n = 0;
+    memset(rom, 0, sizeof rom);
+    rom[1] = 0x10; rom[5] = 0xFF; rom[6] = 0x00;          /* wave 0: 8 bits from 0x1000, 256 samples, looping from 0 */
+    rom[8] = 0xF0; rom[10] = rc8;                          /* attack at once, no decay; the voice's release */
+    memset(rom + 0x1000, 0x40, 0x100);
+    chip_write_rom(c, CHIPROM_MAIN, sizeof rom, 0, rom, sizeof rom);
+    chip_write(c, 1, 0x05, 0x03);
+    chip_write(c, 2, 0x02, 0x00);
+    chip_write(c, 2, 0x38, r38);
+    chip_write(c, 2, 0x20, r20 & 0xFE);
+    chip_write(c, 2, 0x08, 0x00);
+    chip_write(c, 2, 0x50, 0x01);
+    chip_write(c, 2, 0x68, 0x80);
+    chip_render(c, buf, 441); chip_render(c, buf, 441);
+    for (k = 0; k < 441; k++) l0 += buf[k * 2] < 0 ? -buf[k * 2] : buf[k * 2];
+    chip_write(c, 2, 0x68, r68 & 0x40);                    /* key off, with its damp */
+    for (len = 0; len < REL_STEPS && l0 > 0; len++) {
+        double l = 0, db;
+        chip_render(c, buf, 441);
+        for (k = 0; k < 441; k++) l += buf[k * 2] < 0 ? -buf[k * 2] : buf[k * 2];
+        db = l > 0 ? 6.0206 * ila_log2(l0 / l) : 99;
+        if (db > 48) break;                                /* past what a module's volume gives */
+        rc->db[len] = (uint8_t)(db < 0 ? 0 : db * 2 + 0.5);
+    }
+    rc->n = (uint16_t)len;
+    chip_destroy(c);
+    return ++x->nrelc;
+}
+
 static void pcm_settle(Ctx *x, int ci, uint32_t t)
 {
     ChState *st = &x->st[ci];
@@ -1840,7 +1897,13 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
     const VgmFile *v = x->v;
     int in = ch->inst, c = ch->ch, si = -1, vol = 64;
     double rate = 0;
-    if (st->keyon < 0) { end_note(x, ci, t); st->keyon = 0; return; }
+    if (st->keyon < 0) {
+        if (ch->chip == VC_YMF278B && st->on && st->note >= 0) {      /* the chip fades it: the module will too */
+            const uint8_t *R = x->opl4[in];
+            x->notes[st->note].rel = (uint8_t)opl4_release(x, R[0x38 + c], R[0x20 + c], R[0xC8 + c], R[0x68 + c]);
+        }
+        end_note(x, ci, t); st->keyon = 0; return;
+    }
     switch (ch->chip) {
     case VC_YM3812: case VC_YM3526: {
         /* a drum is the chip's own sound with these registers: one sample per setting,
@@ -2723,6 +2786,7 @@ static void ctx_free(Ctx *x)
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
     chiprom_free(&x->rom_k7[0]); chiprom_free(&x->rom_k7[1]);
+    free(x->relc);
     chiprom_free(&x->rom_opl4[0]); chiprom_free(&x->rom_opl4[1]); chiprom_free(&x->ram_opl4[0]); chiprom_free(&x->ram_opl4[1]);
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb); chiprom_free(&x->rom_y8950[0]); chiprom_free(&x->rom_y8950[1]);
     free(x->dac);
@@ -3420,6 +3484,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
     int32_t *vfrom = NULL;                 /* notes whose pitch changes are a vibrato, played by an effect */
     uint8_t *stopped = NULL;               /* per row and track: a VolEv's stop, no release tail past it */
     uint32_t *ktime = NULL;                   /* per row and track: key-on + 1, key-off (output samples) */
+    uint8_t  *relrow = NULL; uint32_t *relt = NULL;     /* per row and track: a YMF278B release starts (its curve + 1), at this key-off */
     uint8_t *klvl = NULL;                     /* per row and track: a SID note's envelope level + 1 at its gate-on */
     int8_t *pan = NULL;                       /* per row and track: the pan of what sounds there */
     int8_t pan0[V2S_MAX_CHAN];
@@ -3789,6 +3854,8 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
 #define INS_OF(n) ins_of_note(CAND(n), (n)->midi, cl_k, cl_lo, cl_hi, cl_ins, ncl, instr_of)
     /* the true key-on and key-off times of the note on each row, for the release model */
     ktime = (uint32_t *)calloc((size_t)rows * tracks * 2 + 1, sizeof(uint32_t));
+    if (x->nrelc) { relrow = (uint8_t *)calloc((size_t)rows * tracks + 1, 1); relt = (uint32_t *)calloc((size_t)rows * tracks + 1, sizeof(uint32_t)); }
+    if (!relt) { free(relrow); relrow = NULL; }
     klvl = (uint8_t *)calloc((size_t)rows * tracks + 1, 1);
     for (i = 0; i < (uint32_t)x->nnotes; i++) {
         Note *n = &x->notes[i];
@@ -3862,7 +3929,9 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
             continue;
         }
         if (offrow <= row && n->ins >= 0 && n->t1 > n->t0) offrow = row + 1;      /* over within its row: else it would go on until the next note */
-        if (offrow > row && offrow < rows) {
+        if (offrow > row && offrow < rows && n->rel && relrow) {      /* a fade, written once all the notes are in */
+            relrow[(size_t)offrow * tracks + tr] = n->rel; relt[(size_t)offrow * tracks + tr] = n->t1;
+        } else if (offrow > row && offrow < rows) {
             Cell *o2 = CELL(offrow, tr);
             if (!o2->note) o2->note = NOTE_OFF;
         }
@@ -3982,6 +4051,35 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
         }
         c->vol = (uint8_t)(ve->vol + 1);
         if (ve->stop && stopped) stopped[(size_t)row * tracks + tr] = 1;
+    }
+    /* the YMF278B's releases: from the key-off the volume follows the chip's fade, row by row, until it is
+     * silent (then the stop) or the next note */
+    if (relrow) {
+        int tr, row;
+        for (tr = 0; tr < tracks; tr++) {
+            int vol = 0;
+            for (row = 0; row < rows; row++) {
+                Cell *c = CELL(row, tr);
+                size_t k = (size_t)row * tracks + tr;
+                if (c->note && c->note != NOTE_OFF && c->instr) vol = c->vol ? c->vol - 1 : song->instr[c->instr].volume;
+                else if (c->vol && c->note != NOTE_OFF) vol = c->vol - 1;
+                if (relrow[k]) {
+                    const RelCurve *rc = &x->relc[relrow[k] - 1];
+                    int r2, last = vol, base = vol;
+                    for (r2 = row; r2 < rows; r2++) {
+                        Cell *q = CELL(r2, tr);
+                        double ms = ((double)s + (double)r2 * u - relt[k]) / 44.1;
+                        uint32_t st = ms > 0 ? (uint32_t)(ms / 10) : 0;
+                        int nv;
+                        if (q->note) break;                                   /* the next note, or a stop */
+                        if (st >= rc->n) { if (!q->note) q->note = NOTE_OFF; break; }
+                        nv = (int)(base * ila_exp2(-rc->db[st] / 2.0 / 6.0206) + 0.5);
+                        if (nv < 1) { if (!q->note) q->note = NOTE_OFF; break; }
+                        if (nv != last) { q->vol = (uint8_t)(nv + 1); last = nv; }
+                    }
+                }
+            }
+        }
     }
     /* a note held longer than its sample (drivers that key on once and then play by
      * changing the frequency): the sample would run out and stay silent, so the note
@@ -4180,6 +4278,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
         free_penv();
     }
     free(ktime); ktime = NULL;
+    free(relrow); free(relt); relrow = NULL; relt = NULL;
     free(stopped);
     free(klvl); klvl = NULL;
     if (o->loop_ms > 0 && song->tpl > 1) {

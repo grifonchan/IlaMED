@@ -22,7 +22,7 @@ vengono dal codice; macchine, conversione e limiti da `tools/chipdoc.ini`.
 | YM3526 | OPL 9 canali 2-op FM | 9 | arcade anni '80 (Bubble Bobble, Terra Cresta) | sì | sì, come YM3812 | no (c'è lo YM3812) | suonato con il core dello YM3812 |
 | Y8950 | OPL con ADPCM | 9 | MSX-Audio | sì | sì: FM come YM3812, ADPCM come sample | no | l'ADPCM alimentato dalla CPU (senza ROM/RAM dei campioni) non si converte |
 | YMF262 | OPL3, FM | 18 | Sound Blaster Pro 2 e 16 | sì | sì: i due banchi come due YM3812, con le 8 forme d'onda, i 4 operatori e lo stereo | no | un OPL3 insieme a un altro OPL nello stesso file: si converte solo l'altro (o solo l'OPL3, se l'altro è un YM2413) |
-| YMF278B | OPL4, FM e 24 voci wavetable | 42 | MSX (MoonSound), arcade Psikyo (Strikers 1945, Gunbird 2), Fuuki FG-3 | sì | sì, le 24 voci wavetable: ogni wave è il suono del chip (con il suo inviluppo) alla prima nota che la usa | no | la parte FM non si converte ancora; i brani MSX che usano la ROM della MoonSound (yrw801), che nel VGM non c'è, suonano e si convertono senza quei campioni; la RAM riscritta durante il brano si converte com'è alla fine |
+| YMF278B | OPL4, FM e 24 voci wavetable | 42 | MSX (MoonSound), arcade Psikyo (Strikers 1945, Gunbird 2), Fuuki FG-3 | sì | sì: le 24 voci wavetable (ogni wave è il suono del chip, con il suo inviluppo, alla prima nota che la usa) e la parte FM, convertita come un OPL3 | no | la parte FM di un secondo OPL4, o di un OPL4 accanto a un altro OPL, non si converte; i brani MSX che usano la ROM della MoonSound (yrw801), che nel VGM non c'è, suonano e si convertono senza quei campioni; la RAM riscritta durante il brano si converte com'è alla fine |
 
 ## PSG
 

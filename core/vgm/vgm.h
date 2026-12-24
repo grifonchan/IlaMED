@@ -64,6 +64,7 @@ typedef struct VgmFile {
     uint8_t   opll;                /* bit n: YM3812 n here is a YM2413 */
     const struct VgmFile *orig;    /* in a view: the file it was made from, whose chips set the levels */
     uint8_t   src_chip[2][2], src_inst[2][2];   /* and the chip of each OPL here: [the YM3526 pair][instance] */
+    uint16_t  fm4_gain;            /* in a view of an OPL4's FM: its level against the OPL3 that stands for it, 256 = the same */
     uint32_t  segapcm_intf;
     uint8_t   ay_type;
     uint32_t  rate;
