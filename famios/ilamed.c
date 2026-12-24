@@ -46,7 +46,7 @@ struct Library *DiskfontBase;    /* FamiMono.font from the disk (core_font) */
 struct App app;
 
 #define VERSION_WORDS ILA_VERSION_STR
-static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (23.12.2026)";
+static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (24.12.2026)";
 
 /* ---------------------------------------------------------------- the program's choices, kept (core_option) */
 static int quality = MIX_INTERP_SINC, text_size = 1, paula_only;
