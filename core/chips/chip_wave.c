@@ -10,13 +10,17 @@
  *   tone freq = clock / (16 * (period + 1)), clock as in VGM headers
  *   (1.79 MHz = MSX CPU clock / 2; i.e. CPU clock / (32 * (period + 1)))
  *
- * Namco WSG (Pac-Man/Galaga style 8-voice) - IlaMED register map
- * (the WSG has no VGM command; it is used by the Chip Sample Lab):
- *   reg v*8+0 : waveform select 0..7
- *   reg v*8+1 : volume 0..15
- *   reg v*8+2/3/4 : frequency bits 0-7 / 8-15 / 16-19 (20-bit)
- *   reg 0x100 + w*32 + i : wave RAM sample (4-bit, 0..15)
- *   sample rate = clock (96 kHz), wave index = acc >> 15
+ * Namco WSG (Pac-Man/Galaga 3-voice, 15XX 8-voice) - IlaMED register map, used by the Chip Sample Lab
+ * and by IlaMED's VGM command 0xD8 (recorded from MAME by tools/wsg; the boards' own layouts are
+ * translated there):
+ *   port 0, reg v*8+0 : waveform select 0..7
+ *   port 0, reg v*8+1 : volume 0..15
+ *   port 0, reg v*8+2/3/4 : frequency bits 0-7 / 8-15 / 16-19 (20-bit)
+ *   port 0, reg v*8+5 : the 15XX's phase write: the counter's top 5 bits (Grobda's speech)
+ *   port 0, reg 0x100 + w*32 + i, or port 1, reg w*32 + i : wave RAM sample (4-bit, 0..15)
+ *   port 2, reg 0 : sound enable (bit 0; on after reset)
+ *   the counter adds the frequency at the clock (96 kHz Pac-Man, 24 kHz the 15XX), wave index = its
+ *   bits 15-19; a voice at volume 0 is silent and its counter stands still (as on the boards)
  *
  * License: GPL-2.0-or-later
  */
@@ -107,6 +111,7 @@ typedef struct {
     uint32_t inc[8];
     uint32_t clock, rate;
     uint32_t mute;
+    uint8_t  enable;
 } WsgImpl;
 
 static void wsg_default_waves(WsgImpl *w)
@@ -141,13 +146,15 @@ static void wsg_reset(void *p)
     memset(w->vol, 0, sizeof(w->vol));
     memset(w->freq, 0, sizeof(w->freq));
     memset(w->acc, 0, sizeof(w->acc));
+    w->enable = 1;
     wsg_default_waves(w);
     for (v = 0; v < 8; v++) wsg_calc_inc(w, v);
 }
 static void wsg_write(void *p, int port, uint32_t reg, uint32_t val)
 {
     WsgImpl *w = (WsgImpl *)p;
-    (void)port;
+    if (port == 2) { if (reg == 0) w->enable = val & 1; return; }
+    if (port == 1) reg += 0x100;
     if (reg >= 0x100) {
         reg -= 0x100;
         if (reg < 256) w->waveram[reg >> 5][reg & 31] = val & 15;
@@ -161,6 +168,7 @@ static void wsg_write(void *p, int port, uint32_t reg, uint32_t val)
         case 2: w->freq[v] = (w->freq[v] & 0xfff00) | (val & 255); wsg_calc_inc(w, v); break;
         case 3: w->freq[v] = (w->freq[v] & 0xf00ff) | ((val & 255) << 8); wsg_calc_inc(w, v); break;
         case 4: w->freq[v] = (w->freq[v] & 0x0ffff) | ((val & 15) << 16); wsg_calc_inc(w, v); break;
+        case 5: w->acc[v] = (w->acc[v] & 0x07ffffffu) | ((val & 31u) << 27); break;
         }
     }
 }
@@ -171,11 +179,11 @@ static void wsg_render(void *p, int16_t *out, uint32_t frames)
         int32_t m = 0;
         int v;
         for (v = 0; v < 8; v++) {
-            if (w->vol[v] && !((w->mute >> v) & 1))
-                m += ((int)w->waveram[w->wsel[v]][w->acc[v] >> 27] - 8) * w->vol[v];
+            if (!w->vol[v]) continue;
+            if (!((w->mute >> v) & 1)) m += ((int)w->waveram[w->wsel[v]][w->acc[v] >> 27] - 8) * w->vol[v];
             w->acc[v] += w->inc[v];
         }
-        m *= 48;
+        m = w->enable ? m * 48 : 0;
         *out++ = clip16(m); *out++ = clip16(m);
     }
 }

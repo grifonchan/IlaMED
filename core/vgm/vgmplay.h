@@ -42,6 +42,7 @@ typedef struct {
     int            missing;      /* chips present in the file but without a core */
     uint32_t       sid_idx;      /* SID music: the next event to hand to the SID cores ahead of its time */
     uint64_t       sid_frames;   /* frames made since the SID cores were last told the time */
+    VgmStreams    *ss;           /* the file's DAC streams, their writes made as it plays (NULL: none) */
 } VgmPlayer;
 
 int  vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate);

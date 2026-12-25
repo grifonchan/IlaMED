@@ -39,8 +39,26 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
     static const ChipInfo opll = { CHIP_CORE_YM2413, CHIPFAM_FM, "YM2413", "OPLL", 3579545, 9 };
     static const ChipInfo bank = { CHIP_CORE_OPL3BANK, CHIPFAM_FM, "YMF262", "OPL3 bank", 14318180, 9 };
     static const ChipInfo opl4 = { CHIP_CORE_YMF278B, CHIPFAM_FM, "YMF278B", "OPL4", 33868800, 42 };
+    static const ChipInfo dmg = { CHIP_CORE_GAMEBOY, CHIPFAM_PSG, "GameBoy", "Game Boy APU: 2 pulses, wave, noise", 4194304, 4 };
+    static const ChipInfo nes = { CHIP_CORE_NES, CHIPFAM_PSG, "NES APU", "2A03: 2 pulse, triangle, noise, DMC (+ FDS wave)", 1789773, 6 };
+    static const ChipInfo huc = { CHIP_CORE_HUC6280, CHIPFAM_WAVE, "HuC6280", "PC Engine PSG", 3579545, 6 };
+    static const ChipInfo m58 = { CHIP_CORE_OKIM6258, CHIPFAM_PCM, "OKIM6258", "OKI 1-voice 4-bit ADPCM", 8000000, 1 };
+    static const ChipInfo n52 = { CHIP_CORE_NAMCO52XX, CHIPFAM_PCM, "Namco52XX", "Namco 52XX speech samples", 1536000, 1 };
+    static const ChipInfo n54 = { CHIP_CORE_NAMCO54XX, CHIPFAM_PCM, "Namco54XX", "Namco 54XX noise (recorded)", 1536000, 3 };
     const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : t == CHIP_CORE_YMF262 ? &opl3 : t == CHIP_CORE_Y8950 ? &opla :
-                         t == CHIP_CORE_OPL3BANK ? &bank : t == CHIP_CORE_YM2413 ? &opll : t == CHIP_CORE_YMF278B ? &opl4 : chip_info(t);
+                         t == CHIP_CORE_OPL3BANK ? &bank : t == CHIP_CORE_YM2413 ? &opll : t == CHIP_CORE_YMF278B ? &opl4 :
+                         t == CHIP_CORE_GAMEBOY ? &dmg : t == CHIP_CORE_NES ? &nes : t == CHIP_CORE_HUC6280 ? &huc :
+                         t == CHIP_CORE_OKIM6258 ? &m58 :
+                         t == CHIP_CORE_NAMCO52XX ? &n52 : t == CHIP_CORE_NAMCO54XX ? &n54 : chip_info(t);
+    if (t == CHIP_CORE_NES) {           /* its own create (not a PSG of chip_psg.c) */
+        c = (ChipCore *)calloc(1, sizeof(*c));
+        if (!c) return NULL;
+        if (!(clock & 0x3fffffff)) clock |= nes.def_clock;
+        c->type = t; c->clock = clock;
+        c->impl = nes_create(clock, out_rate ? out_rate : 44100, &c->rate, &c->vt);
+        if (!c->impl) { free(c); return NULL; }
+        return c;
+    }
     if (!ci) return NULL;
     c = (ChipCore *)calloc(1, sizeof(*c));
     if (!c) return NULL;
@@ -48,7 +66,9 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
     if (!out_rate) out_rate = 44100;
     c->type = t;
     c->clock = clock;
-    switch (ci->family) {
+    if (t == CHIP_CORE_GAMEBOY) c->impl = gb_create(clock, out_rate, &c->rate, &c->vt);
+    else if (t == CHIP_CORE_HUC6280) c->impl = huc6280_create(clock, out_rate, &c->rate, &c->vt);
+    else switch (ci->family) {
     case CHIPFAM_SID:  c->impl = sid_create(clock, out_rate, &c->rate, &c->vt); break;
     case CHIPFAM_FM:   c->impl = ymfm_create(t, clock, &c->rate, &c->vt); break;
     case CHIPFAM_PSG:  c->impl = psg_create(t, clock, out_rate, &c->rate, &c->vt); break;

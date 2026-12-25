@@ -69,7 +69,7 @@ static struct Gadget *mk(struct Gadget *prev, ULONG kind, WORD x, WORD y, WORD w
 static Instrument *cur(void) { return &app.song->instr[app.cur_instr]; }
 
 /* structural change: stop the voices that play the instrument, change, retranslate */
-static void edit_begin(void) { app_lock(); player_stop_instr(&app.player, app.cur_instr); }
+static void edit_begin(void) { app_lock(); player_stop_instr(&app.player, app.cur_instr); player_audition_off(&app.player); }
 static void edit_end(void) { syned_rebuild(cur()); app_unlock(); app_set_modified(TRUE); }
 
 static BOOL create(IlaWin *w)
@@ -300,7 +300,7 @@ static BOOL key(IlaWin *w, struct IntuiMessage *m)
     if (!edit_on) {
         if (code < 0x40 && piano[code] >= 0) {
             if (up) {
-                if ((int)code == jam_code) { app_lock(); player_jam_off(&app.player, MIX_JAM); app_unlock(); jam_code = -1; }
+                if ((int)code == jam_code) { app_lock(); player_jam_release(&app.player, MIX_JAM); app_unlock(); jam_code = -1; }
             } else if (!(m->Qualifier & IEQUALIFIER_REPEAT)) {
                 int note = (app.octave - 1) * 12 + piano[code] + 1;
                 if (note >= 1 && note <= NOTE_MAX) {

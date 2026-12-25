@@ -19,8 +19,8 @@ enum {
     M_NONE, M_VGM_BATCH, M_NEW, M_LOAD, M_SAVE, M_SAVEAS, M_EXPORT, M_SAMPLE, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
     M_ABOUT, M_QUIT,
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH, M_WMIDI, M_WEXPORT,
-    M_WPLUGINS, M_RESET_LAYOUT,
-    M_EXTCOLS, M_EDIT, M_FOLLOW, M_FULLSCREEN, M_SAVEPREFS,
+    M_WPLUGINS, M_RESET_LAYOUT, M_FIT_ONE, M_FIT_ALL,
+    M_EXTCOLS, M_EDIT, M_FOLLOW, M_KEYSYNTH, M_FULLSCREEN, M_SAVEPREFS,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET,
     M_EX_WAV, M_EX_STREAM4, M_EX_STREAM8, M_EX_SPEECH, M_EX_MOD, M_EX_MED, M_EX_ILB,
     M_QUALITY = 100,    /* + MIX_INTERP_* */
@@ -30,7 +30,7 @@ enum {
 };
 
 /* submenus */
-enum { SUB_NONE, SUB_QUALITY, SUB_FONT, SUB_ZOOM, SUB_MIDICH, SUB_EXPORT };
+enum { SUB_NONE, SUB_QUALITY, SUB_FONT, SUB_ZOOM, SUB_MIDICH, SUB_EXPORT, SUB_FIT };
 
 #define MI_SEP   1
 #define MI_CHECK 2      /* draws a tick when on */
@@ -98,12 +98,14 @@ static int build(int menu, MItem *it)
         CHECK("Export", NULL, M_WEXPORT, win_export.open);
         CHECK("Plugins", NULL, M_WPLUGINS, win_plugins.open);
         SEP();
+        SUBM("Fit to screen", SUB_FIT);
         ITEM("Reset layout", NULL, M_RESET_LAYOUT);
         break;
     case 2:
         CHECK("Show 2nd effect + volume columns", NULL, M_EXTCOLS, app.ext_cols);
         CHECK("Edit mode", NULL, M_EDIT, app.edit_mode);
         CHECK("Follow playback", NULL, M_FOLLOW, app.follow);
+        CHECK("Keys play like a synth", NULL, M_KEYSYNTH, app.player.keys_synth);
         SUBM("Quality", SUB_QUALITY);
         SEP();
         SUBM("Font", SUB_FONT);
@@ -150,6 +152,10 @@ static int build_sub(int sub, MItem *it)
             CHECK(buf, zk[i - 1], M_ZOOM + i, app.zoom == i);
         }
         break;
+    case SUB_FIT:                       /* as large as the free room around them lets them be */
+        ITEM("This window", NULL, M_FIT_ONE);
+        ITEM("All windows", NULL, M_FIT_ALL);
+        break;
     case SUB_EXPORT:                    /* the current song; MOD with the Export window's options */
         ITEM("WAV...", NULL, M_EX_WAV);
         ITEM("Stream, 4 bits...", NULL, M_EX_STREAM4);
@@ -174,7 +180,7 @@ static void run(int id)
 {
     Song *s = app.song;
     switch (id) {
-    case M_NEW: if (app_ask_discard()) app_new_song(); break;
+    case M_NEW: if (app_ask_discard(DISCARD_NEW, NULL)) app_new_song(); break;
     case M_LOAD: app_request_load(); break;
     case M_SAVE: app_request_save(0); break;
     case M_SAVEAS: app_request_save(1); break;
@@ -195,7 +201,7 @@ static void run(int id)
     case M_SONG_ADD: app_add_song(); break;
     case M_SONG_DEL: app_remove_song(); break;
     case M_ABOUT: app_about(); break;
-    case M_QUIT: if (app_ask_discard()) app.quit = 1; break;
+    case M_QUIT: if (app_ask_discard(DISCARD_QUIT, NULL)) app.quit = 1; break;
     case M_WMAIN: win_toggle(&win_main); break;
     case M_WTRACKER: win_toggle(&win_tracker); break;
     case M_WINSTR: win_toggle(&win_instr); break;
@@ -208,12 +214,19 @@ static void run(int id)
     case M_WMIDI: win_toggle(&win_midi); break;
     case M_WPLUGINS: win_toggle(&win_plugins); break;
     case M_RESET_LAYOUT: win_reset_layout(); break;
+    case M_FIT_ONE: win_fit(win_active()); break;
+    case M_FIT_ALL: win_fit_all(); break;
     case M_EXTCOLS:
         app.ext_cols = !app.ext_cols;
         if (app.cur_col >= tracker_ncols()) app.cur_col = 0;
         break;
     case M_EDIT: app.edit_mode = !app.edit_mode; break;
     case M_FOLLOW: app.follow = !app.follow; break;
+    case M_KEYSYNTH:
+        app.player.keys_synth = !app.player.keys_synth;
+        app_status(app.player.keys_synth ? "Note keys: the note stops when the key is let go"
+                                         : "Note keys: the note plays to its end (or loops) until Stop or the right button");
+        break;
     case M_FULLSCREEN: app_toggle_fullscreen(); break;
     case M_SAVEPREFS: app_save_prefs(); app_status("Settings saved"); break;
     case M_MIDI_IN: app.midi_in_active = !app.midi_in_active; break;

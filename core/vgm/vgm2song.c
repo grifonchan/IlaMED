@@ -39,6 +39,7 @@ typedef struct {
     uint8_t  regs[39];          /* OPL drum: registers of channels 7-9 */
 } PcmSmp;
 #define MAX_PCM 255
+#define SMP_CAP 0x80000000u     /* param: the sample's bytes are in Ctx.cap (DAC streams, OKIM6258), not in a ROM */
 typedef struct { uint32_t t; uint8_t chan; int8_t vol; uint8_t pg, stop; } VolEv;   /* stop: nothing is heard from here, a release neither */
 /* where a chip plays a voice: pan -16..16, and pg, the note volume's share (of 64) that gives the voice the chip's
  * level: the mixer plays a voice on one side twice as loud there, a chip that switches the other side off does not */
@@ -71,6 +72,9 @@ typedef struct {
     int8_t   scc_wave[2][5][32];
     uint16_t scc_per[2][5];
     uint8_t  scc_vol[2][5], scc_key[2];
+    uint8_t  wsg[2][64];            /* Namco WSG: voice registers (v * 8 + k, as in the VGM), wave RAM, sound off */
+    uint8_t  wsg_wave[2][256];
+    uint8_t  wsg_off[2];
     uint8_t  sid[2][32];            /* SID registers */
     void    *senv[2];               /* SID: its envelope generators, run along the music */
     int      sid_dly;               /* SID: the ADSR delay sid_program found (256 cycles) */
@@ -96,14 +100,28 @@ typedef struct {
     PcmSmp   smp[MAX_PCM];
     int      nsmp;
     ChipRom  rom_oki[2], rom_spcm[2], rom_qs, rom_adpa, rom_adpb, rom_y8950[2];
+    ChipRom  ram_opna[2];            /* YM2608: its ADPCM RAM, from block 0x81 and from the registers (port 1, 0x08) */
+    uint32_t opna_waddr[2];          /* where the next byte written through the registers goes */
+    uint8_t  opna_rhythm;            /* the song keys the YM2608's rhythm voices on */
+    uint8_t  opna_wmode[2];          /* 0: not writing; 1: writing, from the start address at the first byte; 2: writing */
     uint8_t  spcm_ram[2][256];
     uint16_t spcm_newaddr[2];        /* channels whose play address was written since their last start */
     uint16_t qs_reg[256], qs_bank[16];
     ChipRom  rom_k7[2];
+    ChipRom  rom_n52[2], rom_n54[2];     /* Namco 52XX: its sample ROM; 54XX: the bank of its sounds recorded from MAME */
+    uint8_t  n52_cmd[2], n54_snd[2][3];  /* the sample asked for; the sound (+ 1) of each 54XX type */
     ChipRom  rom_opl4[2], ram_opl4[2];   /* YMF278B: its ROM, and its RAM right after it (as libvgm, see chip_ymfm.cpp) */
     uint8_t  opl4[2][256];               /* YMF278B wavetable registers */
     uint32_t opl4_addr[2];               /* its memory address for register 6 */
     RelCurve *relc; int nrelc;           /* its releases, one per setting heard */
+    void    *gb[2];                  /* Game Boy: its APU's state machine (chip_gb.c), run along the music */
+    uint64_t gb_cyc[2];              /* the cycle it is at */
+    uint32_t gb_trig[2][4];          /* the time of each voice's last trigger */
+    struct GbRun *gbrun[2];          /* the wave voice's runs of streamed wave RAM (samples played 32 steps at a time) */
+    struct WsgRun *wrun[2];          /* Namco WSG: runs of phase writes (Grobda's speech), each a sample */
+    int      nwrun[2], wcur[2], wrun_on[2];      /* how many; the next one to look at; the one playing, + 1 */
+    int      ngbrun[2], gbcur[2], gbrun_on[2];   /* how many; the next one to look at; the one playing, + 1 */
+    uint8_t  gb51[2];                /* the last NR51 that sent the wave voice somewhere */
     uint8_t  k7[2][32];              /* K007232 registers */
     uint32_t k7_on[2][2];            /* the event of each voice's last key on, + 1 */
     uint32_t k7_start[2][2];         /* and its start address, with the bank */
@@ -118,9 +136,41 @@ typedef struct {
     uint8_t  fm_top[VC_COUNT];       /* FM: the attenuation (0.75 dB steps) of the loudest voice of the song: the notes' 64 */
     uint8_t  psg_top[VC_COUNT];      /* AY, SSG: the highest volume the song uses */
     double   bd_over;                /* OPL bass drum: its loudest level over a melodic voice's, if above 1 */
-    uint8_t  opn_pre[2];             /* YM2203 prescaler: 0 = /6 (reset), 3, 2 */
+    uint8_t  opn_pre[2];             /* YM2203 prescaler (and the YM2608 ADPCM rate): 0 = /6 (reset), 3, 2 */
+    /* HuC6280: its registers, and the DDA sound being written to each voice (a "run": one note) */
+    uint8_t  hu_sel[2], hu_mbal[2], hu_lfo_f[2], hu_lfo_c[2];
+    uint16_t hu_freq[2][6];
+    uint8_t  hu_ctl[2][6], hu_bal[2][6], hu_noise[2][6], hu_idx[2][6];
+    uint8_t  hu_wave[2][6][32];
+    uint32_t hu_lfo_t0[2];              /* when the LFO's modulator started from step 0 */
+    struct HuRun {
+        int      on, quiet;             /* a sound is being written; quiet: the voice holds a value (silence) */
+        uint32_t t0, last, tconst;      /* first and last write, first write of the value held now */
+        uint32_t start, n, nconst;      /* in hu_dda: its values; how many of the last ones are the same */
+        uint8_t  prev, qv;
+        int      vol0, pan0, pg0, nv;   /* the volume at its start and its changes (they become volume events) */
+        uint32_t vt[48];
+        int8_t   vv[48];
+        uint8_t  vp[48];                /* the pan's share of the volume then (ChState.pg) */
+        uint8_t *buf; uint32_t cap;
+    } hu_run[2][6];
+    uint8_t *hu_dda; uint32_t hu_dda_len, hu_dda_cap;
     int      dac_run;                /* sample index of the running DAC note, -1 */
     uint32_t dac_t0, dac_start, dac_count, dac_last;
+    void    *nes[2];                 /* NES APU: its state run along the music (chip_nes.c), no sound */
+    uint64_t nes_cyc[2];
+    uint8_t nes_pw[2][6];            /* a period register written since the channel was last looked at */             /* the CPU cycle it is at */
+    VgmStreams *ss;                  /* the file's DAC streams: the writes they make */
+    uint8_t  s_feed[256];            /* what each stream feeds: 1 + instance of an OKIM6258, 3 the YM2612's DAC, 0 else */
+    uint8_t *cap; uint32_t ncap, ccap;   /* the bytes the OKIM6258 and the streamed YM2612 DAC played: their samples */
+    struct {
+        uint8_t  play, open, pan, div, bits10, clkb[4];
+        uint32_t clock, t0, tlast, start, n;
+        int      pit0;               /* the first pitch change of the open phrase */
+        double   rate0;
+    } m58[2];                        /* OKIM6258: the phrase being played */
+    int      sdac_on;                /* YM2612 DAC fed by a stream: the run being played */
+    uint32_t sdac_t0, sdac_start, sdac_n, sdac_last;
     const VgmFile *v;
     int      pcm;
 } Ctx;
@@ -153,7 +203,14 @@ static int chan_index(Ctx *x, VgmChip c, int inst, int ch)
                                                   x->v->src_chip[0][0] == VC_YMF278B ? "YMF278B FM" : chname(VC_YMF262),
                                                   x->v->opl3 & 2 ? (c == VC_YM3526 ? "#2" : "#1") : "", (unsigned)(uint8_t)(inst * 9 + ch + 1));
         else if (c == VC_YM3812 && ((x->v->opll >> inst) & 1)) snprintf(i->name, sizeof(i->name), "%s ch%d", chname(VC_YM2413), ch + 1);
-        else if (c == VC_Y8950) snprintf(i->name, sizeof(i->name), "%s ADPCM", chname(c));
+        else if (c == VC_Y8950 || (c == VC_YM2608 && ch == 15)) snprintf(i->name, sizeof(i->name), "%s ADPCM", chname(c));
+        else if (c == VC_NES && ch < 6) {
+            static const char *const nn[6] = { "pulse 1", "pulse 2", "triangle", "noise", "DMC", "FDS" };
+            if (x->v->dual[c]) snprintf(i->name, sizeof(i->name), "NES#%d %s", inst + 1, nn[ch]);
+            else snprintf(i->name, sizeof(i->name), "NES %s", nn[ch]);
+        }
+        else if (c == VC_HUC6280 && ch >= 6) snprintf(i->name, sizeof(i->name), "%s%s %s %d", chname(c), x->v->dual[c] ? (inst ? "#2" : "#1") : "",
+                                                       ch >= 12 ? "noise" : "DDA", ch >= 12 ? ch - 7 : ch - 5);
         else if ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && ch >= 6 && ch < 9)
             snprintf(i->name, sizeof(i->name), "%s SSG %d", chname(c), ch - 5);
         memset(&x->st[x->nchan], 0, sizeof(ChState));
@@ -273,6 +330,39 @@ static int k7_heard_again(const Ctx *x, int in, int v)
 static int k7_vol(const uint8_t *R, int v) { return ((R[0x10 + v * 2] + R[0x11 + v * 2]) * 64 + 255) / 510; }
 
 /* ------------------------------------------------------------------ */
+/* HuC6280                                                              */
+/* ------------------------------------------------------------------ */
+#define HU_GAP   1102        /* VGM samples without a DDA write: the sound is over (25 ms) */
+#define HU_QUIET 1323        /* the same DDA value held this long (30 ms): silence, the sound is over */
+#define HU_WAVE_DB 2.8      /* the level of its voices in a module (channel_gain), measured against the chip */
+#define HU_DDA_DB  -3.4
+#define HU_NOISE_DB -1.5
+#define HU_DDA   0xDDA       /* PcmSmp.param of a DDA sound; a noise is 0x4E00 + its frequency */
+/* the main balance and the voice's balance, in 1.5 dB steps on each side (31 and more: silent) */
+static void hu_sides(const Ctx *x, int in, int v, int *al, int *ar)
+{
+    int b = x->hu_bal[in][v], m = x->hu_mbal[in];
+#define HU_S(n) ((n) ? (n) * 2 + 1 : 0)
+    *al = (31 - HU_S(b >> 4)) + (31 - HU_S(m >> 4));
+    *ar = (31 - HU_S(b & 15)) + (31 - HU_S(m & 15));
+#undef HU_S
+}
+/* a voice's volume (of 64): its own 5-bit volume and what the two balances take from both sides alike; the rest
+ * is the pan (pan_levels) */
+static int hu_vol(const Ctx *x, int in, int v, int vol5)
+{
+    int al, ar, a;
+    hu_sides(x, in, v, &al, &ar);
+    a = (31 - vol5) + (al < ar ? al : ar);
+    return vol5 && a < 31 ? (int)(64.0 * ila_exp2(-a * 1.5 / 6.0206) + 0.5) : 0;
+}
+static void hu_mark_level(Ctx *x, int in, int v, uint32_t t);
+static int hu_lfo_on(const Ctx *x, int in) { return (x->hu_lfo_c[in] & 3) && !(x->hu_lfo_c[in] & 0x80); }
+static void dda_end(Ctx *x, int in, int c);
+static int vol_moved(int a, int b);
+static void dda_write(Ctx *x, int in, int c, uint8_t v, uint32_t t);
+
+/* ------------------------------------------------------------------ */
 /* register shadows                                                     */
 /* ------------------------------------------------------------------ */
 /* writing the envelope shape restarts it: a new attack on the channels that use it */
@@ -294,6 +384,355 @@ static uint64_t sid_cycle(const Ctx *x, const VgmEvent *e)
 static uint32_t opl4_ram_base(const Ctx *x, int in);
 static uint8_t opl4_rd(const Ctx *x, int in, uint32_t a);
 
+/* the YM2608's ADPCM voice: port 1, registers 0x00-0x10, as the Y8950's 0x07-0x17 (one register less in front) */
+static int opna_shift(const uint8_t *P1) { return P1[0x01] & 3 ? 5 : 2; }    /* ROM or 8-bit DRAM: 32 bytes, x1 DRAM: 4 */
+/* the voice steps once a sample of its FM: clock / 144, or / 72 and / 48 with the prescaler at 3 or 2 */
+static double opna_adpcm_rate(const Ctx *x, int in) { return x->v->clock[VC_YM2608] / (24.0 * (x->opn_pre[in] ? x->opn_pre[in] : 6)); }
+static void opna_adpcm_write(Ctx *x, int in, int r, uint32_t val)
+{
+    const uint8_t *P1 = x->opn[in][1];
+    if (r == 0x00) {
+        int i;
+        /* record + external, not playing: the CPU writes the RAM, from the start address set by the first byte */
+        x->opna_wmode[in] = (val & 0xE0) == 0x60;
+        if (x->opna_wmode[in]) return;
+        if ((val & 0x80) && (val & 0x20) && !(val & 1)) i = chan_index(x, VC_YM2608, in, 15);      /* plays from memory */
+        else i = x->key[VC_YM2608][in][15] - 1;                                          /* stops (or the CPU feeds it) */
+        if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = (val & 0x80) && (val & 0x20) && !(val & 1) ? 1 : -1; }
+    } else if (r == 0x08) {
+        uint32_t a, e = ((((uint32_t)P1[0x05] << 8) | P1[0x04]) + 1) << opna_shift(P1);
+        if (!x->opna_wmode[in]) return;
+        if (x->opna_wmode[in] == 1) { x->opna_waddr[in] = (((uint32_t)P1[0x03] << 8) | P1[0x02]) << opna_shift(P1); x->opna_wmode[in] = 2; }
+        a = x->opna_waddr[in];
+        if (a >= e || a >= 0x200000) return;
+        if (a >= x->ram_opna[in].size) chiprom_write(&x->ram_opna[in], (a | 0xFFFF) + 1, 0, NULL, 0);
+        if (a < x->ram_opna[in].size) x->ram_opna[in].data[a] = (uint8_t)val;
+        x->opna_waddr[in] = a + 1;
+    } else if (r == 0x01) mark_pan(x, VC_YM2608, in, 15);
+    else if (r >= 0x09 && r <= 0x0B) {
+        int i = x->key[VC_YM2608][in][15] - 1;
+        if (i >= 0) x->st[i].dirty = 1;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Game Boy                                                             */
+/* ------------------------------------------------------------------ */
+/* A driver that streams a sample through the wave RAM rewrites it every few ms: a run of such rewrites is taken from
+ * the chip as one PCM sample (as the YM2612 DAC runs), the same run heard again the same sample */
+#define GB_RUN_GAP 2205      /* rewrites closer than 50 ms are one run */
+#define GB_RUN_MIN 8         /* rewrites that make a run */
+#define GB_SRATE 22050       /* the runs' samples: the wave voice at its fastest streaming rates, half the size */
+typedef struct GbRun { uint32_t t0, t1, e0, e1, key, h; } GbRun;   /* key: the first run that sounds the same */
+
+static void gb_runs(Ctx *x, int in)
+{
+    const VgmFile *v = x->v;
+    uint32_t i, last = 0, b0 = 0, bl = 0, nb = 0, cap = 0;
+    int k;
+    for (i = 0; i <= v->nev; i++) {
+        const VgmEvent *e = i < v->nev ? &v->ev[i] : NULL;
+        int end = !e;
+        if (e && (e->kind != VE_WRITE || e->chip != VC_GAMEBOY || e->inst != in || e->reg < 0x20 || e->reg >= 0x30)) continue;
+        if (e && nb && e->time - last > GB_RUN_GAP) end = 1;
+        if (end && nb >= GB_RUN_MIN) {
+            GbRun *r;
+            if (x->ngbrun[in] == (int)cap) {
+                GbRun *nr = (GbRun *)realloc(x->gbrun[in], (cap = cap ? cap * 2 : 64) * sizeof(GbRun));
+                if (!nr) return;
+                x->gbrun[in] = nr;
+            }
+            r = &x->gbrun[in][x->ngbrun[in]++];
+            r->t0 = b0;
+            r->t1 = last + (last - b0) / (nb - 1) * 3;              /* the last rewrite plays out, about as long as the others */
+        }
+        if (end) nb = 0;
+        if (!e) break;
+        if (!nb) { b0 = e->time; bl = e->time; nb = 1; }
+        else if (e->time - last > 40) { nb++; bl = e->time; }
+        last = e->time;
+    }
+    (void)bl;
+    /* their events, and which run sounds the same as an earlier one: the same wave data, pitch and volume written, in
+     * about as long (a driver's timing moves by a few samples) */
+    for (k = 0; k < x->ngbrun[in]; k++) {
+        GbRun *r = &x->gbrun[in][k];
+        uint32_t lo = 0, hi = v->nev, h = 2166136261u;
+        int j;
+        while (lo < hi) { uint32_t m = (lo + hi) / 2; if (v->ev[m].time < r->t0) lo = m + 1; else hi = m; }
+        r->e0 = lo;
+        for (i = lo; i < v->nev && v->ev[i].time < r->t1; i++) {
+            const VgmEvent *e = &v->ev[i];
+            if (e->kind != VE_WRITE || e->chip != VC_GAMEBOY || e->inst != in) continue;
+            if (!((e->reg >= 0x0C && e->reg < 0x0F) || (e->reg >= 0x20 && e->reg < 0x30))) continue;
+            h = (h ^ e->reg) * 16777619u; h = (h ^ (e->reg == 0x0E ? e->val & 0x47 : e->val)) * 16777619u;
+        }
+        r->e1 = i;
+        r->t1 = i < v->nev ? v->ev[i].time : r->t1;
+        r->h = h;
+        for (j = 0; j < k; j++)
+            if (x->gbrun[in][j].key == (uint32_t)j && x->gbrun[in][j].h == h &&
+                ila_fabs((double)(x->gbrun[in][j].t1 - x->gbrun[in][j].t0) - (r->t1 - r->t0)) < 0.03 * (r->t1 - r->t0)) { r->key = (uint32_t)j; break; }
+        if (j == k) r->key = (uint32_t)k;
+    }
+}
+
+/* a run's sample: the wave voice alone, sent to both sides at full master volume (the note's pan and volume carry
+ * NR51 and NR50), from the chip, with the state the song left before it */
+static int16_t *gb_run_render(const VgmFile *v, int in, uint32_t e0, uint32_t e1, uint32_t *len)
+{
+    uint32_t clock = (v->clock[VC_GAMEBOY] ? v->clock[VC_GAMEBOY] : 4194304) | ((v->clkflag[VC_GAMEBOY] & 1) ? 0x80000000u : 0);
+    ChipCore *c = chip_create(CHIP_CORE_GAMEBOY, clock, GB_SRATE);
+    uint32_t i, t0, t1, frames, done = 0;
+    int16_t *st, *mono;
+    *len = 0;
+    if (!c || e0 >= v->nev || e1 <= e0) { if (c) chip_destroy(c); return NULL; }
+    t0 = v->ev[e0].time; t1 = e1 < v->nev ? v->ev[e1].time : v->ev[v->nev - 1].time;
+    frames = (uint32_t)((uint64_t)(t1 - t0) * GB_SRATE / 44100);
+    if (frames < 16) { chip_destroy(c); return NULL; }
+    st = (int16_t *)malloc((size_t)frames * 4);
+    mono = (int16_t *)malloc((size_t)frames * 2);
+    if (!st || !mono) { free(st); free(mono); chip_destroy(c); return NULL; }
+    chip_set_mute(c, 0xB);
+    for (i = 0; i < e1 && i < v->nev; i++) {
+        const VgmEvent *e = &v->ev[i];
+        uint32_t val, at;
+        if (e->kind != VE_WRITE || e->chip != VC_GAMEBOY || e->inst != in || e->reg >= 0x30) continue;
+        val = e->val;
+        if (e->reg == 0x14) val = 0x77;
+        else if (e->reg == 0x15) val = (val & ~0x44u) | (val & 0x44 ? 0x44 : 0);
+        if (i < e0) {                                         /* before the run: its registers, without sound */
+            if (e->reg == 0x0E) val &= 0x7F;
+            if (e->reg < 0x14 && e->reg / 5 != 2) continue;
+        } else {
+            at = (uint32_t)((uint64_t)(e->time - t0) * GB_SRATE / 44100);
+            if (at > frames) at = frames;
+            if (at > done) { chip_render(c, st + done * 2, at - done); done = at; }
+        }
+        chip_write(c, 0, e->reg, val);
+    }
+    if (frames > done) chip_render(c, st + done * 2, frames - done);
+    for (i = 0; i < frames; i++) mono[i] = clip16(((int)st[i * 2] + st[i * 2 + 1]) * 9213 / 16384);   /* the noise's gain (0.5623) */
+    while (frames > 16 && mono[frames - 1] > -48 && mono[frames - 1] < 48) frames--;    /* not its silent end */
+    free(st);
+    chip_destroy(c);
+    *len = frames;
+    return mono;
+}
+
+#define GB_BURST 64          /* VGM samples: writes this close are one change of the voice (a driver writes over a few) */
+#define GB_RETRIG 1470       /* VGM samples: a retrigger this soon at the same pitch and sound is the driver's envelope */
+/* its state machine brought to time t (it only goes forward) */
+static void *gb_at(Ctx *x, int in, uint32_t t)
+{
+    uint64_t want = (uint64_t)t * (x->v->clock[VC_GAMEBOY] ? x->v->clock[VC_GAMEBOY] : 4194304) / 44100;
+    if (!x->gb[in]) {
+        x->gb[in] = gbapu_new(x->v->clkflag[VC_GAMEBOY] & 1);
+        x->gb_cyc[in] = want;
+        x->env_used = 1;                    /* envelopes, sweeps and lengths move with no write: looked at every 10 ms */
+        gb_runs(x, in);
+    }
+    while (x->gb[in] && want > x->gb_cyc[in]) {
+        uint64_t d = want - x->gb_cyc[in];
+        if (d > 0x40000000u) d = 0x40000000u;
+        gbapu_clock(x->gb[in], (uint32_t)d);
+        x->gb_cyc[in] += d;
+    }
+    return x->gb[in];
+}
+
+/* the 32 steps of what voice c (0-2) plays: a pulse of its duty, or the wave RAM; as the DAC gives them (15 -> -1),
+ * without their mean (the output's capacitor takes it away), 4.8 a level step: a pulse at volume 15 is 144 from
+ * bottom to top */
+static void gb_wave(const uint8_t *R, const GbVoice *g, int c, int8_t *w)
+{
+    int k, d[32], m = 0;
+    for (k = 0; k < 32; k++) {
+        if (c < 2) { static const uint8_t duty[4] = { 0x80, 0x81, 0xE1, 0x7E }; d[k] = (duty[g->duty] >> (7 - k / 4)) & 1 ? 15 : 0; }
+        else d[k] = (R[0x20 + k / 2] >> (k & 1 ? 0 : 4)) & 15;
+        m += d[k];
+    }
+    for (k = 0; k < 32; k++) {
+        int v = (int)ila_floor((15.0 - 2.0 * d[k] - (15.0 - 2.0 * m / 32.0)) * 4.8 + 0.5);
+        w[k] = (int8_t)(v < -128 ? -128 : v > 127 ? 127 : v);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* NES APU                                                              */
+/* ------------------------------------------------------------------ */
+/* the NES's state at VGM sample t: its length counters, envelopes, sweeps and DMC run without writes */
+static void *nes_at(Ctx *x, int in, uint32_t t)
+{
+    uint32_t clk = x->v->clock[VC_NES];
+    uint64_t cy;
+    if (!x->nes[in]) {
+        x->nes[in] = ila_nes_new(clk | (x->v->clkflag[VC_NES] & 1 ? 0x80000000u : 0));
+        if (!x->nes[in]) return NULL;
+        x->nes_cyc[in] = (uint64_t)t * clk / 44100;
+    }
+    cy = (uint64_t)t * clk / 44100;
+    if (cy > x->nes_cyc[in]) { ila_nes_run(x->nes[in], (uint32_t)(cy - x->nes_cyc[in])); x->nes_cyc[in] = cy; }
+    return x->nes[in];
+}
+
+/* a RAM block for the DMC (type 0xC2): drivers switch banks while they play, so it is written in the stream's order */
+static int nes_block(const VgmEvent *e, const VgmFile *v, int *inst, uint32_t *addr, const uint8_t **data, uint32_t *len)
+{
+    const uint8_t *r = vgm_raw(v, e);
+    uint32_t size;
+    if (e->op != 0x67 || r[2] != 0xC2) return 0;
+    size = rd_le32(r + 3);
+    *inst = (int)(size >> 31);
+    size &= 0x7fffffff;
+    if (size <= 2) return 0;
+    *addr = (uint32_t)(r[7] | (r[8] << 8)); *data = r + 9; *len = size - 2;
+    return 1;
+}
+
+static uint32_t nes_hash(const uint8_t *ram, uint32_t a, uint32_t n)
+{
+    uint32_t h = 2166136261u, k;
+    for (k = 0; k < n; k++) h = (h ^ ram[(a - 0x8000 + k) & 0x7FFF]) * 16777619u;     /* past $FFFF the DMC reads $8000 on */
+    return h;
+}
+
+/* the noise's sound, by its period index and mode: where a loop of it is whole cycles of its sequence (the short
+ * mode's 93 steps), the rate the sample is made at */
+static double nes_noise_rate(uint32_t clock, int pidx, int mode)
+{
+    static const uint16_t per[16] = { 4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068 };
+    static const uint16_t pal[16] = { 4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778 };
+    double cyc = 93.0 * (clock < 1730000 ? pal : per)[pidx & 15], n, k = 1;
+    if (!mode) return 44100;
+    while ((n = ila_floor(k * cyc * 44100.0 / clock + 0.5)) < 256) k++;
+    return n * clock / (k * cyc);
+}
+static void m58_write(Ctx *x, const VgmEvent *e);
+
+/* ------------------------------------------------------------------ */
+/* Namco WSG: speech                                                    */
+/* ------------------------------------------------------------------ */
+/* Grobda speaks through the 15XX: the CPU rewrites the phase of voices at frequency 0 (register v*8+5) a few thousand
+ * times a second, the wave's step chosen as a sample. A run of such writes is taken from the chip as one PCM sample,
+ * with the voices it rewrites (Grobda: four at once, the same values) heard together; the same run again (the same
+ * writes and the same state of its voices, about as long) is the same sample. As the Game Boy's streamed wave RAM */
+#define WSG_RUN_GAP 2205     /* phase writes closer than 50 ms are one run */
+#define WSG_RUN_MIN 8        /* writes to a voice that make it one of the run's */
+#define WSG_SRATE 22050      /* the runs' samples: the speech is written at about 4.4 kHz */
+typedef struct WsgRun { uint32_t t0, t1, e0, e1, key, h; uint8_t mask, lead; } WsgRun;
+
+static uint32_t wsg_hash(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
+static void wsg_runs(Ctx *x, int in)
+{
+    const VgmFile *v = x->v;
+    uint8_t R[64], W[256], R0[64], W0[256];
+    uint32_t i, last = 0, b0 = 0, be = 0, nb = 0, cap = 0, cnt[8];
+    int k;
+    free(x->wrun[in]); x->wrun[in] = NULL;              /* a second collect() starts over */
+    x->nwrun[in] = x->wcur[in] = x->wrun_on[in] = 0;
+    memset(R, 0, sizeof(R)); memset(W, 0, sizeof(W)); memset(cnt, 0, sizeof(cnt));
+    for (i = 0; i <= v->nev; i++) {
+        const VgmEvent *e = i < v->nev ? &v->ev[i] : NULL;
+        int ph = 0, end = !e;
+        if (e && (e->kind != VE_WRITE || e->chip != VC_NAMCOWSG || e->inst != in)) continue;
+        if (e) ph = e->port == 0 && e->reg < 64 && (e->reg & 7) == 5 &&            /* a phase write to a voice that */
+                    !R[(e->reg & 0x38) + 2] && !R[(e->reg & 0x38) + 3] && !R[(e->reg & 0x38) + 4];   /* does not move */
+        if (e && ph && nb && e->time - last > WSG_RUN_GAP) end = 1;
+        if (e && !ph && nb && e->time - last > WSG_RUN_GAP) end = 1;
+        if (end && nb >= WSG_RUN_MIN) {
+            uint8_t mask = 0;
+            int c;
+            for (c = 0; c < 8; c++) if (cnt[c] >= WSG_RUN_MIN) mask |= (uint8_t)(1u << c);
+            if (mask) {
+                WsgRun *r;
+                uint32_t h = 2166136261u, j;
+                if (x->nwrun[in] == (int)cap) {
+                    WsgRun *nr = (WsgRun *)realloc(x->wrun[in], (cap = cap ? cap * 2 : 16) * sizeof(WsgRun));
+                    if (!nr) return;
+                    x->wrun[in] = nr;
+                }
+                r = &x->wrun[in][x->nwrun[in]++];
+                r->t0 = b0;
+                r->t1 = last + (last - b0) / (nb - 1) + 1;           /* the last write plays out, as long as the others */
+                r->mask = mask;
+                for (c = 0; !((mask >> c) & 1); c++) ;
+                r->lead = (uint8_t)c;
+                r->e0 = be;                                           /* its first phase write */
+                for (j = be; j < v->nev && v->ev[j].time < r->t1; j++) ;
+                r->e1 = j;
+                /* what it sounds like: its voices as the run found them (wave, volume, frequency, the wave's steps), then
+                 * every write to them and to the wave RAM */
+                h = wsg_hash(h, mask);
+                for (c = 0; c < 8; c++) if ((mask >> c) & 1) {
+                    int q;
+                    for (q = 0; q < 5; q++) h = wsg_hash(h, R0[c * 8 + q]);
+                    for (q = 0; q < 32; q++) h = wsg_hash(h, W0[(R0[c * 8] & 7) * 32 + q]);
+                }
+                for (j = r->e0; j < r->e1; j++) {
+                    const VgmEvent *f = &v->ev[j];
+                    if (f->kind != VE_WRITE || f->chip != VC_NAMCOWSG || f->inst != in) continue;
+                    if (f->port == 0 && f->reg < 64 && !((mask >> (f->reg >> 3)) & 1)) continue;
+                    h = wsg_hash(wsg_hash(wsg_hash(h, f->port), f->reg), f->val);
+                }
+                r->h = h;
+            }
+        }
+        if (end) { nb = 0; memset(cnt, 0, sizeof(cnt)); }
+        if (!e) break;
+        if (ph) {
+            if (!nb) { b0 = e->time; be = i; memcpy(R0, R, sizeof(R)); memcpy(W0, W, sizeof(W)); }
+            nb++; cnt[e->reg >> 3]++;
+            last = e->time;
+        }
+        if (e->port == 0 && e->reg < 64) R[e->reg] = (uint8_t)e->val;
+        else if (e->port == 1 && e->reg < 256) W[e->reg] = (uint8_t)(e->val & 15);
+    }
+    for (k = 0; k < x->nwrun[in]; k++) {
+        WsgRun *r = &x->wrun[in][k];
+        int j;
+        for (j = 0; j < k; j++) {
+            const WsgRun *q = &x->wrun[in][j];
+            if (q->key == (uint32_t)j && q->h == r->h && q->mask == r->mask &&
+                ila_fabs((double)(q->t1 - q->t0) - (r->t1 - r->t0)) < 0.03 * (r->t1 - r->t0)) break;
+        }
+        r->key = (uint32_t)j;
+    }
+}
+
+/* a run's sample: its voices alone, from the chip, with the state the song left before it */
+static int16_t *wsg_run_render(const VgmFile *v, int in, uint32_t e0, uint32_t e1, uint32_t mask, uint32_t *len)
+{
+    ChipCore *c = chip_create(CHIP_NAMCO_WSG, v->clock[VC_NAMCOWSG] ? v->clock[VC_NAMCOWSG] : 24000, WSG_SRATE);
+    uint32_t i, t0, t1, frames, done = 0;
+    int16_t *st, *mono;
+    *len = 0;
+    if (!c || e0 >= v->nev || e1 <= e0) { if (c) chip_destroy(c); return NULL; }
+    t0 = v->ev[e0].time; t1 = e1 < v->nev ? v->ev[e1].time : v->ev[v->nev - 1].time;
+    frames = (uint32_t)((uint64_t)(t1 - t0) * WSG_SRATE / 44100);
+    if (frames < 16) { chip_destroy(c); return NULL; }
+    st = (int16_t *)malloc((size_t)frames * 4);
+    mono = (int16_t *)malloc((size_t)frames * 2);
+    if (!st || !mono) { free(st); free(mono); chip_destroy(c); return NULL; }
+    chip_set_mute(c, ~mask & 0xFF);
+    for (i = 0; i < e1 && i < v->nev; i++) {
+        const VgmEvent *e = &v->ev[i];
+        if (e->kind != VE_WRITE || e->chip != VC_NAMCOWSG || e->inst != in) continue;
+        if (i >= e0) {
+            uint32_t at = (uint32_t)((uint64_t)(e->time - t0) * WSG_SRATE / 44100);
+            if (at > frames) at = frames;
+            if (at > done) { chip_render(c, st + done * 2, at - done); done = at; }
+        }
+        chip_write(c, e->port, e->reg, e->val);
+    }
+    if (frames > done) chip_render(c, st + done * 2, frames - done);
+    for (i = 0; i < frames; i++) mono[i] = st[i * 2];
+    free(st);
+    chip_destroy(c);
+    *len = frames;
+    return mono;
+}
+
 static void on_write(Ctx *x, const VgmEvent *e)
 {
     int in = e->inst & 1, r = e->reg;
@@ -301,7 +740,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
     switch (e->chip) {
     case VC_YM2612: case VC_YM2203: case VC_YM2608: case VC_YM2610: {
         x->opn[in][e->port & 1][r] = (uint8_t)val;
-        if (e->chip == VC_YM2203 && e->port == 0 && r >= 0x2D && r <= 0x2F) {   /* the address alone selects it */
+        if ((e->chip == VC_YM2203 || e->chip == VC_YM2608) && e->port == 0 && r >= 0x2D && r <= 0x2F) {   /* the address alone selects it */
             if (r == 0x2D) x->opn_pre[in] = 0;
             else if (r == 0x2F) x->opn_pre[in] = 2;
             else if (!x->opn_pre[in]) x->opn_pre[in] = 3;
@@ -360,6 +799,8 @@ static void on_write(Ctx *x, const VgmEvent *e)
             if (i >= 0) x->st[i].dirty = 1;
         }
         if (e->chip == VC_YM2610 && e->port == 0 && r == 0x11) mark_pan(x, VC_YM2610, in, 15);
+        if (e->chip == VC_YM2608 && e->port == 1 && r <= 0x10) opna_adpcm_write(x, in, r, val);
+        if (e->chip == VC_YM2608 && e->port == 0 && r == 0x10 && !(val & 0x80) && (val & 0x3F)) x->opna_rhythm = 1;
         if (e->chip == VC_YM2610 && e->port == 0 && r == 0x10) {       /* ADPCM-B control */
             int i = chan_index(x, VC_YM2610, in, 15);
             if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = (val & 0x80) ? 1 : -1; }
@@ -464,6 +905,30 @@ static void on_write(Ctx *x, const VgmEvent *e)
         case 3: { int c; for (c = 0; c < 5; c++) if (((val ^ x->scc_key[in]) >> c) & 1) mark(x, VC_K051649, in, c, (val >> c) & 1); x->scc_key[in] = (uint8_t)val; } break;
         }
         break;
+    case VC_NAMCOWSG:
+        if (e->port == 0 && r < 64) {
+            x->wsg[in][r] = (uint8_t)val;
+            if ((r & 7) < 6) mark(x, VC_NAMCOWSG, in, r >> 3, 0);      /* the phase: a run of speech may start */
+        } else if (e->port == 1 && r < 256) {
+            int c;
+            x->wsg_wave[in][r] = (uint8_t)(val & 15);       /* the voices playing that wave change sound */
+            for (c = 0; c < 8; c++) if (x->key[VC_NAMCOWSG][in][c] && (x->wsg[in][c * 8] & 7) == (r >> 5)) mark(x, VC_NAMCOWSG, in, c, 0);
+        } else if (e->port == 2 && r == 0) {
+            int c;
+            x->wsg_off[in] = !(val & 1);
+            for (c = 0; c < 8; c++) if (x->key[VC_NAMCOWSG][in][c]) mark(x, VC_NAMCOWSG, in, c, 0);
+        }
+        break;
+    case VC_NAMCO52XX:                  /* a command starts a sample (0 does nothing) */
+        if (e->port == 0 && r == 0 && (val & 15)) { x->n52_cmd[in] = (uint8_t)(val & 15); mark(x, VC_NAMCO52XX, in, 0, 1); }
+        break;
+    case VC_NAMCO54XX:                  /* a type starts a sound, or stops */
+        if (e->port == 0 && r < 3) {
+            x->n54_snd[in][r] = (uint8_t)val;
+            if (val) mark(x, VC_NAMCO54XX, in, (int)r, 1);
+            else { int i = x->key[VC_NAMCO54XX][in][r] - 1; if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; } }
+        }
+        break;
     case VC_OKIM6295:
         if (r == 0) {
             if (x->oki_phrase[in]) {
@@ -543,6 +1008,21 @@ static void on_write(Ctx *x, const VgmEvent *e)
             } else if (r == 0x18 && ((old ^ val) & 15)) { int c; for (c = 0; c < 3; c++) mark(x, VC_SID, in, c, 0); }
         }
         break;
+    case VC_GAMEBOY: {
+        void *g = gb_at(x, in, e->time);
+        int c;
+        if (!g || r >= 0x30) break;
+        gbapu_write(g, r, (int)val);
+        if (r == 0x15 && (val & 0x44)) x->gb51[in] = (uint8_t)val;
+        if (r < 0x14) {
+            c = r / 5;
+            if (r % 5 == 4 && (val & 0x80)) mark(x, VC_GAMEBOY, in, c, 1);
+            else if (x->key[VC_GAMEBOY][in][c]) mark(x, VC_GAMEBOY, in, c, 0);
+        } else if (r < 0x17) {                      /* NR50, NR51, NR52 */
+            for (c = 0; c < 4; c++) if (x->key[VC_GAMEBOY][in][c]) { mark(x, VC_GAMEBOY, in, c, 0); mark_pan(x, VC_GAMEBOY, in, c); }
+        } else if (r >= 0x20 && x->key[VC_GAMEBOY][in][2]) mark(x, VC_GAMEBOY, in, 2, 0);
+        break;
+    }
     case VC_K007232: {
         uint8_t old;
         int k;
@@ -574,6 +1054,84 @@ static void on_write(Ctx *x, const VgmEvent *e)
         }
         break;
     }
+    case VC_NES: {
+        void *a = nes_at(x, in, e->time);
+        NesVoice d0, d1;
+        int c;
+        if (!a) break;
+        ila_nes_voice(a, r == 0x0B ? 2 : 4, &d0);
+        ila_nes_write(a, r, (int)val);
+        if (r < 0x0C && (r & 3) >= 2) x->nes_pw[in][r / 4] = 1;
+        else if (r == 0x22 || r == 0x23) x->nes_pw[in][5] = 1;
+        if (r == 0x0B) {
+            /* the triangle: $400B reloads its counters but never restarts the wave, and some drivers (Sunsoft) write it
+             * every frame, moving the pitch a semitone at a time: a new note only when it was silent. A sounding
+             * triangle that changes pitch is a pitch change of the same note (a new note restarts the wave: a click every
+             * frame, heard as noise in Journey to Silius and Gimmick!) */
+            mark(x, VC_NES, in, 2, !d0.on);
+        } else if (r < 0x10) mark(x, VC_NES, in, r / 4, (r & 3) == 3);  /* the period's high byte: a new note */
+        else if (r < 0x14) mark(x, VC_NES, in, 4, 0);
+        else if (r == 0x15 || r == 0x17) {
+            ila_nes_voice(a, 4, &d1);
+            for (c = 0; c < 6; c++) if (x->key[VC_NES][in][c]) mark(x, VC_NES, in, c, 0);
+            if (r == 0x15 && (val & 0x10) && !d0.vol && d1.vol) mark(x, VC_NES, in, 4, 1);   /* the DMC starts a sample */
+        } else if (r >= 0x20 && x->v->clkflag[VC_NES] & 1) mark(x, VC_NES, in, 5, 0);
+        break;
+    }
+    case VC_HUC6280: {
+        /* port 0x10 + n: a DAC stream's write to voice n */
+        int c = e->port >= 0x10 ? e->port - 0x10 : x->hu_sel[in], k = r & 15;
+        uint8_t old;
+        if (k == 0) { x->hu_sel[in] = (uint8_t)(val & 7); break; }
+        if (k == 1) { x->hu_mbal[in] = (uint8_t)val; for (c = 0; c < 14; c++) mark_pan(x, VC_HUC6280, in, c); for (c = 0; c < 6; c++) hu_mark_level(x, in, c, e->time); break; }
+        if (k == 8 || k == 9) {
+            if (k == 9 && (((val & 0x80) && !(x->hu_lfo_c[in] & 0x80)) || ((val & 3) && !(x->hu_lfo_c[in] & 3)))) x->hu_lfo_t0[in] = e->time;
+            if (k == 8) x->hu_lfo_f[in] = (uint8_t)val; else x->hu_lfo_c[in] = (uint8_t)val;
+            if (hu_lfo_on(x, in)) x->env_used = 1;
+            if (x->key[VC_HUC6280][in][0]) mark(x, VC_HUC6280, in, 0, 0);
+            if (x->key[VC_HUC6280][in][1]) mark(x, VC_HUC6280, in, 1, 0);
+            break;
+        }
+        if (c >= 6 || k > 7) break;
+        switch (k) {
+        case 2: case 3:
+            x->hu_freq[in][c] = (uint16_t)(k == 2 ? (x->hu_freq[in][c] & 0xF00) | val : (x->hu_freq[in][c] & 0xFF) | ((val & 15) << 8));
+            mark(x, VC_HUC6280, in, c, 0);
+            break;
+        case 4:
+            old = x->hu_ctl[in][c];
+            if ((old & 0x40) && !(val & 0x40)) x->hu_idx[in][c] = 0;
+            x->hu_ctl[in][c] = (uint8_t)val;
+            /* DDA: switched on again (a new sound), switched off, or a new volume while one sounds */
+            if ((x->hu_run[in][c].on || x->hu_run[in][c].quiet) && ((!(old & 0x80) && (val & 0x80)) || (val & 0xC0) != 0xC0)) {
+                dda_end(x, in, c);
+                x->hu_run[in][c].quiet = 0;
+            } else if (x->hu_run[in][c].on && (val & 31) != (old & 31)) hu_mark_level(x, in, c, e->time);
+            if (!(val & 0x40) || x->key[VC_HUC6280][in][c]) mark(x, VC_HUC6280, in, c, !(old & 0x80) && (val & 0x80));
+            if (c >= 4 && (x->hu_noise[in][c] & 0x80)) mark(x, VC_HUC6280, in, 8 + c, !(old & 0x80) && (val & 0x80));
+            break;
+        case 5:
+            x->hu_bal[in][c] = (uint8_t)val;
+            mark_pan(x, VC_HUC6280, in, c); mark_pan(x, VC_HUC6280, in, 6 + c);
+            if (c >= 4) mark_pan(x, VC_HUC6280, in, 8 + c);
+            hu_mark_level(x, in, c, e->time);
+            break;
+        case 6:
+            if (x->hu_ctl[in][c] & 0x40) { dda_write(x, in, c, (uint8_t)(val & 31), e->time); break; }
+            x->hu_wave[in][c][x->hu_idx[in][c] & 31] = (uint8_t)(val & 31);
+            if (!(x->hu_ctl[in][c] & 0x80)) x->hu_idx[in][c] = (uint8_t)((x->hu_idx[in][c] + 1) & 31);
+            if (x->key[VC_HUC6280][in][c]) mark(x, VC_HUC6280, in, c, 0);
+            break;
+        case 7:
+            old = x->hu_noise[in][c];
+            x->hu_noise[in][c] = (uint8_t)val;
+            if (c < 4) break;
+            if (x->key[VC_HUC6280][in][c]) mark(x, VC_HUC6280, in, c, 0);
+            if ((val & 0x80) || x->key[VC_HUC6280][in][8 + c]) mark(x, VC_HUC6280, in, 8 + c, (val & 0x80) && !(old & 0x80));
+            break;
+        }
+        break;
+    }
     case VC_QSOUND:
         if (r < 0x80) {
             int c = r >> 3;
@@ -587,6 +1145,7 @@ static void on_write(Ctx *x, const VgmEvent *e)
             }
         } else if (r < 0x100) { x->qs_reg[r] = (uint16_t)e->val; if (r < 0x90) mark_pan(x, VC_QSOUND, 0, r & 15); }
         break;
+    case VC_OKIM6258: m58_write(x, e); break;
     default: break;
     }
 }
@@ -1097,6 +1656,71 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         ev->p.clock = clock | (v->clkflag[VC_SID] & 1 ? 0x80000000u : 0);
         return 1;
     }
+    case VC_GAMEBOY: {
+        /* a pulse or the wave voice: an SCC wave of 32 steps at the SCC's own clock (its 12-bit period reaches down to
+         * 27 Hz, the wave voice's lowest notes; the patch is in tune to 8 cents up to 1 kHz); its volume: the envelope,
+         * or the wave voice's level */
+        void *g = gb_at(x, in, x->now);
+        const uint8_t *R;
+        GbVoice gv;
+        int nr51, side;
+        if (!g || c > 2) return 0;
+        R = gbapu_regs(g);
+        gbapu_voice(g, c, &gv);
+        nr51 = R[0x15]; side = ((nr51 >> c) | (nr51 >> (4 + c))) & 1;
+        chippatch_default(&ev->p, CHIP_K051649);
+        ev->hz = (clock ? clock : 4194304) / ((c < 2 ? 32.0 : 64.0) * (2048 - gv.freq));
+        if (c < 2) ev->vol = (int)(64.0 * gv.vol / 15.0 + 0.5);
+        else ev->vol = gv.vol ? 64 >> (gv.vol - 1) : 0;
+        ev->audible = gv.on && gv.dac && side && (ev->vol > 0 || (c < 2 && gv.env_up && gv.env_pace)) && gv.freq < 2047;
+        gb_wave(R, &gv, c, ev->p.u.wave.wave);
+        ev->p.volume = 15;
+        return 1;
+    }
+    case VC_NES: {
+        void *a = nes_at(x, in, x->now);
+        NesVoice nv;
+        if (!a) return 0;
+        ila_nes_voice(a, c, &nv);
+        chippatch_default(&ev->p, CHIP_K051649);
+        ev->p.volume = 15;
+        ev->hz = nv.hz;
+        ev->audible = nv.on;
+        if (c < 2) {                    /* a pulse: duty 12.5, 25, 50, 75% = 4, 8, 16, 24 of 32 steps high */
+            static const uint8_t high[4] = { 4, 8, 16, 24 };
+            for (k = 0; k < 32; k++) ev->p.u.wave.wave[k] = (int8_t)(k < high[nv.duty & 3] ? 127 : -127);
+            ev->vol = (nv.vol * 64 + 7) / 15;
+        } else if (c == 2) {            /* the triangle's 32 steps of 4 bits; no volume: its level is the track's */
+            for (k = 0; k < 32; k++) { int l = k < 16 ? 15 - k : k - 16; ev->p.u.wave.wave[k] = (int8_t)((l * 2 - 15) * 254 / 30); }
+            ev->vol = 64;
+        } else if (c == 5) {            /* FDS: 64 steps of 6 bits, two by two; its gain and master volume */
+            static const uint8_t mv[4] = { 30, 20, 15, 12 };
+            for (k = 0; k < 32; k++) ev->p.u.wave.wave[k] = (int8_t)((nv.wave[2 * k] + nv.wave[2 * k + 1] - 63) * 2);
+            ev->vol = (nv.vol * 64 * mv[nv.duty & 3] + 480) / (32 * 30);
+            ev->p.u.wave.lp_hz = 2000;      /* the FDS's own low-pass (about 2 kHz, one pole), as the chip plays it */
+            if (!ev->vol) ev->audible = 0;
+        } else return 0;
+        return 1;                       /* the patch's clock stays the K051649's: the note's pitch is hz */
+    }
+    case VC_HUC6280: {
+        /* a voice's wave as an SCC patch: the SCC at its usual clock has the HuC6280's periods (period - 1) */
+        int ctl = x->hu_ctl[in][c], n = x->hu_freq[in][c] ? x->hu_freq[in][c] : 4096, i;
+        chippatch_default(&ev->p, CHIP_K051649);
+        ev->audible = (ctl & 0x80) && !(ctl & 0x40) && (ctl & 31) && !(c >= 4 && (x->hu_noise[in][c] & 0x80)) && !(c == 1 && hu_lfo_on(x, in));
+        if (c == 0 && hu_lfo_on(x, in)) {
+            /* the LFO: channel 2's wave, a step every frequency2 x reg8 clocks, added to the frequency */
+            int n1 = x->hu_freq[in][1] ? x->hu_freq[in][1] : 4096, lf = x->hu_lfo_f[in] ? x->hu_lfo_f[in] : 1;
+            double steps = (double)(x->now - x->hu_lfo_t0[in]) * (clock / 44100.0) / ((double)n1 * lf);
+            int k = (int)((uint32_t)steps & 31);
+            n += (x->hu_wave[in][1][k] - 16) << (((x->hu_lfo_c[in] & 3) - 1) * 2);
+            if (n < 1) n = 1;
+        }
+        ev->hz = clock / (32.0 * n);
+        ev->vol = hu_vol(x, in, c, ctl & 31);
+        for (i = 0; i < 32; i++) ev->p.u.wave.wave[i] = (int8_t)((x->hu_wave[in][c][i] * 255 + 15) / 31 - 128);
+        ev->p.volume = 15;
+        return 1;                                           /* the SCC's own clock: no ev->p.clock */
+    }
     case VC_K051649: {
         int per = x->scc_per[in][c];
         chippatch_default(&ev->p, CHIP_K051649);
@@ -1104,6 +1728,17 @@ static int eval_channel(Ctx *x, int ci, Eval *ev)
         ev->hz = clock / (16.0 * (per + 1));
         ev->vol = (int)(64.0 * x->scc_vol[in][c] / 15.0 + 0.5);
         memcpy(ev->p.u.wave.wave, x->scc_wave[in][c], 32);
+        ev->p.volume = 15;
+        break;
+    }
+    case VC_NAMCOWSG: {             /* a voice = its 32-step wave, the frequency and the volume (no key on: audible = sounding) */
+        const uint8_t *R = x->wsg[in] + c * 8, *w = x->wsg_wave[in] + (R[0] & 7) * 32;
+        uint32_t f = R[2] | ((uint32_t)R[3] << 8) | ((uint32_t)(R[4] & 15) << 16);
+        chippatch_default(&ev->p, CHIP_NAMCO_WSG);
+        ev->audible = !x->wsg_off[in] && (R[1] & 15) && f;
+        ev->hz = clock * (double)f / 1048576.0;
+        ev->vol = (int)(64.0 * (R[1] & 15) / 15.0 + 0.5);
+        for (k = 0; k < 32; k++) ev->p.u.wave.wave[k] = (int8_t)(w[k] * 16 - 128);
         ev->p.volume = 15;
         break;
     }
@@ -1337,6 +1972,12 @@ static uint32_t smp_rate_for(const Sample *sm, uint32_t rate, uint32_t max)
 }
 
 /* does a sound (rendered at 44100 Hz) lose a tenth or more of its energy at this rate? Hi-hats, cymbals, noise */
+#define WAVE_HOLD_MS 160
+static int wave_cycle(const Instrument *in)
+{
+    return (in->patch.chip == CHIP_K051649 || in->patch.chip == CHIP_NAMCO_WSG) && !in->patch.macro.len;
+}
+
 static int smp_needs_more(const Sample *sm, uint32_t rate)
 {
     double tot, hi = 0;
@@ -1547,7 +2188,7 @@ static void limit_patches(Ctx *x, const int *chan_track, int lim)
     for (i = 0; i < (uint32_t)x->nnotes; i++) if (x->notes[i].ins >= 0) x->notes[i].ins = to[x->notes[i].ins];
 }
 
-static int find_patch(Ctx *x, const ChipPatch *p)
+static int find_patch(Ctx *x, const ChipPatch *p, VgmChip from)
 {
     int i;
     for (i = 0; i < x->npat; i++)
@@ -1558,7 +2199,7 @@ static int find_patch(Ctx *x, const ChipPatch *p)
          * rather than leaving its note out */
         int best = -1;
         double bd = 0;
-        if (p->chip != CHIP_SID) return -1;
+        if (p->chip != CHIP_SID && p->chip != CHIP_K051649) return -1;     /* a wave: the nearest wave */
         for (i = 0; i < x->npat; i++) {
             double d = patch_dist(&x->pat[i], p);
             if (d >= 0 && (best < 0 || d < bd)) { best = i; bd = d; }
@@ -1566,7 +2207,8 @@ static int find_patch(Ctx *x, const ChipPatch *p)
         return best;
     }
     x->pat[x->npat] = *p;
-    snprintf(x->pat[x->npat].name, sizeof(x->pat[0].name), "%s %d", chip_info(p->chip)->name, x->npat + 1);
+    /* named after the VGM's chip: the NES, Game Boy and PC Engine voices are SCC waves inside, not an SCC */
+    snprintf(x->pat[x->npat].name, sizeof(x->pat[0].name), "%s %d", p->chip == CHIP_K051649 ? vgm_chip_name(from) : chip_info(p->chip)->name, x->npat + 1);
     return x->npat++;
 }
 
@@ -1605,13 +2247,24 @@ static void end_note(Ctx *x, int ci, uint32_t t)
     s->on = 0; s->note = -1;
 }
 
+/* NES: a note a couple of milliseconds old, still the last one, is the driver writing the volume before the period
+ * (the log puts them a sample apart): the new note takes its place and its start */
+static uint32_t nes_glitch(Ctx *x, int ci, uint32_t t)
+{
+    ChState *s = &x->st[ci];
+    if (x->info[ci].chip != VC_NES || !s->on || s->note < 0 || s->note != x->nnotes - 1 || t - x->notes[s->note].t0 >= 90) return t;
+    x->nnotes--; x->info[ci].notes--; s->on = 0;
+    return x->notes[x->nnotes].t0;
+}
+
 static void start_note(Ctx *x, int ci, uint32_t t, const Eval *ev)
 {
     ChState *s = &x->st[ci];
     Note *n;
     int pi;
+    t = nes_glitch(x, ci, t);
     end_note(x, ci, t);
-    pi = find_patch(x, &ev->p);
+    pi = find_patch(x, &ev->p, x->info[ci].chip);
     if (pi < 0) return;
     if (x->nnotes == x->capnotes) {
         int nc = x->capnotes ? x->capnotes * 2 : 1024;
@@ -1658,7 +2311,7 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
         if (c == 6) c = 5;                                                       /* YM2612 DAC: channel 6's */
         if (c < 6) bits = x->opn[in][c / 3][0xB4 + c % 3] >> 6;
         else if (c < 15) bits = x->opn[in][1][0x08 + c - 9] >> 6;
-        else bits = x->opn[in][0][0x11] >> 6;
+        else bits = ch->chip == VC_YM2608 ? x->opn[in][1][0x01] >> 6 : x->opn[in][0][0x11] >> 6;
         *l = bits & 2 ? 64 : 0; *r = bits & 1 ? 64 : 0;
         break;
     case VC_YM3812: case VC_YM3526:                                              /* an OPL3 bank */
@@ -1680,6 +2333,23 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
     case VC_K007232:
         *l = x->k7[in][0x10 + c * 2] * 64 / 255.0; *r = x->k7[in][0x11 + c * 2] * 64 / 255.0;
         break;
+    case VC_GAMEBOY:                     /* NR51 sends a voice to a side, NR50 is that side's volume (1-8 eighths) */
+        if (x->gb[in]) {
+            const uint8_t *R = gbapu_regs(x->gb[in]);
+            int nr51 = c == 2 && x->gbrun_on[in] ? x->gb51[in] : R[0x15];    /* a run: the driver mutes it while it writes */
+            *l = (nr51 >> (4 + c)) & 1 ? 8.0 * (((R[0x14] >> 4) & 7) + 1) : 0;
+            *r = (nr51 >> c) & 1 ? 8.0 * ((R[0x14] & 7) + 1) : 0;
+        }
+        break;
+    case VC_HUC6280: {                   /* the two balances, less what they take from both sides (in hu_vol) */
+        int v = c >= 12 ? c - 8 : c >= 6 ? c - 6 : c, al, ar, m;
+        hu_sides(x, in, v, &al, &ar);
+        m = al < ar ? al : ar;
+        if (m >= 31) break;
+        *l = al < 31 ? 64.0 * ila_exp2(-(al - m) * 1.5 / 6.0206) : 0;
+        *r = ar < 31 ? 64.0 * ila_exp2(-(ar - m) * 1.5 / 6.0206) : 0;
+        break;
+    }
     case VC_YMF278B: {                   /* 0-7: right side down 3 dB a step (7: right off), 9-15: the left, 8: off */
         int pan = x->opl4[in][0x68 + c] & 15;
         double dl = pan >= 9 ? (pan == 9 ? 96 : (16 - pan) * 3.0) : 0, dr = pan >= 1 && pan <= 7 ? (pan == 7 ? 96 : pan * 3.0) : 0;
@@ -1687,6 +2357,9 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
         *l = 64.0 * ila_exp2(-dl / 6.0206); *r = 64.0 * ila_exp2(-dr / 6.0206);
         break;
     }
+    case VC_OKIM6258:                    /* bit 1 the left side off, bit 0 the right (the X68000's PPI port) */
+        *l = x->m58[in].pan & 2 ? 0 : 64; *r = x->m58[in].pan & 1 ? 0 : 64;
+        break;
     case VC_QSOUND: {                    /* a constant power pan of 33 places; the second table is the same without effect */
         static const uint8_t lv[33] = { 91, 90, 90, 90, 89, 88, 87, 85, 84, 82, 80, 78, 75, 73, 70, 67, 64,
                                         61, 57, 54, 50, 47, 43, 39, 35, 30, 26, 22, 18, 13, 9, 4, 0 };
@@ -1768,11 +2441,15 @@ static int pan_setup(Ctx *x, int8_t *p0, uint8_t *gain)
 /* ------------------------------------------------------------------ */
 /* PCM                                                                  */
 /* ------------------------------------------------------------------ */
+/* the Namco 52XX's table: entry k = byte k and byte k + 16; sample n runs from entry n - 1 to entry n (chip_pcm.c) */
+static uint32_t n52_entry(const ChipRom *r, int k) { return chiprom_rd(r, (uint32_t)k) | ((uint32_t)chiprom_rd(r, (uint32_t)k + 16) << 8); }
+
 static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_Y8950 || c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND || c->chip == VC_K007232 ||
-           c->chip == VC_YMF278B ||
-           (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) ||
+           c->chip == VC_YMF278B || c->chip == VC_OKIM6258 || (c->chip == VC_GAMEBOY && c->ch == 3) || (c->chip == VC_NES && (c->ch == 3 || c->ch == 4)) ||
+           (c->chip == VC_HUC6280 && c->ch >= 6) || c->chip == VC_NAMCO52XX || c->chip == VC_NAMCO54XX ||
+           (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) || (c->chip == VC_YM2608 && c->ch == 15) ||
            (IS_OPL(c->chip) && c->ch > 9);        /* the bass drum is an FM voice */
 }
 
@@ -1799,6 +2476,7 @@ static void start_pcm(Ctx *x, int ci, uint32_t t, int si, double rate, int vol)
 {
     ChState *s = &x->st[ci];
     Note *n;
+    t = nes_glitch(x, ci, t);
     end_note(x, ci, t);
     if (si < 0) return;
     if (x->nnotes == x->capnotes) {
@@ -1826,6 +2504,219 @@ static void pcm_vol(Ctx *x, int ci, uint32_t t, int nv)
     if (!st->on || st->note < 0) return;
     if (t - x->notes[st->note].t0 < 4410) { x->notes[st->note].vol = (int8_t)nv; st->vol = nv; return; }
     if (vol_moved(nv, st->vol)) add_vol(x, ci, t, nv);
+}
+
+/* ------------------------------------------------------------------ */
+/* samples from the bytes a chip was fed: OKIM6258, DAC streams         */
+/* ------------------------------------------------------------------ */
+static int cap_put(Ctx *x, uint8_t b)
+{
+    if (x->ncap == x->ccap) {
+        uint32_t nc = x->ccap ? x->ccap * 2 : 65536;
+        uint8_t *nb = (uint8_t *)realloc(x->cap, nc);
+        if (!nb) return 0;
+        x->cap = nb; x->ccap = nc;
+    }
+    x->cap[x->ncap++] = b;
+    return 1;
+}
+
+/* the sample of the n bytes at start of cap: one of the same bytes, or that begins with them, or with which they
+ * begin (it becomes theirs: the longer is kept); else a new one. *drop: the bytes are another sample's already */
+static int cap_smp(Ctx *x, VgmChip chip, int inst, uint32_t start, uint32_t n, double rate, uint32_t param, int *drop)
+{
+    int i;
+    *drop = 0;
+    for (i = 0; i < x->nsmp; i++) {
+        PcmSmp *p = &x->smp[i];
+        uint32_t m = p->end - p->start;
+        if (p->chip != chip || p->inst != inst || p->param != param) continue;
+        if (memcmp(x->cap + p->start, x->cap + start, m < n ? m : n)) continue;
+        if (n > m) { p->start = start; p->end = start + n; }
+        else *drop = 1;
+        p->uses++;
+        return i;
+    }
+    return find_smp(x, chip, inst, start, start + n, ~0u, param, rate);
+}
+
+/* a note whose sample is known only at its end: what the chip plays from t, at rate */
+static void cap_note(Ctx *x, int ci, uint32_t t, double rate)
+{
+    ChState *s = &x->st[ci];
+    Note *n;
+    end_note(x, ci, t);
+    if (x->nnotes == x->capnotes) {
+        int nc = x->capnotes ? x->capnotes * 2 : 1024;
+        Note *nn = (Note *)realloc(x->notes, nc * sizeof(Note));
+        if (!nn) return;
+        x->notes = nn; x->capnotes = nc;
+    }
+    n = &x->notes[x->nnotes];
+    n->t0 = n->t1 = t; n->ins = -1; n->chan = (uint8_t)ci; n->rate = (float)rate;
+    n->lvl0 = 0; n->dly = 0; n->pan = (int8_t)s->pan; n->pg = (uint8_t)s->pg; n->rel = 0;
+    n->midi = 48; n->fp = 48; n->vol = 64;
+    s->fp = 48;
+    s->note = x->nnotes++;
+    s->on = 1; s->vol = 64; s->hz = rate;
+    x->info[ci].notes++;
+}
+
+/* its end: the sample si (its rate gives the pitch, the pitch changes since pit0 follow), or none (silent) */
+static void cap_note_end(Ctx *x, int ci, uint32_t t, int si, double rate, int pit0)
+{
+    ChState *s = &x->st[ci];
+    if (s->on && s->note >= 0) {
+        Note *n = &x->notes[s->note];
+        if (si >= 0) {
+            double d = 12.0 * ila_log2(rate / x->smp[si].rate);
+            int k;
+            n->ins = (int16_t)(-si - 1);
+            n->midi = (int16_t)(48 + (int)ila_floor(d + 0.5));
+            n->fp = (float)(48.0 + d);
+            for (k = pit0; k < x->npits; k++) if (x->pits[k].note == s->note) x->pits[k].fp += (float)d;
+        } else n->vol = 0;
+    }
+    end_note(x, ci, t);
+}
+
+static int m58_chan(Ctx *x, int in)
+{
+    int ci = chan_index(x, VC_OKIM6258, in, 0);
+    if (ci >= 0) {
+        if (x->v->dual[VC_OKIM6258]) snprintf(x->info[ci].name, sizeof(x->info[ci].name), "OKIM6258#%d", in + 1);
+        else snprintf(x->info[ci].name, sizeof(x->info[ci].name), "OKIM6258");
+    }
+    return ci;
+}
+
+static double m58_hz(const Ctx *x, int in) { return (double)ila_m58_rate(x->m58[in].clock, x->m58[in].div); }
+
+/* the phrase played: one sample for the same bytes, the note ends at t */
+static void m58_close(Ctx *x, int in, uint32_t t)
+{
+    int ci, si, drop;
+    if (!x->m58[in].open) return;
+    x->m58[in].open = 0;
+    ci = m58_chan(x, in);
+    if (ci < 0) return;
+    si = cap_smp(x, VC_OKIM6258, in, x->m58[in].start, x->m58[in].n, x->m58[in].rate0, SMP_CAP | x->m58[in].bits10, &drop);
+    cap_note_end(x, ci, t, si, x->m58[in].rate0, x->m58[in].pit0);
+    if (drop && x->m58[in].start + x->m58[in].n == x->ncap) x->ncap = x->m58[in].start;
+}
+
+static void m58_retune(Ctx *x, int in, uint32_t t)
+{
+    int ci = x->key[VC_OKIM6258][in][0] - 1;
+    if (x->m58[in].open && ci >= 0) add_pitch(x, ci, t, m58_hz(x, in));
+}
+
+/* the chip as the converter follows it: a phrase runs from play to stop; a play while it plays (the decoder starts
+ * again), a new start of the stream that feeds it (another sound) or 50 ms without data end it there */
+static void m58_write(Ctx *x, const VgmEvent *e)
+{
+    int in = e->inst & 1, r = e->reg, ci;
+    uint32_t val = e->val & 255, t = e->time;
+    switch (r) {
+    case 0x00:
+        if ((val & 1) || !(val & 2)) { m58_close(x, in, t); x->m58[in].play = 0; }
+        else { m58_close(x, in, t); x->m58[in].play = 1; }
+        break;
+    case 0x01: {
+        double hz = m58_hz(x, in);
+        if (!x->m58[in].play) break;
+        if (x->m58[in].open && t - x->m58[in].tlast > 2205)
+            m58_close(x, in, x->m58[in].tlast + (uint32_t)(2 * 44100.0 / (hz > 1 ? hz : 1)));
+        if (!x->m58[in].open) {
+            ci = m58_chan(x, in);
+            if (ci < 0) break;
+            pan_settle(x, ci, t);
+            cap_note(x, ci, t, hz);
+            if ((x->m58[in].pan & 3) == 3 && x->st[ci].note >= 0) { x->notes[x->st[ci].note].vol = 0; x->st[ci].vol = 0; }
+            x->m58[in].open = 1; x->m58[in].t0 = t; x->m58[in].start = x->ncap; x->m58[in].n = 0;
+            x->m58[in].rate0 = hz; x->m58[in].pit0 = x->npits;
+        }
+        if (cap_put(x, (uint8_t)val)) x->m58[in].n++;
+        x->m58[in].tlast = t;
+        break;
+    }
+    case 0x02: {                        /* both sides off: silent (the pan stays), as some drivers mute it */
+        int off = (val & 3) == 3, was = (x->m58[in].pan & 3) == 3;
+        x->m58[in].pan = (uint8_t)val;
+        if ((ci = x->key[VC_OKIM6258][in][0] - 1) >= 0) {
+            pan_settle(x, ci, t);
+            if (x->m58[in].open && off != was && x->st[ci].on) add_vol(x, ci, t, off ? 0 : 64);
+        }
+        break;
+    }
+    case 0x08: case 0x09: case 0x0A: case 0x0B:
+        x->m58[in].clkb[r - 8] = (uint8_t)val;
+        if (r == 0x0B) {
+            const uint8_t *b = x->m58[in].clkb;
+            uint32_t c = b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+            if (c) { x->m58[in].clock = c; m58_retune(x, in, t); }
+        }
+        break;
+    case 0x0C: x->m58[in].div = (uint8_t)(val & 3); m58_retune(x, in, t); break;
+    default: break;
+    }
+}
+
+/* a YM2612 DAC fed by a stream: a run of bytes (until 50 ms without one, or a new start of the stream) is a sample */
+static void sdac_finish(Ctx *x)
+{
+    int ci, si, drop;
+    double rate;
+    if (!x->sdac_on) return;
+    x->sdac_on = 0;
+    if (x->sdac_n < 16 || x->sdac_last <= x->sdac_t0) { if (x->sdac_start + x->sdac_n == x->ncap) x->ncap = x->sdac_start; return; }
+    rate = (x->sdac_n - 1) * 44100.0 / (double)(x->sdac_last - x->sdac_t0);
+    ci = chan_index(x, VC_YM2612, 0, 6);
+    if (ci < 0) return;
+    snprintf(x->info[ci].name, sizeof(x->info[ci].name), "YM2612 DAC");
+    if (x->st[ci].pdirty) pan_settle(x, ci, x->sdac_t0);
+    si = cap_smp(x, VC_YM2612, 0, x->sdac_start, x->sdac_n, rate, SMP_CAP, &drop);
+    if (si >= 0) {
+        start_pcm(x, ci, x->sdac_t0, si, rate, 64);
+        end_note(x, ci, x->sdac_last + (uint32_t)(44100.0 / rate));
+    }
+    if (drop && x->sdac_start + x->sdac_n == x->ncap) x->ncap = x->sdac_start;
+}
+
+static void sdac_byte(Ctx *x, uint32_t t, uint8_t b)
+{
+    if (x->sdac_on && t - x->sdac_last > 2205) sdac_finish(x);
+    if (!x->sdac_on) { x->sdac_on = 1; x->sdac_start = x->ncap; x->sdac_n = 0; x->sdac_t0 = t; }
+    if (cap_put(x, b)) x->sdac_n++;
+    x->sdac_last = t;
+}
+
+/* the stream writes before 'until', as the file's own writes */
+static void stream_writes(Ctx *x, uint32_t until)
+{
+    VgmStreamWrite w;
+    while (vgm_streams_next(x->ss, until, &w)) {
+        VgmEvent e;
+        if (w.chip == VC_YM2612 && w.reg == 0x2A && !(w.ch & 1)) { if (!w.inst) sdac_byte(x, w.time, w.val); continue; }
+        vgm_stream_event(&w, &e);
+        on_write(x, &e);
+    }
+}
+
+/* a stream command: which streams feed the OKIM6258 or the YM2612 DAC, and where a new one starts */
+static void stream_command(Ctx *x, const VgmEvent *e)
+{
+    const uint8_t *r = vgm_raw(x->v, e);
+    int f;
+    if (e->op == 0x90) {
+        int tt = r[2] & 0x7F;
+        x->s_feed[r[1]] = (uint8_t)(tt == 0x17 ? 1 + (r[2] >> 7) : tt == 0x02 && !(r[2] >> 7) && r[3] == 0 && r[4] == 0x2A ? 3 : 0);
+        return;
+    }
+    if (e->op != 0x93 && e->op != 0x95) return;
+    f = x->s_feed[r[1]];
+    if (f == 1 || f == 2) m58_close(x, f - 1, e->time);
+    else if (f == 3) sdac_finish(x);
 }
 
 /* the YMF278B's memory: ROM, then RAM from 2 MB (see chip_ymfm.cpp) */
@@ -1930,6 +2821,30 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         vol = tl_to_vol(tl, 0.75);
         break;
     }
+    case VC_NAMCO52XX: {                /* one sample per sample number, as the chip plays it (chip_pcm.c) */
+        uint32_t a, b;
+        int n = x->n52_cmd[in];
+        if (!st->keyon || !n) return;
+        a = n52_entry(&x->rom_n52[in], n - 1); b = n52_entry(&x->rom_n52[in], n);
+        if (b <= a) b = x->rom_n52[in].size;
+        rate = 44100;
+        if (b > a) si = find_smp(x, VC_NAMCO52XX, in, a, b, ~0u, (uint32_t)n, rate);
+        break;
+    }
+    case VC_NAMCO54XX: {                /* one sample per recorded sound */
+        const ChipRom *r = &x->rom_n54[in];
+        uint32_t n = x->n54_snd[in][c], count = chiprom_rd(r, 0) | ((uint32_t)chiprom_rd(r, 1) << 8), at;
+        if (!st->keyon || !n || n > count) return;
+        at = 4 + 8 * (n - 1);
+        rate = chiprom_rd(r, 2) | ((uint32_t)chiprom_rd(r, 3) << 8);
+        if (rate <= 0) rate = 44100;
+        {
+            uint32_t off = chiprom_rd(r, at) | ((uint32_t)chiprom_rd(r, at + 1) << 8) | ((uint32_t)chiprom_rd(r, at + 2) << 16) | ((uint32_t)chiprom_rd(r, at + 3) << 24);
+            uint32_t len = chiprom_rd(r, at + 4) | ((uint32_t)chiprom_rd(r, at + 5) << 8) | ((uint32_t)chiprom_rd(r, at + 6) << 16) | ((uint32_t)chiprom_rd(r, at + 7) << 24);
+            if (len) si = find_smp(x, VC_NAMCO54XX, in, off, off + len, ~0u, n, rate);
+        }
+        break;
+    }
     case VC_OKIM6295: {
         int ph = x->oki_pending[in][c], k;
         static const int8_t att_db[16] = { 0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45 };
@@ -2003,6 +2918,25 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         if (b > a) si = find_smp(x, VC_K007232, in, a, b, lp, lp, rate);
         break;
     }
+    case VC_HUC6280: {
+        /* noise (channels 13 and 14 are the noise of voices 5 and 6): a sample of the chip's noise per frequency; the
+         * DDA's notes are made by dda_end */
+        int vc = c - 8, ctl, nz;
+        if (c < 12) { st->keyon = 0; return; }
+        ctl = x->hu_ctl[in][vc]; nz = x->hu_noise[in][vc];
+        vol = hu_vol(x, in, vc, ctl & 31);
+        if (!(ctl & 0x80) || !(nz & 0x80) || !vol) { if (st->on) end_note(x, ci, t); st->keyon = 0; return; }
+        if (st->on && st->note >= 0 && st->keyon <= 0 && x->notes[st->note].ins < 0 &&
+            x->smp[-x->notes[st->note].ins - 1].param == (uint32_t)(0x4E00 | (nz & 31))) {
+            if (t - x->notes[st->note].t0 < 88) { x->notes[st->note].vol = (int8_t)vol; st->vol = vol; }
+            else if (vol_moved(vol, st->vol)) add_vol(x, ci, t, vol);
+            st->keyon = 0;
+            return;
+        }
+        rate = 44100;
+        si = find_smp(x, VC_HUC6280, in, (uint32_t)(nz & 31), (uint32_t)(nz & 31) + 1, 0, (uint32_t)(0x4E00 | (nz & 31)), rate);
+        break;
+    }
     case VC_YMF278B: {
         const uint8_t *R = x->opl4[in];
         int oct = R[0x38 + c] >> 4, tl = R[0x50 + c] >> 1;
@@ -2024,6 +2958,56 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
             x->smp[si].regs[0] = R[0x02]; x->smp[si].regs[1] = (uint8_t)wn; x->smp[si].regs[2] = (uint8_t)(wn >> 8);
             x->smp[si].regs[3] = R[0x38 + c]; x->smp[si].regs[4] = R[0x20 + c];
         }
+        break;
+    }
+    case VC_GAMEBOY: {
+        /* the noise: the chip's own sound of each NR43 setting at volume 15, looped; the envelope as volumes */
+        void *g = gb_at(x, in, t);
+        GbVoice gv;
+        int nr51, audible;
+        if (!g) return;
+        gbapu_voice(g, 3, &gv);
+        nr51 = gbapu_regs(g)[0x15];
+        audible = gv.on && gv.dac && ((nr51 >> 3) | (nr51 >> 7)) & 1 && (gv.vol || (gv.env_up && gv.env_pace));
+        vol = (int)(64.0 * gv.vol / 15.0 + 0.5);
+        if (!audible) { st->keyon = 0; if (st->on) end_note(x, ci, t); return; }
+        if (st->keyon != 1 && st->on && st->note >= 0 && x->notes[st->note].ins < 0 &&
+            x->smp[-x->notes[st->note].ins - 1].param == gv.nr43) {
+            if (vol_moved(vol, st->vol)) add_vol(x, ci, t, vol);
+            return;
+        }
+        rate = 44100;
+        si = find_smp(x, VC_GAMEBOY, in, gv.nr43, gv.nr43 + 1u, 0, gv.nr43, rate);
+        break;
+    }
+    case VC_NES: {
+        void *a = nes_at(x, in, t);
+        NesVoice nv;
+        uint32_t key;
+        int cur = st->on && st->note >= 0 && x->notes[st->note].ins < 0 ? -x->notes[st->note].ins - 1 : -1;
+        if (!a) return;
+        ila_nes_voice(a, c, &nv);
+        if (!nv.on) { if (st->on) end_note(x, ci, t); st->keyon = 0; return; }
+        if (c == 3) {                   /* noise: a sample of the chip's for each period and mode, its envelope as volumes */
+            key = 0x10000u | (uint32_t)(nv.duty | nv.mode << 4);
+            vol = (nv.vol * 64 + 7) / 15;
+            if (st->keyon != 1 && cur >= 0 && x->smp[cur].start == key) {
+                if (vol_moved(vol, st->vol) || (!vol) != (!st->vol)) add_vol(x, ci, t, vol);
+                return;
+            }
+            rate = nes_noise_rate(v->clock[VC_NES], nv.duty, nv.mode);
+            si = find_smp(x, VC_NES, in, key, key + 1, key, (uint32_t)nv.mode, rate);
+            break;
+        }
+        /* DMC: its sample decoded from the memory it plays (identified by its bytes: banks change), at its rate */
+        if (st->keyon != 1 && cur >= 0 && st->on) {
+            if (nv.hz > 1) add_pitch(x, ci, t, nv.hz);
+            return;
+        }
+        rate = nv.hz;
+        si = find_smp(x, VC_NES, in, nv.addr, nv.addr + nv.len, nv.mode ? nv.addr : ~0u,
+                      (nes_hash(ila_nes_mem(a), nv.addr, nv.len) & ~1u) | (nv.mode & 1), rate);   /* looped or not: two samples */
+        if (si >= 0 && x->smp[si].uses == 1) x->smp[si].regs[0] = (uint8_t)nv.level;
         break;
     }
     case VC_YM2610: {
@@ -2056,6 +3040,26 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         }
         break;
     }
+    case VC_YM2608: {                                   /* its ADPCM voice (channel 15): as the Y8950's */
+        const uint8_t *P1 = x->opn[in][1];
+        uint32_t dn = ((uint32_t)P1[0x0A] << 8) | P1[0x09];
+        double sr = opna_adpcm_rate(x, in);
+        int sh = opna_shift(P1);
+        if (c != 15) return;
+        if (!st->keyon) {
+            if (dn) add_pitch(x, ci, t, sr * dn / 65536.0);
+            pcm_vol(x, ci, t, P1[0x0B] * 64 / 255);
+            return;
+        }
+        {
+            uint32_t a = (((uint32_t)P1[0x03] << 8) | P1[0x02]) << sh, b = ((((uint32_t)P1[0x05] << 8) | P1[0x04]) + 1) << sh;
+            rate = sr * dn / 65536.0;
+            if (b > a && dn) si = find_smp(x, VC_YM2608, in, a, b, (P1[0x00] & 0x10) ? a : ~0u, (uint32_t)sh, rate);
+            if (si >= 0) x->smp[si].regs[0] = P1[0x01];
+            vol = P1[0x0B] * 64 / 255;
+        }
+        break;
+    }
     case VC_Y8950: {
         const uint8_t *R = x->y8950[in];
         uint32_t dn = ((uint32_t)R[0x11] << 8) | R[0x10];
@@ -2080,6 +3084,107 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
     }
     st->keyon = 0;
     if (si >= 0) start_pcm(x, ci, t, si, rate, vol);
+}
+
+/* a voice's volume, or a balance, changed: its wave and noise notes look again; a DDA sound being written takes it
+ * as a volume change (or, just after a silent start, as its first volume and pan) */
+static void hu_mark_level(Ctx *x, int in, int v, uint32_t t)
+{
+    struct HuRun *R = &x->hu_run[in][v];
+    if (x->key[VC_HUC6280][in][v]) mark(x, VC_HUC6280, in, v, 0);
+    if (v >= 4 && x->key[VC_HUC6280][in][8 + v]) mark(x, VC_HUC6280, in, 8 + v, 0);
+    if (R->on) {
+        int vol = hu_vol(x, in, v, x->hu_ctl[in][v] & 31), was = R->nv ? R->vv[R->nv - 1] : R->vol0, ci = x->key[VC_HUC6280][in][6 + v] - 1;
+        int pg = R->nv ? R->vp[R->nv - 1] : R->pg0;
+        if (ci < 0) return;
+        pan_settle(x, ci, t);                                        /* the pan now, and its share of the volume */
+        if (t - R->t0 < 441 && !R->nv && !R->vol0) {                 /* heard only from here */
+            R->vol0 = vol; R->pan0 = x->st[ci].pan; R->pg0 = x->st[ci].pg;
+        } else if ((vol_moved(vol, was) || x->st[ci].pg != pg) && R->nv < 48) {
+            R->vt[R->nv] = t; R->vv[R->nv] = (int8_t)vol; R->vp[R->nv++] = (uint8_t)x->st[ci].pg;
+        }
+    }
+}
+
+/* HuC6280 DDA: the values the CPU writes to a voice, one after the other, are a sound. It starts at the first write
+ * heard and ends where the writes stop (HU_GAP), where the voice holds one value (HU_QUIET: the drivers that write
+ * all the time, silence between the sounds), or where it is switched off or on again. A sound already heard, or
+ * the start of one, is that sample again; one that goes on longer than it takes its place */
+static void dda_end(Ctx *x, int in, int c)
+{
+    struct HuRun *R = &x->hu_run[in][c];
+    uint32_t kept, tl, tend, k;
+    int ci, si = -1, i;
+    double rate;
+    if (!R->on) return;
+    R->on = 0;
+    kept = R->n; tl = R->last;
+    if (R->nconst >= 8) { kept = R->n - R->nconst + 1; tl = R->tconst; }      /* the value held at the end: silence */
+    if (kept < 16 || tl <= R->t0) return;
+    rate = (kept - 1) * 44100.0 / (double)(tl - R->t0);
+    tend = tl + (uint32_t)(44100.0 / rate + 0.5);
+    ci = chan_index(x, VC_HUC6280, in, 6 + c);
+    if (ci < 0) return;
+    for (i = 0; i < x->nsmp && si < 0; i++) {
+        PcmSmp *p = &x->smp[i];
+        uint32_t m = p->end - p->start;
+        if (p->chip != VC_HUC6280 || p->param != HU_DDA || p->inst != in) continue;
+        if (rate > p->rate * 1.025 || rate < p->rate / 1.025) continue;
+        if (memcmp(x->hu_dda + p->start, R->buf, m < kept ? m : kept)) continue;
+        si = i;
+        p->uses++;
+    }
+    if (si < 0 || kept > x->smp[si].end - x->smp[si].start) {
+        /* a new sound, or a longer one: its values join the others */
+        if (x->hu_dda_len + kept > x->hu_dda_cap) {
+            uint32_t nc = (x->hu_dda_len + kept) * 2 + 65536;
+            uint8_t *nb = (uint8_t *)realloc(x->hu_dda, nc);
+            if (!nb) return;
+            x->hu_dda = nb; x->hu_dda_cap = nc;
+        }
+        memcpy(x->hu_dda + x->hu_dda_len, R->buf, kept);
+        if (si >= 0) { x->smp[si].start = x->hu_dda_len; x->smp[si].end = x->hu_dda_len + kept; }
+        else si = find_smp(x, VC_HUC6280, in, x->hu_dda_len, x->hu_dda_len + kept, ~0u, HU_DDA, rate);
+        x->hu_dda_len += kept;
+    }
+    if (si < 0) return;
+    start_pcm(x, ci, R->t0, si, rate, R->vol0);
+    if (x->st[ci].note >= 0) { x->notes[x->st[ci].note].pan = (int8_t)R->pan0; x->notes[x->st[ci].note].pg = (uint8_t)R->pg0; }
+    for (k = 0; k < (uint32_t)R->nv; k++) if (R->vt[k] < tend) {
+        int pg = x->st[ci].pg;
+        x->st[ci].pg = R->vp[k];                                     /* as it was then */
+        add_vol(x, ci, R->vt[k], R->vv[k]);
+        x->st[ci].pg = pg;
+    }
+    end_note(x, ci, tend);
+}
+
+static void dda_write(Ctx *x, int in, int c, uint8_t v, uint32_t t)
+{
+    struct HuRun *R = &x->hu_run[in][c];
+    if (R->on && t - R->last > HU_GAP) dda_end(x, in, c);
+    if (!(x->hu_ctl[in][c] & 0x80)) return;              /* not heard */
+    if (!R->on) {
+        int ci;
+        if (R->quiet && v == R->qv) return;
+        ci = chan_index(x, VC_HUC6280, in, 6 + c);
+        if (ci < 0) return;
+        R->quiet = 0;
+        R->on = 1; R->t0 = t; R->n = 0; R->nv = 0; R->nconst = 0;
+        R->vol0 = hu_vol(x, in, c, x->hu_ctl[in][c] & 31);
+        pan_settle(x, ci, t);
+        R->pan0 = x->st[ci].pan; R->pg0 = x->st[ci].pg;
+    }
+    if (R->n && v == R->prev) R->nconst++; else { R->nconst = 1; R->tconst = t; }
+    if (R->n == R->cap) {
+        uint32_t nc = R->cap ? R->cap * 2 : 4096;
+        uint8_t *nb = (uint8_t *)realloc(R->buf, nc);
+        if (!nb) return;
+        R->buf = nb; R->cap = nc;
+    }
+    R->buf[R->n++] = v;
+    R->last = t; R->prev = v;
+    if (R->nconst > 1 && t - R->tconst >= HU_QUIET) { dda_end(x, in, c); R->quiet = 1; R->qv = v; }
 }
 
 /* YM2612 DAC (0x8n stream from the PCM data bank) */
@@ -2142,9 +3247,12 @@ static void load_blocks(Ctx *x)
         case 0x82: rom = &x->rom_adpa; break;
         case 0x83: rom = &x->rom_adpb; break;
         case 0x88: rom = &x->rom_y8950[inst]; break;
+        case 0x81: rom = &x->ram_opna[inst]; break;
         case 0x8B: rom = &x->rom_oki[inst]; break;
         case 0x8F: rom = &x->rom_qs; break;
         case 0x94: rom = &x->rom_k7[inst]; break;
+        case 0xBE: rom = &x->rom_n52[inst]; break;
+        case 0xBF: rom = &x->rom_n54[inst]; break;
         case 0x84: rom = &x->rom_opl4[inst]; break;
         case 0x87: rom = &x->ram_opl4[inst]; break;
         default: break;
@@ -2175,6 +3283,7 @@ static int16_t *render_core(ChipType t, uint32_t clock, ChipRom *rom, ChipRomTyp
     chip_destroy(c);
     return mono;
 }
+static void setup_n52(ChipCore *c, const PcmSmp *p) { chip_write(c, 0, 0, p->param & 15); }
 static void setup_oki(ChipCore *c, const PcmSmp *p) { chip_write(c, 0, 0, 0x80 | (p->param & 0x7f)); chip_write(c, 0, 0, 0x10); }
 static void setup_adpa(ChipCore *c, const PcmSmp *p)
 {
@@ -2204,6 +3313,24 @@ static void setup_y8950(ChipCore *c, const PcmSmp *p)
     chip_write(c, 0, 0x10, g_adpb_delta & 255); chip_write(c, 0, 0x11, g_adpb_delta >> 8);
     chip_write(c, 0, 0x12, 0xFF);
     chip_write(c, 0, 0x07, 0xA0);                  /* play from memory */
+}
+
+/* the YM2608's ADPCM voice alone, from memory, at full level (the RAM's format from the first note, register 1) */
+static void setup_opna(ChipCore *c, const PcmSmp *p)
+{
+    int sh = p->regs[0] & 3 ? 5 : 2;
+    uint32_t a = p->start >> sh, b = (p->end >> sh) - 1;
+    chip_write(c, 1, 0x01, 0xC0 | (p->regs[0] & 3));
+    chip_write(c, 1, 0x02, a & 255); chip_write(c, 1, 0x03, a >> 8);
+    chip_write(c, 1, 0x04, b & 255); chip_write(c, 1, 0x05, b >> 8);
+    chip_write(c, 1, 0x09, g_adpb_delta & 255); chip_write(c, 1, 0x0A, g_adpb_delta >> 8);
+    chip_write(c, 1, 0x0B, 0xFF);
+    chip_write(c, 1, 0x00, 0xA0);                  /* play from memory */
+}
+static void setup_gbnoise(ChipCore *c, const PcmSmp *p)
+{
+    chip_write(c, 0, 0x16, 0x80); chip_write(c, 0, 0x14, 0x77); chip_write(c, 0, 0x15, 0x88);
+    chip_write(c, 0, 0x11, 0xF0); chip_write(c, 0, 0x12, p->param & 255); chip_write(c, 0, 0x13, 0x80);
 }
 
 static void setup_drum(ChipCore *c, const PcmSmp *p)
@@ -2260,6 +3387,78 @@ static void opl4_sample(Ctx *x, PcmSmp *p, uint32_t n)
     }
 }
 
+/* NES noise: the chip's sequence at period index pidx, full volume, averaged over each output sample (as the chip
+ * plays it at 44.1 kHz); the short mode loops whole cycles of its 93 steps, the long one half a second */
+static void nes_noise_sample(const VgmFile *v, PcmSmp *p)
+{
+    static const uint16_t per[16] = { 4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068 };
+    static const uint16_t pal[16] = { 4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778 };
+    uint32_t clock = v->clock[VC_NES], P, n, i, lfsr = 1, left;
+    int mode = (int)(p->start >> 4) & 1, pidx = (int)(p->start & 15);
+    double cps;                                 /* CPU cycles an output sample */
+    P = (clock < 1730000 ? pal : per)[pidx];
+    cps = clock / p->rate;
+    if (mode) { double k = 1; while (ila_floor(k * 93.0 * P / cps + 0.5) < 256) k++; n = (uint32_t)ila_floor(k * 93.0 * P / cps + 0.5); }
+    else { n = (uint32_t)(32767.0 * P / cps + 0.5); if (n > 22050) n = 22050; if (n < 256) n = 256; }
+    p->data = (int16_t *)malloc((size_t)n * 2);
+    if (!p->data) return;
+    {   /* a sample's worth of cycles at a time, with the fraction carried */
+        double acc = 0, t = 0, edge = 0;
+        left = P;
+        for (i = 0; i < n; i++) {
+            double end = (i + 1) * cps, hi = 0;
+            while (t < end) {
+                double nx = edge + left, upto = nx < end ? nx : end;
+                if (!(lfsr & 1)) hi += upto - t;
+                t = upto;
+                if (t >= nx) {
+                    uint32_t fb = (lfsr ^ (lfsr >> (mode ? 6 : 1))) & 1;
+                    lfsr = (lfsr >> 1) | (fb << 14);
+                    edge = nx; left = P;
+                }
+            }
+            acc = hi / cps;                     /* 0..1 of the sample high */
+            p->data[i] = (int16_t)((acc * 2 - 1) * 16000);
+        }
+    }
+    p->len = n; p->srate = (uint32_t)(p->rate + 0.5);
+    p->lstart = 0; p->llen = n;
+}
+
+/* NES DMC: the bytes it played, found again among the memory's states (the RAM blocks in the stream's order) by their
+ * hash, decoded from the output level it started at: one step of 2 a bit, held between 0 and 127; the mean taken away */
+static void nes_dmc_sample(const VgmFile *v, PcmSmp *p)
+{
+    uint8_t *ram = (uint8_t *)calloc(1, 0x8000);
+    uint32_t i, n = p->end - p->start, k, found = 0;
+    if (!ram) return;
+    for (i = 0; i < v->nev && !found; i++) {
+        int inst; uint32_t addr, len; const uint8_t *d;
+        if (v->ev[i].kind != VE_RAW || !nes_block(&v->ev[i], v, &inst, &addr, &d, &len) || inst != p->inst) continue;
+        for (k = 0; k < len; k++) if (((addr + k) & 0xFFFF) >= 0x8000) ram[((addr + k) & 0xFFFF) - 0x8000] = d[k];
+        found = (nes_hash(ram, p->start, n) & ~1u) == (p->param & ~1u);
+    }
+    if (!found) { free(ram); return; }
+    p->data = (int16_t *)malloc((size_t)n * 8 * 2);
+    if (p->data) {
+        int lv = p->regs[0];
+        double sum = 0;
+        for (i = 0; i < n * 8; i++) {
+            uint8_t b = ram[(p->start - 0x8000 + i / 8) & 0x7FFF];
+            if ((b >> (i & 7)) & 1) { if (lv <= 125) lv += 2; }
+            else if (lv >= 2) lv -= 2;
+            p->data[i] = (int16_t)lv;
+            sum += lv;
+        }
+        sum /= n * 8;
+        for (i = 0; i < n * 8; i++) p->data[i] = (int16_t)((p->data[i] - sum) * 256);
+        p->len = n * 8;
+        p->srate = (uint32_t)(p->rate + 0.5);
+        if (p->loop != ~0u) { p->lstart = 0; p->llen = p->len; }
+    }
+    free(ram);
+}
+
 static void trim_tail(PcmSmp *p)
 {
     while (p->len > 64 && p->data[p->len - 1] > -64 && p->data[p->len - 1] < 64 && !p->llen) p->len--;
@@ -2298,13 +3497,22 @@ static void extract_pcm(Ctx *x)
             p->lstart = ls; p->llen = ll;
             break;
         }
+        case VC_OKIM6258:                    /* the phrase as the chip decodes it from rest: two samples a byte */
+            if (!(p->param & SMP_CAP) || p->end > x->ncap) break;
+            p->srate = (uint32_t)(p->rate + 0.5);
+            p->data = (int16_t *)malloc((size_t)n * 4);
+            if (!p->data) break;
+            ila_m58_decode(x->cap + p->start, n, p->data, (int)(p->param & 1), p->srate);
+            p->len = n * 2;
+            break;
         case VC_SEGAPCM: case VC_QSOUND: case VC_YM2612: {
             const ChipRom *r = p->chip == VC_SEGAPCM ? &x->rom_spcm[p->inst] : &x->rom_qs;
             p->data = (int16_t *)malloc((size_t)n * 2);
             if (!p->data) break;
             for (k = 0; k < n; k++) {
                 uint32_t a = p->start + k;
-                if (p->chip == VC_YM2612) p->data[k] = (int16_t)(((a < x->dac_len ? x->dac[a] : 0x80) - 0x80) << 8);
+                if (p->chip == VC_YM2612 && (p->param & SMP_CAP)) p->data[k] = (int16_t)(((a < x->ncap ? x->cap[a] : 0x80) - 0x80) << 8);
+                else if (p->chip == VC_YM2612) p->data[k] = (int16_t)(((a < x->dac_len ? x->dac[a] : 0x80) - 0x80) << 8);
                 else if (p->chip == VC_SEGAPCM) p->data[k] = (int16_t)(((int)chiprom_rd(r, a) - 0x80) << 8);
                 else p->data[k] = (int16_t)((int8_t)chiprom_rd(r, a) << 8);
             }
@@ -2315,6 +3523,72 @@ static void extract_pcm(Ctx *x)
         }
         case VC_YMF278B:
             opl4_sample(x, p, n);
+            break;
+        case VC_NAMCO52XX:          /* the sample through the chip's core: its DAC and the board's filter */
+            p->data = render_core(CHIP_CORE_NAMCO52XX, v->clock[VC_NAMCO52XX] | ((v->clkflag[VC_NAMCO52XX] & 1) ? 0x80000000u : 0),
+                                  &x->rom_n52[p->inst], CHIPROM_MAIN, setup_n52, p, (uint32_t)((uint64_t)n * 2 * 44100 * 384 / (v->clock[VC_NAMCO52XX] ? v->clock[VC_NAMCO52XX] : 1536000)) + 2205, &p->srate);
+            p->len = p->data ? (uint32_t)((uint64_t)n * 2 * 44100 * 384 / (v->clock[VC_NAMCO52XX] ? v->clock[VC_NAMCO52XX] : 1536000)) + 2205 : 0;
+            if (p->len > p->srate * 10) p->len = p->srate * 10;
+            p->rate = p->srate;
+            break;
+        case VC_NAMCO54XX: {        /* the recorded sound as it is */
+            const ChipRom *r = &x->rom_n54[p->inst];
+            uint32_t count = chiprom_rd(r, 0) | ((uint32_t)chiprom_rd(r, 1) << 8), base = 4 + 8 * count;
+            p->data = (int16_t *)malloc((size_t)n * 2);
+            if (!p->data) break;
+            for (k = 0; k < n; k++) {
+                uint32_t q = base + 2 * (p->start + k);
+                p->data[k] = (int16_t)(chiprom_rd(r, q) | (chiprom_rd(r, q + 1) << 8));
+            }
+            p->len = n;
+            p->srate = (uint32_t)(p->rate + 0.5);
+            break;
+        }
+        case VC_NAMCOWSG:        /* a run of speech */
+            p->data = wsg_run_render(v, p->inst, p->start, p->end, p->param & 0xFF, &p->len);
+            p->srate = WSG_SRATE; p->rate = WSG_SRATE; p->lstart = 0; p->llen = 0;
+            break;
+        case VC_GAMEBOY: {       /* one second of the noise, looped whole (a 15-bit LFSR repeats far later) */
+            static ChipRom none;
+            if (p->param & 0x100) {     /* a run of streamed wave RAM */
+                p->data = gb_run_render(v, p->inst, p->start, p->end, &p->len);
+                p->srate = GB_SRATE; p->rate = GB_SRATE; p->lstart = 0; p->llen = 0;
+                break;
+            }
+            p->data = render_core(CHIP_CORE_GAMEBOY, (v->clock[VC_GAMEBOY] ? v->clock[VC_GAMEBOY] : 4194304) | ((v->clkflag[VC_GAMEBOY] & 1) ? 0x80000000u : 0),
+                                  &none, CHIPROM_MAIN, setup_gbnoise, p, 44100, &p->srate);
+            p->len = p->data ? 44100 : 0;
+            p->lstart = 0; p->llen = p->len;
+            p->rate = p->srate;
+            break;
+        }
+        case VC_NES:
+            if (p->start & 0x10000) nes_noise_sample(v, p);
+            else nes_dmc_sample(v, p);
+            break;
+        case VC_HUC6280:
+            if (p->param == HU_DDA) {                   /* the values written, at the rate they were written */
+                if (!x->hu_dda || p->end > x->hu_dda_len) break;      /* not kept: made again only by a conversion */
+                p->data = (int16_t *)malloc((size_t)n * 2);
+                if (!p->data) break;
+                for (k = 0; k < n; k++) p->data[k] = (int16_t)(((int)x->hu_dda[p->start + k] - 16) * 2048);
+                p->len = n;
+                p->srate = (uint32_t)(p->rate + 0.5);
+            } else {                                    /* a noise: the chip's, half a second in a loop */
+                ChipCore *c = chip_create(CHIP_CORE_HUC6280, v->clock[VC_HUC6280], 44100);
+                int16_t *st = (int16_t *)malloc(22050 * 4);
+                p->data = (int16_t *)malloc(22050 * 2);
+                if (c && st && p->data) {
+                    chip_write(c, 0, 1, 0xFF); chip_write(c, 0, 0, 4); chip_write(c, 0, 5, 0xFF);
+                    chip_write(c, 0, 7, 0x80 | (p->param & 31)); chip_write(c, 0, 4, 0x9F);
+                    chip_render(c, st, 4410);
+                    chip_render(c, st, 22050);
+                    for (k = 0; k < 22050; k++) p->data[k] = clip16(st[k * 2] * 5);
+                    p->len = 22050; p->srate = 44100; p->lstart = 0; p->llen = 22050;
+                } else { free(p->data); p->data = NULL; }
+                free(st);
+                if (c) chip_destroy(c);
+            }
             break;
         case VC_OKIM6295:
             p->data = render_core(CHIP_OKIM6295, v->clock[VC_OKIM6295] | ((v->clkflag[VC_OKIM6295] & 1) ? 0x80000000u : 0),
@@ -2335,6 +3609,25 @@ static void extract_pcm(Ctx *x)
             fr = (uint32_t)((uint64_t)n * 2 * 65536 / dn) + 64;
             p->data = render_core(CHIP_CORE_Y8950, v->clock[VC_Y8950], &x->rom_y8950[p->inst], CHIPROM_ADPCM_B, setup_y8950, p, fr, &p->srate);
             p->len = p->data ? (fr < p->srate * 10 ? fr : p->srate * 10) : 0;
+            break;
+        }
+        case VC_YM2608: {
+            /* the core runs at clock / 48 and its ADPCM steps at clock / 144 (a new core: prescaler /6, whatever the song
+             * set): rendered 3 times as long, then averaged by 3 */
+            uint32_t dn = (uint32_t)(p->rate * 65536.0 / (v->clock[VC_YM2608] / 144.0) + 0.5), fr, sr;
+            int16_t *raw;
+            if (!dn) dn = 1;
+            if (dn > 0xFFFF) dn = 0xFFFF;
+            g_adpb_delta = dn;
+            fr = (uint32_t)((uint64_t)n * 2 * 65536 / dn) * 3 + 64;
+            raw = render_core(CHIP_CORE_YM2608, v->clock[VC_YM2608], &x->ram_opna[p->inst], CHIPROM_ADPCM_B, setup_opna, p, fr, &sr);
+            if (!raw) break;
+            if (fr > sr * 10) fr = sr * 10;
+            p->len = fr / 3;
+            p->data = (int16_t *)malloc((size_t)p->len * 2);
+            if (p->data) for (k = 0; k < p->len; k++) p->data[k] = clip16(((int32_t)raw[k * 3] + raw[k * 3 + 1] + raw[k * 3 + 2]) / 3);
+            p->srate = sr / 3;
+            free(raw);
             break;
         }
         case VC_YM2610:
@@ -2371,6 +3664,9 @@ static void env_tick(Ctx *x)
         const V2SChannel *ch = &x->info[ci];
         const uint8_t *R;
         int c = ch->ch;
+        if (ch->chip == VC_GAMEBOY) { if (x->st[ci].on) x->st[ci].dirty = 1; continue; }
+        if (ch->chip == VC_NES) { x->st[ci].dirty = 1; continue; }      /* its counters and envelopes run by themselves */
+        if (ch->chip == VC_HUC6280) { if (!c && hu_lfo_on(x, ch->inst) && x->st[ci].on) x->st[ci].dirty = 1; continue; }
         if (ch->chip == VC_AY8910) R = x->ay[ch->inst];
         else if ((ch->chip == VC_YM2203 || ch->chip == VC_YM2608 || ch->chip == VC_YM2610) && c >= 6) { R = x->opn[ch->inst][0]; c -= 6; }
         else continue;
@@ -2388,12 +3684,88 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         Eval ev;
         int fm;
         VgmChip chip = x->info[ci].chip;
-        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232 || chip == VC_YMF278B) != pcm) continue;
+        if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232 || chip == VC_YMF278B ||
+             chip == VC_NAMCO52XX || chip == VC_NAMCO54XX) != pcm) continue;
         if (s->pdirty) pan_settle(x, ci, t);
         if (!s->dirty) continue;
         s->dirty = 0;
         if (is_pcm_chan(&x->info[ci])) { pcm_settle(x, ci, t); continue; }
         if (!eval_channel(x, ci, &ev)) { s->keyon = 0; continue; }
+        if (chip == VC_GAMEBOY) {
+            /* a trigger starts a note, and so does a voice heard again or a new duty or wave; a retrigger soon after the
+             * last one, at the same pitch and sound and not louder, is the driver making its envelope: a volume.
+             * Pitch moves without a trigger (sweeps, vibratos, slides) are pitch moves */
+            int in = x->info[ci].inst, c = x->info[ci].ch, same = 0;
+            if (c == 2 && x->ngbrun[in]) {
+                const GbRun *R = x->gbrun[in];
+                int k;
+                while (x->gbcur[in] < x->ngbrun[in] && R[x->gbcur[in]].t1 <= t) x->gbcur[in]++;
+                if (x->gbrun_on[in] && (x->gbcur[in] >= x->ngbrun[in] || x->gbrun_on[in] - 1 != x->gbcur[in] || t < R[x->gbcur[in]].t0)) {
+                    if (s->on) end_note(x, ci, R[x->gbrun_on[in] - 1].t1);   /* the run is over: the voice as it is now */
+                    x->gbrun_on[in] = 0; s->keyon = 1;
+                }
+                k = x->gbcur[in];
+                if (k < x->ngbrun[in] && t + GB_BURST >= R[k].t0) {
+                    if (x->gbrun_on[in] != k + 1) {
+                        const GbRun *q = &R[R[k].key];
+                        int si = find_smp(x, VC_GAMEBOY, in, q->e0, q->e1, ~0u, 0x100, GB_SRATE);
+                        if (s->on && s->note == x->nnotes - 1 && x->notes[s->note].t0 + GB_BURST >= R[k].t0) {
+                            x->nnotes--; x->info[ci].notes--; s->on = 0;      /* the trigger that began the run */
+                        }
+                        if (s->on) end_note(x, ci, t);
+                        x->gbrun_on[in] = k + 1;
+                        if (x->st[ci].pdirty) pan_settle(x, ci, t);
+                        if (si >= 0) start_pcm(x, ci, R[k].t0 > t ? t : R[k].t0, si, GB_SRATE, 64);
+                    }
+                    s->keyon = 0;
+                    continue;
+                }
+            }
+            if (s->on && s->note >= 0 && x->notes[s->note].ins >= 0)
+                same = !memcmp(x->pat[x->notes[s->note].ins].u.wave.wave, ev.p.u.wave.wave, 32) &&
+                       ev.hz / s->hz < 1.029 && s->hz / ev.hz < 1.029;
+            if (!ev.audible) { if (s->on) end_note(x, ci, t); }
+            else if (s->on && s->note == x->nnotes - 1 && t - x->notes[s->note].t0 < GB_BURST &&
+                     x->notes[s->note].t0 >= x->gb_trig[in][c] && s->keyon) {
+                /* the driver wrote the voice over a few samples (volume, then the trigger): one note, as the trigger
+                 * leaves it */
+                x->nnotes--; x->info[ci].notes--; s->on = 0;
+                start_note(x, ci, x->notes[x->nnotes].t0, &ev);
+            }
+            else if ((s->keyon && !(same && t - x->gb_trig[in][c] < GB_RETRIG && ev.vol <= s->vol)) || !s->on ||
+                     (x->notes[s->note].ins >= 0 && memcmp(x->pat[x->notes[s->note].ins].u.wave.wave, ev.p.u.wave.wave, 32))) start_note(x, ci, t, &ev);
+            else {
+                add_pitch(x, ci, t, ev.hz);
+                if (vol_moved(ev.vol, s->vol)) add_vol(x, ci, t, ev.vol);
+            }
+            if (s->keyon) x->gb_trig[in][c] = t;
+            s->keyon = 0;
+            continue;
+        }
+        if (chip == VC_NAMCOWSG && x->nwrun[x->info[ci].inst]) {
+            /* a voice in a run of speech plays the run's sample (its lowest voice) or nothing */
+            int in = x->info[ci].inst, c = x->info[ci].ch, k;
+            const WsgRun *R = x->wrun[in];
+            while (x->wcur[in] < x->nwrun[in] && R[x->wcur[in]].t1 <= t) x->wcur[in]++;
+            if (x->wrun_on[in] && (x->wcur[in] >= x->nwrun[in] || x->wrun_on[in] - 1 != x->wcur[in] || t < R[x->wcur[in]].t0)) {
+                const WsgRun *q = &R[x->wrun_on[in] - 1];
+                int li = x->key[VC_NAMCOWSG][in][q->lead] - 1;
+                if (li >= 0 && x->st[li].on && x->st[li].note >= 0 && x->notes[x->st[li].note].ins < 0) end_note(x, li, q->t1);
+                x->wrun_on[in] = 0;
+            }
+            k = x->wcur[in];
+            if (k < x->nwrun[in] && t + 64 >= R[k].t0 && ((R[k].mask >> c) & 1)) {
+                if (c == R[k].lead && x->wrun_on[in] != k + 1) {
+                    const WsgRun *q = &R[R[k].key];
+                    int si = find_smp(x, VC_NAMCOWSG, in, q->e0, q->e1, ~0u, 0x100u | q->mask, WSG_SRATE);
+                    if (s->on) end_note(x, ci, t);
+                    x->wrun_on[in] = k + 1;
+                    if (si >= 0) start_pcm(x, ci, R[k].t0 > t ? t : R[k].t0, si, WSG_SRATE, 64);
+                } else if (c != R[k].lead && s->on) end_note(x, ci, t);
+                s->keyon = 0;
+                continue;
+            }
+        }
         fm = chip_info(ev.p.chip)->family == CHIPFAM_FM || ev.p.chip == CHIP_SID;    /* key on / key off notes */
         /* a YM2413 frequency of next to nothing (block 0, F-number 10 at most): how some drivers rest, the key still down.
          * The chip is silent; a note or a release here would not be */
@@ -2404,13 +3776,24 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         if (s->keyon && ev.audible) start_note(x, ci, t, &ev);
         else if (!ev.audible) { if (s->on) { int ni = s->note; end_note(x, ci, t); if (ni >= 0) x->notes[ni].t1 += ev.end_delay; } }
         else if (!s->on) { if (!fm) start_note(x, ci, t, &ev); }
-        else if (!fm && ev.hz > 1 && s->hz > 1 && (ev.hz / s->hz > 1.029 || s->hz / ev.hz > 1.029)) start_note(x, ci, t, &ev);
-        else if (!fm && x->notes[s->note].ins >= 0 && ev.p.u.psg.noise != x->pat[x->notes[s->note].ins].u.psg.noise) start_note(x, ci, t, &ev);
+        else if (!fm && ev.hz > 1 && s->hz > 1 && (ev.hz / s->hz > 1.029 || s->hz / ev.hz > 1.029)
+                 && !(chip == VC_NES && (!x->nes_pw[x->info[ci].inst][x->info[ci].ch % 6] || x->info[ci].ch == 2))
+                 && !(chip == VC_HUC6280 && !x->info[ci].ch && hu_lfo_on(x, x->info[ci].inst))) start_note(x, ci, t, &ev);
+                 /* NES: a pitch that moves with no period written is the sweep unit or the FDS modulation: a slide;
+                  * the triangle never restarts its wave while it sounds;
+                  * HuC6280: the LFO moves the pitch */
+        else if (!fm && x->notes[s->note].ins >= 0 && ev.p.chip == CHIP_NAMCO_WSG &&
+                 memcmp(ev.p.u.wave.wave, x->pat[x->notes[s->note].ins].u.wave.wave, 32)) start_note(x, ci, t, &ev);   /* another wave */
+        else if (chip == VC_NES && x->notes[s->note].ins >= 0 && memcmp(ev.p.u.wave.wave, x->pat[x->notes[s->note].ins].u.wave.wave, 32))
+            start_note(x, ci, t, &ev);         /* a new duty, a new FDS wave: another instrument */
+        else if (chip != VC_NES && !fm && x->notes[s->note].ins >= 0 && ev.p.u.psg.noise != x->pat[x->notes[s->note].ins].u.psg.noise) start_note(x, ci, t, &ev);
+        else if (chip == VC_HUC6280 && x->notes[s->note].ins >= 0 && memcmp(ev.p.u.wave.wave, x->pat[x->notes[s->note].ins].u.wave.wave, 32)) start_note(x, ci, t, &ev);
         else {
             if (ev.hz > 1) add_pitch(x, ci, t, ev.hz);      /* FM legato / slides, small PSG moves */
             if (vol_moved(ev.vol, s->vol)) add_vol(x, ci, t, ev.vol);
         }
         s->keyon = 0;
+        if (chip == VC_NES) x->nes_pw[x->info[ci].inst][x->info[ci].ch % 6] = 0;
     }
 }
 
@@ -2524,8 +3907,18 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
     find_fm_tops(x, v, start, end);
     x->dac_run = -1;
     if (v->clock[VC_SID]) x->sid_per = sid_call_period(v);
+    if (v->clock[VC_NAMCOWSG]) { wsg_runs(x, 0); if (v->dual[VC_NAMCOWSG]) wsg_runs(x, 1); }
     memset(x->spcm_ram, 0xff, sizeof(x->spcm_ram));     /* SegaPCM RAM resets to 0xFF (all channels off) */
     x->k7[0][0x10] = x->k7[0][0x13] = x->k7[1][0x10] = x->k7[1][0x13] = 255;   /* K007232 reset volumes */
+    if (v->clock[VC_NES]) x->env_used = 1;              /* NES: look at its channels every 10 ms */
+    for (i = 0; i < 2; i++) {               /* the OKIM6258 as the header sets it */
+        uint8_t fl = v->header_len > 0x94 ? v->header[0x94] : 0;
+        x->m58[i].clock = v->clock[VC_OKIM6258] & 0x3fffffff;
+        x->m58[i].div = fl & 3; x->m58[i].bits10 = !(fl & 8);
+        x->m58[i].clkb[0] = (uint8_t)x->m58[i].clock; x->m58[i].clkb[1] = (uint8_t)(x->m58[i].clock >> 8);
+        x->m58[i].clkb[2] = (uint8_t)(x->m58[i].clock >> 16); x->m58[i].clkb[3] = (uint8_t)(x->m58[i].clock >> 24);
+    }
+    x->ss = vgm_streams_new(v);
     for (i = 0; i < v->nev; i++) {
         const VgmEvent *e = &v->ev[i];
         if (!(i & 1023)) report(x, (int)((uint64_t)i * 25 / v->nev));
@@ -2546,13 +3939,21 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
             tick_from = e->time;
         }
         last = e->time;
+        if (x->ss) stream_writes(x, e->time < end ? e->time : end);
         if (e->time >= end) break;
         x->ev_i = i + 1;
-        if (e->kind == VE_WRITE && !(e->flags & VEF_MUTED)) {
-            on_write(x, e);
+        if (e->kind == VE_WRITE && !(e->flags & VEF_MUTED) &&
+            ((e->chip != VC_NAMCOWSG && e->chip != VC_NAMCO52XX && e->chip != VC_NAMCO54XX) || v->clock[e->chip])) {
+            on_write(x, e);              /* a Namco board's chip at clock 0 is not there (the player leaves it out too) */
         }
         else if (e->kind == VE_RAW && ((e->op & 0xF0) == 0x80 || e->op == 0xE0) && !(e->flags & VEF_MUTED)) dac_event(x, e);
+        else if (e->kind == VE_RAW && e->op == 0x67 && v->clock[VC_NES]) {
+            int in; uint32_t a, n; const uint8_t *d;
+            if (nes_block(e, v, &in, &a, &d, &n) && nes_at(x, in, e->time)) ila_nes_ram(x->nes[in], a, d, n);
+        }
+        else if (e->kind == VE_RAW && e->op >= 0x90 && e->op <= 0x95 && !(e->flags & VEF_MUTED)) stream_command(x, e);
     }
+    if (x->ss) stream_writes(x, end);
     settle(x, last < start ? start : last, 1);
     settle(x, first < start ? start : first, 0);
     if (x->env_used) {                       /* a hardware envelope still running after the last write */
@@ -2560,6 +3961,9 @@ static int collect(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         for (tk = last + 441; tk + 88 < end; tk += 441) { env_tick(x); settle(x, tk < start ? start : tk, 0); }
     }
     dac_finish(x);
+    for (ci = 0; ci < 12; ci++) dda_end(x, ci / 6, ci % 6);
+    sdac_finish(x);
+    for (i = 0; i < 2; i++) m58_close(x, (int)i, end);
     for (ci = 0; ci < x->nchan; ci++) end_note(x, ci, end);
     /* notes that started before the range begin at its start */
     for (i = 0; i < (uint32_t)x->nnotes; i++) {
@@ -2715,6 +4119,10 @@ static uint32_t first_onset(const Ctx *x)
 /* level of a converted channel against the original, linear. The chip's level
  * in the VGM player times how much quieter our instrument of that kind comes
  * out (dB, measured channel by channel with host/tests/v2s_ab.py) */
+/* NES: the level of each channel's instruments against the chip (pulse 1, 2, triangle, noise, DMC, FDS), measured
+ * on each channel alone (docs/CONVERSIONI.md) */
+static const double nes_db[6] = { -3.2, -3.2, 0.75, -4.5, 4.8, 3.0 };
+
 static double channel_gain(const VgmFile *v, const V2SChannel *c)
 {
     double db = 12.3;                       /* chip instruments: FM, PSG, SCC, SSG */
@@ -2723,10 +4131,17 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_SEGAPCM:  db = 0.0; break;
     case VC_QSOUND:   db = -9.2; break;
     case VC_K007232:  db = 6.0; break;
+    case VC_NAMCOWSG: db = 12.3; break;     /* MAME recordings of six games, 45 s: -0.5..+1.4 dB (+0.5 on average); 20-30 s ones -2.0..+0.2 */
+    case VC_HUC6280:  db = c->ch >= 12 ? HU_NOISE_DB : c->ch >= 6 ? HU_DDA_DB : HU_WAVE_DB; break;
     case VC_YMF278B:  db = 11.8; break;     /* the waves as the chip renders them (opl4_sample) */
+    case VC_GAMEBOY:  db = c->ch == 3 ? 5.9 : 10.9; break;   /* SCC waves; the noise as the chip renders it on both sides */
+    case VC_NES:      db = nes_db[c->ch < 6 ? c->ch : 0]; break;
     case VC_OKIM6295: db = 5.8; break;
+    case VC_OKIM6258: db = 11.2; break;
+    case VC_NAMCO52XX: db = 6.6; break;     /* the samples as the core renders them: Bosconian -0.7 dB, Pole Position +0.2 against the listening */
+    case VC_NAMCO54XX: db = 12.2; break;    /* the recorded sounds as they are: Bosconian, Galaga */
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
-    case VC_YM2608:   db = 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip */
+    case VC_YM2608:   db = c->ch == 15 ? 6.1 : 6.0; break;   /* level of its YM2612 and AY patches, measured against the chip; ADPCM */
     case VC_YM3812: case VC_YM3526: if (c->ch > 9) db = 5.9; break;                    /* drums; the bass drum is an FM voice */
     case VC_YM2610:   if (c->ch == 15) db = 6.8; else if (c->ch >= 9) db = 1.2; break;   /* ADPCM */
     default: break;
@@ -2782,14 +4197,24 @@ static void ctx_free(Ctx *x)
 {
     int i;
     sidenv_free(x->senv[0]); sidenv_free(x->senv[1]); x->senv[0] = x->senv[1] = NULL;
+    gbapu_free(x->gb[0]); gbapu_free(x->gb[1]); x->gb[0] = x->gb[1] = NULL;
+    free(x->gbrun[0]); free(x->gbrun[1]); x->gbrun[0] = x->gbrun[1] = NULL;
+    ila_nes_free(x->nes[0]); ila_nes_free(x->nes[1]); x->nes[0] = x->nes[1] = NULL;
+    free(x->wrun[0]); free(x->wrun[1]); x->wrun[0] = x->wrun[1] = NULL;
     free(x->notes); free(x->vols); free(x->pits); free(x->pans);
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
     for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
     chiprom_free(&x->rom_k7[0]); chiprom_free(&x->rom_k7[1]);
+    free(x->hu_dda);
+    for (i = 0; i < 12; i++) free(x->hu_run[i / 6][i % 6].buf);
+    for (i = 0; i < 2; i++) { chiprom_free(&x->rom_n52[i]); chiprom_free(&x->rom_n54[i]); }
     free(x->relc);
     chiprom_free(&x->rom_opl4[0]); chiprom_free(&x->rom_opl4[1]); chiprom_free(&x->ram_opl4[0]); chiprom_free(&x->ram_opl4[1]);
     chiprom_free(&x->rom_qs); chiprom_free(&x->rom_adpa); chiprom_free(&x->rom_adpb); chiprom_free(&x->rom_y8950[0]); chiprom_free(&x->rom_y8950[1]);
+    chiprom_free(&x->ram_opna[0]); chiprom_free(&x->ram_opna[1]);
     free(x->dac);
+    free(x->cap);
+    vgm_streams_free(x->ss); x->ss = NULL;
 }
 
 static int extract_view(const VgmFile *v, const InstrSrc *q, Sample *out)
@@ -3669,6 +5094,8 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
             if (gap < 1) {                                             /* none: at the middle of the notes */
                 for (a = cl_lo[w], half = 0; a < cl_hi[w]; a++) { half += pat_notes[k][a]; if (2 * half >= tot) break; }
                 cut = a + 1;
+                /* half of them on the top note: that note alone (past the top, the range split into an empty one for ever) */
+                if (cut > cl_hi[w]) cut = cl_hi[w];
             }
             for (a = cut; a < cl_hi[w] && !pat_notes[k][a]; a++) ;
             cut = a;
@@ -3734,6 +5161,9 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                         if (o->loop_ms > 0 || chip_info(in->patch.chip)->family != CHIPFAM_FM) ms = FM_LOOP_MS;
                         else if (ms < 8000) ms = 8000;
                     }
+                    /* a wavetable voice (SCC patch: NES, Game Boy, HuC6280...; Namco WSG) with no macro is one cycle
+                     * over and over: a short render holds all of it and loops */
+                    if (wave_cycle(in)) ms = WAVE_HOLD_MS;
                     in->chip_hold_ms = (uint16_t)ms;
                 }
                 in->chip_rel_ms = (uint16_t)(o->rel_ms > 0 && o->rel_ms <= 8000 ? o->rel_ms : 600);
@@ -3745,10 +5175,14 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                 PcmSmp *sp = &x->smp[k - MAX_INSTR];
                 in->type = INST_SAMPLE;
                 instr_set_sample(in, sp->data, sp->len, sp->srate);
-                in->smp.bits = (sp->chip == VC_SEGAPCM || sp->chip == VC_QSOUND || sp->chip == VC_YM2612 || sp->chip == VC_K007232) ? 8 : 16;
+                in->smp.bits = (sp->chip == VC_SEGAPCM || sp->chip == VC_QSOUND || sp->chip == VC_YM2612 || sp->chip == VC_K007232 ||
+                               (sp->chip == VC_HUC6280 && sp->param == HU_DDA)) ? 8 : 16;
                 if (sp->llen && sp->lstart + sp->llen <= sp->len) { in->smp.loop_start = sp->lstart; in->smp.loop_len = sp->llen; }
+                /* the DDA's values stay until the next one (about 7 kHz): those steps are its highs (over 4 kHz: 1% of
+                 * the sound, nothing once smoothed). Played in steps, as the chip: no bytes more */
+                if (sp->chip == VC_HUC6280 && sp->param == HU_DDA) in->steps = 1;
                 snprintf(in->name, sizeof(in->name), "%s smp %d", vgm_chip_name(sp->chip), k - MAX_INSTR + 1);
-                if (o->src_vgm > 0 && o->src_vgm <= MAX_VSRC) {      /* how to make it again from the VGM */
+                if (o->src_vgm > 0 && o->src_vgm <= MAX_VSRC && !(sp->param & SMP_CAP)) {      /* how to make it again from the VGM */
                     InstrSrc *q = &in->src;
                     q->vgm = (uint8_t)o->src_vgm; q->chip = (uint8_t)sp->chip; q->inst = sp->inst;
                     q->start = sp->start; q->end = sp->end; q->loop = sp->loop; q->param = sp->param;
@@ -3767,7 +5201,17 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                     loop_at[ni] = small_sample(in, o, hi, 0);
                     continue;
                 }
-                if (rmax >= 22050 && rmax < 44100 && o->quality < 2 && !o->max_instr) {   /* a bright sound keeps its highs */
+                if (wave_cycle(in) && o->quality < 2) {
+                    /* the steps of a wavetable are its sound (the PC Engine's edge): at 22 kHz everything over 11 kHz
+                     * went, 15-25 dB under the chip; the sample is short, the full rate costs little */
+                    in->chip_rate = 44100;
+                    instr_render_chip(in, 44100, 1);
+                    bright = 1;
+                    if (!in->smp.loop_len) {            /* no loop found: as long as the notes need, as before */
+                        in->chip_hold_ms = FM_LOOP_MS;
+                        instr_render_chip(in, 44100, 1);
+                    }
+                } else if (rmax >= 22050 && rmax < 44100 && o->quality < 2 && !o->max_instr) {   /* a bright sound keeps its highs */
                     in->chip_rate = 44100;
                     instr_render_chip(in, 44100, 1);
                     bright = smp_needs_more(&in->smp, rmax);
@@ -4388,9 +5832,9 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
              r->notes_dropped ? ", some notes dropped" : "",
              r->instr_dropped ? ", >255 instruments: least used dropped" : "",
              "");
-    if (v->clock[VC_YM2608]) {
+    if (x->opna_rhythm) {           /* its six drums are in a ROM inside the chip, not in the VGM */
         size_t n = strlen(r->msg);
-        snprintf(r->msg + n, sizeof(r->msg) - n, ".\nYM2608 rhythm and ADPCM are not converted");
+        snprintf(r->msg + n, sizeof(r->msg) - n, ".\nYM2608 rhythm is not converted (its ROM is not in the VGM)");
     }
     if (v->missing_chips[0]) {
         size_t n = strlen(r->msg);

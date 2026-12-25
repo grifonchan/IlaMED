@@ -46,7 +46,7 @@ struct Library *DiskfontBase;    /* FamiMono.font from the disk (core_font) */
 struct App app;
 
 #define VERSION_WORDS ILA_VERSION_STR
-static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (24.12.2026)";
+static const char version_tag[] __attribute__((used)) = "$VER: IlaMED " ILA_VERSION_AMIGA " FamiOS (25.12.2026)";
 
 /* ---------------------------------------------------------------- the program's choices, kept (core_option) */
 static int quality = MIX_INTERP_SINC, text_size = 1, paula_only;
@@ -69,6 +69,7 @@ static void options_read(void)
     paula_only = option_on(PROGRAM_NAME, "PaulaOnly", 0);
     app.ext_cols = option_on(PROGRAM_NAME, "ExtraColumns", 0);
     app.follow = option_on(PROGRAM_NAME, "Follow", 1);
+    app.player.keys_synth = (uint8_t)option_on(PROGRAM_NAME, "KeysSynth", 0);    /* player_init keeps it */
 }
 
 /* ---------------------------------------------------------------- text */
@@ -168,6 +169,10 @@ static struct NewMenu menus[] = {
     {NM_ITEM, (STRPTR)"MIDI", (STRPTR)"8", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_MIDI},
     {NM_ITEM, (STRPTR)"Chip sample lab", (STRPTR)"9", CHECKIT | MENUTOGGLE, 0, (APTR)A_VIEW_CHIPLAB},
     {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
+    {NM_ITEM, (STRPTR)"Fit to screen", NULL, 0, 0, NULL},
+    {NM_SUB, (STRPTR)"This window", NULL, 0, 0, (APTR)A_FIT_ONE},
+    {NM_SUB, (STRPTR)"All windows", NULL, 0, 0, (APTR)A_FIT_ALL},
+    {NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Follow the song", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FOLLOW},
     {NM_ITEM, (STRPTR)"Second effect and volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_EXT_COLS},
     {NM_TITLE, (STRPTR)"Song", NULL, 0, 0, NULL},
@@ -191,7 +196,8 @@ static struct NewMenu menus[] = {
     {NM_TITLE, (STRPTR)"Play", NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Play the song (F6)", NULL, 0, 0, (APTR)A_PLAY_SONG},
     {NM_ITEM, (STRPTR)"Play the block (F7)", NULL, 0, 0, (APTR)A_PLAY_BLOCK},
-    {NM_ITEM, (STRPTR)"Continue (F8)", NULL, 0, 0, (APTR)A_CONTINUE},
+    {NM_ITEM, (STRPTR)"Continue the song (F8)", NULL, 0, 0, (APTR)A_CONTINUE},
+    {NM_ITEM, (STRPTR)"Continue the block", NULL, 0, 0, (APTR)A_CONT_BLOCK},
     {NM_ITEM, (STRPTR)"Stop (F9)", NULL, 0, 0, (APTR)A_STOP},
     {NM_TITLE, (STRPTR)"Instrument", NULL, 0, 0, NULL},
     {NM_ITEM, (STRPTR)"Instrument settings...", NULL, 0, 0, (APTR)A_INSTR_SETTINGS},
@@ -211,6 +217,7 @@ static struct NewMenu menus[] = {
     {NM_SUB, (STRPTR)"Large", NULL, CHECKIT, 0x3, (APTR)A_TEXT_LARGE},
     {NM_ITEM, (STRPTR)"Sound through Paula only", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_PAULA},
     {NM_ITEM, (STRPTR)"Amiga audio filter (low-pass)", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_FILTER},
+    {NM_ITEM, (STRPTR)"Keys play like a synth", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)A_KEYS_SYNTH},
     {NM_END, NULL, NULL, 0, 0, NULL}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
 
 /* The Plugins menu after the others, one item for each plugin that loaded. */
@@ -240,6 +247,7 @@ static void menu_ticks_into_list(void)
         else if (a == A_EDIT_MODE) on = app.edit_mode;
         else if (a == A_PAULA) on = paula_only;
         else if (a == A_FILTER) on = filter_get();
+        else if (a == A_KEYS_SYNTH) on = app.player.keys_synth;
         else if (a >= A_VIEW_BLOCK && a <= A_VIEW_CHIPLAB) on = view_is_open((int)(a - A_VIEW_BLOCK));
         else if (a >= A_QUALITY_NEAREST && a <= A_QUALITY_SINC) on = quality == a - A_QUALITY_NEAREST;
         else if (a >= A_TEXT_SMALL && a <= A_TEXT_LARGE) on = text_size == a - A_TEXT_SMALL;
@@ -249,7 +257,7 @@ static void menu_ticks_into_list(void)
 
 /* The items' states as last set (2 unknown): each change of the Amiga strip takes it off the window and back
  * (core_menubar), so only what changed is set. */
-static UBYTE item_state[A_FILTER + 1][2];
+static UBYTE item_state[A_KEYS_SYNTH + 1][2];
 static void menu_states_unknown(void) { bytes_fill(item_state, 2, sizeof item_state); }
 static void enable_item(LONG a, int on)
 {
@@ -287,6 +295,7 @@ void menus_now(void)
     check_item(A_EXT_COLS, app.ext_cols);
     check_item(A_PAULA, paula_only);
     check_item(A_FILTER, filter_get());
+    check_item(A_KEYS_SYNTH, app.player.keys_synth);
     for (a = A_VIEW_BLOCK; a <= A_VIEW_CHIPLAB; ++a) check_item(a, view_is_open((int)(a - A_VIEW_BLOCK)));
     for (a = A_QUALITY_NEAREST; a <= A_QUALITY_SINC; ++a) check_item(a, quality == a - A_QUALITY_NEAREST);
     for (a = A_TEXT_SMALL; a <= A_TEXT_LARGE; ++a) check_item(a, text_size == a - A_TEXT_SMALL);
@@ -334,13 +343,12 @@ static int use_mono(int size)
 /* ---------------------------------------------------------------- work that could be lost */
 int may_lose_work(void)
 {
-    static char question[160];
     int choice;
     if (!app.modified) return 1;
-    add_text(add_text(add_text(question, "The song \""), app.song->name[0] ? app.song->name : "Untitled"), "\" has changes that are not saved.");
-    choice = ask_yes(asking(), PROGRAM_NAME, question, "Save|Don't save|Cancel");
-    if (choice == 1) return save_song(0);
-    return choice == 2;
+    choice = ask_yes(asking(), PROGRAM_NAME, "This song has been modified and has not been saved since.\nDo you want to save it?",
+                     "Save|Save as...|Don't save|Cancel");
+    if (choice == 1 || choice == 2) return save_song(choice == 2);
+    return choice == 3;
 }
 
 static void about(void)
@@ -475,6 +483,8 @@ int act(LONG action)
         block_draw_rows();
         break;
     case A_VIEW_BLOCK: case A_VIEW_SEQUENCE: case A_VIEW_INSTRUMENTS: case A_VIEW_MIXER: case A_VIEW_VGM: case A_VIEW_SAMPLE: case A_VIEW_SYNTH: case A_VIEW_MIDI: case A_VIEW_CHIPLAB: view_toggle((int)(action - A_VIEW_BLOCK)); break;
+    case A_FIT_ONE: views_fit(app.focus); break;
+    case A_FIT_ALL: views_fit_all(); break;
     case A_FOLLOW:
         app.follow = !app.follow;
         option_set(PROGRAM_NAME, "Follow", app.follow);
@@ -506,6 +516,7 @@ int act(LONG action)
     case A_PLAY_SONG: play(PLAY_SONG); break;
     case A_PLAY_BLOCK: play(PLAY_BLOCK); break;
     case A_CONTINUE: play_continue(); break;
+    case A_CONT_BLOCK: play_continue_block(); break;
     case A_STOP: play_stop(); break;
     case A_INSTR_SETTINGS: instrument_settings_asked(); break;
     case A_INSTR_RENAME: instrument_rename_asked(); break;
@@ -519,6 +530,15 @@ int act(LONG action)
         menus_now();
         draw_tools();
         say(filter_get() ? "Amiga audio filter on." : "Amiga audio filter off.");
+        break;
+    case A_KEYS_SYNTH:
+        audio_lock();
+        app.player.keys_synth = !app.player.keys_synth;
+        audio_unlock();
+        option_set(PROGRAM_NAME, "KeysSynth", app.player.keys_synth);
+        menus_now();
+        say(app.player.keys_synth ? "Keys play like a synth: a note stops when its key is let go."
+                                  : "A note plays to its end, or on in its loop, until Stop or the right mouse button.");
         break;
     case A_PAULA:
     {
@@ -623,7 +643,7 @@ static int common_key(UWORD code, UWORD qualifier)
     case 0x57: play_continue(); return 1;
     case 0x58: play_stop(); return 1;
     case 0x40:                                                    /* Space: stop, or edit mode */
-        if (app.view == VIEW_VGM) return 0;       /* the VGM view plays and stops the VGM */
+        if (app.view == VIEW_VGM || app.view == VIEW_FINETUNE) return 0;     /* these views play and stop their own sound */
         if (playing()) play_stop();
         else act(A_EDIT_MODE);
         return 1;
@@ -677,7 +697,8 @@ static void take_drops(void)
 static void ticks(ULONG seconds, ULONG micros)
 {
     static const struct { int view; void (*tick)(ULONG seconds, ULONG micros); } each[] = {
-        {VIEW_VGM, vged_tick}, {VIEW_MIDI, midi_tick}, {VIEW_SEQUENCE, sequence_tick}, {VIEW_INSTRUMENTS, instruments_tick}};
+        {VIEW_VGM, vged_tick}, {VIEW_MIDI, midi_tick}, {VIEW_SEQUENCE, sequence_tick}, {VIEW_INSTRUMENTS, instruments_tick},
+        {VIEW_SAMPLE, sample_tick}, {VIEW_FINETUNE, finetune_tick}};
     ULONG i;
     meters_tick();
     for (i = 0; i < sizeof each / sizeof each[0]; ++i) {
@@ -748,6 +769,8 @@ static int window_messages(int view)
         switch (kind) {
         case IDCMP_INTUITICKS:
             tooltip_ticked(w, view == VIEW_NONE ? panel_tip : view_tip);
+            /* a note may have started or ended without the mouse moving: the right button follows */
+            if (view != VIEW_NONE) menubar_right_button(w, view_right_wanted(w->MouseX, w->MouseY));
             ticks(seconds, micros);
             break;
         case IDCMP_ACTIVEWINDOW:
@@ -757,6 +780,7 @@ static int window_messages(int view)
             }
             break;
         case IDCMP_CLOSEWINDOW: open = act(A_CLOSE); break;
+        case IDCMP_CHANGEWINDOW: views_box_changed(view, qualifier); break;     /* snapped to the others (not with Shift) */
         case IDCMP_NEWSIZE:
             if (view != VIEW_NONE) { view_resized(view); break; }
             /* The frame too: what was drawn with the old size while the window shrank (menubar_attach puts it back
@@ -784,6 +808,9 @@ static int window_messages(int view)
                 button_let_go();
                 if (view != VIEW_NONE && dragging == view) view_release();
                 dragging = VIEW_NONE;
+            } else if (code == MENUDOWN) {          /* only where the right button was taken (view_right_wanted) */
+                if (view != VIEW_NONE) view_right_press(x, y);
+                else if (preview_sounding()) preview_stop();    /* the panel's window always has it */
             } else if (code == SELECTDOWN) {
                 kept_press.window = NULL;
                 if (covered(w)) kept_press.window = w, kept_press.x = x, kept_press.y = y, kept_press.qualifier = qualifier;
@@ -803,7 +830,10 @@ static int window_messages(int view)
     }
     if (open && moved) {
         if (view == VIEW_NONE) menubar_right_button(w, 1);
-        else if (dragging == view) view_move(move_x, move_y);
+        else {
+            if (dragging == view) view_move(move_x, move_y);
+            menubar_right_button(w, view_right_wanted(move_x, move_y));    /* over a wave the right button sets the loop's end */
+        }
     }
     return open;
 }
@@ -874,7 +904,7 @@ static void start(const char *first, const char *why)
                                   WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE, WA_MaxWidth, -1, WA_MaxHeight, -1,
                                   WA_Activate, TRUE, WA_NewLookMenus, TRUE, WA_AutoAdjust, TRUE,
                                   WA_ReportMouse, TRUE, window_refresh_tag(), TRUE, WA_PubScreen, (ULONG)screen,
-                                  WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
+                                  WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_CHANGEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS |
                                       IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | IDCMP_MENUPICK,
                                   TAG_DONE);
         if (!app.main) {
@@ -905,6 +935,7 @@ static void start(const char *first, const char *why)
             run();
             tooltip_hide();
             view_unbind(VIEW_NONE);         /* Quit may have come from a view's window */
+            views_check_out();
             views_close();
             block_end();
             sequence_end();

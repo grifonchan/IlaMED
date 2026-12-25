@@ -222,11 +222,24 @@ void play_continue(void)
     draw_tools();
 }
 
+/* The block in the editor in a loop, from the cursor's row (OctaMED's Cont Block). */
+void play_continue_block(void)
+{
+    vged_stop();
+    freeze_chip_instruments();
+    audio_lock();
+    player_start(&app.player, PLAY_BLOCK, 0, (int)app.cur_block, (int)app.cur_row);
+    audio_unlock();
+    say("Playing the block from the cursor's row.");
+    draw_tools();
+}
+
 void play_stop(void)
 {
     vged_stop();
     audio_lock();
     player_stop(&app.player);
+    player_jam_silence(&app.player);      /* the notes of the keys too, which play on until Stop */
     audio_unlock();
     midi_stop_notes();
     say("Stopped.");
@@ -242,10 +255,25 @@ void jam_note(LONG voice, LONG note)
     audio_unlock();
 }
 
+/* A note key let go: its note stops only with Keys play like a synth; else it plays on to its end, or in its loop */
 void jam_off(LONG voice)
 {
     audio_lock();
-    player_jam_off(&app.player, MIX_JAM + (int)voice);
+    player_jam_release(&app.player, MIX_JAM + (int)voice);
+    audio_unlock();
+}
+
+int preview_sounding(void)
+{
+    LONG v;
+    for (v = MIX_JAM; v < MIX_JAM + 4; ++v) if (app.mix.v[v].active) return 1;      /* the keys' voices and the audition */
+    return 0;
+}
+
+void preview_stop(void)
+{
+    audio_lock();
+    player_jam_silence(&app.player);
     audio_unlock();
 }
 

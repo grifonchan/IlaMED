@@ -559,6 +559,317 @@ wavetable (porta 2) restano allo YMF278B. Regole imparate, con il controllo dell
 - Un secondo OPL4 (raro) o un OPL4 accanto a un altro OPL: la sua parte FM non si converte e lo dice il messaggio finale.
 - Prova: `host/tests/make_opl_ext_vgm.py opl4fm` (quattro note FM, il mix a -9 dB): la vista suona come il chip, quattro note.
 
+### YM2608 (OPNA): la voce ADPCM e la batteria, 24-12-2026
+
+NEC PC-8801 / PC-9801 e qualche arcade (Tecmo World Cup '90, Mechanized Attack, Hatris, Tail to Nose). Prima si sentivano e si
+convertivano solo FM e SSG. Ora si sente e si converte anche la voce ADPCM; la batteria interna no.
+
+- **Batteria: serve una ROM che non c'è.** I sei suoni (cassa, rullante, piatto, charleston, tom, rimshot) sono campioni ADPCM-A
+  in una ROM di 8 KB dentro il chip (in ymfm `set_start_end` in `ym2608::reset`, letti come `ACCESS_ADPCM_A`). Nel VGM non c'è e
+  IlaMED non la ha: i key-on del registro 0x10 restano scartati (con una ROM vuota il decoder non resterebbe muto). libvgm
+  (`vgm2wav`) ha la ROM dentro e la suona: **il riferimento per l'ascolto è `vgm2wav` sul VGM senza i key-on della batteria**.
+  Per farla servirebbe la ROM dell'utente (`ym2608_adpcm_rom.bin`, 8 KB, il nome che usa l'esempio di ymfm), cercata come quella
+  del QSound in `roms/`; non fatto.
+- **ADPCM = quella dello Y8950 con un registro in meno davanti**: porta 1, 0x00 controllo, 0x01 tipo di memoria e panning,
+  0x02-05 inizio e fine, 0x08 dati, 0x09-0A delta-N, 0x0B livello. Indirizzi in unità di 32 byte con ROM o DRAM a 8 bit (bit 0-1
+  del registro 1), di **4 byte con la DRAM a 1 bit** (Hole Chaser scrive 0x00 e 0xC0 nel registro 1: unità di 4). Lo YM2610 invece
+  ha uno spostamento fisso di 8: il suo percorso non si poteva riusare così com'è.
+- **La memoria** si carica con il blocco 0x81 (tutti i brani di VGMRips trovati) o attraverso i registri: 0x00 = 0x60 (record +
+  external), poi un byte alla volta nel registro 8, dall'indirizzo d'inizio al primo byte. Tutte e due le strade si sentono
+  (`ymfm_external_write` per `ACCESS_ADPCM_B`) e si convertono (`opna_adpcm_write`). La memoria riscritta durante il brano si
+  converte com'è alla fine, come per l'OPL4.
+- **Il suono si prende dal chip**: `CHIP_CORE_YM2608` va a clock / 48 e l'ADPCM avanza a clock / 144 (con il prescaler a /6):
+  si rende tre volte più lungo e si fa la media a gruppi di 3, come l'ADPCM-A dello YM2610. Con la lunghezza calcolata come per
+  lo YM2610 il campione usciva lungo un terzo. Il prescaler (0x2D-0x2F) entra nell'altezza delle note, ma nessun brano provato
+  lo scrive: non verificato.
+- **Key-on**: registro 0 con execute + external, senza reset. I driver PC-98 scrivono `21` (reset) poi `A0`; Mechanized Attack
+  `A0 A1 20 00 30 A0` (il primo `A0` riparte con i registri vecchi per pochi campioni) e chiude con `80`: execute **senza**
+  external = la CPU alimenta la voce, che senza dati scivola su una **continua** fino al massimo. È così anche in libvgm e non si
+  sente (uscita accoppiata in alternata), ma falsa i confronti per inviluppo (-0,04 e 9 dB invece di 0,98): **misurare con un
+  passa-alto a 20 Hz**. La voce alimentata dalla CPU non si converte.
+- **Livello**: nell'ascolto nessuna correzione, l'ADPCM esce come in libvgm entro 0,1 dB (Tecmo -0,6). Nel modulo
+  `channel_gain` 6,1 dB (6,8 come lo YM2610 era 0,6-0,8 dB troppo forte su sei brani; ora fra -0,06 e +0,13).
+- Risultati (24-12, 120 s, passa-alto a 20 Hz; inviluppo / livello / spettrogramma). Ascolto contro `vgm2wav` senza batteria,
+  prima / dopo: Burning Point 0,888 / 0,997, Hole Chaser 0,788 / 1,000, Mechanized Attack 0,780 / 1,000, Metal Force
+  0,501 / 0,999, Misty Blue 0,868 / 0,996, Tecmo World Cup '90 0,122 / 1,000; brani senza ADPCM (Hatris, Tail to Nose) uguali.
+  Conversione contro l'ascolto di IlaMED, prima / dopo: 0,719 / 0,874, 0,778 / 0,920, 0,679 / 0,880, 0,485 / 0,944,
+  0,859 / 0,981, 0,097 / 0,981. La sola voce ADPCM convertita contro il chip: 0,93-0,999 (spettrogramma 0,84-0,97). Il resto
+  sono gli attacchi spostati dalla griglia delle righe: su Metal Force (0,933) le note escono 10-18 ms prima del key-on, con
+  righe di 14,3 ms (guardato riga per riga). Non ancora ascoltati.
+- Prova: `host/tests/make_opna_vgm.py adpcm` e `adpcmram` (otto note da un blocco 0x81 e dalla RAM scritta con i registri).
+### Game Boy e Game Boy Color (24-12-2026)
+
+3966 brani in 258 raccolte VGMRips. Core nostro (`core/chips/chip_gb.c`, da Pan Docs e gbdev), VGM 1.61, comando 0xB3
+(registro = indirizzo - 0xFF10, RAM d'onda a 0x20-0x2F), clock 4194304 a 0x80 (bit 30 secondo chip, bit 31 Game Boy Color).
+
+- **Riferimento d'ascolto**: `/usr/bin/vgm2wav` usa il core di SameBoy. Livello: 192 nella tabella di `vgmplay.c` (0 dB
+  contro vgm2wav su 11 raccolte). Due differenze volute: IlaMED non applica il volume dell'intestazione (Mega Man II ha
+  0x7C = 243 e esce 2,1 dB più forte di vgm2wav, Pokémon 252 e 0,75 dB), e il rumore molto acuto (NR43 0x00, 0x01, 0x08)
+  è 3-6 dB sotto, perché il core integra il segnale su ogni campione invece di prenderne un punto: sopra i 22 kHz non
+  ripiega niente (lo spettro del rumore di Super Mario Land e Mega Man II ne risente).
+- **Il bit 31 (GBC) è raro**: quasi tutti i brani del Game Boy Color sono registrati senza (lo hanno Bob the Builder,
+  DuckTales, Pocket Music, Stuart Little, Tom and Jerry Mousehunt, Colin McRae Rally, Hamtaro). Senza, la RAM d'onda
+  scritta mentre la voce suona si perde, come su un DMG.
+- **Il pulse diventa un'onda SCC a media zero**: alto = -(1-d)·144, basso = +d·144 (d = duty), l'onda della voce 3 come
+  (15-2s)·4,8 meno la sua media. Il patch sta al clock dell'SCC (1789773): con 14318180 il periodo a 12 bit non scende
+  sotto i 218 Hz e le note basse della voce 3 uscivano mezza ottava sopra (Castlevania II).
+- **Riscritture di pochi campioni = una nota**: i driver scrivono NRx2 e poi il trigger a 1-4 campioni di distanza; fra le
+  due scritture la voce suona già, e nascevano due note sulla stessa riga (una buttata, e con essa lo stop di quella dopo).
+  Una nota partita da meno di 64 campioni viene sostituita da quella del trigger (`GB_BURST`). Castlevania II canale 1: da
+  0,13 a 0,96 di inviluppo.
+- **Retrigger per l'inviluppo** (CONVERSIONI §4): un trigger entro 1470 campioni dal precedente, stessa altezza (3%), stessa
+  onda, non più forte, è un volume (`GB_RETRIG`).
+- **Il rumore**: un secondo del chip per ogni NR43, a volume 15 su tutti e due i lati, in loop; l'inviluppo con la colonna
+  del volume. Guadagno di canale 5,9 dB (le onde 10,9), misurato sul test sintetico.
+- **RAM d'onda in streaming** (Little Nicky, Colin McRae Rally, Pocket Music, MusyX): il driver spegne il DAC, riscrive la
+  RAM, riaccende e fa il trigger ogni 4 ms. Come voci d'onda erano 3868 note e più di 255 strumenti. Ora un tratto di
+  riscritture (almeno 8, a meno di 50 ms l'una dall'altra) si prende dal chip come un campione a 22050 Hz (solo la voce 3,
+  su tutti e due i lati, NR50 al massimo: pan e volume stanno nella nota); lo stesso tratto ripetuto (stessi byte d'onda,
+  stessa altezza e livello, durata entro il 3%) è lo stesso campione. Sewer Rat: 203 tratti, 51 campioni. Little Nicky
+  «Metal Head» suona tutto il brano così: un campione di 50 s (1,1 MB).
+- **Il trigger che apre un tratto va tolto**: era una nota d'onda di 4 ms sulla stessa riga del campione, e il suo stop
+  tagliava il campione (Sewer Rat voce 3 muta per il 79% del tempo, ora 0%).
+- **Colpi di DC**: un DAC acceso su una voce spenta dà un livello costante; NR51 che lo sposta, o il DAC che si accende,
+  fanno un gradino che il condensatore d'uscita scarica in ~6 ms. SameBoy li fa uguali. Nel modulo non ci sono (onde a media
+  zero): Mario Tennis non fa mai partire la voce 3 con il DAC acceso, e quello che se ne sente sono solo questi colpi
+  (v2s_ab la dà «MISSING»).
+- **Misurare per canale con `ILA_V2S_KEEP=1`**: senza, il convertitore sposta le note di un canale su un'altra traccia
+  libera e `v2s_ab.py` (che isola una traccia) le conta come silenzio (Little Nicky voce 1 «silent» 0,27, falso).
+- Risultati al 24-12 (4 brani per raccolta, 30 s, per canale con `v2s_ab.py` e `ILA_V2S_KEEP=1`; spettro / inviluppo /
+  |livello|): Super Mario Land 0,93 / 0,91 / 0,8 dB, Pokémon Rosso 0,96 / 0,92 / 0,1, Gargoyle's Quest (Capcom) 0,95 /
+  0,96 / 0,0, Mega Man II 0,94 / 0,97 / 0,4, Castlevania II (Konami) 0,96 / 0,68 / 0,2 (voci a livello costante: la
+  correlazione dell'inviluppo non dice niente), Mario Tennis (GBC) 0,91 / 0,98 / 0,2, Pokémon Pinball 0,93 / 0,98 / 0,4,
+  Beatmania GB 0,94 / 0,96 / 0,2, Bob the Builder (bit GBC) 0,94 / 0,93 / 0,6, Little Nicky (streaming) 0,91 / 0,94 / 0,7,
+  Colin McRae Rally (streaming) 0,95 / 0,98 / 0,4. I file per l'ascolto in `build/ascolto-gameboy/`.
+- Prova: `host/tests/make_gb_vgm.py` (inviluppo, durata, sweep fuori scala, retrigger, RAM d'onda, rumore a 15 e 7 bit,
+  NR51) con `gb_check.py`, per DMG e GBC.
+
+### APU del NES (2A03) e Famicom Disk System, 24-12-2026
+
+Il chip che serve a più brani di VGMRips ancora muti (7218 brani, 547 raccolte). Core nostro (`core/chips/chip_nes.c`):
+contatori di lunghezza, inviluppi, sweep, sequenziatore a 4/5 passi, contatore lineare del triangolo, LFSR del rumore nei due
+modi, DMC con il contatore delta e la lettura dalla memoria, mixer non lineare di nesdev; canale d'onda FDS (64 passi,
+modulazione, inviluppi). Il riferimento è `vgm2wav` (libvgm, che usa il core di NSFPlay).
+
+- **Formato**: clock a 0x84 (bit 31 = FDS, bit 30 = due chip), VGM 1.61 e oltre. Comando 0xB4 aa dd: aa 0x00-0x1F = $4000-$401F,
+  0x20-0x3E = $4080-$409E, 0x3F = $4023, 0x40-0x7F = la RAM d'onda dell'FDS; bit 7 di aa = secondo chip. I campioni DMC stanno
+  nei blocchi 0xC2 (scrittura in RAM, indirizzo a 16 bit, quello della CPU: $C000 e oltre). **Vanno applicati nell'ordine del
+  flusso**: Gimmick riscrive i banchi 33 volte durante il brano.
+- **Filtri d'uscita**: libvgm non applica i passa-alto a 90 e 440 Hz di nesdev (con i filtri il triangolo esce 5-11 dB sotto
+  nei bassi). Spenti di default, con un solo blocco della continua; `ILA_NES_FILTERS=1` li accende.
+- **Il triangolo parte da 0** (il passo 16 della sua sequenza), come in libvgm: tenuto a 15 dal reset comprimeva il DMC di 2,4 dB.
+- **Mixer**: la formula esatta di nesdev per il gruppo triangolo/rumore/DMC, con una tabella indicizzata dalla somma pesata
+  (l'approssimazione lineare dava il triangolo +0,8 dB). Livello base 248 nella tabella di `vgmplay.c`.
+- **Il DMC di libvgm è diverso**: NSFPlay divide la tensione del gruppo fra i tre canali in proporzione e poi *inverte* il DMC.
+  Con il DMC a un livello alto il triangolo e il rumore in libvgm suonano più forte (fino a 4 dB) che con la formula di nesdev,
+  che invece li comprime. Sui brani con molto DMC IlaMED esce 1,5-3,5 dB sotto `vgm2wav` (Super Mario Bros. 3, Castlevania III,
+  Journey to Silius); da soli i canali coincidono (±0,5 dB). Non ho trovato prove sull'hardware dell'inversione: si è tenuto
+  nesdev. Il modulo, che somma i canali, finisce vicino a libvgm (SMB3: modulo +3,1 dB sopra il nostro ascolto).
+- **FDS**: il suo livello rispetto all'APU è 2,4 volte l'onda quadra al volume massimo (misurato su libvgm: +0,0 dB); passa-basso
+  proprio a circa 2 kHz. Nel modulo il passa-basso sta nello strumento (`WavePatch.lp_hz` = 2000, un polo, applicato a ogni
+  registrazione dello strumento, salvato nel file): senza, il giro d'onda a 44,1 kHz era più acuto del chip (24-12-2026: spettro
+  del canale FDS da solo 0,927 -> 0,970 in Dracula II, 0,963 -> 0,979 in Metroid; livello FDS alzato da +1,8 a +3,0 dB, ora
+  -0,2 dB in tutti e due). Il taglio è giusto alla nota registrata, e si sposta con la nota dentro l'intervallo di uno strumento. libvgm non toglie la continua dell'FDS: a ogni attacco ha un tonfo a 50 Hz che IlaMED non ha.
+- **Volume dell'intestazione** (0x7C) non applicato, come per tutti i chip: Gimmick (valore 50) in `vgm2wav` è 9,4 dB più forte.
+- **Il rumore di libvgm parte a caso** (LFSR casuale al reset): il rumore si confronta solo per livello e spettro.
+
+Conversione (`vgm2song.c`):
+
+- Onde quadre e triangolo: voci WavePatch del `CHIP_K051649` (32 passi: duty 4/8/16/24 passi alti; il triangolo a 4 bit esatti).
+  Volume a 4 bit e inviluppo nella colonna del volume; il triangolo a livello fisso. Un cambio di duty è uno strumento nuovo.
+- **Nota nuova solo quando il periodo è stato scritto**: se l'altezza cambia senza scritture (lo sweep, la modulazione dell'FDS)
+  è uno scivolamento. Prima lo sweep della prova faceva 12 note invece di una, la modulazione FDS 16 note invece di 4.
+- **Il triangolo**: $400B ricarica i contatori ma non riparte mai l'onda, e i driver Sunsoft lo scrivono a ogni frame spostando
+  l'altezza di un semitono alla volta (il basso di Journey to Silius e Gimmick!: 155, 146, 138 Hz in tre frame). Nota nuova solo
+  se era muto; un triangolo che suona e cambia altezza è un cambio d'altezza della stessa nota. Prima (nota nuova a ogni mezzo
+  semitono) ogni frame ripartiva l'onda: un clic ogni 16 ms, sentito come rumore dall'utente il 24-12 («strumento di fondo
+  trasformato in rumore»). Altezza del triangolo contro il chip (`v2s_ab`, colonna pitch): Silius 0,14 → 0,58, Gimmick 03
+  0,08 → 0,36, 05 0,17 → 0,39, 07 0,08 → 0,29; nessun canale peggiora oltre 0,03.
+- **Il volume scritto un campione prima del periodo** (il log del VGM separa di un campione le scritture dello stesso frame):
+  faceva una nota di un campione con l'altezza vecchia e poi quella giusta, sulla stessa riga; il modulo ne teneva una sola e
+  restava muto (Dracula II, onda quadra 1: 2 dB sotto; DuckTales, rumore: 202 note perse). Una nota NES di meno di 2 ms che è
+  ancora l'ultima viene sostituita dalla nuova (`nes_glitch`).
+- **DMC**: un campione per indirizzo, lunghezza, loop e contenuto (l'hash dei byte: i banchi cambiano), decodificato dal livello
+  da cui parte la prima nota, tolta la media. Un campione parte solo con una scrittura in $4015 a DMC fermo (ancora da
+  leggere zero byte): il buffer pieno non conta, altrimenti Journey to Silius dava 5 note invece di 403.
+- **La nota parte alla scrittura, non al quarto di frame dopo**: dopo $4003/$400F l'inviluppo vale ancora il livello vecchio
+  fino al quarto di frame seguente (fino a 4 ms), e il triangolo dopo $400B tace finché il contatore lineare non si ricarica.
+  Il convertitore guarda ogni 10 ms e vedeva la nota tardi, sulla riga della nota dopo: Silius perdeva 178 note (triangolo e
+  rumore), Gimmick 87. `ila_nes_voice` ora dà il livello che il chip avrà (15 a inviluppo ripartito, il carico del contatore
+  lineare se va ricaricato).
+- **Rumore**: un campione registrato dal LFSR per ogni periodo e modo (lungo: fino a 0,5 s; corto: cicli interi di 93 passi).
+- **Il riparto delle note in strumenti** (comune a tutti i chip) poteva tagliare oltre la nota più alta e rifare all'infinito lo
+  stesso intervallo vuoto: 255 strumenti uguali in Mega Man 2. Ora il taglio resta dentro l'intervallo.
+- Livelli per canale (`nes_db`, dB: onde quadre -3,2, triangolo +0,75, rumore -4,5, DMC +4,8, FDS +3,0 col suo passa-basso), dai canali da soli
+  contro il nostro ascolto su sei raccolte (FDS su un solo brano, Dracula II: il modulo non ha il suo passa-basso ed è più
+  acuto, +2,6 dB a 4-12 kHz). Nei canali da soli `solo.py` azzera $4011: nel brano intero il DMC alto comprime triangolo e
+  rumore nel chip ma non nel modulo, che per questo esce più forte nei brani con molto DMC (SMB3 +3,2 dB).
+- Non convertiti: i campioni scritti direttamente nel DAC ($4011, voci e batterie di alcuni giochi); il secondo APU non è stato
+  provato.
+
+Risultati al 24-12 (60 s; ascolto contro `vgm2wav`, modulo contro il nostro ascolto: livello, inviluppo, spettrogramma). File in
+`build/ascolto-nes/` (`.0-riferimento-vgm2wav`, `.1-ascolto-chip`, `.2-modulo`, `.ilmd`):
+
+| Brano | ascolto: livello / forma d'onda | modulo: livello / inviluppo / spettro |
+| :--- | :--- | :--- |
+| Mega Man 2 «Title» (Capcom) | -0,05 dB / 0,32 | +0,25 dB / 0,66 / 0,71 |
+| DuckTales «The Amazon» (Capcom) | -0,01 dB / 0,13 | +0,23 dB / 0,88 / 0,68 |
+| Castlevania III «Beginning» (Konami, DMC) | -2,3 dB / -0,07 | +1,5 dB / 0,68 / 0,73 |
+| Super Mario Bros. 3 «Overworld» (Nintendo, DMC) | -3,4 dB / 0,04 | +3,2 dB / 0,94 / 0,80 |
+| Journey to Silius «Stage 1» (Sunsoft, basso DMC) | -2,0 dB / 0,02 | +0,6 dB / 0,43 / 0,74 |
+| Gimmick! «Happy Birthday» (Sunsoft, DMC e 5B) | -11,8 dB (vol. 50) | +1,6 dB / 0,84 / 0,72 |
+| Metroid FDS «Title» (Nintendo, FDS) | +0,01 dB | -0,12 dB / 0,90 / 0,80 |
+| Dracula II «Bloody Tears» (Konami, FDS) | -1,7 dB | +1,2 dB / 0,90 / 0,76 |
+
+L'inviluppo dell'ascolto contro libvgm è basso per il rumore casuale; i canali da soli coincidono entro 0,5 dB, tranne il DMC
+con il mixer diverso. L'inviluppo basso di Silius (0,43; il DMC da solo 0,59 con i livelli uguali entro 0,5 dB ogni 0,25 s)
+viene dal basso DMC continuo, che non ha quasi inviluppo da confrontare. Note perse: Silius 1, gli altri 0. Il modulo
+compatto (`ilarender compact`) su Mega Man 2, SMB3 (DMC) e Metroid (FDS): inviluppo 0,64 / 0,95 / 0,90. Non ancora ascoltati. Prova: `host/tests/make_nes_vgm.py apu` e `fds`.
+
+### Strumenti a onda: un giro a 44,1 kHz (24-12-2026)
+
+Vale per tutte le voci fatte con una patch `CHIP_K051649` o `CHIP_NAMCO_WSG` senza macro (SCC, NES, Game Boy, HuC6280, WSG).
+L'utente sentiva il timbro dell'HuC6280 «sbagliato»: canale per canale lo spettro coincideva (0,97), ma sopra i 12 kHz il
+modulo aveva 15-25 dB meno del chip. Lo strumento era reso a 22 kHz (il controllo `smp_needs_more` chiede il 10% dell'energia
+sopra i 10 kHz, che un'onda a gradini non ha mai) e i gradini dell'onda, il «taglio» del PC Engine, sparivano. Ora:
+
+- una voce a onda senza macro è lo stesso giro ripetuto: resa per 160 ms (`WAVE_HOLD_MS`) con il loop trovato, a 44,1 kHz;
+  se il loop non si trova si torna alla durata di prima;
+- 12-22 kHz contro il chip: Gradius 0,35% (chip 0,31%, prima 0,01%), Soldier Blade 0,14% (0,18%), Ys 0,86% (0,98%);
+- i moduli sono più piccoli di un terzo (Gradius 469 → 310 KB, Ys 453 → 303 KB): prima ogni strumento teneva fino a 4 s;
+- sul NES la media dello spettro per canale sale da 0,925 a 0,935. Peggiora l'FDS di Dracula II (0,95 → 0,93): il chip ha il
+  suo passa-basso a 2 kHz, il modulo no, e il rendering a 22 kHz lo imitava per caso.
+- La prova del Game Boy (`gb_check.py`) non conta più le finestre a cavallo di un inizio o di una fine di nota (10 dB dalla
+  vicina): la fine a 2,80 s cade 8 ms dentro la finestra, e uno spostamento di pochi ms sulla griglia delle righe la faceva fallire.
+
+### HuC6280 (PC Engine), 24-12-2026
+
+TurboGrafx-16, PC Engine, SuperGrafx e la parte PSG dei CD-ROM² (4210 brani in 247 raccolte di VGMRips). Core nostro
+(`core/chips/chip_huc6280.c`, scritto dal comportamento descritto per MAME e mednafen), stream DAC del VGM
+(`core/vgm/vgm_stream.c`), conversione in `vgm2song.c` (`hu_*`, `dda_*`).
+
+- **Che cosa usano i brani** (censimento su 4210 file): rumore in 2068, DDA scritto dalla CPU in 879, stream DAC (0x90-0x95,
+  tipo chip 0x1B) in circa 105 (Fighting Run, Metal Stoker, Cyber Dodge...), l'LFO solo in 11 (Hana Taaka Daka, Hany), nessun
+  secondo chip. 72 file v1.72 di giochi CD (Alnam no Kiba, Cyber City Oedo, Star Parodier...) hanno un comando 0x32 dd non
+  documentato: ignorato.
+- **`vgm2wav` (libvgm) non è un riferimento per la forma d'onda**: usa il core di Ootake, con la polarità rovesciata, il
+  periodo contato come frequenza - 1, passi di volume di 1,09 dB e lo zero del DDA spostato (un DC). La correlazione d'onda
+  esce negativa senza che niente sia sbagliato: si giudica con inviluppo e spettrogramma, dopo un passa-alto a 20 Hz (senza, il
+  DC del riferimento falsa l'inviluppo: Fighting Run -14 contro -18 dB). Il volume dell'intestazione (0x7C, 0,188 dB per
+  unità) lo applica solo `vgm2wav`: Street Fighter II' (22) e Hana Taaka Daka (19) suonano 4 dB sotto.
+- **Livello** (`chip_lvl` 256 in `vgmplay.c`): contro `vgm2wav`, sui dieci brani misurati con 0x7C = 0, fra -2,2
+  (Parodius 07) e +0,9 dB (Splatterhouse 02); Ys -1,2. Perché Parodius e Ys stiano sotto non l'ho visto.
+- **Il volume**: 1,5 dB a passo; il volume della voce (5 bit) e i due bilanciamenti (generale, registro 1, e della voce,
+  registro 5, 4 bit a lato, n → 2n + 1) si sommano in attenuazione, e da 31 passi in su il lato tace. **Nel modulo la parte
+  comune ai due lati va nel volume della nota (`hu_vol`), il pan riceve solo la differenza** (`pan_levels`). Prima il
+  bilanciamento stava tutto nel pan: nei brani che non spostano niente il pan non si usa, e il bilanciamento generale (Detana
+  TwinBee lo tiene basso) andava perso: +6 dB, inviluppo 0,44; ora 0,86 e +0,8 dB (Detana non sposta niente: le tracce
+  restano alternate a sinistra e a destra, ±2,7 dB per lato, come vuole la regola generale del pan). Molti driver fanno gli inviluppi con il
+  bilanciamento (Hana Taaka Daka scende 0xCC, 0xBB, 0xAA... a ogni nota): anche quello diventa colonna del volume.
+- **Le onde** sono strumenti dello SCC (`CHIP_K051649`), 32 passi da 5 a 8 bit: lo SCC al suo clock di sempre ha gli stessi
+  periodi (periodo - 1), quindi la patch non porta un clock. Un'onda nuova scritta su una voce che suona è una nota nuova.
+- **Il DDA**: la CPU scrive i campioni uno a uno (Bonk circa 3,5 kHz, Street Fighter II' circa 7 kHz). Un suono comincia
+  alla prima scrittura e finisce dove: le scritture si fermano per più di 25 ms; la voce tiene lo stesso valore per 30 ms
+  (Bonk scrive 16 di continuo fra un colpo e l'altro); la voce si spegne o si riaccende (Bonk e Parodius riaccendono a ogni
+  colpo); il DDA si spegne. I valori uguali in coda si tagliano. Lo stesso suono, o l'inizio di uno già sentito, con la stessa
+  velocità (±2,5%) è lo stesso sample; uno più lungo prende il suo posto. **Il volume all'inizio va preso quando il suono
+  comincia a sentirsi**: Hana Taaka Daka accende il DDA a bilanciamento 0 e lo alza dopo la prima scrittura, e la grancassa
+  usciva a volume 0 (la voce 6, -10,7 dB). **Un bilanciamento cambiato durante un suono DDA** è un cambio di volume con
+  la sua parte di pan (`vp`) di quel momento, non di quando il suono finisce: con quella della fine Street Fighter II', che
+  porta la voce 5 da 0xDD a 0xF0 e 0x0F a metà suono, usciva 0,76 e +0,6 dB; ora 0,79 e +0,15.
+- **Gli stream DAC** diventano scritture mentre il brano scorre (`vgm_stream.c`, lo stesso motore dell'OKIM6258, sotto): per il
+  convertitore sono scritture al DDA come le altre (porta 0x10 + voce). Anche il player le usa (`vgmplay.c`, anche nel seek).
+- **Il rumore** (voci 5 e 6): un sample del chip, mezzo secondo in loop, per ogni frequenza (31 - n) × 64 clock.
+- **L'LFO** (la voce 2 modula la frequenza della voce 1; la voce 2 tace): seguito come cambi d'altezza ogni 10 ms. Basta per
+  i vibrati lenti dei brani (Hana Taaka Daka: 8,7 Hz, ±1 semitono); una modulazione veloce (un timbro) non si rende.
+  **Con l'LFO acceso un salto d'altezza non è una nota nuova**: la regola dei PSG (più di mezzo semitono, nota nuova)
+  rifaceva l'attacco a ogni passo del vibrato, e due note sulla stessa riga ne perdevano una (Hana Taaka Daka 18: 58 note
+  perse; ora nessuna, la voce 1 è una nota con i 0FFD).
+- **Il mute del core segue i canali del convertitore**: bit 0-5 le onde, 6-11 il DDA, 12-13 il rumore delle voci 5 e 6, così
+  `compact`, `remix` e `ILA_VGM_ONLY` sentono un canale da solo. Una maschera di sole voci (quella dell'editor, bit 0-5)
+  ammutolisce tutta la voce.
+- **Livelli nel modulo** (`HU_WAVE_DB` 2,8, `HU_DDA_DB` -3,4, `HU_NOISE_DB` -1,5), misurati voce per voce contro il chip
+  (una traccia per canale, `ILA_V2S_KEEP=1`; Gradius, Street Fighter II', Bonk, Splatterhouse, Ys, Hana Taaka Daka): 35
+  canali su 38 entro ±0,25 dB; il rumore +0,4 (Splatterhouse) e -0,6 (Ys). Fuori: un'onda con armoniche alte, Splatterhouse 02 voce 6 a 828 Hz
+  con la sedicesima armonica a 13 kHz, +1,8 dB (il chip ne media la parte alta, il sample no).
+- **Risultati** (60 s, inviluppo / spettrogramma, livello; ascolto contro `vgm2wav`, poi modulo contro l'ascolto):
+  Bonk 02 0,97 / 0,88 +0,3 dB, 0,97 / 0,81 +0,3; Soldier Blade 03 0,75 / 0,80, 0,77 / 0,76 +0,15; Ys I-II (CD) 01 0,70 / 0,72,
+  0,73 / 0,73 +0,7; Street Fighter II' 02 0,80 / 0,84 (-4,7 dB: 0x7C), 0,79 / 0,80 +0,15; Gradius 03 0,80 / 0,85, 0,78 / 0,82
+  0,0; Parodius 07 0,80 / 0,82, 0,79 / 0,81 +0,1; Detana TwinBee 17 (voce DDA) 0,89 / 0,78, 0,86 / 0,79 +0,8; Splatterhouse
+  02 0,90 / 0,66, 0,93 / 0,70 +0,2; Metal Stoker 01 (stream) 0,92 / 0,86, 0,92 / 0,77 0,0; Fighting Run 02 (stream) 0,70 /
+  0,85, 0,70 / 0,82 +0,1; Daimakaimura 03 (SuperGrafx) 0,91 / 0,84, 0,93 / 0,85 0,0; Hana Taaka Daka 18 (LFO, 30 s) 0,88 /
+  0,75, 0,87 / 0,76 -0,1. Voce per voce (una traccia per canale) il modulo sta fra 0,89 e 1,00 d'inviluppo: il brano intero
+  scende per i battimenti fra le voci, non per una voce. Non ancora ascoltati.
+- Prova: `host/tests/make_huc6280_vgm.py` (onde, DDA dalla CPU, stream DAC, rumore): note, sample e livello.
+
+- **DDA a gradini (24-12-2026)**: «Fighting Run 02 e Detana TwinBee sono cupi». I campioni DDA sono a circa 6,8 kHz: sul chip ogni
+  valore resta fermo fino al successivo e i gradini sono gli acuti (sopra 4 kHz: l'1% dell'energia del canale); il mixer con
+  l'interpolazione li lisciava e sopra 4 kHz non restava niente. Ora lo strumento ha `steps` = 1 (chunk `ISTP` nel `.ilmd`) e il
+  mixer suona quella voce senza interpolazione. Spettro del canale DDA da solo contro il chip: Fighting Run 0,935 -> 0,982,
+  Detana 0,897 -> 0,992; nessun byte in più. Scartato: ripetere ogni valore 3 o 6 volte (Fighting Run da 1,1 a 2,1 / 3,5 MB).
+
+### OKI MSM6258 (Sharp X68000) e flussi DAC, 24-12-2026
+
+Una voce ADPCM a 4 bit accanto allo YM2151 (3062 brani in 161 raccolte di VGMRips, cartella Computers/Sharp). Core nostro in
+`chip_pcm.c` (decodificatore OKI comune con l'OKIM6295: `ila_oki_diff`), conversione in `vgm2song.c` (`m58_*`).
+
+- **I dati arrivano dai flussi DAC** (comandi 0x90-0x95), quasi mai con 0xB7 registro 1: blocco di tipo 0x04, 0x95 (inizia il
+  blocco n), 0x94 (stop), 0x92 a vclk/2 (7813, 5208, 3906). I flussi si fanno in `core/vgm/vgm_stream.c` **mentre il brano
+  suona**: un "runner" legge da solo i comandi 0x9x della lista e dà la scrittura dopo. Niente lista delle scritture: Galaga '88
+  «20» ne fa 976 mila in 136 s (11 MB a 12 byte l'una), il runner tiene solo i blocchi dati (44 KB). Usato da `vgmplay.c`
+  (anche nel seek e al loop: `vgm_streams_seek` riparte dall'inizio e conta i dati saltati) e da `collect()` in `vgm2song.c`.
+  Dopo un seek le scritture dei flussi sono le stesse di un ascolto dall'inizio (611 mila su 611 mila, Bosconian). Il DAC
+  tiene il livello dell'ultimo dato: nel seek si riscrive l'ultimo saltato (`vgm_streams_held`), tranne all'MSM6258, che lo
+  metterebbe in coda; senza, una pausa di Smash TV restava su un altro livello di continua.
+- Come libvgm: i comandi di un istante vengono prima delle scritture di quell'istante; il dato k parte a t0 + k·44100/freq;
+  la lunghezza in "ms" (modo 2 di 0x93) è 1000·len/freq (così la conta libvgm); oltre la fine del banco non si scrive ma il
+  tempo va avanti; un cambio di frequenza mentre suona tiene il tempo del dato dopo. Blocchi compressi (0x40-0x7E, tabella
+  0x7F) letti: Black Knight 2000 e Total Carnage ne hanno.
+- **Intestazione**: clock a 0x90 (8 MHz sui file X68000), flag a 0x94: bit 0-1 il divisore (1024, 768, 512, 512), bit 2
+  l'ADPCM a 4 bit (i file hanno 4 o 6), bit 3 l'uscita a 12 bit (senza: 10). Registri privati di libvgm: 8-0x0B il clock (preso
+  a 0x0B), 0x0C il divisore; i driver lo cambiano durante il brano. Asuka 120% e Garou Densetsu 2 scrivono anche 0x10-0x17:
+  nessun registro, ignorati come in libvgm.
+- **Pan**: registro 2, bit 1 = sinistra spenta, bit 0 = destra spenta. Garou Densetsu 2 «Title» lo scrive 12697 volte.
+- **Il ritorno verso lo zero non c'è**: libvgm (da XM6) fa `segnale·245/256` a ogni nibble, la scheda tecnica no. Senza, il
+  livello vaga e a uno stop resta un gradino: c'è un passa-alto a 10 Hz all'uscita (il condensatore della scheda), con lo
+  stato in 1/256 (arrotondato a ogni campione lasciava -310 di continua). Differenza con libvgm: sotto i 150 Hz (+1,3 dB a
+  banda intera su Bosconian), il confronto si fa a 150 Hz - 5 kHz.
+- **Ascolto contro `vgm2wav`**, l'MSM6258 da solo (lo YM2151 tolto dal file), inviluppo / spettrogramma / livello:
+  Akumajo Dracula 14 0,975 / 0,997 / -0,4 dB; Asuka 120% 10 0,999 / 0,986 / +0,9; Bosconian 10 0,998 / 0,987 / +0,3;
+  TwinBee 09 0,967 / 0,994 / -0,3; Fantasy Zone 30 1,000 / 0,976; Final Fight 13 0,998 / 0,999 / +0,9; Galaga '88 20
+  0,998 / 0,998 / +0,9; Garou Densetsu 2 12 0,998 / 0,975 / -0,8; Genocide 2 54 0,998 / 0,984; Gradius II 12 0,986 / 1,000.
+  Fantasy Zone -6,1, Genocide 2 +6,9 e Gradius II +4,0 dB sono il volume dell'intestazione (0x7C = 32, -32, -19), che IlaMED
+  non applica. Brani interi con lo YM2151: da 0,959 / 0,982 a 0,999 / 1,000 (Fantasy Zone 0,886 / 0,919, il suo volume).
+  I driver (MXDRV, ZMUSIC, MCDRV...) non sono scritti nei txt delle raccolte e non sono stati verificati: le dieci sono
+  giochi di case diverse.
+- **Conversione**: una frase va dal play allo stop; la chiudono anche un altro play (il decodificatore riparte), un nuovo
+  0x93 / 0x95 sul flusso che porta i dati (un altro suono) e 50 ms senza dati. I byte di ogni frase vanno in un buffer
+  (`Ctx.cap`); il campione si decodifica da fermo con lo stesso codice e lo stesso passa-alto del core (`ila_m58_decode`).
+  **Uno solo per i byte uguali, anche quando una frase è l'inizio di un'altra** (si tiene la più lunga); i byte di una frase
+  già nota si tolgono dal buffer. La nota si apre al primo byte e il campione si sceglie alla chiusura (`cap_note`,
+  `cap_note_end`); i cambi di divisore e clock sono cambi di altezza; il pan dal registro 2. Livello: +11,2 dB in
+  `channel_gain`, misurato su dieci raccolte (scarto da -0,7 a +0,2 dB).
+- Conversione contro l'ascolto di IlaMED, l'MSM6258 da solo: da 0,876 / 0,979 (Galaga '88) a 0,970 / 0,985 (Akumajo
+  Dracula), in media 0,93 / 0,95. Gli attacchi del modulo arrivano 10-20 ms prima: è la griglia delle righe (13 ms), non il
+  chip. Campioni: da 10 (Fantasy Zone, Galaga '88) a 139 (TwinBee, 902 KB a 16 bit, voci lunghe). Brani interi: da 0,74 a 0,93.
+  Non ancora ascoltati.
+- **Lo YM2612 portato dai flussi** (registro 0x2A): nella cartella MegaDrive di VGMRips non ce n'è nessuno (solo il PWM del
+  32X, che IlaMED non ha); ci sono in IBM PC (Jim Power, 4D Sports), Midway (Smash TV, NBA Jam, Mortal Kombat, Total
+  Carnage) e Williams (Black Knight 2000). Ascolto contro `vgm2wav`, prima / dopo (inviluppo / spettrogramma): Jim Power 01
+  0,981 / 0,927 → 0,989 / 0,979; 4D Sports Tennis 01 0,460 / 0,631 → 0,706 / 0,738; Total Carnage 03 0,692 / 0,777 → 0,850 /
+  0,961; Smash TV 02 0,810 / 0,884 → 0,854 / 0,917. Lo YM2612 da solo (YM2151 tolto): 1,000 / 1,000 (Smash TV 02) e
+  1,000 / 0,996 (Black Knight 2000 03, blocco compresso), ma 6,8 e 4,7 dB sotto `vgm2wav`: 6,0 dB vengono dal clock dello
+  YM2151 rimasto nell'intestazione (IlaMED abbassa il mix quando i chip sono due, anche se uno tace; libvgm no: tolto il clock,
+  -0,7 dB), il resto dal volume dell'intestazione. È la regola di prima, non i flussi; i brani interi hanno i loro scarti. Nella conversione i byte
+  del flusso vanno nella traccia `YM2612 DAC` come i 0x8n (`sdac_*`, campioni dal buffer, uno per i byte uguali): Total
+  Carnage 03 0,915 / 0,904 → 0,938 / 0,924, 4D Sports Tennis 02 0,951 / 0,833 → 0,962 / 0,886.
+- Anche gli altri chip prendono i flussi: i PC-98 usano il volume dell'SSG (registro 0x0A) come DAC: Totsugeki! Mix «04»
+  0,489 / 0,336 → 0,992 / 0,968, Rusty «01» 0,268 → 0,954. Nella conversione quelle scritture non diventano note (il modulo
+  resta com'era). Fuori: SN76489, OKIM6295, QSound (un dato sono più scritture), PWM, e i chip senza core.
+- I file senza flussi suonano e si convertono identici byte per byte (13 brani in WAV, 3 conversioni in .ilmd).
+- Prova: `host/tests/make_dac_stream_vgm.py` (un tono ADPCM a /512, poi lo stesso a /768 solo a sinistra: due note, un
+  campione; il DAC dello YM2612 con 0x8n e con un flusso: stesso suono, stesso modulo).
+
 ## 2h. Brani già mixati (stream, `.ilastream`): da MAME, da un VGM o da un brano (23-12-2026)
 
 Dal port di Chequered Flag (`docs/STREAM_DA_MAME.md`, repository `ChessFlag`): quando un brano non sta come modulo o non si rifà bene,
@@ -600,6 +911,124 @@ stirato di meno di 8 campioni), e a 4 bit sceglie per ogni blocco il migliore fr
 - Provato e scartato in CF (2026-12-20): cercare tratti che si ripetono per accorciare. L'arcade non suona mai una battuta due volte
   uguale (LFO, voci stonate a caso): sotto -20 dB d'errore si risparmia l'1-9 %, non vale il rumore.
 - I WAV di MAME, i `.ilastream` e ogni file fatto dalle ROM stanno in `build/`: non si committano.
+
+## 2i. Namco WSG, registrato da MAME (24-12-2026)
+
+Il chip di Pac-Man, Galaga, Dig Dug, Bosconian (3 voci, 96 kHz) e del 15XX di Mappy, Grobda, Super Pac-Man (8 voci, 24 kHz)
+non ha un comando VGM: nei 74.697 brani di VGMRips non c'è. Si registra da MAME (`tools/wsg/`, `MANUAL.md` sezione 10).
+
+**La cattura** (`capture.sh` + `wsglog.lua` + `wsglog2vgm.py`, sul modello di `snd/cmdlog.lua` di ChessFlag):
+- MAME senza video né audio, `-nothrottle`, un processo proprio; il Lua mette moneta e start ai frame dati e scrive ogni
+  scrittura ai registri con il tempo in attosecondi, il latch del suono e la PROM delle onde (regione `:namco`, i primi 256 byte).
+- **Dove sono i registri**: Pac-Man 0x5040-0x505F della CPU principale (enable: bit 0 di 0x5001); Galaga, Dig Dug, Bosconian,
+  Xevious 0x6800-0x681F, scritti da una delle tre Z80 (`galaga.cpp`): il tap va su tutte e tre, nessun enable; 15XX: i primi
+  0x40 byte della RAM condivisa (0x0000 della CPU del suono `:sub`, 0x4000 della principale), enable = uscita Q3 del latch
+  (0x5006/0x5007 e 0x2006/0x2007, il bit è A0).
+- **Registri a nibble (schede a 3 voci)**: voce v onda a 5+5v, volume a 0x15+5v, frequenza nei nibble 0x11+5v..0x14+5v (bit
+  4-19) e, solo per la voce 0, 0x10 (bit 0-3). Il tap vede il byte intero: si tiene solo il nibble basso.
+- **15XX**: +3 volume, +4/+5 frequenza bit 0-15, +6 bit 16-19 e onda (bit 4-6), +2 scrive i 5 bit alti del contatore: è
+  così che Grobda **parla** (frequenza 0, fase scritta dalla CPU). Nel VGM è il registro v*8+5.
+- Il **comando sonoro** non c'è: questi giochi non hanno un latch; il "comando" sono flag nella RAM. Si registra dall'inizio
+  partita (`CMDTAP=cpu:da-a` scrive anche le scritture della CPU in quel tratto come righe `C`, per cercarli). Il VGM parte dal
+  primo suono dopo lo start e il registro dice da che secondo: lo stesso del WAV di MAME.
+- I registri nel VGM sono **normalizzati** (quelli del nostro core, come nel Chip Lab), la traduzione per scheda la fa
+  `wsglog2vgm.py`: lo stesso file per tutte le schede. Comando 0xD8 (porta 0 voci, 1 RAM delle onde, 2 enable),
+  intestazione di 0x110 byte con `IWSG` a 0x100 e il clock a 0x104 (bit 31 = 15XX a 8 voci): da 0xE8 a 0xFC
+  l'intestazione 1.72 ha i clock di altri chip (K007232, K005289, MSM5205...), lì non va messo niente.
+
+**Il chip contro MAME** (stessa corsa, `-wavwrite`, 45 s dall'inizio partita): Pac-Man inviluppo 0,976, spettrogramma 0,984,
+forma d'onda 0,876; Mappy 0,993 / 0,996 / 0,882; Grobda (con la voce) 0,973 / 0,995 / 0,487; Dig Dug 0,999 / 0,989 / 0,780.
+Galaga 0,597 / 0,981 in partita (senza il 54XX; con il 54XX vedi sotto), 1,000 / 0,993 sulla musica d'inizio.
+Bosconian: in tutto 0,04 con il solo WSG, perché nel WAV di MAME ci sono anche voce (52XX) ed esplosioni (54XX); con loro
+0,993 (sotto). Tenendo solo i secondi in cui
+il livello è quello del WSG (25 su 44; negli altri MAME ha qualcosa in più o IlaMED tace), inviluppo 0,984 e +5,2 dB come le
+altre schede di `galaga.cpp` (Galaga, stessi secondi: 0,970); la forma d'onda però non torna (-0,15, Galaga 0,38, Dig Dug
+0,78): forse un filtro all'uscita di quella scheda in MAME, non verificato.
+- Come il chip: il contatore di una voce a volume 0 sta fermo (MAME fa lo stesso), l'uscita è (campione - 8) x volume.
+- **Livello**: Pac-Man e Mappy escono in MAME allo stesso livello (8 voci a 1/8, 3 a 1/3: nel VGM il bit 31 del clock);
+  `vgmplay.c` 226 = MAME su Pac-Man (-0,06 dB) e Mappy (-0,16). Le schede di `galaga.cpp` MAME le mette 5-6 dB più in basso
+  (Dig Dug +5,1 dB qui): resta il livello del chip, uguale per tutte.
+- Il core prende il campione senza filtro all'uscita: spettrogramma 0,98-0,996 con MAME, non serve di più.
+
+**La conversione**: una voce = una WavePatch di `CHIP_NAMCO_WSG` (l'onda dalla RAM delle onde, x16 - 128), frequenza = clock
+x f / 2^20, volume x 64 / 15. Niente key-on: la nota parte quando la voce diventa udibile (volume e frequenza non zero, enable),
+cambia nota oltre mezzo semitono o con un'altra onda; i gradini di volume dentro la nota sono volumi. Livello
+(`channel_gain` 12,3 dB): sulle sei registrazioni da 45 s fra -0,5 e +1,4 dB (+0,5 in media; le schede 15XX +1,3 / +1,4), su
+quattro più corte (20-30 s) fra -2,0 e +0,2. Moduli contro l'ascolto del chip
+(inviluppo / spettrogramma): Pac-Man 0,89 / 0,97, Galaga 0,98 / 0,98, Dig Dug 0,96 / 0,97, Bosconian 0,99 / 0,98,
+Mappy 0,94 / 0,99, Grobda 0,91 / 0,89 (senza la voce; con la voce sotto). Non ancora ascoltati.
+- **Modulo compatto**: funziona come per gli altri PSG (passa-alto a 20 Hz come lo SCC). Mappy, 45 s, `auto`: 44,7 KB, sul
+  player 68000 (`a500`) inviluppo 0,947 / spettrogramma 0,988 contro il chip, -1,9 dB.
+- Le sirene e gli effetti a scivolata (Pac-Man, Bosconian) diventano tante note corte: Bosconian ne perde 758 (due sulla
+  stessa riga). Da guardare se servono in un modulo.
+- Prova: `host/tests/make_wsg_vgm.py` (un'onda inventata, 3 e 8 voci) con `wsg_check.py`; `make_wsg_zip.py` per «ROM waves...».
+
+### 52XX, 54XX e la voce di Grobda (24-12-2026)
+
+Quello che il WSG da solo non fa. Corse da 45 s con `CHECK=1 FIRE=10` (Bosconian, Galaga, Xevious), Pole Position dall'accensione.
+
+**Dove sono**: il 52XX e il 54XX stanno dietro un 06XX (bus seriale delle schede Namco). Bosconian: 06XX n. 0 sulla
+`:maincpu` a 0x7000 (dati) / 0x7100 (controllo), 54XX = bit 3 del controllo; 06XX n. 1 sulla `:sub` a 0x9000 / 0x9100,
+52XX = bit 1. Galaga, Xevious: un 06XX a 0x7000, 54XX = bit 3. Pole Position: un 06XX a 0x9000-0x9FFF (controllo quando
+c'è il bit 8 dell'indirizzo), 52XX = bit 2, 54XX = bit 3. Bit 4 del controllo = lettura (non è un comando).
+- **Zittire un chip da Lua**: 52XX e 54XX escono nello stesso dispositivo `:discrete`, il volume per dispositivo non basta.
+  Funziona il tap: in MAME 0.289 `install_write_tap` **sostituisce il dato scritto con il valore restituito** dalla funzione.
+  WSG zittito = volume 0 (il nibble alto si lascia), 52XX / 54XX zittiti = byte 0 (un no-op per tutti e due). Le corse sono
+  deterministiche: gli stessi comandi agli stessi tempi (al più qualche microsecondo, `wsglog2vgm.py --same`).
+
+**52XX**: formato trovato leggendo il dispositivo di MAME e verificato contro l'emulazione LLE del suo MCU (correlazione
+della forma d'onda 0,90). All'inizio della ROM dei campioni una tabella: voce k = byte k | byte k+16 << 8 (**non k+15**: con
+15 il primo campione durava 6 s, tutta la ROM). Il campione n va dalla voce n-1 alla voce n; se la fine non è dopo
+l'inizio, fino alla fine della ROM. Nibble basso prima, 4000 al secondo (clock 1536000 / 384) su tutte e due le schede.
+Il comando 0 non fa niente (un campione non si interrompe). Uscita (nibble x 2 - 15) e i filtri della scheda (MAME):
+Bosconian passa-alto 80 Hz Q 0,3 e passa-basso 2400 Hz Q 0,9, Pole Position 100 Hz Q 0,3 e 1200 Hz Q 0,8, con segno
+opposto (nel VGM il bit 31 del clock a 0x108). Bosconian usa i campioni 1-3; 4-6 esistono (provati con `MAP52`).
+- Ascolto contro MAME con il solo 52XX (Bosconian): inviluppo 1,000, spettrogramma 0,976, forma d'onda 0,900; livello
+  bilanciato sul WSG come in MAME (`vgmplay.c` 272: a 256 era 0,5 dB sotto). Pole Position: 0,973 / 0,566 sul tratto con
+  la voce, misurato con WSG e motore non zittiti (non sono registrati); livello +5,0 dB su MAME (tolto il fondo), come le
+  schede di `galaga.cpp`.
+
+**54XX**: niente da leggere (filtri analogici). Si registrano tre corse in più, ognuna con WSG e 52XX zittiti e solo un
+tipo del 54XX: i byte "suona" degli altri due tipi diventano 0 (`KEEP54`; il Lua conta i byte dei parametri per non
+toccarli). La somma delle tre corse è l'uscita del 54XX da solo: inviluppo 0,985, spettrogramma 0,990, -0,17 dB.
+Comandi: 1x suona A, 2x suona B, 5x suona C, 3x / 4x + 4 byte parametri di A / B, 6x + 5 byte parametri di C, 7x volume
+di C, il resto no-op. Un suono = (tipo, byte, parametri in quel momento, volume di C): stessi = stesso suono. Ritaglio
+dal primo campione dopo il comando alla prossima partenza dello stesso tipo (o 6 s), finito quando restano 50 ms quieti;
+di più istanze si tiene la più lunga finita. Bosconian: 272 partenze, 3 suoni; Galaga 12 partenze, 2 suoni; Xevious 2 suoni
+(una partenza sola dopo l'inizio: poco provato).
+- Ascolto contro la somma delle corse: Bosconian inviluppo 0,998 / spettrogramma 0,979, Galaga 0,970 / 0,988.
+  Livello 237 (a 256 0,7 dB sopra il WSG). Il rumore è ogni volta diverso sulla scheda e qui sempre lo stesso.
+- **Non coperto**: Pole Position manda i parametri di C di continuo (60 06 ... 70 ..., il motore): un suono fisso a ogni
+  partenza non lo rende. Parametri cambiati mentre un suono suona: si sente come è partito.
+
+**Tutta la scheda contro MAME** (`build/ascolto-namco-voci/`, chip = WSG + 52XX + 54XX): Bosconian inviluppo 0,993,
+spettrogramma 0,871 (prima 0,04), +5,1 dB (il livello delle schede `galaga.cpp`, come sopra); Galaga 0,957 / 0,897 (prima
+0,597); Xevious 0,993 / 0,899; Grobda 0,973 / 0,985. 52XX e 54XX sono fuori dalla stima del volume di libvgm (colonna 0
+in `chip_lvl`): il WSG suona allo stesso livello con o senza.
+
+**Voce di Grobda (15XX)**: durante la frase le voci 0, 2, 4, 6 hanno frequenza 0, volume 15 e la fase riscritta agli stessi
+valori ogni 10 campioni circa (4,4 kHz); 1, 3, 5, 7 una scrittura sola. Conversione come il wave RAM del Game Boy
+(`wsg_runs`): scritture di fase a meno di 50 ms l'una dall'altra = una frase; le sue voci sono quelle con almeno 8
+scritture; la frase si prende dal chip (solo quelle voci, con lo stato che il brano aveva prima) come un campione PCM a
+22050 Hz sulla traccia della voce più bassa, le altre tacciono. Stessa frase = stesse scritture e stesso stato delle sue
+voci (un hash, non i tempi) e durata entro il 3 %. Grobda, 45 s: due frasi (9,9 e 18,6 s), **un campione**; modulo contro
+ascolto sulle frasi inviluppo 0,990 e 0,972, +0,2 / +0,3 dB (prima: silenzio). Brano intero 0,926 / 0,888 (prima 0,894 / 0,819).
+
+**Conversione contro l'ascolto di IlaMED** (`ILA_V2S_KEEP=1 v2s_ab.py`, spettrogramma / inviluppo / livello): Bosconian
+52XX 0,995 / 0,996 / -0,7 dB, 54XX (A, B, C) 0,997-0,999 / 0,997-0,999 / da -0,4 a +0,2; Galaga 54XX 0,999 / 0,998-0,999 /
+-0,7 e 0,0; Pole Position 52XX 0,985 / 0,997 / +0,2, 54XX 0,999 / 0,999 / +0,2; WSG delle quattro 0,951 / 0,978
+(`channel_gain`: 52XX 6,6 dB, 54XX 12,2 dB). Non ancora ascoltati.
+- **Modulo compatto: per ora non va.** Bosconian `auto` 84 KB, sul player 68000 inviluppo 0,496 / spettrogramma 0,733,
+  -7,2 dB contro il chip. Separando: il solo WSG 0,983 / 0,922 / +0,35 dB (40 KB), il solo 54XX 0,806 / 0,761 / -3,5 dB, il
+  solo 52XX 0,671 / 0,636 / -6,7 dB (allineati a mano: il compatto toglie il silenzio iniziale). Il compatto tiene di ogni
+  suono l'attacco (al più 0,15 s, tabella `lims` di `v2s_compact.c`) e un giro: una frase di 0,5 s e un'esplosione di 1-2 s
+  non ci stanno. Servirebbe un'eccezione per i campioni da suonare interi (come quelli dell'OKIM6295); non fatta.
+- Formato: comando 0xD9 (porta 0, registro 0, valore = numero del campione) e 0xDA (porta 0, registro = tipo 0 A / 1 B /
+  2 C, valore 0 = stop, n = suono n-1 del banco); blocco 0xBE = ROM del 52XX, 0xBF = banco del 54XX (u16 quanti, u16
+  frequenza, per ognuno u32 primo campione e u32 lunghezza, poi int16). Intestazione: `IWSG` a 0x100, WSG a 0x104 (0 se
+  la scheda non lo ha), 52XX a 0x108 (bit 31 = Pole Position), 54XX a 0x10C.
+- Prova: `host/tests/make_namco_vgm.py` (ROM del 52XX, banco del 54XX e frase inventati) con `namco_check.py`: senza queste
+  modifiche 52XX e 54XX tacciono e la frase manca nel modulo (-5,8 dB).
 
 ## 3. Cosa si sente e da cosa viene
 

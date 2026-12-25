@@ -166,7 +166,13 @@ void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
     v->frac = 0;
     v->rev = 0;
     v->looped = 0;
+    v->steps = 0;
     v->active = 1;
+}
+
+void mixer_set_steps(Mixer *m, int voice, int on)
+{
+    if (voice >= 0 && voice < MIX_VOICES) m->v[voice].steps = on ? 1 : 0;
 }
 
 void mixer_set_reverse(Mixer *m, int voice, int on)
@@ -391,7 +397,7 @@ static void mix_voice_rev(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, 
     uint32_t pos = v->pos, frac = v->frac, step = v->step;
     int32_t lv = v->lvol, rv = v->rvol;
     int peak = m->peak[idx], tab = sinc_table(step);
-    int mode = interp_mode(m);
+    int mode = v->steps ? MIX_INTERP_NEAREST : interp_mode(m);
     if (pos >= v->length) pos = v->length - 1;
     while (frames--) {
         int32_t s;
@@ -457,7 +463,7 @@ MIX_LOOP(mix_sinc_voice, MIX_INTERP_SINC)
 
 static void mix_voice(Mixer *m, MixVoice *v, int32_t *acc, uint32_t frames, int idx)
 {
-    switch (interp_mode(m)) {
+    switch (v->steps ? MIX_INTERP_NEAREST : interp_mode(m)) {
     case MIX_INTERP_NEAREST: mix_nearest(m, v, acc, frames, idx); break;
     case MIX_INTERP_LINEAR:  mix_linear(m, v, acc, frames, idx); break;
     case MIX_INTERP_CUBIC:   mix_cubic(m, v, acc, frames, idx); break;

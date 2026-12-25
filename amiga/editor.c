@@ -175,7 +175,7 @@ void editor_midi_note(int note, int vol, BOOL on)
     if (note < 1 || note > NOTE_MAX) return;
     if (!on) {
         for (v = 0; v < 3; v++)
-            if (midi_jam[v] == note) { app_lock(); player_jam_off(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
+            if (midi_jam[v] == note) { app_lock(); player_jam_release(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
         if (app.edit_mode && playing && app.prefs.midi_read_keyups) {
             c = block_cell(b, app.player.vis_row, app.cur_track);
             if (!c->note) {
@@ -216,7 +216,7 @@ void editor_key_up(UWORD code)
     if (jam_key >= 0 && (int)(code & 0x7f) == jam_key) {
         if (app.player.mode == PLAY_STOP) {
             app_lock();
-            player_jam_off(&app.player, MIX_JAM);
+            player_jam_release(&app.player, MIX_JAM);    /* stops only with "Keys play like a synth" */
             app_unlock();
         }
         jam_key = -1;
@@ -233,6 +233,11 @@ void app_handle_key(struct IntuiMessage *m)
     int nib;
 
     if (code & IECODE_UP_PREFIX) { editor_key_up(code); return; }
+    if (code == 0x45) {                  /* Esc: the notes of the keys and the audition stop (the song plays on) */
+        app_lock(); player_jam_silence(&app.player); app_unlock();
+        app_status("Notes stopped");
+        return;
+    }
     if (q & IEQUALIFIER_REPEAT && code >= 0x50 && code <= 0x59) return;
 
     if (amigak) {

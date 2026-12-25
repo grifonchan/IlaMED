@@ -283,7 +283,7 @@ static int make_stems(Cx *x, const VgmFile *v, const V2SReport *r)
         uint32_t pos;
         double g = db_gain(x->c->db[c]);
         if (x->col[c] == V2C_OUT) continue;
-        x->psg[c] = chip == VC_SN76489 || chip == VC_AY8910 || chip == VC_K051649 || ((chip == VC_YM2203 || chip == VC_YM2608 || chip == VC_YM2610) && r->chan[c].ch >= 6 && r->chan[c].ch < 9);
+        x->psg[c] = chip == VC_SN76489 || chip == VC_AY8910 || chip == VC_K051649 || chip == VC_NAMCOWSG || chip == VC_GAMEBOY || chip == VC_NES || ((chip == VC_YM2203 || chip == VC_YM2608 || chip == VC_YM2610) && r->chan[c].ch >= 6 && r->chan[c].ch < 9);
         x->opm[c] = chip == VC_YM2151;
         x->st[c] = (int16_t *)calloc(x->len + B, sizeof(int16_t));
         x->cs[c] = (double *)malloc((x->len / 64 + 2) * sizeof(double));
@@ -565,6 +565,9 @@ static void still_stems(const Cx *x, VgmFile *q, const V2SReport *r)
             case VC_AY8910: freq = reg == 2 * ch || reg == 2 * ch + 1; break;
             case VC_YM2151: freq = reg == 0x28 + ch || reg == 0x30 + ch; break;
             case VC_YM3812: case VC_YM3526: freq = (reg & 0xFF) == 0xA0 + ch || ((reg & 0xFF) == 0xB0 + ch && (e->val & 0x20)); break;
+            case VC_GAMEBOY:                                  /* NRx3, and NRx4 when it does not trigger */
+                freq = ch < 3 && (reg == ch * 5 + 3 || (reg == ch * 5 + 4 && !(e->val & 0x80)));
+                break;
             case VC_SN76489:
                 if (e->port) break;                           /* the stereo register */
                 if (e->val & 0x80) latch = (e->val >> 4) & 7;

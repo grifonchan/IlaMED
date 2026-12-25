@@ -709,15 +709,26 @@ int16_t *chippatch_render_raw(const ChipPatch *p, int note, uint32_t rate,
     return out;
 }
 
+/* a wave voice's own output filter (the FDS: a low-pass at about 2 kHz, one pole), over the rendered sound */
+static void wave_lowpass(const ChipPatch *p, int16_t *s, uint32_t n, uint32_t rate)
+{
+    double a, y = 0;
+    uint32_t i;
+    if (chip_info(p->chip)->family != CHIPFAM_WAVE || !p->u.wave.lp_hz || !s || !rate) return;
+    a = 1.0 - ila_exp2(-2.0 * 3.14159265358979 * p->u.wave.lp_hz / rate * 1.4426950408889634);    /* 1 - e^-wc/fs */
+    for (i = 0; i < n; i++) { y += a * (s[i] - y); s[i] = (int16_t)(y < 0 ? y - 0.5 : y + 0.5); }
+}
+
 int16_t *chippatch_render(const ChipPatch *p, int note, uint32_t rate,
                           uint32_t hold_ms, uint32_t release_ms, uint32_t *len)
 {
     uint32_t k = rate && rate < 44100 ? (44100 + rate - 1) / rate : 1, n;
     int16_t *d, *o;
-    if (k < 2) return chippatch_render_raw(p, note, rate, hold_ms, release_ms, len);
+    if (k < 2) { o = chippatch_render_raw(p, note, rate, hold_ms, release_ms, len); if (o) wave_lowpass(p, o, *len, rate); return o; }
     d = chippatch_render_raw(p, note, rate * k, hold_ms, release_ms, &n);
     *len = 0;
     if (!d) return NULL;
+    wave_lowpass(p, d, n, rate * k);
     o = (int16_t *)malloc((n / k + 1) * sizeof(int16_t));
     if (o && ila_downsample(d, n, 0, 0, (uint64_t)k << 16, o, n / k)) *len = n / k;
     else { free(o); o = NULL; }
@@ -875,6 +886,7 @@ void chippatch_serialize(const ChipPatch *p, uint8_t out[CHIPPATCH_SER_SIZE])
         break;
     case CHIPFAM_WAVE:
         memcpy(u, p->u.wave.wave, 32);
+        wr_be16(u + 32, p->u.wave.lp_hz);
         break;
     case CHIPFAM_SID: {
         const SidPatch *s = &p->u.sid;
@@ -925,6 +937,8 @@ int chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len)
         break;
     case CHIPFAM_WAVE:
         memcpy(p->u.wave.wave, u, 32);
+        p->u.wave.lp_hz = rd_be16(u + 32);          /* 0 in files from before it */
+        if (p->u.wave.lp_hz > 20000) p->u.wave.lp_hz = 0;
         break;
     case CHIPFAM_SID: {
         SidPatch *s = &p->u.sid;

@@ -47,6 +47,20 @@ typedef enum {
 #define CHIP_CORE_YM2413   ((ChipType)(CHIP_COUNT + 5))   /* clock bit 31: a VRC7 */
 /* the OPL4 of VGM files: its OPL3 on ports 0-1, its 24 wavetable voices on port 2 (ROM: CHIPROM_MAIN, RAM: CHIPROM_RAM) */
 #define CHIP_CORE_YMF278B  ((ChipType)(CHIP_COUNT + 6))
+/* VGM chips of 0.71 (only cores; their numbers are fixed: other work uses them): the NES APU (clock bit 31: and the
+ * FDS wave channel), the Game Boy, the HuC6280, the OKIM6258 */
+#define CHIP_CORE_NES      ((ChipType)(CHIP_COUNT + 7))
+/* the Game Boy's APU (chip_gb.c): registers as in VGM files (address - 0xFF10), clock bit 31 = a Game Boy Color */
+#define CHIP_CORE_GAMEBOY  ((ChipType)(CHIP_COUNT + 8))
+/* the PC Engine's PSG: six 32-step 5-bit wave voices, DDA, noise on 5 and 6, LFO (chip_huc6280.c) */
+#define CHIP_CORE_HUC6280  ((ChipType)(CHIP_COUNT + 9))
+/* the OKI MSM6258 of VGM files (Sharp X68000): one 4-bit ADPCM voice fed byte by byte. It renders at the output rate
+ * (its own rate, clock / divider, changes while it plays). Port 1 is IlaMED's: the VGM header's flags (0x94) */
+#define CHIP_CORE_OKIM6258 ((ChipType)(CHIP_COUNT + 10))
+/* the Namco 52XX (speech samples from its ROM; clock bit 31: the Pole Position board) and 54XX (its sounds recorded
+ * from MAME), beside the WSG of Bosconian, Galaga, Xevious, Pole Position (chip_pcm.c) */
+#define CHIP_CORE_NAMCO52XX ((ChipType)(CHIP_COUNT + 11))
+#define CHIP_CORE_NAMCO54XX ((ChipType)(CHIP_COUNT + 12))
 
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM, CHIPFAM_SID
@@ -132,7 +146,34 @@ void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const ChipVTable *
 void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *wave_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+void *huc6280_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
 void *sid_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+void *nes_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+/* the NES APU's state alone (chip_nes.c), no sound: for the converter. Registers as the VGM's (0x00-0x7F), the
+ * DMC's memory at its CPU address, time in CPU cycles */
+typedef struct {
+    int      on;            /* heard now (pulses: length, sweep, volume; triangle: length and linear counter; DMC: playing) */
+    int      vol;           /* 0-15 (FDS: its gain, 0-32) */
+    int      period;        /* the timer's period (noise, DMC: in CPU cycles) */
+    int      duty;          /* pulses: 0-3; noise and DMC: the period index; FDS: master volume 0-3 */
+    int      mode;          /* noise: short mode; DMC: loop */
+    int      level;         /* DMC: its output level, 0-127 */
+    uint16_t addr;          /* DMC: the sample's address and length in bytes */
+    uint32_t len;
+    double   hz;            /* the tone (DMC: its bits a second) */
+    uint8_t  wave[64];      /* FDS: its wave, 0-63 */
+} NesVoice;
+void    *ila_nes_new(uint32_t clock);
+void     ila_nes_free(void *s);
+void     ila_nes_write(void *s, int reg, int val);
+void     ila_nes_ram(void *s, uint32_t start, const uint8_t *data, uint32_t len);
+void     ila_nes_run(void *s, uint32_t cycles);
+void     ila_nes_voice(const void *s, int ch, NesVoice *v);
+uint32_t ila_nes_clock(const void *s);
+const uint8_t *ila_nes_mem(const void *s);          /* $8000-$FFFF */
+/* the NES's output filters as nesdev gives them (high-pass 90 and 440 Hz, low-pass 14 kHz) for the cores made from
+ * now on; 0 (the default): only the DC taken away, as libvgm plays it */
+void     ila_nes_filters(int on);
 /* a SID's three envelope generators alone (chip_sid.cpp), for the SID converter */
 void *sidenv_new(int is8580);
 void *sidenv_copy(const void *e);
@@ -140,6 +181,25 @@ void  sidenv_free(void *e);
 void  sidenv_write(void *e, int reg, int val);
 void  sidenv_clock(void *e, uint32_t cycles);
 int   sidenv_level(void *e, int voice);
+
+/* the Game Boy APU's state machine alone, without sound (chip_gb.c), for the converter: what a voice does at any
+ * time, the envelopes, sweeps and lengths that change it between the writes included. reg as in chip_write;
+ * clock: cycles of 4194304 Hz */
+void *gb_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt);
+typedef struct {
+    uint8_t  on, dac;        /* sounding (its length, sweep, DAC, power), its DAC on */
+    uint8_t  vol;            /* pulses, noise: the envelope's volume 0-15; the wave voice: NR32's level (0 off, 1 100 %, 2 50 %, 3 25 %) */
+    uint8_t  env_up, env_pace;   /* the envelope's direction and pace (0: it does not move) */
+    uint8_t  duty;           /* pulses: 0-3 = 12.5, 25, 50, 75 % */
+    uint8_t  nr43;           /* noise: shift, width, divider */
+    uint16_t freq;           /* 11 bits (voice 1: as the sweep left it) */
+} GbVoice;
+void *gbapu_new(int cgb);
+void  gbapu_free(void *a);
+void  gbapu_write(void *a, int reg, int val);
+void  gbapu_clock(void *a, uint32_t cycles);
+void  gbapu_voice(const void *a, int voice, GbVoice *v);
+const uint8_t *gbapu_regs(const void *a);    /* 0x30 bytes: NR10... as written, NR50 at 0x14, NR51 at 0x15, the wave RAM at 0x20 */
 
 /* K007232: the period (4096 - step) of a voice, from its 6 registers */
 uint32_t ila_k007232_period(const uint8_t *r);
@@ -150,6 +210,20 @@ static inline int ila_k007232_keyon(uint32_t reg, uint32_t val)
 {
     if (reg == 0x1F) reg = val;
     return reg == 5 ? 0 : reg == 11 ? 1 : -1;
+}
+
+/* OKI / Dialogic ADPCM: the difference a nibble makes at this step, and the step it leaves (chip_pcm.c) */
+int     ila_oki_diff(int *step, int nib);
+/* MSM6258: n bytes of ADPCM (low nibble first) as the chip plays them from rest, 2n samples (12 bits << 4) at
+ * 'rate' (the chip's: clock / divider), through the same 10 Hz high pass as the core; bits10: the 10-bit output
+ * of the chip's own DAC */
+void    ila_m58_decode(const uint8_t *in, uint32_t n, int16_t *out, int bits10, uint32_t rate);
+/* MSM6258: its rate, clock / divider (flags bits 0-1: 1024, 768, 512, 512) */
+static inline uint32_t ila_m58_rate(uint32_t clock, int divsel)
+{
+    static const uint16_t dv[4] = { 1024, 768, 512, 512 };
+    uint32_t d = dv[divsel & 3];
+    return (clock + d / 2) / d;
 }
 
 /* Growable ROM helper shared by PCM backends */

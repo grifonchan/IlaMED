@@ -25,7 +25,7 @@ const VgmFile *vgmed_file(void);       /* gui/win_vgm.c */
 #include <string.h>
 #include <stdarg.h>
 
-enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COMPACT, C_COUNT };
+enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COMPACT, C_FINETUNE, C_COUNT };
 
 static struct Gadget *gad[C_COUNT];
 static void assist_drop(void);
@@ -138,7 +138,7 @@ static BOOL create(IlaWin *w)
     WORD fw = app.fw, gh = app.fh + 6;
     WORD x0 = w->win->BorderLeft + 6, y = w->win->BorderTop + 4;
     WORD right = w->win->Width - w->win->BorderRight - 6;
-    WORD lh = w->win->Height - w->win->BorderBottom - 4 - y - 3 * (gh + 4);
+    WORD lh = w->win->Height - w->win->BorderBottom - 4 - y - 4 * (gh + 4);
     memset(gad, 0, sizeof(gad));
     if (!rep.nchan) analyse(FALSE);
     ila_log("v2s: create, %ld channels", (long)rep.nchan);
@@ -160,6 +160,8 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, x0 + fw * 26, y, fw * 10, gh, "Compact...", C_COMPACT, PLACETEXT_IN, TAG_END);
     g = mk(g, CYCLE_KIND, x0 + fw * 37, y, fw * 14, gh, NULL, C_QUALITY, 0, GTCY_Labels, (ULONG)quality_labels, GTCY_Active, quality, TAG_END);
     g = mk(g, BUTTON_KIND, right - fw * 10, y, fw * 10, gh, "Close", C_CLOSE, PLACETEXT_IN, TAG_END);
+    y += gh + 4;
+    g = mk(g, BUTTON_KIND, x0, y, fw * 22, gh, "Instrument fine tune", C_FINETUNE, PLACETEXT_IN, TAG_END);
     ila_log("v2s: gadgets %s", g ? "ok" : "FAILED");
     return g != NULL;
 }
@@ -230,6 +232,39 @@ static void convert(IlaWin *w)
     app_status("Converted: %s", r.msg);
     update(w);
     req_message("IlaMED - VGM conversion", "%s\n\nThe conversion is lossy: compare it with\nthe original in the VGM Editor.", r.msg);
+}
+
+/* Instrument fine tune: the conversion made as Convert does, its VGM copied in it for now, and its instruments shown
+ * one by one (win_finetune.c) before anything goes into the song */
+static void finetune_open(IlaWin *w)
+{
+    const VgmFile *v = vgmed_file();
+    V2SOptions o;
+    V2SReport r;
+    Song *n;
+    int i;
+    if (!v) return;
+    if (!picked()) { req_message("IlaMED", "Choose at least one channel."); return; }
+    v2s_defaults(&o);
+    range(&o.start, &o.end);
+    o.row_samples = row_of_field();
+    o.render_rate = (uint32_t)rate;
+    o.quality = (int)quality;
+    o.src_vgm = 1;
+    o.use_pick = 1;
+    for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
+    n = song_new();
+    if (!n) return;
+    app_status("Converting VGM...");
+    o.progress = progress;
+    o.progress_ud = w;
+    SetWindowPointer(w->win, WA_BusyPointer, TRUE, TAG_END);
+    i = vgm_to_song(v, &o, n, &r);
+    SetWindowPointer(w->win, TAG_END);
+    update(w);
+    if (!i) { song_free(n); req_message("IlaMED", "Conversion failed:\n%s", r.msg); return; }
+    app_status("Converted: look at the instruments, then Commit");
+    finetune_begin(n, vgmed_link_copy(n, keep_vgm));
 }
 
 /* ---------------- assisted conversion: propose, let the user limit, convert and save a MOD ---------------- */
@@ -650,6 +685,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case C_CONVERT: read_fields(); convert(w); break;
     case C_ASSIST: read_fields(); assist_open(w); break;
     case C_COMPACT: read_fields(); compact_open(); break;
+    case C_FINETUNE: read_fields(); finetune_open(w); break;
     case C_CLOSE: winmgr_close(w); break;
     }
 }
@@ -661,7 +697,7 @@ void v2s_reset(void) { rep.nchan = 0; row_ms10 = 0; assist_drop(); compact_drop(
 
 IlaWin win_v2s = {
     "vgmconv", "IlaMED - VGM to module",
-    120, 80, 560, 300, 520, 220, TRUE,
+    120, 80, 560, 320, 520, 240, TRUE,
     0,
     create, NULL, render, handle, update,
     NULL, NULL, NULL, NULL

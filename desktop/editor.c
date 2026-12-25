@@ -168,7 +168,7 @@ void editor_midi_note(int note, int vol, int on)
     if (note < 1 || note > NOTE_MAX) return;
     if (!on) {
         for (v = 0; v < 3; v++)
-            if (midi_jam[v] == note) { app_lock(); player_jam_off(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
+            if (midi_jam[v] == note) { app_lock(); player_jam_release(&app.player, MIX_JAM + 1 + v); app_unlock(); midi_jam[v] = -1; }
         if (app.edit_mode && playing && app.midi_read_keyups) {
             c = block_cell(b, app.player.vis_row, app.cur_track);
             if (!c->note) { app_lock(); c->cmd = 0x0F; c->arg = 0xFF; app_unlock(); app_set_modified(1); }
@@ -202,7 +202,7 @@ enter:
 void editor_key_up(const SDL_KeyboardEvent *e)
 {
     if (jam_key != SDL_SCANCODE_UNKNOWN && e->scancode == jam_key) {
-        if (app.player.mode == PLAY_STOP) { app_lock(); player_jam_off(&app.player, MIX_JAM); app_unlock(); }
+        if (app.player.mode == PLAY_STOP) { app_lock(); player_jam_release(&app.player, MIX_JAM); app_unlock(); }
         jam_key = SDL_SCANCODE_UNKNOWN;
     }
 }

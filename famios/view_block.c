@@ -322,7 +322,7 @@ void block_midi_note(LONG note, LONG vol, int on)
         for (v = 0; v < 3; ++v)
             if (midi_jam[v] == note) {
                 audio_lock();
-                player_jam_off(&app.player, MIX_JAM + 1 + (int)v);
+                player_jam_release(&app.player, MIX_JAM + 1 + (int)v);
                 audio_unlock();
                 midi_jam[v] = -1;
             }

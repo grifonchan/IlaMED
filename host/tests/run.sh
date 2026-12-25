@@ -59,6 +59,69 @@ python3 host/tests/make_opl_ext_vgm.py opl4fm $O/opl4fm.vgm && $B/ilarender vgm 
     ILA_VGM_VIEW=1 $B/ilarender vgm $O/opl4fm.vgm $O/opl4fmv.wav > /dev/null && python3 host/tests/opl_view.py $O/opl4fm.wav $O/opl4fmv.wav 0.6 > /dev/null || r="ko: opl4 fm view"
 $B/ilarender vgm2ilmd $O/opl4fm.vgm $O/opl4fm.ilmd 2>&1 | grep -q 'YMF278B FM ch1 *notes *4 ' || r="ko: opl4 fm notes"
 [ "$r" = ok ] && ok || ko "($r)"
+step "YM2608 ADPCM: block and RAM, heard, 8 notes"
+r=ok
+for m in adpcm adpcmram; do
+    python3 host/tests/make_opna_vgm.py $m $O/opna-$m.vgm && $B/ilarender vgm $O/opna-$m.vgm $O/opna-$m.wav > /dev/null &&
+        python3 -c "import sys,wave,array; w=wave.open(sys.argv[1]); a=array.array('h',w.readframes(w.getnframes())); sys.exit(0 if max(map(abs,a))>1000 else 1)" $O/opna-$m.wav || r="ko: $m silent"
+    $B/ilarender vgm2ilmd $O/opna-$m.vgm $O/opna-$m.ilmd 2>&1 | grep -q 'YM2608 ADPCM *notes *8 ' || r="ko: $m notes"
+    $B/ilarender compact $O/opna-$m.vgm $O/opna-$m-c.ilmd auto 0 | grep -q '^8 notes' || r="ko: $m compact"
+done
+[ "$r" = ok ] && ok || ko "($r)"
+step "Namco WSG (0xD8): pitch, sound off, conversion at the chip's level (3 and 8 voices)"; r=ok
+for m in 3 15xx; do
+    python3 host/tests/make_wsg_vgm.py $O/wsg$m.vgm $m && $B/vgm_test $O/wsg$m.vgm > /dev/null && $B/ilarender vgm $O/wsg$m.vgm $O/wsg$m.wav > /dev/null &&
+    $B/ilarender vgm2ilmd $O/wsg$m.vgm $O/wsg$m.ilmd 2>&1 | grep -q 'NamcoWSG ch1 *notes *8 ' && $B/ilarender render $O/wsg$m.ilmd $O/wsg${m}m.wav > /dev/null 2>&1 &&
+    python3 host/tests/wsg_check.py $O/wsg$m.wav $O/wsg${m}m.wav > $O/wsg$m.txt || r="ko: $m (see $O/wsg$m.txt)"
+done
+[ "$r" = ok ] && ok || ko "($r)"
+step "Namco 52XX (0xD9), 54XX (0xDA), 15XX speech: heard, converted (5 samples), at the chip's level"
+python3 host/tests/make_namco_vgm.py $O/namco.vgm && $B/vgm_test $O/namco.vgm > /dev/null && $B/ilarender vgm $O/namco.vgm $O/namco.wav > /dev/null &&
+    $B/ilarender vgm2ilmd $O/namco.vgm $O/namco.ilmd > $O/namco.txt 2>&1 && grep -q '(5 PCM samples found)' $O/namco.txt &&
+    $B/ilarender render $O/namco.ilmd $O/namcom.wav > /dev/null 2>&1 &&
+    python3 host/tests/namco_check.py $O/namco.wav $O/namcom.wav >> $O/namco.txt && ok || ko "(see $O/namco.txt)"
+step "Namco WSG waves from a ROM zip (Chip Lab ROM waves...): the PROM found, 8 instruments"
+w=$(python3 host/tests/make_wsg_zip.py $O/wsg.zip) && $B/ilarender wsgrom $O/wsg.zip $O/wsgrom.ilmd > $O/wsgrom.txt &&
+    grep -qx "$w" $O/wsgrom.txt && grep -q '8 chip instruments' $O/wsgrom.txt && ok || ko "(see $O/wsgrom.txt)"
+step "Game Boy: envelope, length, sweep, retriggers, wave RAM, noise, NR51 (DMG and CGB)"
+r=ok
+for m in dmg cgb; do
+    python3 host/tests/make_gb_vgm.py $O/gb-$m.vgm $m && $B/ilarender vgm $O/gb-$m.vgm $O/gb-$m.chip.wav > /dev/null 2>&1 &&
+    $B/ilarender vgm2ilmd $O/gb-$m.vgm $O/gb-$m.ilmd > $O/gb-$m.txt 2>&1 && $B/ilarender render $O/gb-$m.ilmd $O/gb-$m.wav > /dev/null 2>&1 &&
+    python3 host/tests/gb_check.py $O/gb-$m.chip.wav $O/gb-$m.wav $O/gb-$m.txt > $O/gb-$m.check.txt || r="ko: $m, see $O/gb-$m.check.txt"
+done
+[ "$r" = ok ] && ok || ko "($r)"
+step "NES APU and FDS: heard, the DMC from its RAM block, converted"
+r=ok
+python3 host/tests/make_nes_vgm.py apu $O/nes.vgm && python3 host/tests/make_nes_vgm.py fds $O/nesfds.vgm &&
+    python3 host/tests/make_nes_vgm.py apu $O/nesdmc.vgm dmc || r="ko: make"
+loud='import sys,wave,array; w=wave.open(sys.argv[1]); a=array.array("h",w.readframes(w.getnframes())); sys.exit(0 if (sum(v*v for v in a)/len(a))**0.5>float(sys.argv[2]) else 1)'
+$B/ilarender vgm $O/nesdmc.vgm $O/nesdmc.wav > /dev/null && python3 -c "$loud" $O/nesdmc.wav 300 || r="ko: DMC silent"
+for f in nes nesfds; do
+    $B/ilarender vgm $O/$f.vgm $O/$f.chip.wav > /dev/null && python3 -c "$loud" $O/$f.chip.wav 500 || r="ko: $f silent"
+    $B/ilarender vgm2ilmd $O/$f.vgm $O/$f.ilmd > $O/$f.txt 2>&1 && $B/ilarender render $O/$f.ilmd $O/$f.wav > /dev/null &&
+        python3 host/tests/compare_wav.py $O/$f.chip.wav $O/$f.wav 0.75 1.3 > /dev/null || r="ko: $f converted sounds different"
+done
+for c in "pulse 1:5" "pulse 2:3" "triangle:4" "noise:4" "DMC:3"; do
+    grep -q "NES ${c%%:*} *notes *${c##*:} " $O/nes.txt || r="ko: NES ${c%%:*} notes"
+done
+grep -q 'NES FDS *notes *4 ' $O/nesfds.txt || r="ko: FDS notes"
+[ "$r" = ok ] && ok || ko "($r)"
+step "DAC streams: OKIM6258 and the YM2612 DAC"
+# an OKIM6258 fed by a stream (two dividers, one side), heard and converted (one sample, two notes); the YM2612 DAC fed
+# by a stream sounds as the same bytes written with 0x8n, and converts to the same module
+r=ok
+T=host/tests/make_dac_stream_vgm.py
+python3 $T oki $O/oki.vgm && python3 $T ym8n $O/ym8n.vgm && python3 $T ymstream $O/yms.vgm || r="ko: make"
+$B/ilarender vgm $O/oki.vgm $O/oki.wav > /dev/null && python3 $T check oki $O/oki.wav > /dev/null || r="ko: okim6258 heard"
+$B/ilarender vgm2ilmd $O/oki.vgm $O/oki.ilmd 2>&1 | grep -q 'OKIM6258 *notes *2 ' && [ "$($B/ilarender info $O/oki.ilmd | grep -c 'OKIM6258 smp')" = 1 ] &&
+    $B/ilarender render $O/oki.ilmd $O/okim.wav > /dev/null 2>&1 && python3 $T check oki $O/okim.wav > /dev/null || r="ko: okim6258 converted"
+$B/ilarender vgm $O/ym8n.vgm $O/ym8n.wav > /dev/null && $B/ilarender vgm $O/yms.vgm $O/yms.wav > /dev/null &&
+    python3 host/tests/compare_wav.py $O/ym8n.wav $O/yms.wav 0.99 1.05 > /dev/null 2>&1 || r="ko: ym2612 stream heard"
+$B/ilarender vgm2ilmd $O/ym8n.vgm $O/ym8n.ilmd > /dev/null 2>&1 && $B/ilarender vgm2ilmd $O/yms.vgm $O/yms.ilmd > /dev/null 2>&1 &&
+    $B/ilarender render $O/ym8n.ilmd $O/ym8nm.wav > /dev/null 2>&1 && $B/ilarender render $O/yms.ilmd $O/ymsm.wav > /dev/null 2>&1 &&
+    python3 host/tests/compare_wav.py $O/ym8nm.wav $O/ymsm.wav 0.99 1.05 > /dev/null 2>&1 || r="ko: ym2612 stream converted"
+[ "$r" = ok ] && ok || ko "($r)"
 step "FM note held 12 s: the faithful conversion keeps it sounding"
 python3 host/tests/make_opl_long_vgm.py $O/long.vgm && $B/ilarender vgm2ilmd $O/long.vgm $O/long.ilmd > /dev/null 2>&1 && $B/ilarender render $O/long.ilmd $O/long.wav > /dev/null &&
 python3 -c 'import array,sys,wave
@@ -77,6 +140,20 @@ python3 -c 'import array,sys,wave
 w=wave.open(sys.argv[1]); r=w.getframerate()*w.getnchannels(); d=array.array("h",w.readframes(w.getnframes()))
 p=lambda a,b: sum(v*v for v in d[int(a*r):int(b*r)])
 sys.exit(0 if p(1.2,1.9)*1000 < p(0.2,0.9) else 1)' $O/rest.wav && ok || ko
+step "HuC6280: waves, CPU DDA, DAC stream, noise"
+r=ok
+python3 host/tests/make_huc6280_vgm.py $O/huc.vgm && $B/ilarender vgm $O/huc.vgm $O/huc.chip.wav > /dev/null &&
+    $B/ilarender vgm2ilmd $O/huc.vgm $O/huc.ilmd > $O/huc.txt 2>&1 && $B/ilarender render $O/huc.ilmd $O/huc.wav > /dev/null 2>&1 || r="ko: convert"
+for l in 'HuC6280 ch1 *notes *6 ' 'HuC6280 DDA 2 *notes *3 ' 'HuC6280 DDA 3 *notes *2 ' 'HuC6280 noise 5 *notes *3 ' '(3 PCM samples found)'; do
+    grep -q "$l" $O/huc.txt || r="ko: $l"
+done
+python3 -c 'import array,math,sys,wave
+def m(p, c):
+    w=wave.open(p); d=array.array("h",w.readframes(w.getnframes())); d=d[c::2]; return math.sqrt(sum(v*v for v in d)/len(d))
+a,b=m(sys.argv[1],0)+m(sys.argv[1],1),m(sys.argv[2],0)+m(sys.argv[2],1)
+sys.exit(0 if a>1000 and 0.7<b/a<1.4 and m(sys.argv[1],0)>1.2*m(sys.argv[1],1) and m(sys.argv[2],0)>1.2*m(sys.argv[2],1) else 1)' $O/huc.chip.wav $O/huc.wav 2>/dev/null || r="ko: level"
+python3 host/tests/gaps.py $O/huc.chip.wav $O/huc.wav 6 > /dev/null 2>&1 || r="ko: notes cut"     # 6: the note ends on the rows
+[ "$r" = ok ] && ok || ko "($r)"
 step "ProTracker instruments without a note, sound against the editor"; for k in "1 4" "2 4" "3 8" "4 8"; do python3 host/tests/make_swap_mod.py $O/sw.mod $k && $B/ilarender bake $O/sw.mod $O/sw.ilb >/dev/null && $B/ilarender ilbplay $O/sw.ilb $O/sw_ilb.wav 0 20 >/dev/null && $B/ilarender render $O/sw.mod $O/sw.wav 20 >/dev/null && python3 host/tests/compare_wav.py $O/sw.wav $O/sw_ilb.wav 0.95 1.1 || fail=1; done
 step "MIDI out, messages, preview, .ilmd";      $B/midi_test >$O/midi.txt && ok || ko "(see $O/midi.txt)"
 step "VGM synthetic (parse, pitch, loop, edit)"; $B/vgm_test --synthetic >$O/vgm_synth.txt && ok || ko "(see $O/vgm_synth.txt)"

@@ -14,6 +14,7 @@
 
 #include <exec/types.h>
 #include "core/core_bytes.h"
+#include "core/core_scrollbar.h"
 #include "song.h"
 #include "mixer.h"
 #include "player.h"
@@ -30,12 +31,14 @@ struct DrawInfo;
 struct Window;
 struct RastPort;
 struct TextFont;
+struct Offscreen;
 
 #define PROGRAM_NAME "IlaMED"
 enum { PATH_BYTES = 512, SAY_BYTES = 200 };
 
-/* The views, each with its window: the first nine in the order of the View menu; the last two open from the VGM Editor. */
-enum { VIEW_NONE = -1, VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEW_CHIPLAB, VIEW_MODULE, VIEW_COMPACT, VIEWS };
+/* The views, each with its window: the first nine in the order of the View menu; the last three open from the VGM Editor. */
+enum { VIEW_NONE = -1, VIEW_BLOCK, VIEW_SEQUENCE, VIEW_INSTRUMENTS, VIEW_MIXER, VIEW_VGM, VIEW_SAMPLE, VIEW_SYNTH, VIEW_MIDI, VIEW_CHIPLAB, VIEW_MODULE, VIEW_COMPACT,
+       VIEW_FINETUNE, VIEWS };
 
 struct App {
     Song *song;
@@ -68,9 +71,10 @@ enum {
     A_VIEW_BLOCK, A_VIEW_SEQUENCE, A_VIEW_INSTRUMENTS, A_VIEW_MIXER, A_VIEW_VGM, A_VIEW_SAMPLE, A_VIEW_SYNTH, A_VIEW_MIDI, A_VIEW_CHIPLAB, A_FOLLOW, A_EXT_COLS,
     A_SONG_SETTINGS, A_RENAME_SONG, A_SONG_NEXT, A_SONG_PREV, A_SONG_ADD, A_SONG_DEL, A_BLOCK_NEW, A_BLOCK_CLONE, A_BLOCK_DELETE, A_BLOCK_SETTINGS, A_BLOCK_RENAME,
     A_SEQ_INSERT, A_SEQ_DELETE, A_SEQ_SET,
-    A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP,
+    A_PLAY_SONG, A_PLAY_BLOCK, A_CONTINUE, A_STOP, A_CONT_BLOCK,
     A_INSTR_SETTINGS, A_INSTR_RENAME, A_INSTR_CLEAR, A_MIX_SETTINGS,
     A_QUALITY_NEAREST, A_QUALITY_LINEAR, A_QUALITY_CUBIC, A_QUALITY_SINC, A_TEXT_SMALL, A_TEXT_MEDIUM, A_TEXT_LARGE, A_PAULA, A_FILTER, A_EXPORT_STREAM, A_EXPORT_STREAM8, A_EXPORT_WAV, A_EXPORT_SPEECH,
+    A_FIT_ONE, A_FIT_ALL, A_KEYS_SYNTH,
     A_PLUGIN = 700,
     A_QUIT = 900
 };
@@ -119,6 +123,10 @@ void views_settle(void);                        /* the end of the pass */
 void views_menus(int on);                       /* the menus given to every window, or taken off them */
 void views_open(void);
 void views_close(void);
+void views_box_changed(int view, UWORD qualifier);   /* moved or resized (view, or VIEW_NONE: the panel): snapped */
+void views_fit(int view);                       /* Fit to screen: as large as the free room around it lets it be */
+void views_fit_all(void);
+void views_check_out(void);                     /* at the end: size gadgets off the screen, save those places or not */
 ULONG views_signal(void);
 void view_refresh(int view);
 void view_resized(int view);
@@ -128,6 +136,8 @@ void view_release(void);
 void view_wheel(int down);
 int  view_key(UWORD code, UWORD qualifier);
 const char *view_tip(LONG x, LONG y);
+int  view_right_wanted(LONG x, LONG y);          /* the right button is the view's there (not the menus') */
+void view_right_press(LONG x, LONG y);
 
 /* ---- audio.c: the sound, through core_asio ---- */
 int  audio_begin(int paula_only, const char **why);
@@ -144,10 +154,13 @@ void audio_set_song(Song *song);                /* a new song in place (the old 
 void play(PlayMode mode);
 void play_from(int position);                  /* the song from this position of the sequence */
 void play_continue(void);
+void play_continue_block(void);                 /* the block in a loop from the cursor row (Cont Block) */
 void play_stop(void);
 int  playing(void);
 void jam_note(LONG voice, LONG note);           /* a note of the current instrument heard (keyboard) */
-void jam_off(LONG voice);
+void jam_off(LONG voice);                       /* the key let go: the note stops only with Keys play like a synth */
+int  preview_sounding(void);                    /* a note of the keys, or the audition, is heard */
+void preview_stop(void);                        /* those notes stopped (Stop, the right mouse button) */
 /* Every voice that plays the instrument's frames or synth waveforms stopped, before they are freed or replaced
  * (the player's own player_stop_instr finds voices only by their track's current instrument). Under audio_lock. */
 void instrument_silence(LONG instrument);
@@ -350,7 +363,55 @@ void sample_release(void);
 int  sample_key(UWORD code, UWORD qualifier);
 void sample_wheel(int down);
 const char *sample_tip(LONG x, LONG y);
+int  sample_right_wanted(LONG x, LONG y);
+void sample_right_press(LONG x, LONG y);
+void sample_tick(ULONG seconds, ULONG micros);   /* the line of the frame playing */
 void sample_end(void);
+
+/* ---- view_finetune.c: Instrument fine tune, a VGM conversion's instruments one at a time before they go in ---- */
+/* pending: the conversion (its VGM copied in it), now the view's; must_keep: the copy stays in the project at Commit;
+ * source: the VGM's name, for the converted song. */
+void finetune_begin(Song *pending, int must_keep, const char *source);
+void finetune_place(void);
+void finetune_draw(void);
+int  finetune_press(LONG x, LONG y, UWORD qualifier);
+void finetune_move(LONG x, LONG y);
+void finetune_release(void);
+int  finetune_key(UWORD code, UWORD qualifier);
+void finetune_wheel(int down);
+int  finetune_right_wanted(LONG x, LONG y);
+void finetune_right_press(LONG x, LONG y);
+void finetune_tick(ULONG seconds, ULONG micros);
+const char *finetune_tip(LONG x, LONG y);
+void finetune_leave(void);                      /* the window closes: the pending conversion is thrown away */
+
+/* ---- wave.c: a sample's wave, for the Sample Editor and the fine tune view ---- */
+struct WaveView {
+    ULONG vs, vlen;                 /* the frames shown */
+    LONG left, top, right, bottom;  /* where, in the bound window */
+    LONG cursor;                    /* x of the line of the frame playing, -1 = none drawn */
+    int drag;                       /* a loop marker held: 1 the start, 2 the end */
+    struct ScrollBar bar;           /* under the wave: the part in view */
+};
+int   audition_plays(const Instrument *in);     /* the audition voice plays in's frames */
+void  audition_loop(const Instrument *in, int continuous);  /* its loop changed: heard at once (under audio_lock) */
+void  wave_all(struct WaveView *v, const Sample *s);
+/* the wave, the range a-b shaded, the loop's markers, the frame playing; empty: the words when there is no sample */
+void  wave_draw(struct WaveView *v, struct Offscreen *back, const Instrument *in, ULONG a, ULONG b, const char *empty);
+void  wave_cursor(struct WaveView *v, const Instrument *in);  /* the line of the frame playing moved (not under the lock) */
+ULONG wave_frame(const struct WaveView *v, const Sample *s, LONG x);
+int   wave_grab(struct WaveView *v, const Sample *s, LONG x, LONG y);   /* a loop marker taken by the mouse */
+int   wave_drag(struct WaveView *v, Sample *s, LONG x);  /* the marker held moved: true when the loop changed (under audio_lock) */
+/* a loop point (which: 0 the start, 1 the end) set at frame, heard at once: true when it changed (takes the lock) */
+int   wave_loop_point(Instrument *in, int which, ULONG frame, int continuous);
+/* Left / Right: the loop's start a frame back or on, with Shift its end, with Ctrl to the rising zero crossing that
+ * way. 0: not such a key; 1: used; 2: the loop changed (takes the lock) */
+int   wave_loop_key(Instrument *in, UWORD code, UWORD qualifier, int continuous);
+void  wave_zoom(struct WaveView *v, const Sample *s, int in, LONG x);   /* in or out, the frame at x staying put */
+void  wave_bar_draw(struct WaveView *v, const Sample *s, LONG top, LONG bottom);
+int   wave_bar_press(struct WaveView *v, const Sample *s, LONG x, LONG y);  /* true when the view scrolled */
+int   wave_bar_drag(struct WaveView *v, const Sample *s, LONG x, LONG y);
+int   loop_values_asked(const Sample *s, ULONG *start, ULONG *len);   /* the loop's start and length in a panel */
 
 /* ---- view_vgm.c: the VGM Editor, VGM to module and Compact module windows ---- */
 void vged_place(void);
@@ -368,6 +429,7 @@ void vged_keep_for_conversion(void);           /* the song about to be set comes
 void vged_song_changed(void);                   /* a project opened or made: its VGM is the editor's */
 void vged_store_to_song(void);                  /* before the project is saved: the edited VGM goes into it */
 int  vged_loaded(void);
+ULONG vged_serial(void);                        /* changes when another VGM takes the editor's place */
 int  vged_dirty(void);
 int  vged_playing(void);
 void vged_stop(void);

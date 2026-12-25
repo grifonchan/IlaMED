@@ -97,7 +97,7 @@ def read_code():
     for v, name in zip(vchips, names):
         rows.append({"key": v, "name": name, "vc": v, "core": plays.get(v)})
     for c in chips:
-        if "VC_" + c[len("CHIP_"):] not in vchips:
+        if "VC_" + c[len("CHIP_"):] not in vchips and "VC_" + c[len("CHIP_"):].replace("_", "") not in vchips:
             rows.append({"key": c, "name": info[c]["name"], "vc": None, "core": c})
     for name in others:
         if name not in names:
@@ -108,7 +108,7 @@ def read_code():
         if not core:
             r["lab"] = "no"
             continue
-        own = r["vc"] is None or r["vc"][len("VC_"):] == core[len("CHIP_"):]
+        own = r["vc"] is None or r["vc"][len("VC_"):] == core[len("CHIP_"):].replace("_", "") or r["vc"][len("VC_"):] == core[len("CHIP_"):]
         if core not in chips:
             r["lab"] = "no"
         elif not own:
@@ -187,7 +187,7 @@ def document(rows):
             "- **YM2610B (da verificare)**: i VGM di questa variante (6 canali FM) probabilmente perdono 2 canali FM",
             "  all'ascolto. `core/vgm/vgm.c` salva il flag (`flags2610b`) ma nessuno lo legge, e",
             "  `core/chips/chip_ymfm.cpp` crea solo il core `ymfm::ym2610`, che ha 4 canali FM.",
-            "- **NSF** (musica del NES) non è supportato: non viene aperto, e l'APU del NES non è emulata.", ""]
+            "- **NSF** (musica del NES) non è supportato: non viene aperto. L'APU del NES si ascolta e si converte dai VGM.", ""]
     return "\n".join(out)
 
 

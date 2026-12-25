@@ -125,6 +125,7 @@ typedef struct {
     /* keyboard preview: synth / hybrid instruments run their tables on these */
     PlayTrack  jam[4];
     int        jam_syn;          /* bit v: jam voice v runs a synth script */
+    uint8_t    keys_synth;       /* a note key let go stops its note (else it plays on until Stop) */
     uint32_t   jam_frames_left;  /* 24.8: tick clock of the jam voices while the song is stopped */
     /* MIDI out: called inside player_render() (and from player_stop / player_jam...) with one
      * message; frame = its position in the buffer being rendered (0 outside player_render).
@@ -155,6 +156,18 @@ int  player_continue(Player *p);
 /* jam a note (keyboard input / preview), voice = MIX_JAM..MIX_JAM+3 */
 void player_jam(Player *p, int voice, int instr, int note);
 void player_jam_off(Player *p, int voice);
+/* A note key let go: the note stops only when the keys behave like a synth (Player.keys_synth, the setting
+ * "Keys play like a synth"); otherwise it plays to its end, or on in its loop, until Stop (player_jam_silence). */
+void player_jam_release(Player *p, int voice);
+void player_jam_silence(Player *p);           /* Stop, the right mouse button: the notes of the keys and the audition */
+/* Audition of an instrument that need not be in the song (the fine tune window, the Sample Editor), on the last jam
+ * voice: its sample at note (0 = at its base rate). continuous = over and over, as Audacity's loop play: its loop, or the
+ * whole sample when it has none. Call under the audio lock. */
+#define PLAYER_AUDITION_VOICE (MIX_JAM + 3)
+void player_audition(Player *p, const Instrument *in, int note, int continuous);
+void player_audition_loop(Player *p, const Instrument *in, int continuous);  /* its loop changed: the sound follows it */
+void player_audition_off(Player *p);
+long player_audition_pos(const Player *p);   /* the frame playing, -1 = silent (for a cursor on the wave) */
 /* stop every voice (tracks and jam) that plays instrument instr: call it, under the lock, before
  * changing the instrument's memory (synth editor) */
 void player_stop_instr(Player *p, int instr);

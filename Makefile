@@ -20,9 +20,9 @@ HOST_FLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -MM
 
 INC = -Icore -Icore/chips -Ithird_party/ymfm/src -Ithird_party/emu2149 -Ithird_party/emu76489 -Ithird_party/snes_spc -Ithird_party/resid
 
-CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c core/fmt_stream.c player/ilb.c player/ils.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c \
-         core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c \
-         core/sampleops.c core/resample.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm_opl.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/vgm/v2s_compact.c core/vgm/v2s_remix.c core/sid/psid.c \
+CORE_C = core/ila_buf.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c core/fmt_med.c core/fmt_medexp.c core/fmt_bake.c core/fmt_stream.c player/ilb.c player/ils.c core/medsynth.c core/synthedit.c core/midiq.c core/fmt_sample.c core/winsnap.c \
+         core/chips/chip.c core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_gb.c core/chips/chip_nes.c core/chips/chip_pcm.c core/chips/chip_huc6280.c \
+         core/sampleops.c core/resample.c core/chips/chippatch.c core/chips/patchfile.c core/chiplab.c core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm_opl.c core/vgm/vgm_stream.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/vgm/v2s_compact.c core/vgm/v2s_remix.c core/sid/psid.c \
          third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 CORE_CXX = core/chips/chip_ymfm.cpp \
          third_party/ymfm/src/ymfm_opm.cpp third_party/ymfm/src/ymfm_opn.cpp \
@@ -34,7 +34,7 @@ CORE_CXX = core/chips/chip_ymfm.cpp \
 
 AMIGA_C = amiga/main.c amiga/prefs.c amiga/screen.c amiga/winmgr.c amiga/editor.c \
           amiga/audio_ahi.c amiga/audio_paula.c amiga/requesters.c amiga/plugins.c amiga/midi.c \
-          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c amiga/gui/win_synth.c amiga/gui/win_midi.c
+          amiga/gui/win_main.c amiga/gui/win_tracker.c amiga/gui/win_instr.c amiga/gui/win_export.c amiga/gui/win_chiplab.c amiga/gui/win_vgm.c amiga/gui/win_v2s.c amiga/gui/win_seq.c amiga/gui/win_mixer.c amiga/gui/win_sample.c amiga/gui/win_synth.c amiga/gui/win_midi.c amiga/gui/win_finetune.c amiga/gui/wave.c
 
 H = build/host
 A = build/amiga
@@ -49,7 +49,7 @@ dist: chipdoc amiga plugins linux windows
 	sh tools/dist.sh
 
 # ---- desktop front end (SDL3): Linux and Windows ----
-DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/menu.c desktop/font_data.c
+DESKTOP_C = desktop/main.c desktop/ui.c desktop/win.c desktop/editor.c desktop/win_instr.c desktop/win_sample.c desktop/wave.c desktop/win_finetune.c desktop/win_synth.c desktop/win_midi.c desktop/midi.c desktop/win_export.c desktop/win_chiplab.c desktop/win_vgm.c desktop/plugins.c desktop/menu.c desktop/font_data.c
 L = build/linux
 linux: chipdoc $(L)/ilamed $(L)/plugins/metronome.so $(L)/plugins/hostmidi.so
 

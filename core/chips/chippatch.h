@@ -59,6 +59,7 @@ typedef struct {
 
 typedef struct {
     int8_t   wave[32];        /* signed 8-bit (WSG uses top 4 bits) */
+    uint16_t lp_hz;           /* a one-pole low-pass on the output at this cutoff, 0 = none (the FDS's own, 2 kHz) */
 } WavePatch;
 
 /* SID (6581/8580): one voice and what it does frame by frame from the gate-on (the program of a

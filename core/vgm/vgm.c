@@ -12,11 +12,13 @@
 /* header clock slot of each chip */
 static const uint8_t clk_off[VC_COUNT] = {
     0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C,
-    0x74, 0x98, 0x9C, 0xB4, 0, 0xE8, 0x60
+    0x74, 0x98, 0x9C, 0xB4, 0, 0xE8, 0x60,
+    0x84, 0x80, 0xA4, 0x90, 0, 0, 0    /* NES, Game Boy, HuC6280, OKIM6258; Namco WSG, 52XX, 54XX (no slot: IWSG header) */
 };
 static const char *const chip_names[VC_COUNT] = {
     "SN76489", "YM2413", "YM2612", "YM2151", "SegaPCM", "YM2203", "YM2608", "YM2610",
-    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound", "SID", "K007232", "YMF278B"
+    "YM3812", "YM3526", "Y8950", "YMF262", "AY8910", "OKIM6295", "K051649", "QSound", "SID", "K007232", "YMF278B",
+    "NES", "GameBoy", "HuC6280", "OKIM6258", "NamcoWSG", "Namco52XX", "Namco54XX"
 };
 
 const char *vgm_chip_name(VgmChip c) { return c < VC_COUNT ? chip_names[c] : "?"; }
@@ -42,6 +44,13 @@ ChipType vgm_chip_type(VgmChip c)
     case VC_SID: return CHIP_SID;
     case VC_K007232: return CHIP_K007232;
     case VC_YMF278B: return CHIP_CORE_YMF278B;
+    case VC_NAMCOWSG: return CHIP_NAMCO_WSG;
+    case VC_GAMEBOY: return CHIP_CORE_GAMEBOY;
+    case VC_NES: return CHIP_CORE_NES;
+    case VC_HUC6280: return CHIP_CORE_HUC6280;
+    case VC_OKIM6258: return CHIP_CORE_OKIM6258;
+    case VC_NAMCO52XX: return CHIP_CORE_NAMCO52XX;
+    case VC_NAMCO54XX: return CHIP_CORE_NAMCO54XX;
     default: return CHIP_COUNT;
     }
 }
@@ -67,6 +76,13 @@ int vgm_chip_channels(VgmChip c)
     case VC_SID: return 3;
     case VC_K007232: return 2;
     case VC_YMF278B: return 24;                        /* the wavetable voices (its FM is an OPL3's) */
+    case VC_NAMCOWSG: return 8;                        /* 3 on the Pac-Man / Galaga boards */
+    case VC_GAMEBOY: return 4;                         /* pulse 1 (sweep), pulse 2, wave, noise */
+    case VC_NES: return 6;                             /* pulse 1, 2, triangle, noise, DMC, FDS */
+    case VC_HUC6280: return 6;                         /* the converter also names their DDA (7-12) and noise (13-14) */
+    case VC_OKIM6258: return 1;
+    case VC_NAMCO52XX: return 1;
+    case VC_NAMCO54XX: return 3;                       /* its sound types A, B, C */
     default: return 0;
     }
 }
@@ -308,7 +324,11 @@ static int decode_write(const uint8_t *p, VgmEvent *e)
         return 1;
     }
     if (op == 0xA0) { e->chip = VC_AY8910; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xB4) { e->chip = VC_NES; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xB9) { e->chip = VC_HUC6280; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
     if (op == 0x41) { e->chip = VC_K007232; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xB3) { e->chip = VC_GAMEBOY; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
+    if (op == 0xB7) { e->chip = VC_OKIM6258; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
     if (op == 0xB8) { e->chip = VC_OKIM6295; e->inst = p[1] >> 7; e->reg = p[1] & 0x7f; e->val = p[2]; return 1; }
     if (op == 0xC0) { e->chip = VC_SEGAPCM; e->inst = p[2] >> 7; e->reg = (uint16_t)((p[1] | (p[2] << 8)) & 0x7fff); e->val = p[3]; return 1; }
     if (op == 0xC4) { e->chip = VC_QSOUND; e->reg = p[3]; e->val = ((uint32_t)p[1] << 8) | p[2]; return 1; }
@@ -316,6 +336,9 @@ static int decode_write(const uint8_t *p, VgmEvent *e)
     if (op == 0xD0) { e->chip = VC_YMF278B; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
     if (op == 0xD2) { e->chip = VC_K051649; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
     /* IlaMED's own: bit 0 = which SID, bits 1-5 = the cycle in the sample (see chip_sid.cpp) */
+    /* IlaMED's own: bit 7 = second chip, bits 0-6 = port (see vgm.h) */
+    if (op == 0xD8) { e->chip = VC_NAMCOWSG; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
+    if (op == 0xD9 || op == 0xDA) { e->chip = op == 0xD9 ? VC_NAMCO52XX : VC_NAMCO54XX; e->inst = p[1] >> 7; e->port = p[1] & 0x7f; e->reg = p[2]; e->val = p[3]; return 1; }
     if (op == 0xD7) { e->chip = VC_SID; e->inst = p[1] & 1; e->port = (p[1] >> 1) & 31; e->reg = p[2]; e->val = p[3]; return 1; }
     return 0;
 }
@@ -326,10 +349,10 @@ static uint32_t encode_write(const VgmEvent *e, uint8_t *o)
     o[0] = op;
     switch (op) {
     case 0x50: case 0x30: case 0x4F: case 0x3F: o[1] = (uint8_t)e->val; return 2;
-    case 0xA0: case 0xB8: case 0x41: o[1] = (uint8_t)((e->reg & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->val; return 3;
+    case 0xA0: case 0xB7: case 0xB8: case 0x41: case 0xB3: case 0xB4: case 0xB9: o[1] = (uint8_t)((e->reg & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->val; return 3;
     case 0xC0: o[1] = (uint8_t)e->reg; o[2] = (uint8_t)(((e->reg >> 8) & 0x7f) | (e->inst << 7)); o[3] = (uint8_t)e->val; return 4;
     case 0xC4: o[1] = (uint8_t)(e->val >> 8); o[2] = (uint8_t)e->val; o[3] = (uint8_t)e->reg; return 4;
-    case 0xD0: case 0xD2: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
+    case 0xD0: case 0xD2: case 0xD8: case 0xD9: case 0xDA: o[1] = (uint8_t)((e->port & 0x7f) | (e->inst << 7)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
     case 0xD7: o[1] = (uint8_t)((e->inst & 1) | ((e->port & 31) << 1)); o[2] = (uint8_t)e->reg; o[3] = (uint8_t)e->val; return 4;
     default:   o[1] = (uint8_t)e->reg; o[2] = (uint8_t)e->val; return 3;   /* 0x5x / 0xAx */
     }
@@ -380,9 +403,9 @@ static void list_missing(VgmFile *v, const uint8_t *d, uint32_t len)
     static const struct { uint16_t off, ver; const char *name; } other[] = {
         { 0x40, 0x151, "RF5C68" },
         { 0x64, 0x151, "YMF271" }, { 0x68, 0x151, "YMZ280B" },
-        { 0x6C, 0x151, "RF5C164" }, { 0x70, 0x151, "PWM" }, { 0x80, 0x161, "Game Boy" }, { 0x84, 0x161, "NES" },
-        { 0x88, 0x161, "MultiPCM" }, { 0x8C, 0x161, "uPD7759" }, { 0x90, 0x161, "OKIM6258" }, { 0xA0, 0x161, "K054539" },
-        { 0xA4, 0x161, "HuC6280" }, { 0xA8, 0x161, "C140" }, { 0xAC, 0x161, "K053260" }, { 0xB0, 0x161, "Pokey" },
+        { 0x6C, 0x151, "RF5C164" }, { 0x70, 0x151, "PWM" },
+        { 0x88, 0x161, "MultiPCM" }, { 0x8C, 0x161, "uPD7759" }, { 0xA0, 0x161, "K054539" },
+        { 0xA8, 0x161, "C140" }, { 0xAC, 0x161, "K053260" }, { 0xB0, 0x161, "Pokey" },
         { 0xC0, 0x171, "WonderSwan" }, { 0xC8, 0x171, "SAA1099" }, { 0xD8, 0x171, "C352" }, { 0xE0, 0x171, "GA20" } };
     uint32_t ver = rd_le32(d + 8), end = 0x40, i, n = 0;
     if (ver >= 0x150 && rd_le32(d + 0x34)) end = 0x34 + rd_le32(d + 0x34);
@@ -446,7 +469,11 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
         uint32_t clk;
         if (!clk_off[c] || (uint32_t)clk_off[c] + 4 > data_start) continue;
         /* 1.72 slots: in older files, and past the start of the extra header, these bytes are something else */
+        if (c == VC_GAMEBOY && v->version < 0x161) continue;           /* a 1.61 slot */
+        if (c == VC_NES && v->version < 0x161) continue;
+        if (c == VC_HUC6280 && v->version < 0x161) continue;
         if (c == VC_K007232 && (v->version < 0x172 || (rd_le32(data + 0xBC) && 0xBC + rd_le32(data + 0xBC) < (uint32_t)clk_off[c] + 4))) continue;
+        if (c == VC_OKIM6258 && v->version < 0x161) continue;
         clk = rd_le32(data + clk_off[c]);
         v->dual[c] = (clk >> 30) & 1;
         v->clkflag[c] = (uint8_t)(clk >> 31);
@@ -460,6 +487,18 @@ int vgm_parse(VgmFile *v, const uint8_t *data, uint32_t len, char *err, int errl
     if (data_start >= 0x100 && !memcmp(data + 0xF4, "ISID", 4)) {   /* IlaMED's: the SID of an edited SID file */
         uint32_t clk = rd_le32(data + 0xF8);
         v->clock[VC_SID] = clk & 0x3fffffff; v->dual[VC_SID] = (clk >> 30) & 1; v->clkflag[VC_SID] = (uint8_t)(clk >> 31);
+    }
+    if (data_start >= 0x108 && !memcmp(data + 0x100, "IWSG", 4)) {  /* IlaMED's: a Namco WSG recorded from MAME, past the */
+        uint32_t clk = rd_le32(data + 0x104);                           /* 1.72 header (its 0xEC-0xFC are other chips) */
+        v->clock[VC_NAMCOWSG] = clk & 0x3fffffff; v->dual[VC_NAMCOWSG] = (clk >> 30) & 1; v->clkflag[VC_NAMCOWSG] = (uint8_t)(clk >> 31);
+        if (data_start >= 0x110) {                                      /* and the 52XX, the 54XX beside it */
+            int k;
+            for (k = 0; k < 2; k++) {
+                VgmChip c = k ? VC_NAMCO54XX : VC_NAMCO52XX;
+                clk = rd_le32(data + 0x108 + 4 * k);
+                v->clock[c] = clk & 0x3fffffff; v->dual[c] = (clk >> 30) & 1; v->clkflag[c] = (uint8_t)(clk >> 31);
+            }
+        }
     }
     if (0x3C + 4 <= data_start) v->segapcm_intf = rd_le32(data + 0x3C);
     if (0x78 < data_start) v->ay_type = data[0x78];
@@ -632,7 +671,7 @@ static const int8_t opl_slot_ch[32] = {
 void vgm_retime(VgmFile *v)
 {
     uint32_t i, t = 0;
-    int sn_latch[2] = { 0, 0 }, oki_phrase[2] = { 0, 0 };
+    int sn_latch[2] = { 0, 0 }, oki_phrase[2] = { 0, 0 }, hu_sel[2] = { 0, 0 };
     for (i = 0; i < v->nev; i++) {
         VgmEvent *e = &v->ev[i];
         e->time = t;
@@ -657,6 +696,7 @@ void vgm_retime(VgmFile *v)
                 if (r < 6) e->ch = (int8_t)(6 + r / 2);
                 else if (r >= 8 && r <= 10) e->ch = (int8_t)(6 + r - 8);
             } else if (e->chip == VC_YM2610 && e->port == 1 && r < 0x30 && r >= 0x08) e->ch = (int8_t)(9 + (r & 7) % 6);
+            else if (e->chip == VC_YM2608 && e->port == 1 && r <= 0x10) e->ch = 15;          /* the ADPCM voice */
             if (e->ch >= vgm_chip_channels((VgmChip)e->chip)) e->ch = -1;
             break;
         }
@@ -695,6 +735,11 @@ void vgm_retime(VgmFile *v)
             else if (e->reg < 0x90) e->ch = (int8_t)(e->reg & 15);
             break;
         case VC_SID: e->ch = (int8_t)(e->reg < 0x15 ? e->reg / 7 : -1); break;
+        case VC_HUC6280:                    /* 2-7 act on the channel register 0 selected */
+            if ((e->reg & 15) == 0) hu_sel[e->inst & 1] = (int)(e->val & 7);
+            if ((e->reg & 15) == 0 || ((e->reg & 15) >= 2 && (e->reg & 15) <= 7)) e->ch = (int8_t)(hu_sel[e->inst & 1] < 6 ? hu_sel[e->inst & 1] : -1);
+            break;
+        case VC_OKIM6258: if (e->reg < 3) e->ch = 0; break;
         case VC_K007232:
             if (ila_k007232_keyon(e->reg, e->val) >= 0) e->ch = (int8_t)ila_k007232_keyon(e->reg, e->val);
             else if (e->reg < 12) e->ch = (int8_t)(e->reg / 6);
@@ -708,18 +753,34 @@ void vgm_retime(VgmFile *v)
             }
             break;
         }
+        case VC_GAMEBOY:                    /* NR10-14, NR21-24, NR30-34, NR41-44; the wave RAM is the wave voice's */
+            if (e->reg < 0x14) e->ch = (int8_t)(e->reg / 5);
+            else if (e->reg >= 0x20 && e->reg < 0x30) e->ch = 2;
+            break;
+        case VC_NES: {
+            int r = e->reg;
+            if (r < 0x14) e->ch = (int8_t)(r / 4);         /* pulse 1, 2, triangle, noise, DMC */
+            else if (r >= 0x20) e->ch = 5;                 /* FDS (and $4023) */
+            break;
+        }
         case VC_K051649:
             if (e->port == 0 || e->port == 4) e->ch = (int8_t)(e->port == 4 ? 4 : e->reg >> 5);
             else if (e->port == 1) e->ch = (int8_t)(e->reg >> 1);
             else if (e->port == 2) e->ch = (int8_t)e->reg;
             if (e->ch > 4) e->ch = -1;
             break;
+        case VC_NAMCOWSG:
+            if (e->port == 0 && e->reg < 64) e->ch = (int8_t)(e->reg >> 3);    /* the wave RAM and the enable: global */
+            break;
+        case VC_NAMCO52XX: if (e->port == 0 && e->reg == 0) e->ch = 0; break;
+        case VC_NAMCO54XX: if (e->port == 0 && e->reg < 3) e->ch = (int8_t)e->reg; break;
         default: break;
         }
     }
     v->total_samples = t;
     v->loop_samples = v->loop_ev >= 0 && (uint32_t)v->loop_ev < v->nev ? t - v->ev[v->loop_ev].time : 0;
 }
+
 
 /* ------------------------------------------------------------------ */
 /* editing                                                              */
@@ -781,7 +842,10 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
         if (e->op == 0x67) snprintf(out, n, "data block");
         else if (e->op >= 0x80 && e->op <= 0x8F) snprintf(out, n, "DAC sample, wait %d", e->op & 15);
         else if (e->op == 0xE0) snprintf(out, n, "PCM seek");
-        else if (e->op >= 0x90 && e->op <= 0x95) snprintf(out, n, "DAC stream ctrl %02X", e->op);
+        else if (e->op >= 0x90 && e->op <= 0x95) {
+            static const char *const sn[6] = { "setup", "data bank", "frequency", "START", "STOP", "START block" };
+            snprintf(out, n, "DAC stream %s", sn[e->op - 0x90]);
+        }
         else snprintf(out, n, "cmd %02X (kept)", e->op);
         return;
     }
@@ -801,6 +865,8 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
         else if (r < 0x10 && e->port == 0 && e->chip != VC_YM2612) snprintf(out, n, "SSG reg %X", r);
         else if (e->chip == VC_YM2610 && e->port == 1 && r < 0x30) snprintf(out, n, "ADPCM-A reg %02X", r);
         else if (e->chip == VC_YM2610 && e->port == 0 && r >= 0x10 && r < 0x20) snprintf(out, n, "ADPCM-B reg %02X", r);
+        else if (e->chip == VC_YM2608 && e->port == 1 && r <= 0x10) snprintf(out, n, "ADPCM reg %02X", r);
+        else if (e->chip == VC_YM2608 && e->port == 0 && r >= 0x10 && r < 0x20) snprintf(out, n, "rhythm reg %02X", r);
         break;
     case VC_YM2151:
         if (r == 0x08) snprintf(out, n, "KEY %s", (e->val & 0x78) ? "ON" : "OFF");
@@ -844,6 +910,13 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
         else snprintf(out, n, "reg %02X", r);
         break;
     case VC_SEGAPCM: snprintf(out, n, "ch%d reg %02X", (r >> 3) & 15, r & 0x87); break;
+    case VC_OKIM6258:
+        if (r == 0) snprintf(out, n, (e->val & 1) ? "STOP" : (e->val & 2) ? "PLAY" : "control %02lX", (unsigned long)e->val);
+        else if (r == 1) snprintf(out, n, "data");
+        else if (r == 2) snprintf(out, n, "pan%s%s", (e->val & 2) ? "" : " L", (e->val & 1) ? "" : " R");
+        else if (r >= 8 && r <= 0x0B) snprintf(out, n, "clock byte %d", r - 8);
+        else if (r == 0x0C) snprintf(out, n, "divider %d", (int)(e->val & 3));
+        break;
     case VC_QSOUND: snprintf(out, n, r < 0x80 ? "voice reg %d" : "pan/misc", r & 7); break;
     case VC_K007232: {
         static const char *const vn[6] = { "period lo", "period hi", "start lo", "start mid", "start hi", "KEY ON" };
@@ -871,6 +944,57 @@ void vgm_event_desc(const VgmEvent *e, char *out, int n)
             else snprintf(out, n, "PCM reg %02X", r);
         }
         break;
+    case VC_NAMCOWSG: {
+        static const char *const vn[6] = { "waveform", "volume", "freq lo", "freq mid", "freq hi", "phase" };
+        if (e->port == 1) snprintf(out, n, "wave RAM %d:%02d", r >> 5, r & 31);
+        else if (e->port == 2) snprintf(out, n, "sound %s", e->val & 1 ? "on" : "off");
+        else if (r < 64 && (r & 7) < 6) snprintf(out, n, "%s", vn[r & 7]);
+        break;
+    }
+    case VC_NAMCO52XX:
+        if (e->port == 0 && e->reg == 0) snprintf(out, n, (e->val & 15) ? "play sample %u" : "command 0", (unsigned)(e->val & 15));
+        break;
+    case VC_NAMCO54XX:
+        if (e->port == 0 && e->reg < 3 && e->val) snprintf(out, n, "type %c: sound %u", 'A' + e->reg, (unsigned)e->val);
+        else if (e->port == 0 && e->reg < 3) snprintf(out, n, "type %c: stop", 'A' + e->reg);
+        break;
+    case VC_GAMEBOY: {
+        static const char *const rn[0x17] = { "NR10 sweep", "NR11 duty/length", "NR12 envelope", "NR13 freq lo", "NR14 freq hi",
+            "-", "NR21 duty/length", "NR22 envelope", "NR23 freq lo", "NR24 freq hi", "NR30 DAC", "NR31 length", "NR32 level",
+            "NR33 freq lo", "NR34 freq hi", "-", "NR41 length", "NR42 envelope", "NR43 noise", "NR44", "NR50 volume", "NR51 pan",
+            "NR52 power" };
+        if (r < 0x17 && r % 5 == 4 && r < 0x14 && (e->val & 0x80)) snprintf(out, n, "%s TRIGGER", rn[r]);
+        else if (r < 0x17) snprintf(out, n, "%s", rn[r]);
+        else if (r >= 0x20 && r < 0x30) snprintf(out, n, "wave RAM %d-%d", (r - 0x20) * 2, (r - 0x20) * 2 + 1);
+        break;
+    }
+    case VC_NES: {
+        static const char *const rn[0x18] = {
+            "pulse 1 duty/volume", "pulse 1 sweep", "pulse 1 period lo", "pulse 1 NOTE (period hi)",
+            "pulse 2 duty/volume", "pulse 2 sweep", "pulse 2 period lo", "pulse 2 NOTE (period hi)",
+            "triangle linear counter", "-", "triangle period lo", "triangle NOTE (period hi)",
+            "noise volume", "-", "noise mode/period", "noise NOTE (length)",
+            "DMC rate/loop", "DMC level", "DMC address", "DMC length", "-", "channels on", "-", "frame counter" };
+        static const char *const fn[11] = { "FDS volume envelope", "-", "FDS freq lo", "FDS freq hi/halt", "FDS mod envelope",
+                                            "FDS mod counter", "FDS mod freq lo", "FDS mod freq hi/halt", "FDS mod table",
+                                            "FDS wave write/master volume", "FDS envelope speed" };
+        if (r < 0x18) snprintf(out, n, "%s", rn[r]);
+        else if (r >= 0x40) snprintf(out, n, "FDS wave %d", r - 0x40);
+        else if (r == 0x3F) snprintf(out, n, "FDS sound on ($4023)");
+        else if (r >= 0x20 && r < 0x2B) snprintf(out, n, "%s", fn[r - 0x20]);
+        else snprintf(out, n, "reg %02X", r);
+        break;
+    }
+    case VC_HUC6280: {
+        static const char *const hn[10] = { "select", "main balance", "freq lo", "freq hi", "", "balance", "", "noise", "LFO freq", "LFO ctrl" };
+        int k = r & 15;
+        if (k == 0) snprintf(out, n, "select ch%lu", (unsigned long)(e->val & 7) + 1);
+        else if (k == 4) snprintf(out, n, "%s%s vol %lu", (e->val & 0x80) ? "ON" : "off", (e->val & 0x40) ? " DDA" : "", (unsigned long)(e->val & 31));
+        else if (k == 6) snprintf(out, n, "wave/DDA %lu", (unsigned long)(e->val & 31));
+        else if (k == 7) snprintf(out, n, "noise %s %lu", (e->val & 0x80) ? "on" : "off", (unsigned long)(e->val & 31));
+        else if (k < 10) snprintf(out, n, "%s", hn[k]);
+        break;
+    }
     case VC_K051649: {
         static const char *pn[] = { "waveform", "frequency", "volume", "key on", "wave ch5" };
         snprintf(out, n, "%s", e->port < 5 ? pn[e->port] : "?");

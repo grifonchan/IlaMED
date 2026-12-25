@@ -128,6 +128,8 @@ typedef struct {
     uint32_t  wave_first;
     uint16_t  wave_step;
     uint8_t   wave_wait;
+    /* played in steps, without interpolation: a chip's low-rate DAC (the PC Engine's DDA), whose held values are its highs */
+    uint8_t   steps;
 } Instrument;
 
 /* 1: the instrument's loop moves (its fields fit the sample) */

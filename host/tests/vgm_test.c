@@ -7,6 +7,7 @@
 #include "vgm/v2s_compact.h"
 #include "player.h"
 #include <math.h>
+#include "fmt_ilamed.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -360,7 +361,7 @@ static int isolate(const char *chip, const char *part, const char *in, const cha
     }
     /* other chips stay declared but silent; clear their clocks so players skip them */
     for (c = 0; c < VC_COUNT && getenv("ILA_ISOLATE_DROP_CLOCKS"); c++) if (c != want) {
-        static const uint8_t off[VC_COUNT] = { 0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x74, 0x98, 0x9C, 0xB4, 0, 0xE8 };
+        static const uint8_t off[VC_COUNT] = { 0x0C, 0x10, 0x2C, 0x30, 0x38, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C, 0x74, 0x98, 0x9C, 0xB4, 0, 0xE8, 0x60, 0x84, 0x80, 0xA4, 0x90, 0, 0, 0 };
         if (off[c] && off[c] + 4u <= v.header_len) memset(v.header + off[c], 0, 4);
     }
     buf_init(&b);
@@ -606,12 +607,55 @@ static int compact_psg_test(void)
     return fails;
 }
 
+/* Instruments only: the instruments go into the empty slots of the song open, and keep their link to the VGM */
+static int take_test(void)
+{
+    Song *dst = song_new(), *src = song_new();
+    static const uint8_t vgm[] = "Vgm fake file for the link";
+    int16_t d[64];
+    int fails = 0, left = -1, got, i;
+    for (i = 0; i < 64; i++) d[i] = (int16_t)(i * 100);
+    if (!dst || !src) return 1;
+    instr_set_sample(&dst->instr[1], d, 64, 8000);          /* slot 1 is taken: they go to 2, 3 */
+    instr_set_sample(&src->instr[1], d, 64, 11025);
+    instr_set_sample(&src->instr[4], d, 32, 22050);
+    src->instr[4].src.vgm = (uint8_t)v2s_source_add(src, "/somewhere/song.vgm", vgm, sizeof vgm, 1);
+    got = v2s_take_instruments(dst, src, 0, NULL, &left);
+    if (got != 2 || left != 0) { printf("take instruments: %d taken, %d left FAIL\n", got, left); fails++; }
+    if (dst->instr[2].smp.base_rate != 11025 || dst->instr[3].smp.base_rate != 22050 || dst->instr[1].smp.base_rate != 8000) {
+        printf("take instruments: slots FAIL\n"); fails++;
+    }
+    if (dst->instr[3].src.vgm != 1 || dst->nvsrc != 1 || dst->vsrc[0].data || strcmp(dst->vsrc[0].path, "/somewhere/song.vgm")) {
+        printf("take instruments: VGM link FAIL\n"); fails++;
+    }
+    if (src->instr[1].type != INST_EMPTY || src->instr[4].smp.data) { printf("take instruments: source not emptied FAIL\n"); fails++; }
+    {   /* a link no instrument uses any more is not saved */
+        IlaBuf b;
+        Song *t = song_new();
+        char err[80];
+        int k;
+        for (k = 0; k < 2 && t; k++) {
+            if (k) dst->instr[3].src.vgm = 0;
+            buf_init(&b);
+            song_clear(t);
+            if (!ilmd_save_mem(dst, &b) || !ilmd_load_mem(t, b.data, (uint32_t)b.size, err, sizeof err)) { printf("take instruments: save FAIL\n"); fails++; }
+            else if ((k == 0 && (t->nvsrc != 1 || t->instr[3].src.vgm != 1)) || (k == 1 && t->nvsrc != 0)) {
+                printf("take instruments: saved links %d (pass %d) FAIL\n", t->nvsrc, k); fails++;
+            }
+            buf_free(&b);
+        }
+        song_free(t);
+    }
+    song_free(dst); song_free(src);
+    return fails;
+}
+
 int main(int argc, char **argv)
 {
     int i, fails = 0;
     if (argc == 6 && !strcmp(argv[1], "--isolate")) return isolate(argv[2], argv[3], argv[4], argv[5]);
     if (argc == 2 && !strcmp(argv[1], "--synthetic")) {
-        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test() + compact_driver_test() + compact_psg_test();
+        fails = synthetic() + first_note() + pan_test() + levels_test() + compact_test() + compact_loop_test() + compact_driver_test() + compact_psg_test() + take_test();
         printf(fails ? "vgm synthetic: %d FAILURES\n" : "vgm synthetic: all ok\n", fails);
         return fails != 0;
     }

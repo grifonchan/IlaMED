@@ -299,7 +299,7 @@ static void synth_keyup(DWin *w, const SDL_KeyboardEvent *e)
 {
     (void)w;
     if (jam_sc != SDL_SCANCODE_UNKNOWN && e->scancode == jam_sc) {
-        app_lock(); player_jam_off(&app.player, MIX_JAM); app_unlock();
+        app_lock(); player_jam_release(&app.player, MIX_JAM); app_unlock();
         jam_sc = SDL_SCANCODE_UNKNOWN;
     }
 }

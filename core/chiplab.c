@@ -3,6 +3,8 @@
  * License: GPL-2.0-or-later
  */
 #include "chiplab.h"
+#include "vgm/inflate.h"
+#include <stdio.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -310,4 +312,101 @@ int chiplab_pcm_color(ChipType t, int16_t *d, uint32_t n)
     default:
         return 0;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* Namco WSG: the waves of a game's sound PROM                         */
+/* ------------------------------------------------------------------ */
+/* CRC-32 of the sound PROMs MAME knows (the first file of each set's "namco" region: Pac-Man and its many
+ * clones and bootlegs, Galaga, Dig Dug, Bosconian, Xevious, Mappy, Grobda, Super Pac-Man, Pac & Pal, Motos,
+ * Phozon, Tower of Druaga, Gaplus...). Checksums only: no data of the ROMs */
+static const uint32_t wsg_crc[] = {
+    0xa9cc86bfu, 0x7a2815b4u, 0x550f06bcu, 0x2d9fbdd8u, 0xc29dea27u, 0x4bad7017u, 0xde2316c6u, 0x16a9166au, 0xad43688fu,
+    0x66eb1467u, 0x94782db5u, 0x07104c40u, 0xe0074ee2u, 0x3cb61034u, 0x2accdfb4u, 0x0922b031u, 0x7b1f9b71u, 0x86d92b24u
+};
+#define WSG_TIMING_PROM 0x77245b66u      /* the second PROM of the Pac-Man / Galaga boards: not waves */
+
+/* 256 bytes of 4-bit values; how rough they are as 8 waves (a colour table jumps much more than a wave) */
+static long wsg_rough(const uint8_t *d)
+{
+    long r = 0;
+    int w, i;
+    for (i = 0; i < 256; i++) if (d[i] > 15) return -1;
+    for (w = 0; w < 8; w++)
+        for (i = 0; i < 32; i++) { int a = d[w * 32 + i], b = d[w * 32 + (i + 1) % 32]; r += a > b ? a - b : b - a; }
+    return r;
+}
+
+int chiplab_wsg_rom(const uint8_t *d, uint32_t len, const char *label, ChipPatch out[8], char *found, int flen, char *msg, int mlen)
+{
+    uint8_t *prom = NULL;
+    uint32_t pl = 0;
+    char lb[15];
+    int w, i;
+    if (found && flen) found[0] = 0;
+    if (len == 256 && wsg_rough(d) >= 0) {
+        prom = (uint8_t *)malloc(256);
+        if (prom) memcpy(prom, d, 256);
+        pl = 256;
+        if (found && flen) snprintf(found, (size_t)flen, "PROM");
+    } else if (len >= 4 && d[0] == 'P' && d[1] == 'K') {
+        char name[64], best[64] = "";
+        uint32_t crc, size;
+        long br = -1;
+        int k;
+        for (i = 0; !prom && ila_zip_entry(d, len, i, name, sizeof name, &crc, &size); i++) {
+            if (size != 256) continue;
+            for (k = 0; k < (int)(sizeof wsg_crc / sizeof wsg_crc[0]); k++)
+                if (crc == wsg_crc[k]) { prom = ila_zip_extract(d, len, name, &pl); if (found && flen) snprintf(found, (size_t)flen, "%s", name); break; }
+        }
+        for (i = 0; !prom && ila_zip_entry(d, len, i, name, sizeof name, &crc, &size); i++) {
+            uint8_t *m;
+            uint32_t ml;
+            long r;
+            if (size != 256 || crc == WSG_TIMING_PROM || !(m = ila_zip_extract(d, len, name, &ml))) continue;
+            r = ml == 256 ? wsg_rough(m) : -1;
+            if (r >= 0 && (br < 0 || r < br)) { br = r; snprintf(best, sizeof best, "%s", name); }
+            free(m);
+        }
+        if (!prom && best[0]) {
+            prom = ila_zip_extract(d, len, best, &pl);
+            if (found && flen) snprintf(found, (size_t)flen, "%s (guessed)", best);
+        }
+        if (!prom) { snprintf(msg, (size_t)mlen, "no sound PROM in this zip (a clone's may be in its parent's zip)"); return 0; }
+    } else {
+        snprintf(msg, (size_t)mlen, "not a ROM zip nor a 256-byte sound PROM");
+        return 0;
+    }
+    if (!prom || pl != 256 || wsg_rough(prom) < 0) { free(prom); snprintf(msg, (size_t)mlen, "the sound PROM cannot be read"); return 0; }
+    snprintf(lb, sizeof lb, "%s", label && label[0] ? label : "WSG");
+    for (w = 0; w < 8; w++) {
+        chippatch_default(&out[w], CHIP_NAMCO_WSG);
+        for (i = 0; i < 32; i++) out[w].u.wave.wave[i] = (int8_t)(prom[w * 32 + i] * 16 - 128);
+        snprintf(out[w].name, sizeof out[w].name, "%s wave %d", lb, w);
+    }
+    free(prom);
+    return 8;
+}
+
+int chiplab_to_song(Song *s, int first, const ChipPatch *p, int n, int note, int hold_ms, int rel_ms, uint32_t rate, int *slots)
+{
+    int k = 0, i = first < 1 ? 1 : first;
+    for (; k < n && i <= MAX_INSTR; i++) {
+        Instrument *in = &s->instr[i];
+        if (in->type != INST_EMPTY || in->name[0] || in->smp.data || in->midi_ch || in->synth) continue;   /* in use */
+        instr_clear(in);
+        in->volume = 64;
+        in->type = INST_CHIP;
+        in->patch = p[k];
+        snprintf(in->name, sizeof in->name, "%s", p[k].name);
+        in->chip_note = (uint8_t)(note + 35);
+        in->chip_hold_ms = (uint16_t)hold_ms;
+        in->chip_rel_ms = (uint16_t)rel_ms;
+        in->chip_rate = rate;
+        in->chip_dirty = 1;
+        instr_render_chip(in, rate, 1);
+        if (slots) slots[k] = i;
+        k++;
+    }
+    return k;
 }

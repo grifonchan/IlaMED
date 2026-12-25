@@ -16,6 +16,7 @@
 
 #include "chips/chippatch.h"
 #include "mixer.h"
+#include "song.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +80,17 @@ void chiplab_set(ChipPatch *p, const LabParam *pr, int op, int val);
  * through the chip's codec (OKI ADPCM, 8-bit PCM). In place, returns 0
  * if the chip has no codec. */
 int chiplab_pcm_color(ChipType t, int16_t *d, uint32_t n);
+
+/* ---- Namco WSG: the waves of a game's sound PROM ------------------- */
+/* d is MAME's ROM zip of a Pac-Man / Galaga / Mappy style game (the PROM found by its CRC among the known ones,
+ * else the smoothest 256-byte member of 4-bit values), or the 256-byte PROM itself. Fills 8 WSG patches (one
+ * wave each, the PROM's 32 4-bit steps), named "<label> wave n"; *found = the member used. Returns 8, or 0 with
+ * the reason in msg. */
+int chiplab_wsg_rom(const uint8_t *d, uint32_t len, const char *label, ChipPatch out[8], char *found, int flen, char *msg, int mlen);
+/* The patches as chip instruments of the song, rendered (note, hold and release in ms, rate): each goes into the
+ * next empty slot from first on (instruments in use are left alone). Returns how many, the slots in slots[] */
+int chiplab_to_song(Song *s, int first, const ChipPatch *p, int n, int note, int hold_ms, int rel_ms, uint32_t rate,
+                    int *slots);
 
 #ifdef __cplusplus
 }

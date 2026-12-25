@@ -33,7 +33,11 @@ IlaMED [file] [SCREEN=WB|OWN|nome] [PAULA]
 
 Il programma è disposto come la versione Amiga: in alto a sinistra la **finestra principale** con il pannello, sotto il
 **Block Editor**, e una finestra per ognuna delle altre parti. Ogni finestra si sposta e si ridimensiona da sola; posizione,
-dimensioni e finestre aperte si ricordano per la volta dopo (tranne le due della conversione VGM, che si riaprono dal VGM Editor).
+dimensioni e finestre aperte si ricordano per la volta dopo (tranne le tre della conversione VGM, che si riaprono dal VGM Editor).
+Le finestre si attaccano tra loro e ai bordi come calamite (con **Maiuscole** premuto restano libere), due finestre attaccate si
+ridimensionano insieme dal gadget di ridimensionamento, **View ▸ Fit to screen** (This window / All windows) le allarga nello
+spazio libero, e all'uscita un gadget di ridimensionamento fuori dallo schermo fa chiedere se salvare quella finestra
+(sezione 3 di `docs/MANUAL.md`).
 
 | Finestra | Tasto | Amiga |
 |---|---|---|
@@ -48,17 +52,24 @@ dimensioni e finestre aperte si ricordano per la volta dopo (tranne le due della
 | Chip Sample Lab | Ctrl+9 | Amiga-4 |
 | VGM to module | – (**To module...** nel VGM Editor) | – |
 | Compact module | – (**Compact...** in VGM to module) | – |
+| Instrument fine tune | – (**Instrument fine tune** in VGM to module) | – |
 
 Il tasto apre la finestra o la porta davanti. Le voci del menu **View** hanno la spunta quando la finestra è aperta:
 sceglierle la apre o la chiude. **Ctrl+W** e il gadget di chiusura chiudono solo la finestra in cui si è; nella finestra principale
 chiudono il programma. I tasti dell'editor valgono anche quando è attiva la finestra principale, e il tasto destro del mouse
 dà gli stessi menu in tutte le finestre.
 
+Una nota suonata con i tasti (o da MIDI) **suona tutta**, o va avanti nel suo loop se ne ha uno, anche quando il tasto viene
+lasciato. La fermano **Stop** (tasto del pannello, menu Play, F9) o il **tasto destro del mouse**: finché una nota suona, il
+tasto destro la ferma in ogni finestra invece di aprire i menu, che tornano appena il suono è finito (sulla forma d'onda del
+Sample Editor e di Instrument fine tune il tasto destro resta la fine del loop). Con **Settings ▸ Keys play like a synth**
+acceso la nota si ferma appena il tasto è lasciato, come prima.
+
 Il **pannello** ha, una riga per parte:
 
 | Riga | Contenuto |
 |---|---|
-| Trasporto | Play Song, Play Block, Cont, Stop, **Edit**, Oct, Step, **Filter** |
+| Trasporto | Play Song, Cont Song, Stop, Play Block, Cont Block (un quarto più grandi degli altri tasti); sotto **Edit**, Oct, Step, **Filter** |
 | Song | nome, Trks, BPM, TPL, LPB |
 | Block | `<` `>`, New, Del, Rows, Trks (le tracce del blocco), Name |
 | Seq | `<` `>`, Blk (il blocco di quella posizione), Ins, Del |
@@ -112,6 +123,7 @@ sezione 6 del manuale.
   - **Editor letters**: piccole (topaz 8), medie o grandi (FamiMono).
   - **Sound through Paula only**: vale subito (ferma il play e riapre l'uscita audio).
   - **Amiga audio filter**: accende o spegne il filtro passa-basso dell'Amiga (il bit del LED); la scelta si ricorda e all'uscita il filtro torna com'era all'avvio.
+  - **Keys play like a synth**: spento (all'inizio), la nota di un tasto suona tutta o nel suo loop fino a Stop o al tasto destro; acceso, si ferma quando il tasto è lasciato.
   - Le scelte restano tra un avvio e l'altro.
 - Un modulo MED o MOD aperto viene salvato come `.ilmd`: Salva propone il nome accanto al modulo.
 
@@ -129,10 +141,30 @@ games...**. Nella vista VGM, **Export...** salva il suono dei chip del VGM come 
 ## Sample Editor
 
 La finestra **Sample Editor** (Ctrl+6) mostra la forma d'onda dello strumento scelto. Si trascina col mouse per scegliere un
-intervallo (Maiusc+clic lo allunga); la rotella e Zoom in/out/all/range cambiano lo zoom, la barra sotto scorre.
+intervallo (Maiusc+clic lo allunga); la rotella (nel punto del puntatore) e Zoom +, Zoom -, Zoom all, Zoom range cambiano
+lo zoom, la barra sotto la forma d'onda scorre la parte ingrandita.
 Senza intervallo le operazioni valgono per tutto il sample. Pulsanti: Play, Play range, Stop, Cut, Copy, Paste,
 Delete (anche il tasto Canc), Crop, Reverse, Normalize, Fade in, Fade out, Silence, DC fix, Loop = range, Loop off,
-Gain... (0-400 %), Resample..., To 8 bits, Instr -/+. Ogni modifica è un passo di Annulla/Ripeti del programma.
+Find loop (cerca da solo un loop che si chiude senza clic), Loop... (inizio e lunghezza del loop, in frame), Gain... (0-400 %),
+Resample..., To 8 bits, Instr -/+. Ogni modifica è un passo di Annulla/Ripeti del programma.
+
+Con **Loop play** acceso, Play suona il sample in continuazione (il suo loop, o tutto il sample se non ne ha), come in Audacity:
+i due segni del loop (le linee col quadratino in alto) si trascinano col mouse sulla forma d'onda e il suono li segue mentre
+si spostano; anche Find loop, Loop... e Loop off si sentono subito. Una linea mostra il punto che sta suonando. Il
+trascinamento di un segno è un solo passo di Annulla.
+
+Il loop si imposta anche così (sempre sentito subito, ogni volta un passo di Annulla):
+
+| Comando | Cosa fa |
+|---|---|
+| **Ctrl + clic** sinistro sulla forma d'onda | l'inizio del loop in quel punto (il trascinamento semplice resta la scelta dell'intervallo) |
+| clic **destro** sulla forma d'onda | la fine del loop in quel punto (sopra la forma d'onda il tasto destro non apre i menu) |
+| **Sinistra / Destra** | l'inizio del loop un frame indietro / avanti |
+| **Maiusc + Sinistra / Destra** | la fine del loop un frame indietro / avanti |
+| con **Ctrl** (anche con Maiusc) | il punto salta al passaggio per lo zero in salita precedente / successivo |
+
+Un tasto tenuto premuto è un solo passo di Annulla. Se il sample non ha loop, il primo punto messo crea il loop (da quel
+punto alla fine, o dall'inizio a quel punto).
 
 ## Synth Editor
 
@@ -152,7 +184,9 @@ operatori, per WSG e SCC la forma d'onda di 32 passi, per PSG e wavetable le mac
 disegnano col mouse. In quella finestra i tasti delle note suonano la patch dal vivo, a più voci.
 **Render > Instr** (**Codec** sui chip PCM) mette il risultato nello strumento scelto, con Note -/+ e Render settings...
 (durata, rilascio, frequenza) che dicono come; è un passo di Annulla. Get instr prende la patch dello strumento, Default
-quella di partenza del chip, Load patch... e Save patch... (.ilpatch, .tfi per l'FM a 4 operatori) i file. Il nome
+quella di partenza del chip, Load patch... e Save patch... (.ilpatch, .tfi per l'FM a 4 operatori) i file. ROM waves...
+chiede lo zip di MAME di un gioco Namco (Pac-Man, Galaga, Mappy...) e ne mette le 8 onde del WSG in strumenti chip,
+negli strumenti vuoti da quello scelto in avanti (ognuno un passo di Annulla; `docs/MANUAL.md` sezione 9). Il nome
 della patch non si modifica qui: lo strumento prende il nome del chip, si rinomina nella finestra Instruments. La patch in
 corso di modifica non fa parte di Annulla.
 
@@ -188,13 +222,28 @@ eventi, marcare un intervallo A-B, mettere il punto di loop, salvare il VGM (Sav
 l'ultima finestra usata è una di quelle del VGM, agiscono su queste modifiche. Il VGM modificato resta nel progetto `.ilmd`.
 
 **To module...** apre la finestra della conversione, **VGM to module**: i canali da usare (clic per sceglierli), Row and rate... (lunghezza
-della riga e frequenza dei sample), A-B only, Detect, e poi:
+della riga e frequenza dei sample), A-B only, Detect, **Instrument fine tune** (gli strumenti della conversione uno per uno prima di importarli, con loop play, Find loop, Resample, Delete e Commit; sezione «Instrument fine tune» di `docs/MANUAL.md`), e poi:
 
 - **Convert**: converte in brano;
 - **Assisted conversion**: dice cosa userebbe (tempo, speed, pattern, dimensione), lascia correggere i valori in un
   pannello, poi converte e salva il `.mod` dove si sceglie.
 
 La conversione richiede tempo. Salva conserva il risultato come progetto `.ilmd` (per i VGM, insieme al VGM).
+
+**Instrument fine tune** converte come Convert (stesse scelte, con la barra di avanzamento) ma non tocca il brano: apre la
+finestra **Instrument fine tune** con gli strumenti che la conversione ha deciso di importare, uno alla volta (numero, nome,
+frame, frequenza, loop, e la forma d'onda con la barra di scorrimento sotto). Pulsanti: Play e Stop (anche **Spazio**; con
+**Loop play** acceso il suono va avanti in continuazione e segue il loop mentre lo si cambia), Find loop, No loop, Loop... (inizio
+e lunghezza), Zoom +, Zoom -, Zoom all (anche la rotella, nel punto del puntatore), Resample... (lo rifà dal VGM alla frequenza
+scelta), Delete (non verrà importato; anche Canc), **< Previous** e **Next >** (anche le frecce Su e Giù). Sulla forma d'onda:
+clic **sinistro** = inizio del loop in quel punto (tenendo premuto lo si trascina), clic **destro** = fine del loop, e i due segni
+si trascinano; **Sinistra / Destra** spostano l'inizio di un frame, con **Maiusc** la fine, con **Ctrl** al passaggio per lo zero
+in salita. I tasti del pianoforte suonano lo strumento mostrato. Ogni pulsante che non può fare niente lo dice nella riga in
+fondo. **Import instruments only** acceso: Commit
+mette solo gli strumenti negli slot vuoti del brano aperto (un solo passo di Annulla; il VGM resta copiato nel progetto solo
+con Keep VGM = Copied, per un SID o un VGM modificato); spento:
+Commit mette l'intero modulo al posto del brano, come Convert (chiedendo prima se ci sono modifiche non salvate). **Cancel** o
+la chiusura della finestra buttano via la conversione.
 
 Nel Mixer la casella **E** manda la traccia all'echo. Scegliendo l'echo **SNES** in Song > Mix settings...,
 un secondo pannello chiede Level e Feedback.

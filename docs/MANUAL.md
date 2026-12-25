@@ -101,6 +101,11 @@ IlaMED [file] [ASKMODE] [PAULA] [NOAUDIO] [LOG=file] [SNAPSHOT=file.ppm] [QUIT]
   - Dopo la scelta lo schermo si riapre con il nuovo font. Le finestre restano dov'erano, ma tornano alla loro **dimensione di partenza**, riscalata sul nuovo font.
   - La scelta viene salvata subito nelle preferenze.
 - **Finestre**: si spostano e si ridimensionano tutte, pannello principale compreso; non si possono rimpicciolire sotto la dimensione che serve ai loro gadget. **Posizione e dimensione vengono ricordate**, insieme all'elenco delle finestre aperte.
+  - **Calamita**: una finestra spostata o ridimensionata vicino a un'altra (o al bordo dello schermo), a meno di un carattere e mezzo, vi si attacca in modo ordinato: affiancata, oppure allineata a quella sopra o sotto. Tenendo premuto **Maiuscole** mentre la si lascia resta dove la si mette.
+  - **Finestre attaccate**: quando due finestre sono attaccate, allargandone una dal suo gadget di ridimensionamento (bordo destro o inferiore) quella attaccata a quel lato si stringe, e restringendola si allarga, senza scendere sotto la sua misura minima. Su Linux e Windows si può prendere anche il bordo sinistro o superiore, e la finestra attaccata lì segue allo stesso modo.
+  - **Windows ▸ Fit to screen**: **This window** allarga la finestra attiva quanto più può, in orizzontale e in verticale, senza coprire le altre; **All windows** fa lo stesso con tutte, a partire da quella più in alto a sinistra.
+  - Se all'uscita (o con **Save settings**, o chiudendo una finestra) il gadget di ridimensionamento di una finestra è fuori dallo schermo, IlaMED lo dice e chiede se salvarne comunque posto e dimensione: con **Don't save it** la volta dopo la finestra si riapre dove era all'avvio.
+- **Brano modificato**: Nuovo, Carica ed Esci chiedono «This song has been modified and has not been saved since. Do you want to save it?» con **Save** (salva col suo nome, o lo chiede se non ne ha uno), **Save as...**, **Don't save** (si va avanti senza salvare) e **Cancel** (non si fa niente).
 - **Preferenze**: sono salvate in `ENVARC:IlaMED.prefs` all'uscita, oppure con **Settings ▸ Save settings**. Contengono:
   - modo schermo e font;
   - unità AHI, frequenza di mix e dimensione del buffer;
@@ -141,11 +146,14 @@ IlaMED segue la terminologia di OctaMED:
 
 ## 5. Pannello principale
 
+I cinque tasti del trasporto (**Play Song**, **Cont Song**, **Stop**, **Play Block**, **Cont Block**) sono un quarto più grandi degli altri, per trovarli a colpo d'occhio.
+
 | Elemento | Funzione |
 |---|---|
-| **Play Song** | Suona la sequenza sempre dalla prima posizione (F6). Per riprendere da dove si è fermata usare **Cont**. |
+| **Play Song** | Suona la sequenza sempre dalla prima posizione (F6). Per riprendere da dove si è fermata usare **Cont Song**. |
 | **Play Block** | Suona in loop il blocco corrente (F7), con il **tempo iniziale** del brano (vedi sotto), salvo comandi di tempo nel blocco. |
-| **Cont** | Riprende da dove si è fatto **Stop**: stessa riga, stesso modo (brano o blocco) e stesso tempo (BPM e TPL) in quel momento, anche se impostato da comandi suonati prima. Solo un nuovo comando di tempo lo cambia. Se non è stato fermato nulla, parte dal cursore con il tempo del brano (F8). Mentre suona non fa niente. |
+| **Cont Block** | Suona in loop il blocco corrente partendo dalla riga del cursore (come Cont Block di OctaMED). |
+| **Cont Song** | Riprende da dove si è fatto **Stop**: stessa riga, stesso modo (brano o blocco) e stesso tempo (BPM e TPL) in quel momento, anche se impostato da comandi suonati prima. Solo un nuovo comando di tempo lo cambia. Se non è stato fermato nulla, parte dal cursore con il tempo del brano (F8). Mentre suona non fa niente. |
 | **Stop** | Ferma la riproduzione (F9 o Space). |
 | **Edit** | Indica se la modalità inserimento è attiva (Space quando non si sta suonando). |
 | **Oct / Step** | Ottava della tastiera e passo di avanzamento dopo ogni inserimento. |
@@ -467,6 +475,28 @@ L'elenco completo dei chip, con macchine tipiche, ascolto, conversione e limiti 
 | **Render > Instr** | Congela la patch nello strumento corrente, come strumento chip con sample. Per PSG e wavetable il loop viene trovato da solo. |
 | **Codec** | Solo per i chip PCM: fa passare il sample dello strumento corrente attraverso il codec del chip (ADPCM OKI, PCM a 8 bit, PCM a 7 bit del K007232) per dargli il "colore" di quell'hardware. |
 | **Load... / Save...** | Patch in formato `.ilpatch` (nativo) oppure **TFI** (patch OPN a 4 operatori, come TFM Music Maker, Furnace e vgm2tfi). Il formato si sceglie dall'estensione del nome. |
+| **ROM waves...** | Le onde del **Namco WSG** di un gioco, dal suo zip di MAME (vedi sotto). |
+
+### Onde del Namco WSG dallo zip della ROM
+
+Il Namco WSG (Pac-Man, Galaga, Dig Dug, Bosconian, Xevious; con il 15XX a 8 voci Mappy, Grobda, Super Pac-Man, Pac & Pal,
+Motos, Phozon, Tower of Druaga, Gaplus) suona onde di 32 passi a 4 bit, scritte in una piccola PROM del gioco: 8 onde.
+**ROM waves...** chiede lo zip di MAME del gioco (per esempio `mappy.zip`), oppure il file della PROM da solo (256 byte).
+
+- IlaMED trova la PROM del suono fra i file dello zip dal suo checksum (CRC), fra quelli delle schede che MAME conosce;
+  se non c'è (un set diverso), prende il file da 256 byte di valori a 4 bit che somiglia di più a delle onde, e lo
+  dice con «(guessed)» nella riga di stato. Alcuni cloni non hanno la PROM nel loro zip: è in quello del gioco
+  principale (per esempio `puckman.zip` per `pacman`).
+- Le 8 onde diventano **8 strumenti chip** Namco WSG, chiamati `<gioco> wave 0` ... `wave 7`, renderizzati con
+  **Note**, **Hold ms**, **Rel ms** e **Rate** del Lab. Vanno negli strumenti **vuoti** dallo strumento corrente in
+  avanti: quelli già usati non vengono toccati (se non ce n'è nessuno libero, lo dice e non fa niente).
+- L'onda 0 resta nel Lab, da suonare con la tastiera e da modificare; **Get instr** riprende nel Lab uno qualsiasi
+  degli altri.
+- Il clock proposto è quello di Pac-Man (96000 Hz); per le schede 15XX MAME usa 24000 Hz (la nota cambia solo
+  l'intonazione del render: il Lab calcola la frequenza dal clock).
+- Lo zip si legge solo: niente viene copiato nel progetto se non le onde negli strumenti.
+- Da riga di comando: `ilarender wsgrom mappy.zip [uscita.ilmd]` stampa la PROM trovata e le 8 onde, e con il
+  secondo nome scrive un progetto con le onde negli strumenti 01-08.
 
 ### Editor dei parametri
 
@@ -485,11 +515,25 @@ L'elenco completo dei chip, con macchine tipiche, ascolto, conversione e limiti 
 
 Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm e .vgz** (versioni 1.00–1.72) e la musica del Commodore 64 (**.sid**, vedi [File SID](#file-sid-commodore-64)), e li suona con i core dei chip di IlaMED. Un VGM o un SID caricato con **Load** dal pannello principale si apre direttamente qui.
 
-**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (solo FM e SSG), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, Y8950 (MSX-Audio, con l'ADPCM), YMF262 (OPL3), YM2413 (e VRC7), AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, YMF278B (OPL4: FM e 24 voci wavetable), anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
+**Chip riprodotti**: SN76489, YM2612 (con DAC), YM2151, YM2203, YM2608 (FM, SSG e ADPCM, senza la batteria interna), YM2610 (FM, SSG, ADPCM-A/B), YM3812, YM3526, Y8950 (MSX-Audio, con l'ADPCM), YMF262 (OPL3), YM2413 (e VRC7), AY-3-8910, OKI MSM6295, SegaPCM, QSound, Konami SCC, Konami K007232, YMF278B (OPL4: FM e 24 voci wavetable), Namco WSG con i suoi 52XX (voce) e 54XX (esplosioni) (registrati da MAME, vedi sotto), Game Boy e Game Boy Color, APU del NES (2A03, con il canale d'onda del Famicom Disk System), HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), anche in coppia, quando la scheda ha due chip uguali. I comandi degli altri chip vengono conservati nel file ma non si sentono. La tabella completa è in [Chip supportati](chip_supportati.md).
 
 **Konami K007232** (2 voci PCM a 7 bit; per esempio Chequered Flag, che ne ha due accanto allo YM2151): servono un VGM 1.72, con i campioni dentro. Volume sinistro e destro, banchi, loop e cambi di altezza sono riprodotti. IlaMED legge il volume del chip dall'intestazione estesa del file. Un volume relativo vale per ciascun chip così com'è (0,4 è il livello della scheda di Chequered Flag, lo stesso di MAME): altri player VGM, quando i chip sono due, possono suonare il PCM più piano. Nel modulo ogni voce del chip è una traccia e i campioni diventano strumenti sample, compresi l'attacco seguito dal loop di un altro punto della ROM.
 
+**HuC6280** (PC Engine, TurboGrafx-16, SuperGrafx e i giochi CD-ROM², di cui il VGM ha solo la parte PSG): sei voci con un'onda di 32 passi a 5 bit, il modo **DDA** (il programma scrive i campioni uno a uno: batterie e voci campionate), il rumore delle voci 5 e 6, l'LFO (la voce 2 che modula la voce 1) e il bilanciamento sinistro e destro, generale e di ogni voce, a passi di 1,5 dB. Si sentono anche i suoni mandati dagli **stream DAC** del VGM (comandi 0x90-0x95, per esempio Metal Stoker e Fighting Run). Nella conversione ogni onda diventa uno strumento chip a onda (lo stesso tipo dello SCC: un'onda nuova scritta dal brano è uno strumento nuovo), volume e bilanciamento diventano volumi e pan, il vibrato dell'LFO diventa cambi di altezza; il rumore diventa un sample del chip per ogni frequenza (tracce `HuC6280 noise 5` e `noise 6`); i suoni DDA diventano sample registrati dai valori scritti, uno per suono, tagliati dove la scrittura comincia e finisce (tracce `HuC6280 DDA 1`..`DDA 6`): lo stesso suono ripetuto è un solo strumento. Questi sample si suonano **a gradini**, senza interpolazione, come il DAC del chip: ogni valore resta fermo fino al successivo, ed è quello che dà il suono tagliente delle batterie e delle voci del PC Engine (lisciati, a circa 7 kHz, suonavano cupi). Il segno sta nello strumento e si salva nel file `.ilmd`; la riproduzione dei moduli convertiti lo rispetta qualunque sia l'interpolazione scelta nelle preferenze. Altri player VGM (libvgm, che usa un core diverso) suonano i brani con un timbro un poco diverso e applicano il volume dell'intestazione del file: possono suonare più piano (Street Fighter II' fino a 4 dB).
+
 **YMF278B (OPL4)** (arcade Psikyo come Strikers 1945 e Gunbird 2, Fuuki FG-3, MSX con la MoonSound): si sentono l'FM e le 24 voci wavetable, con i campioni della ROM (blocco 0x84) e della RAM (blocco 0x87, e quello che il programma ci scrive durante il brano). La RAM sta a 2 MB, come sulla MoonSound. I brani MSX che usano i suoni della ROM della MoonSound (che nel VGM non c'è) suonano senza di quelli. Nella conversione ogni voce wavetable diventa una traccia; ogni wave diventa uno strumento sample registrato dal chip stesso, alla prima altezza con cui il brano la suona, con il suo inviluppo; dopo il key-off la voce sfuma come nel chip (il rilascio, con la colonna del volume). Anche la parte FM si converte: diventa le voci di un OPL3 (tracce `YMF278B FM ch1`..`ch18`), al livello che le dà il chip. Altri player VGM (libvgm) applicano il volume dell'intestazione del file e possono suonare il brano più forte o più piano; IlaMED no, per nessun chip.
+
+**Game Boy** (e Game Boy Color: il suono è lo stesso chip): due voci a onda quadra (la prima con lo sweep), la voce a onda di 32 passi a 4 bit, il rumore. Servono un VGM 1.61 o più recente. Si sentono gli inviluppi, lo sweep (anche quando va fuori scala e spegne la voce), i contatori di durata, la RAM d'onda riscritta durante il brano, il rumore a 15 e a 7 bit, il volume generale e la posizione destra/sinistra di ogni voce (NR50, NR51), e il condensatore d'uscita che toglie la componente continua. Il file dice se il brano è stato registrato su un Game Boy Color (bit 31 del clock): allora la RAM d'onda si può scrivere anche mentre la voce suona, come sul GBC; senza quel bit si comporta come il Game Boy classico. Nel VGM Editor ogni scrittura ha il nome del registro (NR10…NR52, «wave RAM»), e i trigger sono segnati.
+
+Nella conversione le due voci quadre e la voce a onda diventano onde dell'SCC (32 passi: il duty 12,5/25/50/75% è fatto di 4/8/16/24 passi alti, l'onda della voce 3 è copiata passo per passo; una RAM d'onda nuova è uno strumento nuovo); inviluppi e livelli diventano la colonna del volume, sweep e vibrati cambi d'altezza, NR51 il pan della nota. Il rumore diventa un campione registrato dal chip, uno per ogni impostazione di NR43. Quando un driver riaccende la stessa nota per fare il suo inviluppo (poco dopo, stessa altezza, stessa onda, non più forte), è un cambio di volume, non una nota nuova. Quando un driver usa la RAM d'onda per suonare un campione (la riscrive ogni pochi millesimi di secondo, come in Little Nicky, Colin McRae Rally, Pocket Music), quel pezzo della voce 3 si prende dal chip così com'è e diventa un campione, a 22050 Hz; lo stesso pezzo sentito di nuovo usa lo stesso campione.
+
+**APU del NES (Ricoh 2A03)** e **Famicom Disk System** (VGM 1.61 e successivi): due onde quadre, triangolo, rumore e DMC (i campioni a 1 bit, presi dalla memoria che il VGM riempie con i blocchi 0xC2, anche quando il programma cambia banco durante il brano), mescolati con il mixer non lineare del NES. Se l'intestazione segna il Disk System si sente anche il suo canale d'onda (64 passi, con la modulazione e l'inviluppo del volume). Nell'editor i canali si chiamano `NES pulse 1`, `NES pulse 2`, `NES triangle`, `NES noise`, `NES DMC` e `NES FDS`. I filtri d'uscita della console (passa-alto a 90 e 440 Hz, passa-basso a 14 kHz) sono spenti, come negli altri player VGM: da riga di comando si accendono con `ILA_NES_FILTERS=1 ilarender vgm ...` (il triangolo perde parecchio dei bassi).
+
+Nella conversione ogni canale diventa una traccia. Onde quadre e triangolo diventano voci a 32 passi del Konami SCC (il duty 12,5/25/50/75% e il triangolo a 4 bit esatti), con l'inviluppo e il volume nella colonna del volume e sweep e vibrati come cambi d'altezza; il triangolo, che sul NES non ha volume, ha un livello fisso. Il rumore diventa un campione registrato dal chip per ogni periodo e modo; ogni campione DMC diventa uno strumento sample, decodificato dai suoi dati. Il canale FDS diventa una voce a 32 passi della sua onda, con il passa-basso a circa 2 kHz del Disk System dentro lo strumento (resta anche quando il modulo si salva e si riapre). Funziona anche il modulo compatto (`ilarender compact`). Non si convertono i campioni che il programma scrive da sé nel DAC (registro $4011, voci e batterie di alcuni giochi).
+
+**OKI MSM6258** (Sharp X68000, accanto allo YM2151; anche altri computer e arcade con lo stesso chip): una voce ADPCM a 4 bit. Si sentono il play e lo stop, il pan (sinistra, destra, tutte e due: sullo X68000 lo comanda la porta PPI, nel VGM è il registro 2) e i cambi del divisore e del clock durante il brano, che cambiano la velocità. La frequenza del chip è il clock diviso 1024, 768 o 512 (dall'intestazione del file e dal registro 0x0C). L'uscita ha un filtro passa-alto a 10 Hz, come il condensatore della scheda. Il decodificatore segue la scheda tecnica OKI: rispetto a libvgm (che imita l'emulatore XM6 e fa tornare il segnale verso lo zero) cambia solo sotto i 150 Hz circa. Nel VGM Editor il chip si chiama `OKIM6258`; i registri si leggono come `STOP`, `PLAY`, `data`, `pan L R`, `clock byte`, `divider`.
+
+**Flussi DAC** (comandi 0x90-0x95 del VGM: *DAC Stream Control*). Molti VGM non scrivono il suono campione per campione: dicono al player «manda questi dati a quel registro, tante volte al secondo». Li usano quasi tutti i brani dello X68000 (per l'MSM6258), alcuni giochi Midway, Williams, IBM PC (per il DAC dello YM2612), i PC-98 (il volume dell'SSG usato come DAC) e il PC Engine. IlaMED fa queste scritture mentre il brano suona, al momento giusto: l'ascolto e la conversione vedono scritture normali al chip. Servono solo i blocchi dati del file (anche quelli compressi), non una lista di tutte le scritture, che su un brano X68000 di due minuti sarebbe di circa un milione. Nella lista del VGM Editor restano i comandi dei flussi (`DAC stream setup`, `data bank`, `frequency`, `START`, `STOP`, `START block`), non le singole scritture che fanno; silenziare un comando di flusso (`M`) lo toglie dall'ascolto e dalla conversione. Non si fanno i flussi verso l'SN76489, l'OKIM6295 e il QSound (ogni dato è più di una scrittura); il 32X (PWM) non è un chip di IlaMED.
 
 ### Controlli
 
@@ -526,6 +570,62 @@ Il VGM Editor (Amiga-5, oppure **VGM** dal pannello principale) apre file **.vgm
 
 **Nel progetto**: il VGM caricato viene salvato dentro il file `.ilmd` (chunk VGMD) e riaperto quando ricarichi il progetto.
 
+### Namco WSG registrato da MAME
+
+Il **Namco WSG** (le schede di Pac-Man, Galaga, Dig Dug, Bosconian e quelle con il 15XX di Mappy e Grobda) non esiste
+nel formato VGM, e VGMRips non ha brani per lui. IlaMED li prende da **MAME**: `tools/wsg/capture.sh` fa girare il gioco
+senza finestra né audio, registra ogni scrittura nei registri del chip con il tempo esatto, e scrive un `.vgm` con un
+comando proprio di IlaMED (**0xD8**). Il file si apre nel VGM Editor come gli altri: si ascolta, si modifica (mute dei
+canali, valori) e si converte in modulo (sezione 11). Come per il SID, lo rileggono solo IlaMED e i programmi che
+conoscono quel comando.
+
+- **Canali**: 3 sulle schede di Pac-Man e Galaga, 8 sul 15XX. La lista mostra *waveform*, *volume*, *freq lo / mid /
+  hi*, *phase* (il trucco del 15XX con cui Grobda parla), *wave RAM* (le 8 onde della PROM, scritte all'inizio) e
+  *sound on/off*.
+- **Registrare un brano** (sul PC, con MAME installato; le ROM restano dove sono):
+
+  ```
+  ROMPATH=/cartella/delle/rom tools/wsg/capture.sh mappy build/wsg/mappy 45 1200
+  ```
+
+  argomenti: il gioco (il nome di MAME), la cartella d'uscita (dentro `build/`), i secondi da registrare dopo il tasto
+  start (60 se manca), il frame in cui mettere la moneta (1200 se manca: 20 secondi, dopo il test di avvio
+  delle schede Namco; con 600 Galaga e Mappy non la prendono) e quello del tasto start (la moneta + 60). Escono `wsg.log` (il registro), `mame.wav` (il suono di
+  MAME, a 44100 Hz) e `mappy.vgm`, che parte dal primo suono dopo il tasto start: di solito la musica d'inizio partita.
+  `ROMPATH` (obbligatorio) è la cartella degli zip di MAME. Un tratto preciso: `python3 tools/wsg/wsglog2vgm.py wsg.log brano.vgm
+  --from 31.5 --to 75` (secondi dall'accensione, gli stessi del WAV di MAME).
+- **Livello**: quello della scheda di Pac-Man in MAME; MAME mette le schede di Galaga 6 dB più in basso.
+- Nel modulo ogni voce è una traccia e ogni onda suonata uno strumento chip Namco WSG. La **voce di Grobda** (le scritture
+  di fase) diventa un campione PCM per ogni frase, preso dal chip: la stessa frase ripetuta è lo stesso campione, sulla
+  traccia della prima voce che la dice (le altre tacciono in quel tratto).
+
+### Namco 52XX e 54XX: voci ed esplosioni delle schede Namco
+
+Sulle schede di Bosconian, Galaga, Xevious e Pole Position, accanto al WSG, ci sono due microcontrollori che fanno suoni
+propri, e `capture.sh` registra anche quelli (nel VGM due chip in più, con comandi propri di IlaMED):
+
+- **Namco 52XX** (comando **0xD9**, 1 canale): la voce campionata, "Blast off!", "Alert! Alert!", "Condition red!" di
+  Bosconian, "Prepare to qualify" di Pole Position. Il gioco gli chiede un campione per numero; i campioni (4 bit, 4000 al
+  secondo) sono nelle ROM del gioco, e il VGM le porta dentro (blocco dati 0xBE). IlaMED li suona come la scheda, filtri
+  d'uscita compresi. Nella lista eventi: *play sample n*.
+- **Namco 54XX** (comando **0xDA**, 3 canali: *type A*, *type B*, *type C*): esplosioni, spari e rumori di Galaga,
+  Bosconian, Xevious. Sulla scheda sono filtri analogici, che non si possono leggere dalla ROM: `capture.sh` fa girare
+  il gioco altre tre volte, ogni volta con un solo tipo di suono udibile (WSG e 52XX zittiti), e ritaglia dal WAV di MAME
+  un suono per ogni comando diverso. I suoni stanno nel VGM (blocco dati 0xBF) e IlaMED li suona al comando. Nella
+  lista eventi: *type A: sound n* / *stop*.
+- Si ascoltano nel VGM Editor (mute per canale come gli altri chip) e si convertono: ogni campione del 52XX e ogni suono
+  del 54XX diventa uno strumento PCM, sulla traccia del suo canale.
+- Opzioni di `capture.sh` (variabili d'ambiente):
+  - `FIRE=10`: preme il tasto di fuoco ogni 10 frame dopo lo start (le esplosioni arrivano solo se si spara).
+  - `CHECK=1`: due corse in più, con solo il 52XX (`mame52.wav`) e con solo il WSG (`mamewsg.wav`), per confrontare
+    l'ascolto di IlaMED con MAME chip per chip.
+  - `MUTE=wsg,52,54`, `KEEP54=1|2|5`, `MAP52=a=b` (per `wsglog.lua`, li usa `capture.sh` da sé): zittiscono un chip,
+    tengono un solo tipo del 54XX, fanno dire al 52XX un altro campione (per ascoltare quelli che il gioco non usa).
+  - Le corse di MAME sono identiche fra loro: `capture.sh` lo controlla, e se non lo sono lo dice.
+- **Limiti**: Pole Position manda al 54XX i parametri di continuo (il motore): lì un suono ritagliato non basta, si sente
+  solo l'avvio. Il WSG di Pole Position (il motore e la musica) non è registrato. Un suono del 54XX cambiato dal gioco
+  mentre suona si sente come quando è partito.
+
 ### File SID (Commodore 64)
 
 Il VGM Editor apre i file **.sid** nel formato **PSID** (quasi tutti quelli della raccolta HVSC). IlaMED fa girare il programma musicale del file su un piccolo Commodore 64 emulato (processore 6510, timer CIA, gestione della memoria) e registra quello che il programma scrive nel chip sonoro **SID**. La lista degli eventi mostra queste scritture, e il chip SID emulato da **reSID** (filtri compresi, 6581 e 8580) le suona.
@@ -559,15 +659,17 @@ Il VGM Editor apre i file **.sid** nel formato **PSID** (quasi tutti quelli dell
 
 Le note più basse del C-1 (tamburi e bassi di molti arcade) suonano alla loro altezza: gli strumenti chip scendono sotto il C-1, i sample no. Nello YM2203, YM2610 e YM2612 viene seguito anche il **modo speciale del canale 3** (operatori con frequenze proprie), approssimato con i moltiplicatori degli operatori.
 
-Lo **YM3526** (OPL) viene convertito come lo YM3812. Dello **Y8950** (MSX-Audio) le voci FM sono quelle di uno YM3812 e la voce ADPCM diventa un sample (non si converte quando i dati li manda la CPU, senza memoria dei campioni). Lo **YMF262** (OPL3) viene convertito come due YM3812, uno per banco, con le 8 forme d'onda, le voci a 4 operatori e lo stereo; i nomi dei canali restano `YMF262 ch1`..`ch18`, la batteria `YMF262 bass drum` ecc. Due YMF262 si convertono tutti e due (voci `YMF262#1` e `#2`). Nel Chip Lab la voce OPL ha **4op** e **Conn2**: con 4op acceso compaiono i quattro operatori dell'OPL3 (i due nuovi partono come copia dei primi); **WS** va da 0 a 7 (4-7 sono dell'OPL3). Un suono FM con **Hold** oltre 4000 ms che resta fermo esce con un loop sulla parte tenuta, senza la coda di rilascio (come i chip PSG e wave). Dello **YM2413** (Sega Master System giapponese, MSX) le voci diventano quelle di uno YM3812 con gli strumenti fissi del chip (nomi `YM2413 ch1`..), la batteria compresa; il suono è molto vicino, ma le code di alcune note rilasciate possono durare fino a 1,4 volte di più o di meno. Se il file usa chip che IlaMED non gestisce (per esempio NES, C140, K053260, OKIM6258), il messaggio finale li elenca: le loro parti **mancano** nel modulo.
+Lo **YM3526** (OPL) viene convertito come lo YM3812. Dello **Y8950** (MSX-Audio) le voci FM sono quelle di uno YM3812 e la voce ADPCM diventa un sample (non si converte quando i dati li manda la CPU, senza memoria dei campioni). Lo **YMF262** (OPL3) viene convertito come due YM3812, uno per banco, con le 8 forme d'onda, le voci a 4 operatori e lo stereo; i nomi dei canali restano `YMF262 ch1`..`ch18`, la batteria `YMF262 bass drum` ecc. Due YMF262 si convertono tutti e due (voci `YMF262#1` e `#2`). Nel Chip Lab la voce OPL ha **4op** e **Conn2**: con 4op acceso compaiono i quattro operatori dell'OPL3 (i due nuovi partono come copia dei primi); **WS** va da 0 a 7 (4-7 sono dell'OPL3). Un suono FM con **Hold** oltre 4000 ms che resta fermo esce con un loop sulla parte tenuta, senza la coda di rilascio (come i chip PSG e wave). Dello **YM2413** (Sega Master System giapponese, MSX) le voci diventano quelle di uno YM3812 con gli strumenti fissi del chip (nomi `YM2413 ch1`..), la batteria compresa; il suono è molto vicino, ma le code di alcune note rilasciate possono durare fino a 1,4 volte di più o di meno. Se il file usa chip che IlaMED non gestisce (per esempio C140, K053260, YMF271), il messaggio finale li elenca: le loro parti **mancano** nel modulo.
 
 Una nota tenuta a lungo, su cui il programma suona la melodia cambiando solo la frequenza, riparte quando il sample dello strumento finisce.
 
-Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801) è gestito per le sei voci FM e le tre SSG. La **batteria interna** (richiede una ROM del chip che IlaMED non ha) e il canale **ADPCM** non vengono né suonati né convertiti.
+Lo **YM2608** (OPNA, NEC PC-8801 e PC-9801, alcuni arcade come Tecmo World Cup '90) è gestito per le sei voci FM, le tre SSG e la voce **ADPCM** (nella conversione la traccia `YM2608 ADPCM`). L'ADPCM suona i campioni che il VGM carica nella memoria del chip (blocco dati 0x81, o scritti attraverso i registri): nella conversione ogni suono diventa uno strumento sample preso dal chip stesso, con altezza, volume e panning seguiti nota per nota. Non si convertono le parti che il programma del computer manda al chip byte per byte durante la riproduzione, e una memoria riscritta durante il brano si converte com'è alla fine.
+
+La **batteria interna** dello YM2608 (sei suoni: cassa, rullante, piatto, charleston, tom, rimshot) non si sente e non si converte: i suoi campioni stanno in una ROM di 8 KB dentro il chip, che nei file VGM non c'è. Il messaggio finale della conversione lo dice («YM2608 rhythm is not converted») quando il brano la usa.
 
 **Pan**: se il brano sposta almeno una voce a sinistra o a destra, il modulo mette ogni voce dove la mette il chip.
 
-- Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound, K007232 e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
+- Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound, K007232, HuC6280, Game Boy (NR51), OKIM6258 e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
 - Ogni traccia prende come pan quello che la sua voce usa più a lungo; i cambi, anche a metà nota, diventano comandi **2E**.
 - Una voce su un lato solo ha il volume dimezzato: il mixer di IlaMED fa suonare una traccia tutta a sinistra o a destra al doppio su quel lato, il chip no.
 - Se il brano non sposta niente, le tracce restano alternate a sinistra e a destra come sull'Amiga.
@@ -580,7 +682,8 @@ Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia
    - **block dell'originale**: la stessa nota si scrive nel chip con più coppie block/F-number, e la key code che ne risulta cambia la velocità dell'inviluppo (key scale). Lo strumento ricorda il block che il brano usava e viene renderizzato con quello;
    - **SSG** di YM2203 e YM2610: tre canali in più, come quelli di un AY. Lo strumento è renderizzato al volume più alto che il brano usa su quel chip, così anche i brani che stanno nei volumi bassi hanno abbastanza gradini per le dissolvenze;
    - **batteria OPL** (modalità ritmica dell'YM3812): cassa, rullante, tom, piatto e charleston diventano cinque tracce. La cassa è uno strumento chip (i due operatori del canale 7) e, come nell'originale, dura finché il brano tiene il suo tasto e poi sfuma; gli altri quattro sono sample, uno per ogni impostazione;
-   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, K007232, ADPCM-A/B del Neo Geo, le wave dello YMF278B) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
+   - **chip PCM**: i campioni vengono estratti dalle ROM e dai blocchi dati del VGM (DAC del Mega Drive, OKI, SegaPCM, QSound, K007232, ADPCM-A/B del Neo Geo, le wave dello YMF278B, il DMC e il rumore del NES, il DDA e il rumore dello HuC6280) e diventano strumenti sample. L'intonazione di ogni nota viene dalla velocità di riproduzione.
+   - **OKIM6258 (X68000)**: ogni *frase* è un campione, decodificato dai byte che il chip ha ricevuto. Una frase va dal play allo stop; finisce anche a un nuovo play, a un nuovo inizio del flusso che porta i dati (un altro suono) o dopo 50 ms senza dati. Le frasi uguali sono un solo campione; anche una frase che è l'inizio di un'altra prende il campione più lungo. Tutto va su una traccia `OKIM6258`, con il pan del chip; un cambio del divisore o del clock mentre la frase suona diventa un cambio di altezza. Gli strumenti nati così (e quelli del DAC dello YM2612 portato da un flusso) non si possono rifare dal VGM con *Resample*: si ricampiona il sample che hanno.
 4. Scrive i blocchi da 64 righe, con le note, i volumi e le note di stop. Il volume più frequente di ogni strumento diventa il suo **volume base**, e nella colonna volume compaiono solo i valori diversi. Per i chip PCM, i volumi alzati subito dopo l'attacco valgono come volume della nota. Per tutti i chip, se il volume cambia sulla stessa riga in cui parte la nota, un aumento diventa il volume della nota e un calo va sulla riga dopo.
 5. **Condensa le tracce**: invece di lasciare una traccia per ogni canale del chip, divide ogni canale in frasi e le ridistribuisce, perché ogni blocco usi meno tracce possibile. Una frase comincia con una nota con il suo strumento e dura finché il suono è finito: lo stop, il volume a 0 (i chip PSG tacciono così), oppure la fine del sample se nessuno lo ferma; i valori di volume, gli stop, i cambi di altezza (0FFD) e le note senza strumento restano con la frase del loro canale. Ogni frase va sulla traccia **più bassa** che a quel punto è libera; se non ce n'è una libera, o se quella libera allargherebbe il blocco, IlaMED cerca prima una traccia su cui resta solo una **coda** sotto la soglia di udibilità (-54 dB: la coda di un sample che si spegne, la fine di una dissolvenza) e la taglia con la nota nuova; solo se non la trova usa una traccia in più. Una frase va solo su tracce che suonano come quella del suo canale: stesso volume, stesso **pan** (lato sinistro o destro), mute ed eco. Un suono che alla fine del brano prosegue dopo il salto al loop ritrova la sua traccia; se non si può, il brano resta con una traccia per canale. Alla fine ogni blocco prende come **tracce del blocco** (sezione 4) la sua ultima traccia usata: le tracce vuote dopo di essa non vengono salvate. Sui 208 brani di prova le tracce-blocco salvate scendono del 10,5% (da 95061 a 85119), e nei 178 brani cambiati il suono è identico, campione per campione, su entrambi i canali. Le code da tagliare sono rarissime: il numero di tracce del brano resta quello dei canali che suonano insieme nel punto più denso, ma molti blocchi diventano più stretti.
 
@@ -611,6 +714,25 @@ Le percussioni e i bassi scendono di solito a 8000 Hz, i suoni brillanti restano
 Quando un sample viene portato a una frequenza più bassa (render degli strumenti chip, bottone **Resample**, export MOD) un filtro toglie prima quello che non ci sta: senza, le frequenze alte tornerebbero ripiegate più in basso, come fischi stonati.
 
 Uno strumento ricorda la sua frequenza (anche nel file `.ilmd`): un nuovo render, l'export MOD e il Chip Lab la usano. Nel Chip Lab, **Render > Instr** salva nello strumento il **Rate** scelto.
+
+**Instrument fine tune** (bottone nella finestra VGM to module, accanto a Convert): prima di far entrare qualcosa nel brano, mostra uno per uno gli strumenti che la conversione ha deciso di creare.
+
+1. Il bottone converte il VGM come **Convert**, con le stesse scelte (canali, A-B only, Sample Hz, qualità), e mostra la barra di avanzamento. Il VGM resta copiato nella conversione finché non si sceglie **Commit** o **Cancel**: così **Resample** lo trova sempre.
+2. Si apre la finestra **Instrument fine tune**. In alto c'è lo strumento (numero, nome, frame, frequenza, loop), sotto la sua forma d'onda con il loop (due righe con i quadratini in alto).
+3. Per ogni strumento:
+   - **Play** / **Stop**: suona lo strumento alla sua frequenza. Con **Over again** acceso la nota va avanti senza fermarsi, come il loop play di Audacity: il loop, o tutto il sample se non ne ha uno. Una riga rossa segue il punto che suona;
+   - le due righe del loop si **trascinano col mouse** mentre suona, e il suono segue subito il loop nuovo; lo stesso con i campi **Loop** (inizio e lunghezza in frame). Il **clic sinistro** sull'onda mette lì l'inizio del loop, il **clic destro** la fine. Da tastiera: **←** / **→** spostano l'inizio di un frame, **Maiuscole + ←** / **→** la fine; con **Ctrl** il punto salta al passaggio per lo zero verso l'alto precedente o successivo, così il giro non fa clic. **↑** / **↓** passano allo strumento prima o dopo, **Spazio** è Play / Stop. Un sample senza loop ne prende uno dal primo punto messo;
+   - **zoom**: **Zoom +** / **Zoom -** ingrandiscono o rimpiccioliscono attorno al centro, la **rotella** del mouse attorno al puntatore, **Zoom all** (desktop: **All**) mostra tutto; la barra sotto l'onda sposta la parte vista (clic o trascinamento);
+   - **Find loop** cerca da solo un loop per un suono tenuto: la fine sull'ultimo passaggio per lo zero verso l'alto vicino alla fine del sample, l'inizio sul passaggio che fa combaciare meglio l'onda di prima, almeno un quarto del sample più indietro, così il giro non fa clic. **No loop** lo toglie;
+   - **Rate Hz** e **Resample**: rifà lo strumento dal VGM alla frequenza scritta (uno strumento chip viene ricalcolato dalla sua patch); il loop segue la frequenza nuova;
+   - **Delete**: lo strumento non verrà importato (con il modulo intero, le sue note restano mute);
+   - **< Previous** / **Next >**: lo strumento prima o dopo; la mano passa da uno all'altro senza perdere le modifiche.
+4. **Import instruments only**: con la casella accesa, **Commit** mette solo gli strumenti negli strumenti **vuoti** del brano aperto, nell'ordine, senza toccare blocchi, sequenza e strumenti che ci sono già, e senza chiedere di sostituire il brano. Ogni sample resta collegato al suo VGM, quindi Resample funziona anche dopo. Se gli strumenti vuoti non bastano, quelli in più non entrano e IlaMED lo dice. Con la casella spenta, **Commit** sostituisce il brano con il modulo intero (chiede conferma se il brano non è salvato).
+5. **Cancel**, o la chiusura della finestra, butta via la conversione: il brano non cambia. All'uscita dalla finestra la copia del VGM resta nel progetto solo con **Keep VGM** (o con un SID, o con un VGM modificato); altrimenti diventa un collegamento al file.
+
+**Loop play nella finestra Sample**: anche la finestra del sample ha **Loop play** (desktop e Amiga: interruttore accanto a Play; FamiOS: bottone), **Find loop**, i campi del loop e le righe del loop da trascinare col mouse. Con Loop play acceso, **Play** suona il sample senza fermarsi e ogni cambio del loop si sente subito. Lì il trascinamento col tasto sinistro resta la selezione: l'inizio del loop si mette con **Ctrl + clic sinistro**, la fine con il **clic destro**; i tasti **←** / **→** (con **Maiuscole** per la fine, con **Ctrl** per il passaggio per lo zero) e lo zoom (**Zoom +**, **Zoom -**, la rotella, la barra sotto l'onda) funzionano come nella finestra fine tune.
+
+**Tasti delle note**: un tasto che suona una nota (tastiera del computer o MIDI) la fa suonare **tutta**, o senza fermarsi nel suo loop, anche dopo che il tasto è stato lasciato. La fermano **Stop** (bottone o tasto) e il **clic destro** del mouse: sul desktop ovunque fuori dall'onda e dai menu; su FamiOS in ogni finestra mentre la nota suona (a silenzio il tasto destro apre di nuovo i menu); sull'Amiga, dove il tasto destro apre i menu, al suo posto c'è **Esc**, che ferma le note dei tasti e l'ascolto ma non il brano. Con **Settings > Keys play like a synth** acceso torna il comportamento di prima: la nota si ferma quando si lascia il tasto. La scelta si salva con **Save settings**.
 
 **VGM collegato**: dopo la conversione (anche quella assistita e quella di più file) ogni sample preso da un VGM ricorda da quale file è venuto e dove sta il sample nel file; il progetto conserva il **percorso** del VGM con la sua dimensione e il suo CRC. Così il bottone **Resample** della finestra Instruments (sezione 8) rifà il sample dal VGM originale, alla frequenza che si vuole. Con l'opzione **Keep VGM** (desktop: bottone nella finestra VGM to module; Amiga: casella **Keep VGM**; FamiOS: campo **Keep VGM**, *Linked* o *Copied*, nelle opzioni; nell'import di più file viene chiesto) il progetto tiene invece una **copia** del VGM: il file `.ilmd` è più grande, ma Resample lo trova sempre. Un VGM modificato nel VGM Editor non è più il file originale, quindi la sua copia viene sempre tenuta.
 
@@ -780,7 +902,11 @@ ilarender bake uscita.ilmd uscita.ilb
 
 - il timbro «a ronzio» degli inviluppi hardware AY/SSG ripetuti molto velocemente: resta solo il loro volume medio;
 - l'eco del DSP QSound (nel VGM Editor si sente, nel modulo no);
+- l'LFO dello HuC6280 usato come modulazione di frequenza veloce (un timbro): nel modulo resta un vibrato a gradini di 10 ms;
+  e il comando 0x32 di alcuni VGM CD-ROM² (Alnam no Kiba, Star Parodier...), non documentato, viene ignorato;
 - oltre 255 strumenti, i meno usati vengono scartati (per il SID prendono lo strumento più simile).
+- il volume dell'SSG usato come DAC dai PC-98 (flussi verso il registro del volume): si sente nel VGM Editor, nel modulo no;
+- l'MSM6258 con l'ADPCM a 3 bit (nemmeno libvgm lo suona).
 
 ---
 
@@ -1089,7 +1215,7 @@ Le regole di questa sezione vengono da OctaMED SoundStudio 1.03c, suonato in Ami
 
 ## 18. Limiti noti
 
-- **VGM**: non vengono riprodotti, tra gli altri, NES, Game Boy, HuC6280 e OKIM6258 (Sharp X68000); dello YM2608 mancano batteria e ADPCM. I file NSF non sono supportati. L'elenco completo è in [Chip supportati](chip_supportati.md).
+- **VGM**: non vengono riprodotti, tra gli altri, C140, K053260 e YMF271; dello YM2608 manca la batteria interna. I file NSF non sono supportati. L'elenco completo è in [Chip supportati](chip_supportati.md).
 - **Export MOD**: oltre 31 strumenti si usano gli strumenti composti (sezione 12), con il limite dell'unica colonna effetto.
 - **Conversione VGM → modulo**: vedi la sezione 11.
 - **SPC (SNES)**: senza punto di loop; l'eco usa le impostazioni iniziali; rumore e modulazione di intonazione provati solo su file modificati apposta (sezione 14).
@@ -1116,10 +1242,10 @@ In alto c'è la barra dei menu, come sullo schermo Amiga. Un clic su un titolo a
 |---|---|
 | **Project** | **New**, **Load...**, **Save**, **Save As...**, **Export ▸** (WAV, Stream 4 o 8 bit, MOD, OctaMED, ILBK), **Export window...** (apre la finestra Export, Ctrl-E), **Load sample...**, **Import VGM files as songs...** (sezione 11); **Next song**, **Previous song**, **Add a song**, **Remove this song**; **About...**; **Quit** |
 | **Windows** | Le finestre, con le loro scorciatoie (**Ctrl-1** … **Ctrl-0**), più **Export** e **Plugins**. Un segno di spunta indica quelle aperte. In fondo **Reset layout**. |
-| **Settings** | **Show 2nd effect + volume columns**, **Edit mode**, **Follow playback**; **Quality** (Nearest, Linear, Cubic, Sinc: l'interpolazione del mixer); **Font**, **Zoom** (1x-4x), **Full screen** (**F11**); **Save settings** |
+| **Settings** | **Show 2nd effect + volume columns**, **Edit mode**, **Follow playback**, **Keys play like a synth** (la nota si ferma quando si lascia il tasto; spento, suona fino alla fine o nel suo loop finché non si preme Stop o il tasto destro); **Quality** (Nearest, Linear, Cubic, Sinc: l'interpolazione del mixer); **Font**, **Zoom** (1x-4x), **Full screen** (**F11**); **Save settings** |
 | **MIDI** | Come il menu MIDI dell'Amiga (sezione 17): **Input Active**, **Input Channel** (All, 1-16), **Read Volume**, **Read Key-Up's**, **Send Out Input**, **Note Killing: also $Bx 7B 00**; **Reset Pitch/Presets**, **Send MIDI Reset**, **Controllers & Messages...** (**Ctrl-0**) |
 
-Le voci fanno le stesse cose dei bottoni del pannello e delle scorciatoie. **Save settings** scrive subito `ilamed.ini`, che viene comunque salvato anche all'uscita.
+Le voci fanno le stesse cose dei bottoni del pannello e delle scorciatoie. **Save settings** scrive subito `ilamed.ini`, che viene comunque salvato anche all'uscita. Oltre alle impostazioni e a posizione, dimensione e stato aperto di ogni finestra interna, `ilamed.ini` ricorda la **finestra del programma**: posizione, dimensione e se era ingrandita o a schermo intero. Al riavvio si riapre così, prima di sistemarci dentro le finestre, che quindi tornano dove erano (se il punto salvato non è più su nessuno schermo, per esempio dopo aver tolto un monitor, la finestra si apre al centro).
 
 ### Finestre
 
@@ -1127,20 +1253,21 @@ Le finestre sono interne alla finestra del programma, sotto la barra dei menu, c
 
 - si spostano trascinando la barra del titolo;
 - il quadratino a sinistra le chiude;
-- l'angolo in basso a destra le ridimensiona;
-- un clic le porta in primo piano.
+- l'angolo in basso a destra, o uno qualunque dei bordi, le ridimensiona (il puntatore cambia forma sopra i bordi);
+- un clic le porta in primo piano;
+- si attaccano tra loro e ai bordi come calamite (**Maiuscole** premuto: libere), due finestre attaccate si ridimensionano insieme trascinando il bordo in comune, e **Windows ▸ Fit to screen** le allarga nello spazio libero (vedi la sezione 3).
 
 Posizione, dimensione e finestre aperte vengono salvate all'uscita.
 
 | Finestra | Contenuto |
 |---|---|
-| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Play Block**, **Cont**, **Stop**; interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **BTrk** (tracce del blocco, sezione 4), **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. **New**, **Load**, l'uscita (anche chiudendo la finestra) e un file trascinato sulla finestra chiedono conferma se il brano è stato modificato; un VGM trascinato no, perché si apre nel VGM Editor e il brano resta. |
+| **IlaMED** (pannello) | Bottoni **New**, **Load**, **Save**, **Save As**, **Export MOD**, **Sample..**; una riga di bottoni che aprono e chiudono le altre finestre (va a capo se il pannello è stretto); trasporto **Play Song**, **Cont Song**, **Stop**, **Play Block**, **Cont Block** (un quarto più grandi); interruttori **Edit**, **Follow** (la vista segue la riproduzione), **Ext cols** (seconda colonna effetto e volume); campi **Trks**, **BPM**, **TPL**, **LPB**, **Blk** (blocco corrente), **Len** (righe del blocco), **Seq**, **New Blk**, **BTrk** (tracce del blocco, sezione 4), **Oct**, **Step**, **Ins**; impostazioni **Font**, **Zoom**, **Reset layout**; riga di stato. **New**, **Load**, l'uscita (anche chiudendo la finestra) e un file trascinato sulla finestra chiedono se salvarlo (Save, Save as..., Don't save, Cancel) se il brano è stato modificato; un VGM trascinato no, perché si apre nel VGM Editor e il brano resta. |
 | **Block Editor** | Come sulla versione Amiga (sezione 6). Un clic sposta il cursore, la rotella scorre le righe, un clic sul nome della traccia la mette in mute. |
 | **Mixer** | Per ogni traccia: VU meter, volume (clic o trascinamento sulla barra, oppure rotella), **M**/**S** (mute e solo), pan. Sotto, la riga della qualità (**Quality**, **Halve 5-8ch**) e quella dell'eco (il bottone **Echo** passa da Off a Normal, Cross e SNES, poi **Depth** (con SNES: **Level** e **Fb**), **ms** e **Sep**), come sull'Amiga; accanto a **M** e **S** il bottone **E** manda la traccia all'eco (sezione 6). La qualità si salva nelle impostazioni. In fondo le pagine **<** **>**, **Master**, **Gain%** e **Stereo** (0-16, parte da 16). |
 | **Instruments** | A sinistra l'elenco dei 255 strumenti (S = sample, C = chip, M Cxx = MIDI). A destra **Name**, tipo, **Volume**, **Finetune**, **Transp**, **C-2 Hz** (frequenza del sample alla nota C-2), **Loop** e **Len**, **MIDICh**, **Preset**, **NoOff** ed **Ext** (sezione 17), i bottoni **Load...**, **Save...** (WAV o IFF 8SVX, secondo l'estensione) e **Clear**. Sotto, la forma d'onda con i punti di loop. |
 | **Sample Editor** | Forma d'onda dello strumento corrente. Si seleziona un intervallo trascinando con il mouse (**Shift**-clic lo estende); senza selezione le operazioni valgono per tutto il sample. La rotella ingrandisce intorno al puntatore e la barra sotto la forma d'onda la fa scorrere. Bottoni: **Play**, **Play rng**, **Stop**, **Cut**, **Copy**, **Paste**, **Delete**, **Crop**, **Reverse**, **Normalize**, **Fade in**, **Fade out**, **Silence**, **DC fix**, **Undo / Redo** (un livello), **Loop=rng**, **Loop off**, **Gain%** (con il valore nel campo a sinistra), **Resample** (alla frequenza nel campo a sinistra), **To 8-bit**, **Zoom all**, **Zoom rng**. I bottoni vanno a capo seguendo la larghezza della finestra. Si apre anche con **Edit...** nella finestra Instruments. |
 | **Synth Editor** | Come sull'Amiga (sezione 8, Synth Editor): strumento, **Sample / Synth / Hybrid**, velocità delle sequenze, **Edit**; a sinistra la forma d'onda da disegnare con **Wave**, **Len**, **Add / Copy / Del** e i preset, a destra lo script (clic per spostare il cursore, rotella per scorrere). Si apre con il bottone **Synth** del pannello, con **Ctrl-9** o con **Synth...** nella finestra Instruments. |
-| **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
+| **Chip Sample Lab** | Come sull'Amiga (sezione 9). In alto **Chip** (frecce **<** **>**), **Name**, **Clock**; poi **Note**, **Hold ms**, **Rel ms**, **Rate** del render; i bottoni **Get instr**, **Default**, **Render > Instr** (per i chip PCM: **Codec**), **Load...** e **Save...** dei patch (`.ilpatch`, oppure `.tfi` per i chip FM a 4 operatori) e **ROM waves...** (le onde del Namco WSG dallo zip di MAME, sezione 9). Sotto, i parametri: si cambiano trascinando su e giù, con la rotella, oppure selezionandoli con un clic e usando le frecce (**Shift**: di 8 in 8). Forma d'onda e macro si disegnano con il mouse. Quando la finestra è attiva, i tasti delle note suonano il patch dal vivo. |
 | **VGM Editor** | Come sull'Amiga (sezione 10). Bottoni **Load...**, **Save...** (VGM non compresso), **Play**, **Play cur**, **Play A-B**, **Stop**, **Follow**, **To module...**; filtro per chip (**<** **>**) e, scelto un chip, per canale; **Hide waits** quando sono mostrati tutti i chip; **Value** modifica il valore dell'evento selezionato. Sotto la lista, con un chip scelto, i bottoni per mettere in mute i suoi canali. Con la finestra attiva valgono i tasti della sezione 10: frecce, **PagSu/PagGiù**, **Home/Fine**, **Sinistra/Destra** (valore -1/+1, con Shift ±16), **Canc**, **Return**, **M**, **A**, **S**, **C**, **L**, **Spazio**. Un file VGM/VGZ aperto con **Load** o trascinato sulla finestra si apre qui. |
 | **VGM to module** | La conversione della sezione 11: elenco dei canali (un clic li include o li esclude, fino a 64), **Row (0.1ms)**, **Detect**, **A-B only**, **Sample Hz**, **Convert**. |
 | **Plugins** | Un bottone **Activate** per ogni plugin caricato, con nome e descrizione (sezione 16). |

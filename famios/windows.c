@@ -1,5 +1,5 @@
 /* IlaMED for FamiOS - the windows beside the main panel, one for each view, as in the AmigaOS version: the block
- * editor, the sequence, the instruments, the mixer, the VGM editor with its two conversion windows, the sample and
+ * editor, the sequence, the instruments, the mixer, the VGM editor with its three conversion windows, the sample and
  * synth editors, MIDI and the Chip Sample Lab.
  *
  * A view's code draws and listens through app.window, app.rp and app.left to app.bottom. view_bind points them at the
@@ -19,6 +19,9 @@
 #include "core/core.h"
 #include "core/core_option.h"
 #include "core/core_refresh.h"
+#include "core/core_text.h"
+#include <devices/inputevent.h>
+#include "winsnap.h"
 #include "ilamed.h"
 
 static int midi_keys(UWORD code, UWORD qualifier) { (void)qualifier; return midi_key(code); }
@@ -54,7 +57,9 @@ static const struct ViewKind {
     {"IlaMED - VGM to module", "IlaMED-Module", NULL, 120, 80, 760, 420, 440, 220,
      vged_place, vged_draw, vged_move, vged_release, vged_wheel, vged_press, vged_key, vged_tip},
     {"IlaMED - Compact module", "IlaMED-Compact", NULL, 150, 90, 700, 420, 440, 220,
-     vged_place, vged_draw, vged_move, vged_release, vged_wheel, vged_press, vged_key, vged_tip}};
+     vged_place, vged_draw, vged_move, vged_release, vged_wheel, vged_press, vged_key, vged_tip},
+    {"IlaMED - Instrument fine tune", "IlaMED-FineTune", NULL, 100, 70, 900, 460, 520, 280,
+     finetune_place, finetune_draw, finetune_move, finetune_release, finetune_wheel, finetune_press, finetune_key, finetune_tip}};
 
 static struct Window *windows[VIEWS];
 static struct MsgPort ports[VIEWS];
@@ -163,9 +168,9 @@ static void refresh_draw(int view)
     view_unbind(was);
 }
 #define REFRESH(v) static void refresh_##v(void) { refresh_draw(v); }
-REFRESH(0) REFRESH(1) REFRESH(2) REFRESH(3) REFRESH(4) REFRESH(5) REFRESH(6) REFRESH(7) REFRESH(8) REFRESH(9) REFRESH(10)
+REFRESH(0) REFRESH(1) REFRESH(2) REFRESH(3) REFRESH(4) REFRESH(5) REFRESH(6) REFRESH(7) REFRESH(8) REFRESH(9) REFRESH(10) REFRESH(11)
 static void (*const refreshes[VIEWS])(void) = {refresh_0, refresh_1, refresh_2, refresh_3, refresh_4, refresh_5,
-                                               refresh_6, refresh_7, refresh_8, refresh_9, refresh_10};
+                                               refresh_6, refresh_7, refresh_8, refresh_9, refresh_10, refresh_11};
 void view_refresh(int view) { if (windows[view]) window_refresh(windows[view], PROGRAM_NAME, refreshes[view]); }
 
 void view_resized(int view)
@@ -244,7 +249,7 @@ static struct Window *open_window(int view)
     port->mp_MsgList.lh_Head = (struct Node *)&port->mp_MsgList.lh_Tail;       /* an empty list */
     port->mp_MsgList.lh_TailPred = (struct Node *)&port->mp_MsgList.lh_Head;
     w->UserPort = port;
-    if (!ModifyIDCMP(w, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY |
+    if (!ModifyIDCMP(w, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_CHANGEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY |
                             IDCMP_INTUITICKS | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | IDCMP_MENUPICK)) {
         w->UserPort = NULL;
         CloseWindow(w);
@@ -288,6 +293,10 @@ void view_toggle(int view)
     else set_view(view);
 }
 
+/* the place each window had after its last move (VIEWS: the panel), and those not to be saved */
+static SnapBox last_box[VIEWS + 1];
+static UBYTE last_known[VIEWS + 1], forget[VIEWS];
+
 static void close_window(int view)
 {
     struct Window *const w = windows[view];
@@ -297,9 +306,12 @@ static void close_window(int view)
     was = view_bind(view);
     kinds[view].release();
     if (view == VIEW_CHIPLAB) chiplab_leave();
+    if (view == VIEW_FINETUNE) finetune_leave();
+    if (view == VIEW_SAMPLE) { audio_lock(); player_audition_off(&app.player); audio_unlock(); }   /* no Stop left in sight */
     view_unbind(was);
     tooltip_hide();
-    screen_place_keep(w, kinds[view].place);
+    if (!forget[view]) screen_place_keep(w, kinds[view].place);     /* not saved: the place saved before stays */
+    forget[view] = 0;
     window_keep_drawn(w, PROGRAM_NAME, NULL);
     button_forget(w->RPort);
     if (w->MenuStrip) ClearMenuStrip(w);
@@ -364,3 +376,127 @@ void view_release(void) { kinds[app.view].release(); }
 void view_wheel(int down) { kinds[app.view].wheel(down); }
 int view_key(UWORD code, UWORD qualifier) { return kinds[app.view].key(code, qualifier); }
 const char *view_tip(LONG x, LONG y) { return app.view >= 0 ? kinds[app.view].tip(x, y) : NULL; }
+/* The right button, the menus' elsewhere: over the wave of the Sample Editor and of the fine tune view it sets the loop's
+ * end; anywhere else it stops a note of the keys (or the audition) while one is heard, and opens the menus when none is */
+static int on_wave(LONG x, LONG y)
+{
+    return (app.view == VIEW_SAMPLE && sample_right_wanted(x, y)) || (app.view == VIEW_FINETUNE && finetune_right_wanted(x, y));
+}
+int view_right_wanted(LONG x, LONG y) { return on_wave(x, y) || preview_sounding(); }
+void view_right_press(LONG x, LONG y)
+{
+    if (!on_wave(x, y)) { if (preview_sounding()) preview_stop(); }
+    else if (app.view == VIEW_SAMPLE) sample_right_press(x, y);
+    else finetune_right_press(x, y);
+}
+
+/* ---------------------------------------------------------------- snapping, fitting, size gadgets off the screen */
+static struct Window *win_of(int k) { return k == VIEWS ? app.main : windows[k]; }
+static SnapBox box_of(const struct Window *w) { SnapBox b; b.x = w->LeftEdge; b.y = w->TopEdge; b.w = w->Width; b.h = w->Height; return b; }
+static SnapBox room(void)
+{
+    SnapBox a;
+    a.x = 0; a.y = screen_room_top(app.screen); a.w = app.screen->Width; a.h = screen_room_bottom(app.screen) - a.y;
+    return a;
+}
+
+void views_box_changed(int view, UWORD qualifier)
+{
+    const int me = view == VIEW_NONE ? VIEWS : view;
+    struct Window *const w = win_of(me);
+    SnapBox o[VIEWS + 1], before[VIEWS + 1], r, old;
+    int ok[VIEWS + 1], n = 0, k, resized;
+    if (!w) return;
+    if (me < VIEWS) forget[me] = 0;
+    r = box_of(w);
+    old = last_box[me];
+    if (!last_known[me] || (qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT))) { last_box[me] = r; last_known[me] = 1; return; }
+    resized = (old.w != r.w || old.h != r.h) && old.x == r.x && old.y == r.y;
+    for (k = 0; k <= VIEWS; ++k) if (k != me && win_of(k)) { ok[n] = k; o[n] = box_of(win_of(k)); n++; }
+    if (resized) {
+        SnapBox f[VIEWS + 1];
+        int mw[VIEWS + 1], mh[VIEWS + 1], m = 0;
+        for (k = 0; k < n; ++k) {
+            const int glued = (o[k].x == old.x + old.w && o[k].y < old.y + old.h && old.y < o[k].y + o[k].h) ||
+                              (o[k].y == old.y + old.h && o[k].x < old.x + old.w && old.x < o[k].x + o[k].w);
+            if (!glued) f[m++] = o[k];
+            mw[k] = win_of(ok[k])->MinWidth, mh[k] = win_of(ok[k])->MinHeight;
+            if (ok[k] == VIEWS) mw[k] = o[k].w, mh[k] = o[k].h;        /* the panel keeps its size */
+        }
+        winsnap_size(&r, f, m, room(), 12, w->MinWidth, w->MinHeight);
+        bytes_copy(before, o, sizeof(SnapBox) * n);
+        if (winsnap_glue(old, &r, o, mw, mh, n))
+            for (k = 0; k < n; ++k)
+                if (before[k].x != o[k].x || before[k].y != o[k].y || before[k].w != o[k].w || before[k].h != o[k].h) {
+                    ChangeWindowBox(win_of(ok[k]), o[k].x, o[k].y, o[k].w, o[k].h);
+                    last_box[ok[k]] = o[k]; last_known[ok[k]] = 1;
+                }
+    } else {
+        winsnap_move(&r, o, n, room(), 12);
+        if (r.x + r.w > app.screen->Width) r.x = app.screen->Width - r.w;
+        if (r.y + r.h > app.screen->Height) r.y = app.screen->Height - r.h;
+        if (r.x < 0) r.x = 0;
+        if (r.y < 0) r.y = 0;
+    }
+    if (r.x != w->LeftEdge || r.y != w->TopEdge || r.w != w->Width || r.h != w->Height)
+        ChangeWindowBox(w, r.x, r.y, r.w, r.h);         /* comes back as another IDCMP_CHANGEWINDOW, already in place */
+    last_box[me] = r;
+}
+
+static void fit_one(int me, SnapBox *r, const SnapBox *o, int n)
+{
+    struct Window *const w = win_of(me);
+    winsnap_fit(r, o, n, room());
+    if (r->w < w->MinWidth) r->w = w->MinWidth;
+    if (r->h < w->MinHeight) r->h = w->MinHeight;
+}
+
+void views_fit(int view)
+{
+    SnapBox o[VIEWS + 1], r;
+    int k, n = 0;
+    if (view < 0 || view >= VIEWS || !windows[view]) return;      /* the panel keeps its size */
+    for (k = 0; k <= VIEWS; ++k) if (k != view && win_of(k)) o[n++] = box_of(win_of(k));
+    r = box_of(windows[view]);
+    fit_one(view, &r, o, n);
+    ChangeWindowBox(windows[view], r.x, r.y, r.w, r.h);
+}
+
+void views_fit_all(void)
+{
+    SnapBox b[VIEWS + 1], o[VIEWS + 1];
+    int l[VIEWS + 1], i, j, k, n = 0;
+    for (k = 0; k <= VIEWS; ++k) if (win_of(k)) { l[n] = k; b[n] = box_of(win_of(k)); n++; }
+    for (i = 1; i < n; ++i) {                           /* from the top left one on */
+        const int v = l[i]; const SnapBox vb = b[i];
+        for (j = i - 1; j >= 0 && (b[j].y > vb.y || (b[j].y == vb.y && b[j].x > vb.x)); --j) l[j + 1] = l[j], b[j + 1] = b[j];
+        l[j + 1] = v, b[j + 1] = vb;
+    }
+    for (i = 0; i < n; ++i) {
+        int m = 0;
+        if (l[i] == VIEWS) continue;
+        for (k = 0; k < n; ++k) if (k != i) o[m++] = b[k];
+        fit_one(l[i], &b[i], o, m);
+    }
+    for (i = 0; i < n; ++i) if (l[i] != VIEWS) ChangeWindowBox(win_of(l[i]), b[i].x, b[i].y, b[i].w, b[i].h);
+}
+
+void views_check_out(void)
+{
+    SnapBox scr;
+    int v;
+    char text[200];
+    scr.x = 0, scr.y = 0, scr.w = app.screen->Width, scr.h = app.screen->Height;
+    for (v = 0; v < VIEWS; ++v) {
+        struct Window *const w = windows[v];
+        if (!w || !winsnap_size_box_out(box_of(w), scr, w->BorderBottom > 4 ? w->BorderBottom : 10)) continue;
+        {
+            char *t = text, *const end = text + sizeof text;
+            text[0] = 0;
+            t = add_text_room(t, end, "The size gadget of the window\n\"");
+            t = add_text_room(t, end, kinds[v].title);
+            add_text_room(t, end, "\"\nis outside the screen.\n\nSave its place and size anyway?");
+        }
+        if (ask_yes(app.main, PROGRAM_NAME, text, "Save it|Don't save it") != 1) forget[v] = 1;
+    }
+}

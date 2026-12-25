@@ -142,11 +142,29 @@ Cicli contati su un 68020 emulato senza attese (`host/tests/cyc020.py`), brani P
 
 ## Player 68000 (Amiga 500)
 
+**Quale player usare in un gioco** (deciso con l'utente il 25-12-2026): per un brano **ProTracker a 4 canali su un
+A500** conviene **ptplayer**, anche quando il brano è fatto o convertito con IlaMED (che allora serve a scrivere il MOD):
+fa lo stesso lavoro a circa il 40% del costo di questo player (1,9% del frame contro circa 4,7%) e ha già quello che
+serve a un gioco (effetti sui canali della musica, volume generale, restituzione della macchina). Questo player serve
+per quello che ProTracker non sa suonare: più di 4 tracce (fino a 8, mixate sui canali Paula), eco, gli effetti di
+IlaMED (ritardo della nota, volumi fini, tempi sopra 255 BPM, loop che si spostano), più brani con gli stessi strumenti
+in un file solo. I brani convertiti da VGM usano spesso quegli effetti: il MOD esportato li perde o li approssima, quindi
+va sentito **suonato da ptplayer** prima di cambiare. Su un A1200 con fast RAM la differenza è sotto un punto del frame
+(1,30% contro 0,46%), su un PiStorm non si vede. LSP costa ancora meno (0,64% dal vertical blank) ma non ha effetti
+sonori né volume generale. Misure e dettagli: `amiga-port-lessons.md` §4 (repository delle note comuni dei port).
+
 `ilb_play000.s` suona i brani di **8 tracce o meno** su un 68000 a 7 MHz, sui 4 canali Paula:
 
 - la traccia t va sul canale t & 3. Un canale con **una sola traccia** la suona in hardware (nessun costo di CPU); un canale con
-  **due tracce** le mixa in un anello in chip RAM che Paula ripete al **periodo di mixing** del brano. Un brano di 4 tracce costa
-  quanto un player ProTracker;
+  **due tracce** le mixa in un anello in chip RAM che Paula ripete al **periodo di mixing** del brano. Un brano di 4 tracce non
+  mixa niente, ma costa più di un player ProTracker: misurato su Amiberry A500 cycle-exact (`rink-a-dink.mod`, 25-12-2026)
+  il 5,1% del frame contro l'1,9% di ptplayer 6.4, il quadro peggiore 35 righe. È il costo fisso di un player più generale
+  (8 tracce, eco, volume generale, canali prestati agli effetti, effetti di IlaMED); i cicli contati con `cyc000.py` sullo
+  stesso brano: `ilb0_tick` 3272 di media (il sequencer: `do_row` e `tick_fx`), `ilb0_hw` 1681, più i due avvii del timer B e
+  l'ingresso dei tre interrupt. Le due scorciatoie del 25-12-2026 (prima: 3585 e 1919): `ilb0_hw` non riscrive periodo e
+  volume di un canale quando vengono dagli stessi valori del tick prima (su questo brano 3,3 canali su 4), e `tick_fx` fa
+  in poche istruzioni il tick di una voce senza comandi, senza ritardo, taglio, retrigger, invert loop e hold (3 voci su
+  4). Su 7 brani del corpus (4-8 tracce, con e senza eco) il risparmio è di 700-1000 cicli a tick;
 - il periodo di mixing si sceglie nel bake: `ilarender bake brano.med brano.ilb 11000` (Hz, predefinito 11015 = periodo 322;
   arrotondato a un periodo pari tra 124 e 510). Il player lo legge dal brano, o da `ilb0_init` con il flag 8;
 - **eco** (se il brano lo ha e non lo si toglie con il flag 4): le tracce mandate all'eco si mixano in due flussi, sinistro (canale 0:
@@ -181,7 +199,7 @@ Effetti del gioco su un canale della musica: `ilb0_lend(ctx, maschera)` presta i
 non li tocca più finché non si richiama con il bit a zero; da lì il canale torna alla musica alla sua prossima nota. Va chiamata
 dallo stesso livello di interrupt di `ilb0_hw`, o con gli interrupt fermi.
 
-Memoria: codice 8,4 KB (7,8 KB senza eco `-DILB0_NOECHO=1`, 7,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1614 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
+Memoria: codice 8,4 KB (7,8 KB senza eco `-DILB0_NOECHO=1`, 7,2 KB senza eco né driver `-DILB0_NODRIVER=1`), contesto 1648 byte; con canali mixati, un anello di circa 2 KB in chip RAM per canale (a 11 kHz)
 e 16 KB di tabella dei volumi; con l'eco, la linea di ritardo (8 bit, 2 × ritardo × frequenza di mixing).
 
 CPU di un 68000 a 7,09 MHz con il mixing a 11 kHz, misurata con `host/tests/cyc000.py` su un quarto del corpus (Musashi,

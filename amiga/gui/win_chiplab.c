@@ -30,7 +30,7 @@
 
 enum {
     L_CHIP = 1, L_NAME, L_CLOCK, L_NOTEDN, L_NOTE, L_NOTEUP, L_HOLD, L_REL, L_RATE,
-    L_GET, L_DEFAULT, L_RENDER, L_CODEC, L_LOAD, L_SAVE, L_COUNT
+    L_GET, L_DEFAULT, L_RENDER, L_CODEC, L_LOAD, L_SAVE, L_WSGROM, L_COUNT
 };
 
 static struct Gadget *gad[L_COUNT];
@@ -175,12 +175,13 @@ static BOOL create(IlaWin *w)
     g = mk(g, INTEGER_KIND, x, y, fw * 7, gh, "Rate", L_RATE, PLACETEXT_LEFT, GTIN_MaxChars, 6, GTIN_Number, r_rate, TAG_END);
     y += gh + 3;
     x = x0;
-    g = mk(g, BUTTON_KIND, x, y, fw * 11, gh, "Get instr", L_GET, PLACETEXT_IN, TAG_END); x += fw * 11 + 4;
+    g = mk(g, BUTTON_KIND, x, y, fw * 10, gh, "Get instr", L_GET, PLACETEXT_IN, TAG_END); x += fw * 10 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Default", L_DEFAULT, PLACETEXT_IN, TAG_END); x += fw * 9 + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 16, gh, "Render > Instr", L_RENDER, PLACETEXT_IN, TAG_END); x += fw * 16 + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 7, gh, "Codec", L_CODEC, PLACETEXT_IN, TAG_END); x += fw * 7 + 12;
+    g = mk(g, BUTTON_KIND, x, y, fw * 15, gh, "Render > Instr", L_RENDER, PLACETEXT_IN, TAG_END); x += fw * 15 + 4;
+    g = mk(g, BUTTON_KIND, x, y, fw * 7, gh, "Codec", L_CODEC, PLACETEXT_IN, TAG_END); x += fw * 7 + 4;
     g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Load...", L_LOAD, PLACETEXT_IN, TAG_END); x += fw * 9 + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Save...", L_SAVE, PLACETEXT_IN, TAG_END);
+    g = mk(g, BUTTON_KIND, x, y, fw * 9, gh, "Save...", L_SAVE, PLACETEXT_IN, TAG_END); x += fw * 9 + 4;
+    g = mk(g, BUTTON_KIND, x, y, fw * 13, gh, "ROM waves...", L_WSGROM, PLACETEXT_IN, TAG_END);
     y += gh + 6;
     ax = x0; ay = y;
     aw = w->win->Width - w->win->BorderRight - 6 - ax;
@@ -501,6 +502,43 @@ static void patch_load(void)
     free(d);
 }
 
+/* "ROM waves...": the 8 Namco WSG waves of a game's sound PROM (MAME's zip) become chip instruments in the empty
+ * slots from the current one on; the first goes into the lab */
+static void wsg_rom(void)
+{
+    char path[512] = "", msg[96], found[80], label[16], *dot;
+    const char *b;
+    uint32_t n;
+    uint8_t *d;
+    ChipPatch *p;
+    int slots[8], k;
+    if (!req_file("Namco WSG waves: MAME ROM zip or sound PROM", path, sizeof(path), "#?", FALSE, app.prefs.sample_dir)) return;
+    d = ila_load_file(path, &n);
+    if (!d) { req_message("IlaMED", "Cannot read\n%s", path); return; }
+    b = strrchr(path, '/');
+    if (!b) b = strrchr(path, ':');
+    snprintf(label, sizeof(label), "%s", b ? b + 1 : path);
+    if ((dot = strchr(label, '.')) != NULL) *dot = 0;
+    p = (ChipPatch *)malloc(8 * sizeof(ChipPatch));
+    k = p ? chiplab_wsg_rom(d, n, label, p, found, sizeof(found), msg, sizeof(msg)) : 0;
+    free(d);
+    if (!k) { if (p) req_message("IlaMED", "ROM waves:\n%s", msg); free(p); return; }
+    app_stop();
+    app_status("Rendering the ROM waves...");
+    app_lock();
+    k = chiplab_to_song(app.song, app.cur_instr, p, 8, r_note, (int)r_hold, (int)r_rel, (uint32_t)r_rate, slots);
+    chiplab_all_off(&lab);
+    lab.patch = p[0];
+    chiplab_update(&lab);
+    if (k) { app.cur_instr = slots[0]; last_instr = app.cur_instr; }
+    app_unlock();
+    free(p);
+    sel = -1;
+    if (!k) { req_message("IlaMED", "ROM waves (%s):\nno empty instrument slot from %02X on", found, app.cur_instr); return; }
+    app_set_modified(TRUE);
+    app_status("ROM waves from %s: %d WSG instruments, %02X-%02X", found, k, slots[0], slots[k - 1]);
+}
+
 static void patch_save(void)
 {
     char path[512];
@@ -608,6 +646,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case L_CODEC: codec_on_sample(); winmgr_update_all(); return;
     case L_LOAD: patch_load(); break;
     case L_SAVE: patch_save(); break;
+    case L_WSGROM: wsg_rom(); winmgr_update_all(); return;
     }
     update(w);
 }
@@ -616,7 +655,7 @@ static void render(IlaWin *w) { update(w); }
 
 IlaWin win_chiplab = {
     "chiplab", "IlaMED - Chip Sample Lab",
-    60, 40, 640, 400, 600, 260, TRUE,
+    60, 40, 640, 400, 640, 260, TRUE,      /* 640: the third row holds ROM waves... */
     IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE,
     create, destroy, render, handle, update,
     NULL, NULL, NULL, NULL

@@ -177,8 +177,12 @@ static void player_close(void)
 }
 
 static int looked, proposed;             /* the VGM was looked at for the module, for the compact module */
+static ULONG vgm_serial;                /* a new number each time the VGM shown is let go (another one comes) */
+ULONG vged_serial(void) { return vgm_serial; }
+
 static void vgm_close_all(void)
 {
+    ++vgm_serial;
     player_close();
     if (loaded) vgm_free(&vf);
     loaded = 0, dirty = 0;
@@ -733,15 +737,14 @@ static void options_asked(void)
     analyse(1);
 }
 
-static void convert_now(int assisted_way)
+/* The conversion with the page's choices (NULL: none made), its samples linked to the VGM: a copy of it in the song
+ * when copy (the fine tune view), else as Keep VGM says. *must_keep: the copy has to stay in the project (Keep VGM,
+ * SID music, an edited VGM). */
+static Song *convert_picked(int assisted_way, int copy, int *must_keep)
 {
     V2SOptions o;
     Song *n;
-    int i;
-    static char source[PATH_BYTES];
-    if (!loaded) return;
-    if (!picked()) { say("Choose at least one channel."); return; }
-    if (!may_lose_work()) return;
+    int i, keep;
     v2s_defaults(&o);
     if (ab_only) marks(&o.start, &o.end);
     o.row_samples = row_of_field();
@@ -750,11 +753,11 @@ static void convert_now(int assisted_way)
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; ++i) o.pick[i] = pick[i];
-    copy_text(source, vname, sizeof source);
     n = convert_vgm(&vf, &o, assisted_way);
-    if (!n) return;
+    if (!n) return NULL;
     /* SID music: always a copy in the project (a path to the .sid alone would not say which song, how long) */
-    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, (int)vgm_conv_keep || vgm_is_sid(src_data, src_size));
+    keep = (int)vgm_conv_keep || !src_data || src_edited || vgm_is_sid(src_data, src_size);
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, keep || copy);
     else {                                  /* an edited VGM is not the file any more: its copy is kept */
         IlaBuf b;
         buf_init(&b);
@@ -762,7 +765,32 @@ static void convert_now(int assisted_way)
         buf_free(&b);
     }
     song_check_sources(n);                  /* not registered (no memory): no links */
-    adopt_converted(n, source, 1);
+    if (must_keep) *must_keep = keep;
+    return n;
+}
+
+static void convert_now(int assisted_way)
+{
+    Song *n;
+    static char source[PATH_BYTES];
+    if (!loaded) return;
+    if (!picked()) { say("Choose at least one channel."); return; }
+    if (!may_lose_work()) return;
+    copy_text(source, vname, sizeof source);
+    n = convert_picked(assisted_way, 0, NULL);
+    if (n) adopt_converted(n, source, 1);
+}
+
+/* Instrument fine tune: converted as Convert does, and the instruments shown one by one (view_finetune.c) before
+ * anything goes into the song; the song open is asked about only at a Commit of the whole module. */
+static void finetune_now(void)
+{
+    Song *n;
+    int keep = 0;
+    if (!loaded) return;
+    if (!picked()) { say("Choose at least one channel."); return; }
+    n = convert_picked(0, 1, &keep);
+    if (n) finetune_begin(n, keep, vname);
 }
 
 /* ---------------------------------------------------------------- the compact module's page */
@@ -845,7 +873,7 @@ static void compact_now(void)
 enum {
     B_PLAY, B_PLAYCUR, B_PLAYAB, B_STOP, B_FOLLOW, B_TOMOD, B_SAVE, B_EXPORT, B_CHIP, B_CH, B_HIDE, B_MARKA, B_MARKB, B_CLEAR,
     B_LOOP, B_MUTEEV, B_DUP, B_DEL, B_VALUE, B_SIDSONG,
-    B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST,
+    B_DETECT, B_OPTIONS, B_ABONLY, B_CONVERT, B_ASSIST, B_FINETUNE,
     B_COMPACT, B_PROPOSE, B_COLUMN, B_LIMITS, B_MAKE, BUTTON_KINDS
 };
 static const char *const tips[BUTTON_KINDS] = {
@@ -860,6 +888,7 @@ static const char *const tips[BUTTON_KINDS] = {
     "SID music: the song of the file and how long it is played",
     "Look at the VGM again: the channels and the row it would use", "The row length and the sample rate",
     "Only the range A-B is converted", "Convert with these choices", "Say what would be used, set limits, and save a .mod",
+    "Convert, then look at the instruments one by one (loop, rate, delete) before they or the whole module go in",
     "A small module for games: the channels on Paula's four, whole chords as samples",
     "The columns with the fewest different chords", "The chosen channel: its column, its level, its sound whole", "The largest size, and the order of the columns",
     "Make the module with these columns"};
@@ -937,11 +966,12 @@ static void layout(void)
         add_button(B_ABONLY, "A-B only", &x, &y);
         add_button(B_CONVERT, "Convert", &x, &y);
         add_button(B_ASSIST, "Assisted conversion", &x, &y);
+        add_button(B_FINETUNE, "Instrument fine tune", &x, &y);
         add_button(B_COMPACT, "Compact...", &x, &y);
         if (!picked() && loaded) {
             LONG i;
             for (i = 0; i < nbtn; ++i)
-                if (btn[i].kind == B_CONVERT || btn[i].kind == B_ASSIST) btn[i].style = TOOL_OFF;
+                if (btn[i].kind == B_CONVERT || btn[i].kind == B_ASSIST || btn[i].kind == B_FINETUNE) btn[i].style = TOOL_OFF;
         }
     }
     info_top = y + buttons_tall + ui_gap(3);
@@ -1154,6 +1184,7 @@ static void act_button(int kind)
     case B_DETECT: row_ms10 = 0; analyse(0); break;
     case B_OPTIONS: options_asked(); break;
     case B_ABONLY: ab_only = !ab_only; analyse(0); break;
+    case B_FINETUNE: finetune_now(); return;
     case B_CONVERT: convert_now(0); return;
     case B_ASSIST: convert_now(1); return;
     case B_COMPACT: set_view(VIEW_COMPACT); return;

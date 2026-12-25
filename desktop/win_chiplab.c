@@ -125,6 +125,37 @@ void chiplab_load_patch(const char *path)
     free(d);
 }
 
+/* "ROM waves...": the 8 Namco WSG waves of a game's sound PROM (MAME's zip) become chip instruments in the empty
+ * slots from the current one on; the first goes into the lab */
+void chiplab_wsg_import(const char *path)
+{
+    char msg[96], found[80], label[16];
+    const char *b = strrchr(path, '/'), *b2 = strrchr(path, '\\');
+    uint32_t n;
+    uint8_t *d = ila_load_file(path, &n);
+    ChipPatch p[8];
+    int slots[8], k;
+    if (!d) { app_status("Cannot read %s", path); return; }
+    if (b2 > b) b = b2;
+    snprintf(label, sizeof(label), "%s", b ? b + 1 : path);
+    if (strchr(label, '.')) *strchr(label, '.') = 0;
+    k = chiplab_wsg_rom(d, n, label, p, found, sizeof(found), msg, sizeof(msg));
+    free(d);
+    if (!k) { app_status("ROM waves: %s", msg); return; }
+    app_stop();
+    app_lock();
+    k = chiplab_to_song(app.song, app.cur_instr, p, 8, r_note, (int)r_hold, (int)r_rel, (uint32_t)r_rate, slots);
+    chiplab_all_off(&lab);
+    lab.patch = p[0];
+    chiplab_update(&lab);
+    if (k) { app.cur_instr = slots[0]; last_instr = app.cur_instr; }
+    app_unlock();
+    sel = -1;
+    if (k) app_set_modified(1);
+    if (!k) app_status("ROM waves (%s): no empty instrument slot from %02X on", found, app.cur_instr);
+    else app_status("ROM waves from %s: %d WSG instruments, %02X-%02X", found, k, slots[0], slots[k - 1]);
+}
+
 void chiplab_save_patch(const char *path)
 {
     size_t l = strlen(path);
@@ -272,6 +303,8 @@ static void lab_draw(DWin *w, Rect r)
         if (ui_button(b, "Load...")) app_request_patch(0);
         b.x += b.w + gap; b.w = 9 * fw;
         if (ui_button(b, "Save...")) app_request_patch(1);
+        b.x += b.w + gap * 3; b.w = 14 * fw;
+        if (ui_button(b, "ROM waves...")) app_request_wsg_rom();
     }
     y += bh + gap * 2;
 
@@ -434,4 +467,4 @@ static void lab_keyup(DWin *w, const SDL_KeyboardEvent *e)
         }
 }
 
-DWin win_chiplab = { "chiplab", "Chip Sample Lab", 0, 0, 0, 0, 6, 6, 100, 40, 70, 20, 0, 1, lab_draw, lab_key, lab_keyup, lab_stop };
+DWin win_chiplab = { "chiplab", "Chip Sample Lab", 0, 0, 0, 0, 6, 6, 100, 40, 75, 20, 0, 1, lab_draw, lab_key, lab_keyup, lab_stop };

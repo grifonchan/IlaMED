@@ -69,7 +69,7 @@ ILA_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips -I$(ROOT)/third_party/emu2149
 CORE_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips
 
 # The program's own files: the one with PROGRAM() first.
-APP_SRC := ilamed.c windows.c panel.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c
+APP_SRC := ilamed.c windows.c panel.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c view_finetune.c wave.c
 # Every header the core and the third-party code can include: a change in any of them recompiles every file (coarse, but
 # make cannot know the real includes of a file compiled to assembly; this is what once left the version number stale).
 CORE_HDR := $(wildcard $(ROOT)/core/*.h $(ROOT)/core/*/*.h $(ROOT)/third_party/emu2149/*.h $(ROOT)/third_party/emu76489/*.h \
@@ -78,10 +78,10 @@ APP_HDR := $(wildcard *.h) $(CORE_HDR)
 # The C library layer of the portable core, and the FM chips' missing back end (compiled as the core is).
 RUNTIME_SRC := ila_libc.c
 # IlaMED's portable core, unchanged, compiled from core/ (what the FamiOS version uses; see NOTES.md).
-ILA_SRC := core/ila_buf.c core/midiq.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c player/ilb.c \
+ILA_SRC := core/ila_buf.c core/winsnap.c core/midiq.c core/song.c core/mixer.c core/sinc_tab.c core/player.c core/fmt_ilamed.c core/fmt_mod.c core/fmt_modtick.c player/ilb.c \
            core/fmt_med.c core/fmt_medexp.c core/medsynth.c core/chiplab.c core/synthedit.c core/chips/patchfile.c \
-           core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm_opl.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/vgm/v2s_compact.c core/vgm/v2s_remix.c core/fmt_bake.c core/fmt_stream.c core/sid/psid.c core/fmt_sample.c core/sampleops.c core/resample.c core/chips/chip.c \
-           core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_pcm.c core/chips/chippatch.c \
+           core/vgm/inflate.c core/vgm/vgm.c core/vgm/vgmplay.c core/vgm/vgm_opl.c core/vgm/vgm_stream.c core/vgm/vgm2song.c core/vgm/v2s_assist.c core/vgm/v2s_batch.c core/vgm/v2s_compact.c core/vgm/v2s_remix.c core/fmt_bake.c core/fmt_stream.c core/sid/psid.c core/fmt_sample.c core/sampleops.c core/resample.c core/chips/chip.c \
+           core/chips/chip_psg.c core/chips/chip_wave.c core/chips/chip_gb.c core/chips/chip_nes.c core/chips/chip_pcm.c core/chips/chip_huc6280.c core/chips/chippatch.c \
            third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 # The whole FamiOS core, as build.ps1 compiles it; the link keeps only what is used.
 SDK_CORE := $(sort $(wildcard $(SDK)/include/core/*.c))

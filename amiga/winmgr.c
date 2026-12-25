@@ -9,8 +9,10 @@
 #include <proto/gadtools.h>
 #include <proto/graphics.h>
 #include <string.h>
+#include <stdio.h>
+#include "winsnap.h"
 
-static IlaWin *all_wins[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_v2s, &win_assist, &win_compact, &win_seq, &win_mixer, &win_sample, &win_synth, &win_midi, NULL };
+static IlaWin *all_wins[] = { &win_main, &win_tracker, &win_instr, &win_chiplab, &win_vgm, &win_v2s, &win_assist, &win_compact, &win_seq, &win_mixer, &win_sample, &win_synth, &win_midi, &win_finetune, NULL };
 struct Menu *app_menu;
 
 IlaWin *winmgr_find(struct Window *win)
@@ -110,7 +112,8 @@ static void close_internal(IlaWin *w, BOOL remember_open)
 {
     WinPref *p;
     if (!w->win) return;
-    winmgr_store(w);
+    if (!w->forget) winmgr_store(w);
+    w->forget = 0;
     p = prefs_win(&app.prefs, w->id);
     if (p) p->open = remember_open ? 1 : 0;
     if (app_menu) ClearMenuStrip(w->win);
@@ -155,4 +158,148 @@ void winmgr_update_all(void)
 {
     int i;
     for (i = 0; all_wins[i]; i++) if (all_wins[i]->win && all_wins[i]->update) all_wins[i]->update(all_wins[i]);
+}
+
+/* ---------------------------------------------------------------- snapping and fitting */
+static SnapBox box_of(const struct Window *win) { SnapBox b = { win->LeftEdge, win->TopEdge, win->Width, win->Height }; return b; }
+static SnapBox screen_room(void)
+{
+    SnapBox a = { 0, app.scr->BarHeight + 1, app.scr->Width, app.scr->Height - app.scr->BarHeight - 1 };
+    return a;
+}
+static int other_boxes(const IlaWin *w, SnapBox *o)
+{
+    int i, n = 0;
+    for (i = 0; all_wins[i]; i++) if (all_wins[i] != w && all_wins[i]->win) o[n++] = box_of(all_wins[i]->win);
+    return n;
+}
+
+void winmgr_snap(IlaWin *w, UWORD qualifier)
+{
+    WinPref *p;
+    SnapBox o[16], r, old;
+    IlaWin *ow[16];
+    int n = 0, i, d, resized;
+    if (!w->win) return;
+    w->forget = 0;                          /* placed again: its place is saved again */
+    p = prefs_win(&app.prefs, w->id);
+    r = box_of(w->win);
+    if (!p || !p->valid) { winmgr_store(w); return; }
+    old.x = p->l; old.y = p->t; old.w = p->w; old.h = p->h;
+    resized = (old.w != r.w || old.h != r.h) && old.x == r.x && old.y == r.y;
+    for (i = 0; all_wins[i] && n < 16; i++) if (all_wins[i] != w && all_wins[i]->win) { ow[n] = all_wins[i]; o[n] = box_of(all_wins[i]->win); n++; }
+    if (!(qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT))) {
+        d = (app.fw > 0 ? app.fw : 8) * 3 / 2;
+        if (resized) {
+            /* the windows glued to its right or bottom side follow that side; the snapping goes to the others */
+            SnapBox f[16];
+            int minw[16], minh[16], m = 0, k;
+            for (k = 0; k < n; k++) {
+                int glued = (o[k].x == old.x + old.w && o[k].y < old.y + old.h && old.y < o[k].y + o[k].h) ||
+                            (o[k].y == old.y + old.h && o[k].x < old.x + old.w && old.x < o[k].x + o[k].w);
+                if (!glued) f[m++] = o[k];
+            }
+            winsnap_size(&r, f, m, screen_room(), d, w->win->MinWidth, w->win->MinHeight);
+            for (k = 0; k < n; k++) { minw[k] = ow[k]->win->MinWidth; minh[k] = ow[k]->win->MinHeight; }
+            {
+                SnapBox before[16];
+                memcpy(before, o, sizeof(SnapBox) * n);
+                if (winsnap_glue(old, &r, o, minw, minh, n))
+                    for (k = 0; k < n; k++)
+                        if (memcmp(&before[k], &o[k], sizeof(SnapBox))) {
+                            WinPref *q = prefs_win(&app.prefs, ow[k]->id);
+                            ChangeWindowBox(ow[k]->win, o[k].x, o[k].y, o[k].w, o[k].h);
+                            if (q) { q->l = o[k].x; q->t = o[k].y; q->w = o[k].w; q->h = o[k].h; q->valid = 1; }
+                        }
+            }
+        } else {
+            winsnap_move(&r, o, n, screen_room(), d);
+            if (r.x + r.w > app.scr->Width) r.x = app.scr->Width - r.w;      /* never pushed out of the screen */
+            if (r.y + r.h > app.scr->Height) r.y = app.scr->Height - r.h;
+            if (r.x < 0) r.x = 0;
+            if (r.y < 0) r.y = 0;
+        }
+        if (r.x != w->win->LeftEdge || r.y != w->win->TopEdge || r.w != w->win->Width || r.h != w->win->Height) {
+            ChangeWindowBox(w->win, r.x, r.y, r.w, r.h);        /* comes back as another IDCMP_CHANGEWINDOW, already in place */
+            p->l = r.x; p->t = r.y; p->w = r.w; p->h = r.h; p->valid = 1;
+            return;
+        }
+    }
+    winmgr_store(w);
+}
+
+static void fit_box(IlaWin *w, SnapBox *r, const SnapBox *o, int n)
+{
+    winsnap_fit(r, o, n, screen_room());
+    if (r->w < w->win->MinWidth) r->w = w->win->MinWidth;
+    if (r->h < w->win->MinHeight) r->h = w->win->MinHeight;
+}
+
+void winmgr_fit(IlaWin *w)
+{
+    SnapBox o[16], r;
+    if (!w || !w->win || !w->sizeable) return;
+    r = box_of(w->win);
+    fit_box(w, &r, o, other_boxes(w, o));
+    ChangeWindowBox(w->win, r.x, r.y, r.w, r.h);
+}
+
+/* all of them, from the top left one on; each against where the others will be */
+void winmgr_fit_all(void)
+{
+    IlaWin *l[16];
+    SnapBox b[16], o[16];
+    int i, j, k, n = 0;
+    for (i = 0; all_wins[i] && n < 16; i++) if (all_wins[i]->win) { l[n] = all_wins[i]; b[n] = box_of(all_wins[i]->win); n++; }
+    for (i = 1; i < n; i++) {
+        IlaWin *v = l[i]; SnapBox vb = b[i];
+        for (j = i - 1; j >= 0 && (b[j].y > vb.y || (b[j].y == vb.y && b[j].x > vb.x)); j--) { l[j + 1] = l[j]; b[j + 1] = b[j]; }
+        l[j + 1] = v; b[j + 1] = vb;
+    }
+    for (i = 0; i < n; i++) {
+        int m = 0;
+        if (!l[i]->sizeable) continue;
+        for (k = 0; k < n; k++) if (k != i) o[m++] = b[k];
+        fit_box(l[i], &b[i], o, m);
+    }
+    for (i = 0; i < n; i++) ChangeWindowBox(l[i]->win, b[i].x, b[i].y, b[i].w, b[i].h);
+}
+
+/* ---------------------------------------------------------------- size gadgets outside the screen */
+static WinPref start_win[MAX_WINPREFS];
+static int start_n;
+
+void winmgr_keep_start(void)
+{
+    memcpy(start_win, app.prefs.win, sizeof start_win);
+    start_n = app.prefs.nwin;
+}
+
+BOOL winmgr_check_out(IlaWin *only)
+{
+    int i, k;
+    SnapBox scr = { 0, 0, app.scr->Width, app.scr->Height };
+    for (i = 0; all_wins[i]; i++) {
+        IlaWin *w = all_wins[i];
+        WinPref *p;
+        LONG c;
+        if ((only && w != only) || !w->win || !w->sizeable) continue;
+        if (!winsnap_size_box_out(box_of(w->win), scr, w->win->BorderBottom > 4 ? w->win->BorderBottom : 10)) continue;
+        {
+            char body[200];
+            snprintf(body, sizeof body, "The size gadget of the window\n\"%s\"\nis outside the screen.\n\nSave its place and size anyway?",
+                     w->title && w->title[0] ? w->title : w->id);
+            c = req_choice("IlaMED", "Save it|Don't save it", body);
+        }
+        if (c == 1) continue;
+        /* not saved: the place it had when the program started, or the default one */
+        winmgr_store(w);
+        p = prefs_win(&app.prefs, w->id);
+        if (!p) continue;
+        for (k = 0; k < start_n; k++) if (!strcmp(start_win[k].id, w->id)) break;
+        if (k < start_n && start_win[k].valid) { p->l = start_win[k].l; p->t = start_win[k].t; p->w = start_win[k].w; p->h = start_win[k].h; }
+        else { p->w = p->h = 0; p->l = w->def_l; p->t = w->def_t; }
+        w->forget = 1;          /* closing it must not store its place again */
+    }
+    return TRUE;
 }

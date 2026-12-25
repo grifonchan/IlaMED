@@ -16,6 +16,19 @@
  *    0x0D loop (bit 0 A, bit 1 B); 0x10-0x13 volume A left / right, B left / right; 0x14 / 0x15 bank of A / B
  *    (0x10 up are the boards' glue, as in VGM files). rate = clock / 128
  *    Behaviour from MAME's k007232.cpp and libvgm's (BSD-3-Clause; no code taken)
+ *  OKI MSM6258 (VGM 0xB7 aa dd -> chip_write(0, aa, dd)): see its section
+ *  Namco 52XX (IlaMED's command 0xD9 pp rr dd -> chip_write(pp, rr, dd); ROM: block 0xBE): a Fujitsu MB8843 whose
+ *    program plays 4-bit samples from the board's ROMs. port 0 reg 0 = the command (n = 1-15 plays sample n, 0 does
+ *    nothing). The ROM starts with a table: entry k = byte k (low) and byte k + 16 (high); sample n runs from entry
+ *    n - 1 to entry n (to the end of the ROM if that is not past it), low nibble first, at clock / 384 (4000 Hz on
+ *    both boards). The nibble drives a 4-bit DAC and the board's filter: Bosconian 80 Hz high-pass (Q 0.3) and
+ *    2400 Hz low-pass (Q 0.9); clock bit 31 = Pole Position: 100 Hz / 1200 Hz (Q 0.3 / 0.8), inverted, its level
+ *    as MAME puts it against Bosconian's. Found by recording MAME (its program runs the MCU) and matching the ROM; filters from MAME's
+ *    galaga_a.cpp and polepos_a.cpp (values only, no code taken)
+ *  Namco 54XX (command 0xDA; bank: block 0xBF): an MCU driving analog noise filters, nothing in a ROM: IlaMED
+ *    plays the sounds tools/wsg cut from MAME's output. port 0 reg 0-2 = its sound types A, B, C: dd = n + 1 starts
+ *    sound n of the bank, 0 stops. Bank: u16 count, u16 rate, count x (u32 first sample, u32 length), then signed
+ *    16-bit little-endian samples
  *
  * License: GPL-2.0-or-later
  */
@@ -50,8 +63,9 @@ typedef struct {
     uint32_t mute;
 } OkiImpl;
 
-/* Shared OKI/Dialogic ADPCM nibble decoder (also used by the Chip Lab codec) */
-int16_t ila_oki_decode_nibble(int32_t *signal, int *step, int nib)
+/* the difference a nibble makes at a step: an eighth of the step, plus a quarter, a half and the whole step for
+ * bits 0, 1 and 2, bit 3 the sign; the step then moves down one place or up 2, 4, 6, 8 (0..48) */
+int ila_oki_diff(int *step, int nib)
 {
     int ss = oki_steps[*step];
     int diff = ss >> 3;
@@ -59,12 +73,18 @@ int16_t ila_oki_decode_nibble(int32_t *signal, int *step, int nib)
     if (nib & 2) diff += ss >> 1;
     if (nib & 4) diff += ss;
     if (nib & 8) diff = -diff;
-    *signal += diff;
-    if (*signal > 2047) *signal = 2047;
-    if (*signal < -2048) *signal = -2048;
     *step += oki_idx_adj[nib & 7];
     if (*step < 0) *step = 0;
     if (*step > 48) *step = 48;
+    return diff;
+}
+
+/* Shared OKI/Dialogic ADPCM nibble decoder (also used by the Chip Lab codec) */
+int16_t ila_oki_decode_nibble(int32_t *signal, int *step, int nib)
+{
+    *signal += ila_oki_diff(step, nib);
+    if (*signal > 2047) *signal = 2047;
+    if (*signal < -2048) *signal = -2048;
     return (int16_t)*signal;
 }
 
@@ -669,10 +689,315 @@ static void k7_mute(void *p, uint32_t m) { ((K7Impl *)p)->mute = m; }
 static void k7_destroy(void *p) { chiprom_free(&((K7Impl *)p)->rom); free(p); }
 static const ChipVTable k7_vt = { k7_destroy, k7_reset, k7_write, k7_render, k7_rom, k7_mute };
 
+
+/* ================= OKI MSM6258 ================= */
+/* One ADPCM voice that the CPU feeds a byte at a time (low nibble first), at clock / divider nibbles a second;
+ * reg 0 control (bit 0 stop, bit 1 play), 1 data, 2 pan (bit 0 right off, bit 1 left off: the X68000's PPI),
+ * 8-0x0B the clock (little endian, taken at 0x0B), 0x0C the divider (VGM's own registers, as libvgm has them).
+ * The decoder is the OKI one of the data sheet, 12 bits with a clamp; the chip's DAC has 10 (VGM flags bit 3: 12).
+ * Behaviour from the MSM6258 data sheet and libvgm's okim6258.c (BSD-3-Clause, read only; no code taken). Unlike
+ * that core the decoder does not decay towards zero by itself (XM6's choice), and a muted voice goes on decoding.
+ * The bytes wait in a small queue, as on the board, where the DMA controller keeps the chip fed: a byte written a
+ * little early or late is played in its place. With nothing to play the output holds, and every other byte's time
+ * falls by 1/16 a sample. The output goes through a capacitor, as on the board: a 10 Hz high pass takes away the
+ * level the decoder wanders to (the data sheet's decoder never comes back to 0 by itself). */
+typedef struct {
+    uint32_t clock, clock0, out_rate, vclk, acc;
+    uint8_t  div, div0, bits10, pan, mute, playing;
+    uint8_t  fifo[8], fhead, fcount, cur, shift, starve, clkbuf[4];
+    int32_t  signal, prev, now, hx, hy;
+    int      step;
+} M58Impl;
+
+/* the 10 Hz high pass at a rate, its pole in 1/32768 */
+static int32_t m58_pole(uint32_t rate) { return 32768 - (int32_t)(2058870u / (rate ? rate : 1)); }
+
+/* one sample through it; *y is kept in 1/256 (rounding it each time would leave a level of its own) */
+static int32_t m58_hp(int32_t x, int32_t *px, int32_t *y, int32_t pole)
+{
+    int32_t o;
+    *y = (x - *px) * 256 + (int32_t)(((int64_t)*y * pole + 16384) >> 15);
+    *px = x;
+    o = (*y + 128) >> 8;
+    return o > 32767 ? 32767 : o < -32768 ? -32768 : o;
+}
+
+static void m58_retune(M58Impl *m) { m->vclk = ila_m58_rate(m->clock, m->div); }
+
+static void m58_reset(void *p)
+{
+    M58Impl *m = (M58Impl *)p;
+    m->clock = m->clock0; m->div = m->div0;
+    m->clkbuf[0] = (uint8_t)m->clock; m->clkbuf[1] = (uint8_t)(m->clock >> 8);
+    m->clkbuf[2] = (uint8_t)(m->clock >> 16); m->clkbuf[3] = (uint8_t)(m->clock >> 24);
+    m->pan = 0; m->playing = 0; m->fhead = m->fcount = 0; m->cur = 0; m->shift = 0; m->starve = 0;
+    m->signal = 0; m->step = 0; m->prev = m->now = 0; m->acc = 0; m->hx = m->hy = 0;
+    m58_retune(m);
+}
+
+static void m58_write(void *p, int port, uint32_t reg, uint32_t val)
+{
+    M58Impl *m = (M58Impl *)p;
+    if (port == 1) {                    /* the VGM header's flags: divider, output bits */
+        m->div0 = m->div = (uint8_t)(val & 3);
+        m->bits10 = !(val & 8);
+        m58_retune(m);
+        return;
+    }
+    switch (reg) {
+    case 0x00:
+        if (val & 1) m->playing = 0;
+        else if (val & 2) {
+            if (!m->playing) { m->playing = 1; m->signal = 0; m->fcount = 0; m->starve = 0; }
+            m->step = 0; m->shift = 0;      /* every play command starts the step again */
+        } else m->playing = 0;
+        break;
+    case 0x01:
+        if (m->fcount < 8) { m->fifo[(m->fhead + m->fcount) & 7] = (uint8_t)val; m->fcount++; }
+        else m->fifo[(m->fhead + 7) & 7] = (uint8_t)val;    /* full: the newest byte is replaced */
+        break;
+    case 0x02: m->pan = (uint8_t)val; break;
+    case 0x08: case 0x09: case 0x0A: case 0x0B:
+        m->clkbuf[reg - 8] = (uint8_t)val;
+        if (reg == 0x0B) {
+            uint32_t c = m->clkbuf[0] | ((uint32_t)m->clkbuf[1] << 8) | ((uint32_t)m->clkbuf[2] << 16) | ((uint32_t)m->clkbuf[3] << 24);
+            if (c) { m->clock = c; m58_retune(m); }
+        }
+        break;
+    case 0x0C: m->div = (uint8_t)(val & 3); m58_retune(m); break;
+    default: break;                     /* 0x10-0x17 in some files: no register of the chip */
+    }
+}
+
+/* the next sample of the chip (12 bits << 4) */
+static int32_t m58_next(M58Impl *m)
+{
+    int32_t o;
+    if (!m->playing) return 0;
+    if (!m->shift) {
+        if (m->fcount) { m->cur = m->fifo[m->fhead]; m->fhead = (uint8_t)((m->fhead + 1) & 7); m->fcount--; m->starve = 0; }
+        else if (m->starve < 254) m->starve++;
+    }
+    if (!m->starve) {
+        m->signal += ila_oki_diff(&m->step, (m->cur >> m->shift) & 15);
+        if (m->signal > 2047) m->signal = 2047;
+        if (m->signal < -2048) m->signal = -2048;
+    } else if (!(m->starve & 1)) m->signal = m->signal * 15 / 16;
+    m->shift ^= 4;
+    o = m->bits10 ? (m->signal & ~3) : m->signal;
+    return o * 16;
+}
+
+static void m58_render(void *p, int16_t *out, uint32_t frames)
+{
+    M58Impl *m = (M58Impl *)p;
+    const int32_t pole = m58_pole(m->out_rate);
+    while (frames--) {
+        int32_t s;
+        m->acc += m->vclk;
+        while (m->acc >= m->out_rate) { m->acc -= m->out_rate; m->prev = m->now; m->now = m58_next(m); }
+        /* between the last two samples of the chip, as the other cores' resampler does */
+        s = m->prev + (((m->now - m->prev) * (int32_t)((m->acc << 8) / m->out_rate)) >> 8);
+        s = m58_hp(s, &m->hx, &m->hy, pole);
+        if (m->mute & 1) s = 0;
+        *out++ = (m->pan & 2) ? 0 : (int16_t)s;
+        *out++ = (m->pan & 1) ? 0 : (int16_t)s;
+    }
+}
+
+void ila_m58_decode(const uint8_t *in, uint32_t n, int16_t *out, int bits10, uint32_t rate)
+{
+    int32_t sig = 0, hx = 0, hy = 0, pole = m58_pole(rate);
+    int step = 0;
+    uint32_t i, k;
+    for (i = 0; i < n; i++)
+        for (k = 0; k < 2; k++) {
+            int32_t o;
+            sig += ila_oki_diff(&step, (in[i] >> (k * 4)) & 15);
+            if (sig > 2047) sig = 2047;
+            if (sig < -2048) sig = -2048;
+            o = (bits10 ? (sig & ~3) : sig) * 16;
+            *out++ = (int16_t)m58_hp(o, &hx, &hy, pole);
+        }
+}
+
+static void m58_mute(void *p, uint32_t m) { ((M58Impl *)p)->mute = (uint8_t)(m & 1); }
+static void m58_destroy(void *p) { free(p); }
+static const ChipVTable m58_vt = { m58_destroy, m58_reset, m58_write, m58_render, NULL, m58_mute };
+
+/* ================= Namco 52XX ================= */
+typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } Biquad;
+typedef struct {
+    ChipRom  rom;
+    uint32_t pos, end;          /* nibble being played, and the end (pos >= end: idle) */
+    uint32_t frac, step;        /* 16.16: nibbles per output sample */
+    int      nib;               /* what the DAC holds */
+    float    gain;
+    Biquad   hp, lp;
+    uint32_t mute;
+} N52Impl;
+
+/* tan(x) for 0 <= x < 1.2 (the filters' prewarp): its series, then one halving */
+static double n52_tan(double x)
+{
+    double h = x / 2, h2 = h * h, t = h * (1 + h2 * (1.0 / 3 + h2 * (2.0 / 15 + h2 * (17.0 / 315 + h2 * 62.0 / 2835))));
+    return 2 * t / (1 - t * t);
+}
+/* a second order high-pass or low-pass at f Hz, quality q, by the bilinear transform with prewarp */
+static void n52_biquad(Biquad *b, int high, double f, double q, uint32_t rate)
+{
+    double k, n;
+    if (f > rate * 0.45) f = rate * 0.45;
+    k = n52_tan(3.14159265358979 * f / rate);
+    n = 1 / (1 + k / q + k * k);
+    memset(b, 0, sizeof(*b));
+    b->b0 = (float)(high ? n : k * k * n);
+    b->b1 = (float)(high ? -2 * n : 2 * k * k * n);
+    b->b2 = b->b0;
+    b->a1 = (float)(2 * (k * k - 1) * n);
+    b->a2 = (float)((1 - k / q + k * k) * n);
+}
+static float n52_run(Biquad *b, float x)
+{
+    float y = b->b0 * x + b->b1 * b->x1 + b->b2 * b->x2 - b->a1 * b->y1 - b->a2 * b->y2;
+    b->x2 = b->x1; b->x1 = x; b->y2 = b->y1; b->y1 = y;
+    return y;
+}
+static uint32_t n52_entry(const ChipRom *r, int k) { return chiprom_rd(r, (uint32_t)k) | ((uint32_t)chiprom_rd(r, (uint32_t)k + 16) << 8); }
+
+static void n52_reset(void *p)
+{
+    N52Impl *n = (N52Impl *)p;
+    n->pos = n->end = 0; n->frac = 0; n->nib = 8;
+    n->hp.x1 = n->hp.x2 = n->hp.y1 = n->hp.y2 = 0;
+    n->lp.x1 = n->lp.x2 = n->lp.y1 = n->lp.y2 = 0;
+}
+static void n52_write(void *p, int port, uint32_t reg, uint32_t val)
+{
+    N52Impl *n = (N52Impl *)p;
+    int c = (int)(val & 15);
+    uint32_t a, b;
+    if (port || reg || !c) return;
+    a = n52_entry(&n->rom, c - 1);
+    b = n52_entry(&n->rom, c);
+    if (b <= a) b = n->rom.size;
+    n->pos = a * 2; n->end = b * 2; n->frac = 0;
+}
+static void n52_render(void *p, int16_t *out, uint32_t frames)
+{
+    N52Impl *n = (N52Impl *)p;
+    while (frames--) {
+        float y;
+        int16_t s;
+        if (n->pos < n->end) {
+            uint8_t b = chiprom_rd(&n->rom, n->pos >> 1);
+            n->nib = (n->pos & 1) ? b >> 4 : b & 15;
+            n->frac += n->step;
+            n->pos += n->frac >> 16;
+            n->frac &= 0xffff;
+        }
+        y = n52_run(&n->lp, n52_run(&n->hp, (float)(n->nib * 2 - 15)));
+        s = (n->mute & 1) ? 0 : clip16((int32_t)(y * n->gain));
+        *out++ = s; *out++ = s;
+    }
+}
+static void n52_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)
+{
+    (void)rt;
+    chiprom_write(&((N52Impl *)p)->rom, rs, st, d, l);
+}
+static void n52_mute(void *p, uint32_t m) { ((N52Impl *)p)->mute = m; }
+static void n52_destroy(void *p) { chiprom_free(&((N52Impl *)p)->rom); free(p); }
+static const ChipVTable n52_vt = { n52_destroy, n52_reset, n52_write, n52_render, n52_rom, n52_mute };
+
+/* ================= Namco 54XX ================= */
+typedef struct {
+    ChipRom  rom;
+    struct { uint32_t pos, end, frac; } v[3];
+    uint32_t rate;              /* the output's */
+    uint32_t mute;
+} N54Impl;
+
+static uint32_t n54_u32(const ChipRom *r, uint32_t a)
+{
+    return chiprom_rd(r, a) | ((uint32_t)chiprom_rd(r, a + 1) << 8) | ((uint32_t)chiprom_rd(r, a + 2) << 16) | ((uint32_t)chiprom_rd(r, a + 3) << 24);
+}
+static void n54_reset(void *p) { N54Impl *n = (N54Impl *)p; memset(n->v, 0, sizeof(n->v)); }
+static void n54_write(void *p, int port, uint32_t reg, uint32_t val)
+{
+    N54Impl *n = (N54Impl *)p;
+    uint32_t count = chiprom_rd(&n->rom, 0) | ((uint32_t)chiprom_rd(&n->rom, 1) << 8), base, at;
+    if (port || reg > 2) return;
+    n->v[reg].pos = n->v[reg].end = n->v[reg].frac = 0;
+    if (!val || val > count) return;
+    base = 4 + 8 * count;
+    at = 4 + 8 * (val - 1);
+    n->v[reg].pos = base + 2 * n54_u32(&n->rom, at);
+    n->v[reg].end = n->v[reg].pos + 2 * n54_u32(&n->rom, at + 4);
+}
+static void n54_render(void *p, int16_t *out, uint32_t frames)
+{
+    N54Impl *n = (N54Impl *)p;
+    uint32_t rate = chiprom_rd(&n->rom, 2) | ((uint32_t)chiprom_rd(&n->rom, 3) << 8), step;
+    int i;
+    if (!rate) rate = 44100;
+    step = (uint32_t)(((uint64_t)rate << 16) / n->rate);
+    while (frames--) {
+        int32_t m = 0;
+        for (i = 0; i < 3; i++) {
+            uint32_t a = n->v[i].pos;
+            if (a >= n->v[i].end) continue;
+            if (!((n->mute >> i) & 1)) m += (int16_t)(chiprom_rd(&n->rom, a) | (chiprom_rd(&n->rom, a + 1) << 8));
+            n->v[i].frac += step;
+            n->v[i].pos += 2 * (n->v[i].frac >> 16);
+            n->v[i].frac &= 0xffff;
+        }
+        *out++ = clip16(m); *out++ = clip16(m);
+    }
+}
+static void n54_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)
+{
+    (void)rt;
+    chiprom_write(&((N54Impl *)p)->rom, rs, st, d, l);
+}
+static void n54_mute(void *p, uint32_t m) { ((N54Impl *)p)->mute = m; }
+static void n54_destroy(void *p) { chiprom_free(&((N54Impl *)p)->rom); free(p); }
+static const ChipVTable n54_vt = { n54_destroy, n54_reset, n54_write, n54_render, n54_rom, n54_mute };
+
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {
-    (void)out_rate;
-    switch (t) {
+    if (t == CHIP_CORE_NAMCO52XX) {
+        N52Impl *n = (N52Impl *)calloc(1, sizeof(*n));
+        int pp = (int)(clock >> 31);
+        if (!n) return NULL;
+        clock &= 0x3fffffff;
+        n->step = (uint32_t)(((uint64_t)clock << 16) / 384 / out_rate);
+        n52_biquad(&n->hp, 1, pp ? 100 : 80, 0.3, out_rate);
+        n52_biquad(&n->lp, 0, pp ? 1200 : 2400, pp ? 0.8 : 0.9, out_rate);
+        n->gain = pp ? -1180.0f : 1024.0f;     /* both 5 dB over MAME, as all the galaga.cpp boards here (Pole Position measured: 24.5 s) */
+        n52_reset(n);
+        *rate = out_rate; *vt = &n52_vt;
+        return n;
+    }
+    if (t == CHIP_CORE_NAMCO54XX) {
+        N54Impl *n = (N54Impl *)calloc(1, sizeof(*n));
+        if (!n) return NULL;
+        n->rate = out_rate;
+        *rate = out_rate; *vt = &n54_vt;
+        return n;
+    }
+    switch ((int)t) {
+    case CHIP_CORE_OKIM6258: {
+        M58Impl *m = (M58Impl *)calloc(1, sizeof(*m));
+        if (!m) return NULL;
+        m->clock0 = clock & 0x3fffffff;
+        m->out_rate = out_rate ? out_rate : 44100;
+        m->div0 = 2; m->bits10 = 1;         /* until the header's flags come: 512, 10 bits */
+        m58_reset(m);
+        *rate = m->out_rate;
+        *vt = &m58_vt;
+        return m;
+    }
     case CHIP_OKIM6295: {
         OkiImpl *o = (OkiImpl *)calloc(1, sizeof(*o));
         if (!o) return NULL;

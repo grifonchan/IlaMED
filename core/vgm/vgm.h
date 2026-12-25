@@ -28,6 +28,18 @@ typedef enum {
     VC_SID,             /* the C64's SID: from a SID music file (no VGM slot; private command 0xD7) */
     VC_K007232,         /* Konami PCM (VGM 1.72). Appended: InstrSrc.chip is stored in projects */
     VC_YMF278B,         /* OPL4: an OPL3 and 24 wavetable voices (command 0xD0, ROM block 0x84, RAM block 0x87). Appended */
+    VC_NES,             /* NES APU, 2A03 (command 0xB4, DMC memory in RAM block 0xC2); clock bit 31 (clkflag): the FDS too.
+                         * (the numbers of these five are fixed: other work adds them in this order) */
+    VC_GAMEBOY,         /* the Game Boy's APU (VGM 1.61, clock at 0x80, command 0xB3); clock bit 31 = a Game Boy Color */
+    VC_HUC6280,         /* PC Engine PSG (VGM 1.61, clock at 0xA4, command 0xB9; DDA also by DAC stream). Appended */
+    VC_OKIM6258,        /* OKI one-voice 4-bit ADPCM (X68000): command 0xB7, data mostly from DAC streams (bank 0x04) */
+    VC_NAMCOWSG,        /* Namco WSG (Pac-Man, Galaga, Mappy...): recorded from MAME, IlaMED's private command 0xD8.
+                         * Port 0 voice v*8+k (0 wave, 1 volume, 2-4 frequency, 5 phase), port 1 wave RAM, port 2 enable;
+                         * header of 0x110 bytes: "IWSG" at 0x100, clock at 0x104 (bit 31: an 8-voice 15XX board) */
+    VC_NAMCO52XX,       /* the Namco 52XX beside it (Bosconian, Pole Position: speech samples), command 0xD9 (port 0 reg 0 =
+                         * its command), its ROM in block 0xBE; clock at 0x108 of the IWSG header (bit 31: Pole Position) */
+    VC_NAMCO54XX,       /* the Namco 54XX (noise: Galaga, Bosconian, Xevious), command 0xDA (port 0 reg 0-2 = its sound
+                         * types A, B, C: sound n + 1, 0 = stop), its sounds recorded from MAME in block 0xBF; clock at 0x10C */
     VC_COUNT,
     VC_NONE = 0xff
 } VgmChip;
@@ -134,6 +146,32 @@ static inline int vgm_is_opl3(const VgmFile *v, int c)
 {
     return c == VC_YM3812 ? v->opl3 & 1 : c == VC_YM3526 ? v->opl3 & 2 : 0;
 }
+
+/* The DAC streams of a file (commands 0x90-0x95, vgm_stream.c): the chip writes they make, made while the music
+ * plays (nothing is kept but the data banks). A runner reads the stream commands of the list by itself, so the
+ * players and the conversion see the writes as if the file had them. Chips: those IlaMED plays one write an item
+ * (the YM2612's DAC, the OKIM6258, the HuC6280's DDA, OPN/OPL/AY registers ...); SN76489, OKIM6295 and QSound
+ * streams are left out (their items are several writes). ch: the stream's port, reg its register */
+typedef struct { uint32_t time, seq; uint8_t chip, inst, ch, reg, val; } VgmStreamWrite;
+typedef struct VgmStreams VgmStreams;
+/* NULL when the file has no stream for those chips (or no memory) */
+VgmStreams *vgm_streams_new(const VgmFile *v);
+void vgm_streams_free(VgmStreams *r);
+/* the next write before 'until' (in samples): 1, or 0 when there is none yet. A stream command at a time comes
+ * before the writes of that time; the events must keep the times vgm_retime gave them */
+int  vgm_streams_next(VgmStreams *r, uint32_t until, VgmStreamWrite *w);
+/* when the next write is due, as the streams run now (0xFFFFFFFF: none) */
+uint32_t vgm_streams_when(VgmStreams *r);
+/* the streams as they are at 'time' (the writes before it are skipped) */
+void vgm_streams_seek(VgmStreams *r, uint32_t time);
+/* after a seek: the last write each stream skipped (*i from 0, 1 while there is one), to give a DAC its level */
+int  vgm_streams_held(VgmStreams *r, int *i, VgmStreamWrite *w);
+/* a write as the VE_WRITE event of the chip (port and register as the players and vgm2song take them) */
+int  vgm_stream_event(const VgmStreamWrite *w, VgmEvent *e);
+/* all the writes at once, in time order: malloc()ed, NULL when there are none */
+VgmStreamWrite *vgm_stream_writes(const VgmFile *v, uint32_t *n);
+/* the first write at or after time */
+uint32_t vgm_stream_find(const VgmStreamWrite *w, uint32_t n, uint32_t time);
 
 /* the file as the conversions see it: YM3526, Y8950 (FM) and YMF262 become YM3812 (vgm_opl.c). v itself when
  * there is nothing to change, else *alias (to be freed with vgm_opl_view_free) */

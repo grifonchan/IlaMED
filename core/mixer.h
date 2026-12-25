@@ -36,6 +36,7 @@ typedef struct {
     int      looped;                /* has wrapped at least once: before the loop start comes the loop end */
     int      lvol, rvol;            /* cached 0..1024 */
     uint8_t  dry;           /* not sent to the echo */
+    uint8_t  steps;                 /* played without interpolation: each sample value held to the next (a chip's DAC) */
     uint8_t  ended;                 /* not active because its sample came to the end (not stopped) */
     uint8_t  nx_on;                 /* the sound that follows at the end of the sample or of the loop */
     const int16_t *nx_data;
@@ -78,6 +79,8 @@ int  mixer_init(Mixer *m, uint32_t rate, uint32_t max_frames);
 void mixer_free(Mixer *m);
 void mixer_play(Mixer *m, int voice, const int16_t *data, uint32_t len,
                 uint32_t loop_start, uint32_t loop_len, uint32_t offset);
+/* the voice plays its sample in steps, with no interpolation (until the next mixer_play) */
+void mixer_set_steps(Mixer *m, int voice, int on);
 void mixer_window(Mixer *m, int voice, uint32_t loop_start);   /* moving loops: loop_start only goes on */
 void mixer_stop(Mixer *m, int voice);
 /* change the sample of a playing voice without restarting it (OctaMED synth

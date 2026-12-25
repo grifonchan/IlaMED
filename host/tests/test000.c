@@ -115,7 +115,10 @@ int main(int argc, char **argv)
             static const uint8_t when[6] = { 8, 0, 8, 5, 15, 0 };
             if (t % 23 == 7) { ilb0_lend(ctx, when[t / 23 % 6]); m0_lend(&m, when[t / 23 % 6]); }
         }
-        memset(hwa, 0xEE, sizeof hwa); memset(m.hw, 0xEE, sizeof m.hw);
+        /* the registers keep what was written (ilb0_hw leaves a channel alone when its period and volume would be the
+         * same again): compared as Paula holds them. DMACON is a strobe: cleared before each call, to see each write */
+        if (t == 0) { memset(hwa, 0xEE, sizeof hwa); memset(m.hw, 0xEE, sizeof m.hw); }
+        hwa[0x96] = hwa[0x97] = m.hw[0x96] = m.hw[0x97] = 0xEE;
         if (t == 0) {
             uint32_t sa = ilb0_hwstart(ctx), sm = m0_hwstart(&m, ring);
             if ((sa & 0xFF) != sm) { fprintf(stderr, "DIFFERENT at the start: started %x / %x\n", (unsigned)sa, (unsigned)sm); return 1; }

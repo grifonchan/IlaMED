@@ -98,6 +98,8 @@ DWin *win_active(void);
 void win_draw_all(void);
 int  win_mouse(void);               /* window frame interactions; 1 = handled */
 void win_reset_layout(void);
+void win_fit(DWin *w);                 /* Fit to screen: as large as the room around it lets it be */
+void win_fit_all(void);
 void win_load_layout(const char *ini);
 void win_save_layout(FILE *f);
 
@@ -126,11 +128,14 @@ typedef struct {
     char status[160];
 
     int  font, zoom;        /* prefs */
+    int  win_x, win_y, win_w, win_h, win_state;  /* the program's own window at the last exit; state 1 maximized, 2 full screen */
     char pref_path[1024];   /* settings file */
 } App;
 
 extern App app;
-extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_assist, win_compact, win_plugins, win_synth, win_midi;
+extern DWin win_main, win_tracker, win_mixer, win_instr, win_seq, win_sample, win_export, win_chiplab, win_vgm, win_v2s, win_assist, win_compact, win_plugins, win_synth, win_midi, win_finetune;
+/* win_finetune.c: the instruments of a conversion to look at before Commit (it takes pending; keep = its VGM stays copied) */
+void finetune_begin(Song *pending, int keep);
 
 /* plugins.c */
 void plugins_load(void);
@@ -162,7 +167,10 @@ int  menu_is_open(void);
 void menu_test_open(const char *spec);
 /* main.c, for the menus */
 void app_about(void);
-int  app_ask_discard(void);                  /* 1 = go on (not modified, or the user said Yes) */
+/* a modified song: Save, Save as, Don't save or Cancel. 1 = go on now; 0 = not now (cancelled, or a save dialog is open:
+ * once the song is saved, then is done: one of DISCARD_*, path for DISCARD_DROP) */
+enum { DISCARD_NEW = 1, DISCARD_QUIT, DISCARD_LOAD, DISCARD_DROP };
+int  app_ask_discard(int then, const char *path);
 void app_request_vgm_batch(void);            /* file dialog: several VGM files, each a song of the project */
 void app_import_vgm_files(char **paths, int n);
 void app_save_prefs(void);
@@ -192,6 +200,7 @@ void app_progress(const char *what, int percent);   /* bar shown at once, during
 void app_set_modified(int m);
 void app_play(PlayMode m);
 void app_continue(void);
+void app_continue_block(void);     /* the block in a loop from the cursor row (Cont Block) */
 void app_stop(void);
 void app_new_song(void);
 void app_select_song(int idx);               /* another song of the project */
@@ -216,6 +225,8 @@ void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n);   /* win_
 void app_request_sample_save(void);
 void app_request_patch(int save);            /* Chip Lab patch files */
 void chiplab_load_patch(const char *path);   /* win_chiplab.c */
+void app_request_wsg_rom(void);              /* a game's Namco WSG waves (MAME ROM zip) */
+void chiplab_wsg_import(const char *path);   /* win_chiplab.c */
 void chiplab_save_patch(const char *path);
 void app_set_font(int idx);
 void app_set_zoom(int z);

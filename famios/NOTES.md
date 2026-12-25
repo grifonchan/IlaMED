@@ -52,6 +52,8 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `view_synth.c` | the Synth Editor view (waveform drawn with the mouse, volume and waveform scripts, core `synthedit.c`; edits are Undo steps via the sample piece) |
 | `view_sample.c` | the Sample Editor view (waveform, zoom, range, core `sampleops.c` edits; each edit a step of the program's Undo) |
 | `view_vgm.c` | the VGM editor (events, filters, play through the mixer, edit with its own Undo, save .vgm) and the module page (channels, row, rate, Convert, Assisted) |
+| `view_finetune.c` | Instrument fine tune (from VGM to module): a conversion's instruments one at a time (loop, rate, delete) before Commit puts the instruments only, or the whole module, into the song |
+| `wave.c` | a sample's wave for the Sample Editor and the fine tune view: loop markers dragged, the play line, the audition voice's loop followed live |
 | `convert.c` | SNES SPC import, VGM to module, assisted conversion (a `core_worker` process, progress bar) |
 | `ila_cxx.cpp`, `cxx/` | what the C++ parts (ymfm, snes_spc, spc2song) need: new/delete, FINTRZ helpers, small headers |
 | `tests/` | the host test of `ila_libc.c` |

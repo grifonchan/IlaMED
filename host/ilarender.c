@@ -27,6 +27,8 @@
  *                                                VGM converted in full at 44100 Hz (.ilmd and .ilb), then a table: tracks,
  *                                                KB, level against the original, peak
  *   ilarender demo   <out.ilmd>        build a demo song with chip instruments
+ *   ilarender wsgrom <rom.zip|prom> [out.ilmd]   the 8 Namco WSG waves of a game's sound PROM (MAME's zip): printed,
+ *                                                and as chip instruments 01-08 of a new project (the Chip Lab's "ROM waves...")
  *
  * License: GPL-2.0-or-later
  */
@@ -43,6 +45,7 @@
 #include "song.h"
 #include "player.h"
 #include "fmt_ilamed.h"
+#include "chiplab.h"
 #include "fmt_mod.h"
 #include "fmt_med.h"
 #include "fmt_medexp.h"
@@ -182,6 +185,37 @@ static int cmd_tomod(const char *in, const char *out, const char *fmt)
     for (i = 0; i < w.count; i++) printf("warning: %s\n", w.msg[i]);
     song_free(s);
     return ok ? 0 : 1;
+}
+
+static int cmd_wsgrom(const char *in, const char *out)
+{
+    uint32_t n, i;
+    uint8_t *d = ila_load_file(in, &n);
+    ChipPatch p[8];
+    char found[80], msg[96], label[16];
+    const char *b = strrchr(in, '/');
+    int w, k;
+    if (!d) { fprintf(stderr, "cannot read %s\n", in); return 1; }
+    snprintf(label, sizeof label, "%s", b ? b + 1 : in);
+    if (strchr(label, '.')) *strchr(label, '.') = 0;
+    if (!chiplab_wsg_rom(d, n, label, p, found, sizeof found, msg, sizeof msg)) { fprintf(stderr, "%s: %s\n", in, msg); free(d); return 1; }
+    free(d);
+    printf("%s: sound PROM %s\n", in, found);
+    for (w = 0; w < 8; w++) {
+        printf("wave %d:", w);
+        for (i = 0; i < 32; i++) printf(" %X", (unsigned)((p[w].u.wave.wave[i] + 128) >> 4));
+        printf("\n");
+    }
+    if (out) {
+        Song *s = song_new();
+        int ok;
+        k = chiplab_to_song(s, 1, p, 8, 25, 800, 400, 22050, NULL);
+        ok = k == 8 && ilmd_save(s, out);
+        song_free(s);
+        if (!ok) { fprintf(stderr, "cannot write %s\n", out); return 1; }
+        printf("%s: 8 chip instruments\n", out);
+    }
+    return 0;
 }
 
 static int cmd_toilmd(const char *in, const char *out)
@@ -1113,12 +1147,14 @@ int main(int argc, char **argv)
         const char *dsp = getenv("ILA_QSOUND_DSP");     /* dl-1425.bin or qsound.zip */
         if (dsp && !vgmplay_load_qsound_rom(dsp)) fprintf(stderr, "cannot load QSound DSP ROM from %s\n", dsp);
     }
+    if (getenv("ILA_NES_FILTERS")) ila_nes_filters(atoi(getenv("ILA_NES_FILTERS")));     /* the NES's 90 / 440 Hz and 14 kHz filters */
     if (argc >= 4 && !strcmp(argv[1], "render")) return cmd_render(argv[2], argv[3], argc > 4 ? atoi(argv[4]) : 300);
     if (argc >= 4 && !strcmp(argv[1], "tomod")) return cmd_tomod(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
     if (argc >= 4 && !strcmp(argv[1], "assist")) return cmd_assist(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "tomed")) return cmd_tomed(argv[2], argv[3], argc > 4 ? atoi(argv[4]) | (strchr(argv[4], 'h') ? MEDEXP_HW8 : 0) : 3);
     if (argc >= 4 && !strcmp(argv[1], "toilmd")) return cmd_toilmd(argv[2], argv[3]);
     if (argc >= 3 && !strcmp(argv[1], "demo")) return cmd_demo(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "wsgrom")) return cmd_wsgrom(argv[2], argc > 3 ? argv[3] : NULL);
     if (argc >= 3 && !strcmp(argv[1], "demo40")) return cmd_demo40(argv[2]);
     if (argc >= 5 && !strcmp(argv[1], "join")) return cmd_join(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "bake")) return cmd_bake(argv[2], argv[3], argc > 4 ? (uint32_t)atoi(argv[4]) : 0);

@@ -124,6 +124,9 @@ c_padd          rs.w 1          ; mix_pair: 0 sets the ring, 1 adds to it
 c_off           rs.l 1          ; where the cell's note starts in the sample
 c_invtab        rs.l 1          ; the loops that 23Fy changes (0 = none)
 c_stper         rs.w 4          ; the periods of the hardware channels that start, for ilb0_dmaon
+c_hwc           rs.b 32         ; ilb0_hw, by channel: what its period and volume were made from (period.l, vout.w, tm.w)
+c_hwsh          rs.b 1          ; ilb0_hw: c_shift when they were made ($ff: make them all again)
+c_hwpad         rs.b 1
         ifeq    ILB0_NOECHO
 c_t1            rs.b 256        ; echo: what the delayed sample adds to the output
 c_t2            rs.b 256        ; SNES: what it adds to the delay line
@@ -154,6 +157,10 @@ v_cmd0          rs.b 1
 v_arg0          rs.b 1
 v_cmd1          rs.b 1
 v_arg1          rs.b 1
+v_retrig        rs.b 1          ; (v_retrig, v_cut, v_delay, v_inv: one long, tested at once by tick_fx)
+v_cut           rs.b 1
+v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
+v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
 v_hwbit         rs.b 1          ; its hardware channel's bit (0: mixed)
 v_hsus          rs.b 1
 v_inst          rs.b 1
@@ -161,8 +168,6 @@ v_porta         rs.b 1
 v_vspeed        rs.b 1
 v_vdepth        rs.b 1
 v_vpos          rs.b 1
-v_retrig        rs.b 1
-v_cut           rs.b 1
 v_tvol          rs.b 1
 v_minper        rs.b 1
 v_dry           rs.b 1
@@ -170,13 +175,11 @@ v_chx           rs.b 1          ; the row shift of its channel
 v_tspeed        rs.b 1
 v_tdepth        rs.b 1
 v_tpos          rs.b 1
-v_delay         rs.b 1          ; 1Fx0: the cell waits for tick x
 v_dnote         rs.b 1
 v_dinst         rs.b 1
 v_dvol          rs.b 1
 v_wave          rs.b 1          ; 23xy: bits 0-2 vibrato waveform, 3 glissando, 4-6 tremolo waveform
 v_swap          rs.b 1          ; the instrument whose loop follows at the end of the sample or of the loop (0 = none)
-v_inv           rs.b 1          ; 23Fy: speed, and what it has added up
 v_invcnt        rs.b 1
 v_invpos        rs.l 1          ; the byte of the loop inverted last
 v_start         rs.l 1          ; where the instrument's sample starts (ProTracker's 9xx moves it), -1 = past its end
@@ -1666,7 +1669,28 @@ fx2c:   cmp.w   #8,d1
 
 ; the effects of the other ticks, one voice
 tick_fx:
-        tst.b   v_inv(a4)
+        tst.l   v_cmd0(a4)              ; most ticks of most voices: no command, nothing waiting, no hold
+        bne     .slow
+        tst.l   v_retrig(a4)            ; (retrig, cut, delay, invert loop)
+        bne     .slow
+        tst.w   v_hold(a4)
+        bpl     .slow
+        move.w  v_vol(a4),v_vout(a4)    ; what the long way gives then: the note's volume, its base period
+        move.l  v_base(a4),d0
+        moveq   #0,d1                   ; clampper
+        move.b  v_minper(a4),d1
+        bne     .f1
+        moveq   #16,d1
+.f1:    cmp.l   d1,d0
+        bge     .f2
+        move.l  d1,d0
+        bra     .f3
+.f2:    cmp.l   #65535,d0
+        ble     .f3
+        move.l  #65535,d0
+.f3:    move.l  d0,v_period(a4)
+        rts
+.slow:  tst.b   v_inv(a4)
         beq     .ni
         bsr     invert_loop
 .ni:    move.b  v_delay(a4),d0
@@ -2631,7 +2655,7 @@ echo_block:
 ; =================================================================================================================
 _ilb0_hw:
 ilb0_hw:
-        movem.l d2-d5/a2/a4-a6,-(sp)
+        movem.l d2-d5/a2-a6,-(sp)
         move.l  a0,a5
         move.l  c_hw(a5),a6
         move.b  c_filter(a5),d0
@@ -2647,7 +2671,7 @@ ilb0_hw:
 .nf:    moveq   #0,d2
         move.b  c_trigmask(a5),d2       ; the channels whose sample starts again: DMA off first
         clr.b   c_trigmask(a5)
-        moveq   #0,d5                   ; d5 (high word): the channels not to touch
+        moveq   #0,d5                   ; d5: the channels not to touch (bits 0-3)
         move.b  c_lent(a5),d5
         beq     .m1
         moveq   #15,d4
@@ -2662,23 +2686,43 @@ ilb0_hw:
         move.w  d5,d4
         lsr.w   #4,d4
         or.w    d4,d5
-.m1:    swap    d5
-        tst.w   d2
+.m1:    tst.w   d2
         beq     .m2
         move.w  d2,$96(a6)
 .m2:    moveq   #0,d3                   ; started
-        move.b  c_shift(a5),d5
-        lea     c_hwv(a5),a2
+        move.b  c_shift(a5),d1
+        lea     c_hwc(a5),a3            ; a channel whose period and volume come from the same values is not
+        cmp.b   c_hwsh(a5),d1           ; written again (most ticks, most channels): its loop paths only
+        beq     .sh
+        move.b  d1,c_hwsh(a5)           ; another level shift: every volume again
+        move.w  #$fffe,4(a3)
+        move.w  #$fffe,12(a3)
+        move.w  #$fffe,20(a3)
+        move.w  #$fffe,28(a3)
+.sh:    lea     c_hwv(a5),a2
         lea     $a0(a6),a1
         moveq   #0,d0
 .c:     move.l  (a2)+,d1
         beq     .cn
         move.l  d1,a4
-        swap    d5
         btst    d0,d5
         bne     .lent
-        swap    d5
         move.l  v_period(a4),d1
+        btst    d0,d2                   ; a start writes everything
+        bne     .full
+        cmp.l   (a3),d1
+        bne     .full
+        move.w  v_vout(a4),d4
+        tst.l   v_smp(a4)
+        bne     .k1
+        moveq   #-1,d4                  ; no sample: volume 0
+.k1:    cmp.w   4(a3),d4
+        bne     .full
+        move.w  v_tm(a4),d4
+        cmp.w   6(a3),d4
+        beq     .sw                     ; the same as last time
+.full:  move.l  d1,(a3)
+        move.w  v_tm(a4),6(a3)
         cmp.l   #113,d1
         bge     .p1
         moveq   #113,d1
@@ -2687,22 +2731,24 @@ ilb0_hw:
         moveq   #-1,d1
 .p2:    btst    d0,d2
         beq     .p3
-        move.l  a4,-(sp)                ; it starts: its period with the DMA, until then a short one
-        lea     c_stper(a5),a4
+        lea     c_stper(a5),a0          ; it starts: its period with the DMA, until then a short one
         move.w  d0,d4
         add.w   d4,d4
-        move.w  d1,0(a4,d4.w)
-        move.l  (sp)+,a4
+        move.w  d1,0(a0,d4.w)
         moveq   #SHORTPER,d1
 .p3:    move.w  d1,6(a1)
         moveq   #0,d1
         tst.l   v_smp(a4)
-        beq     .v
-        move.w  v_vout(a4),d1
+        bne     .vs
+        move.w  #-1,4(a3)
+        bra     .v
+.vs:    move.w  v_vout(a4),d1
+        move.w  d1,4(a3)
         mulu    v_tm(a4),d1
         moveq   #12,d4
         lsr.l   d4,d1
-        lsr.w   d5,d1
+        move.b  c_hwsh(a5),d4           ; = c_shift
+        lsr.w   d4,d1
 .v:     move.w  d1,8(a1)
         btst    d0,d2
         beq     .sw
@@ -2735,14 +2781,15 @@ ilb0_hw:
         add.w   d1,d1
         move.l  c_silent(a5),c_lploc(a5,d1.w)
 .cn:    lea     16(a1),a1
+        addq.l  #8,a3
         addq.w  #1,d0
         cmp.w   #4,d0
         bcs     .c
         move.b  d3,c_dmaon(a5)
         move.l  d3,d0
-        movem.l (sp)+,d2-d5/a2/a4-a6
+        movem.l (sp)+,d2-d5/a2-a6
         rts
-.lent:  swap    d5
+.lent:  move.w  #$fffe,4(a3)            ; the game writes it: all again when it comes back
         bra     .cn
 .sw:    tst.b   v_swap(a4)              ; another sound follows: Paula takes it at the end of the loop
         beq     .mv
@@ -2839,6 +2886,7 @@ ilb0_setloop:
 ; their first state. -> d0 as ilb0_hw
 _ilb0_hwstart:
 ilb0_hwstart:
+        st      c_hwsh(a0)              ; ilb0_hw writes every channel
         movem.l d2-d3/a2,-(sp)
         move.l  c_hw(a0),a1
         moveq   #15,d0
@@ -2875,6 +2923,7 @@ ilb0_hwstart:
 
 _ilb0_off:
 ilb0_off:
+        st      c_hwsh(a0)              ; the volumes go to 0 here: ilb0_hw writes them all again
         move.l  c_hw(a0),a1
         moveq   #15,d0
         and.b   c_lent(a0),d0

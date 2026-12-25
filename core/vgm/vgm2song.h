@@ -118,6 +118,10 @@ int      v2s_source_add(Song *s, const char *path, const uint8_t *file, uint32_t
 uint8_t *v2s_source_load(Song *s, int vgm, const char *project_path, uint32_t *size);
 int      v2s_source_relink(Song *s, int vgm, const char *path);
 int      v2s_source_keep(Song *s, int vgm, int keep, const char *project_path);
+/* Instruments only (the fine tune window): the instruments of src go into the empty slots of dst, in order, and src
+ * loses them; its blocks and sequence are left. A sample converted from a VGM keeps its link: the source goes into
+ * dst too (keep = a copy in dst's project, else the path). Returns how many went in; *left = how many found no slot */
+int      v2s_take_instruments(Song *dst, Song *src, int keep, const char *project_path, int *left);
 /* vgm2song.c: a converted sample made again from the VGM (16-bit, base_rate = its rate) */
 int      v2s_extract(const VgmFile *v, const InstrSrc *q, Sample *out);
 /* Resample instrument ix to rate: a chip instrument is rendered again from its patch; a sample from a VGM is made

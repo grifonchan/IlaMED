@@ -73,7 +73,9 @@ static void calc_tick_len(Player *p)
 
 void player_init(Player *p, Song *s, Mixer *m)
 {
+    const uint8_t keys = p->keys_synth;  /* a setting of the program's, not of the song: it stays */
     memset(p, 0, sizeof(*p));        /* tick_hook too: the host re-attaches it */
+    p->keys_synth = keys;
     p->song = s;
     p->mix = m;
     p->tpl = s->tpl;
@@ -616,6 +618,7 @@ static int strike(Player *p, int tr, uint32_t offset)
         t->wave_cnt = 0;
         if (instr_wave(in)) { ls = t->wave_pos = in->wave_first; t->wave_cnt = in->wave_wait + 1; }
         mixer_play(p->mix, tr, smp_data(p, t->instr), s->length, ls, s->loop_len, offset);
+        mixer_set_steps(p->mix, tr, in->steps);
     }
     t->snd = t->snd_next = t->instr;
     return 1;
@@ -1148,6 +1151,7 @@ void player_jam(Player *p, int voice, int instr, int note)
     per = player_note_period(note, in->finetune);
     hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
     mixer_play(p->mix, voice, in->smp.data, in->smp.length, in->smp.loop_start, in->smp.loop_len, 0);
+    mixer_set_steps(p->mix, voice, in->steps);
     mixer_set_rate(p->mix, voice, hz);
     mixer_set_vol(p->mix, voice, in->volume, 0);
     if (voice >= MIX_JAM && voice < MIX_JAM + 4) {
@@ -1179,6 +1183,9 @@ void player_stop_instr(Player *p, int instr)
         if (p->t[tr].instr == instr || (p->mix->v[tr].active && (p->t[tr].snd == instr || p->t[tr].snd_next == instr))) { mixer_stop(p->mix, tr); p->t[tr].syn.active = 0; midi_track_off(p, &p->t[tr]); }
     for (v = 0; v < 4; v++)
         if (p->jam[v].instr == instr) { mixer_stop(p->mix, MIX_JAM + v); p->jam[v].syn.active = 0; p->jam_syn &= ~(1 << v); }
+    /* the audition (Sample Editor's loop play) plays the frames without an instrument number: found by its data */
+    if (instr >= 1 && instr <= MAX_INSTR && p->song && p->mix->v[PLAYER_AUDITION_VOICE].active &&
+        p->mix->v[PLAYER_AUDITION_VOICE].data == p->song->instr[instr].smp.data) mixer_stop(p->mix, PLAYER_AUDITION_VOICE);
     if (instr >= 0 && instr <= MAX_INSTR) { free(p->inv[instr]); p->inv[instr] = NULL; }
 }
 
@@ -1276,4 +1283,65 @@ void player_render(Player *p, int16_t *out, uint32_t frames)
         done += n;
     }
     p->render_pos = 0;
+}
+
+/* ------------------------------------------------------------------ audition (fine tune window, Sample Editor) */
+static void audition_loop_of(const Instrument *in, int continuous, uint32_t *ls, uint32_t *ll)
+{
+    *ls = in->smp.loop_start, *ll = in->smp.loop_len;
+    if (*ls >= in->smp.length) *ls = 0, *ll = 0;
+    if (*ls + *ll > in->smp.length) *ll = in->smp.length - *ls;
+    if (!*ll && continuous) *ls = 0, *ll = in->smp.length;
+}
+
+void player_audition(Player *p, const Instrument *in, int note, int continuous)
+{
+    uint32_t ls, ll;
+    uint64_t hz;
+    if (!in || !in->smp.data || !in->smp.length) return;
+    audition_loop_of(in, continuous, &ls, &ll);
+    if (note > 0) {
+        int32_t per;
+        note += in->transpose;
+        if (note < 1) note = 1;
+        if (note > NOTE_MAX) note = NOTE_MAX;
+        per = player_note_period(note, in->finetune);
+        hz = ((uint64_t)PAL_CLOCK * 16 * 65536 / (uint64_t)per) * in->smp.base_rate / PT_C2_RATE;
+    } else hz = (uint64_t)in->smp.base_rate << 16;
+    mixer_play(p->mix, PLAYER_AUDITION_VOICE, in->smp.data, in->smp.length, ls, ll, 0);
+    mixer_set_steps(p->mix, PLAYER_AUDITION_VOICE, in->steps);
+    mixer_set_rate(p->mix, PLAYER_AUDITION_VOICE, hz);
+    mixer_set_vol(p->mix, PLAYER_AUDITION_VOICE, in->volume > 64 ? 64 : in->volume, 0);
+}
+
+void player_audition_loop(Player *p, const Instrument *in, int continuous)
+{
+    uint32_t ls, ll;
+    MixVoice *v = &p->mix->v[PLAYER_AUDITION_VOICE];
+    uint32_t end;
+    if (!in || !in->smp.data || !in->smp.length || !v->active) return;
+    audition_loop_of(in, continuous, &ls, &ll);
+    end = ll ? ls + ll : in->smp.length;              /* as mixer_play: a looping voice's length is its loop's end */
+    if (v->pos >= end) { v->pos = ll ? ls : end - 1; v->frac = 0; }   /* past the new end: on into the loop */
+    mixer_swap(p->mix, PLAYER_AUDITION_VOICE, in->smp.data, end, ls, ll);
+}
+
+void player_audition_off(Player *p) { mixer_stop(p->mix, PLAYER_AUDITION_VOICE); }
+
+long player_audition_pos(const Player *p)
+{
+    const MixVoice *v = &p->mix->v[PLAYER_AUDITION_VOICE];
+    return v->active ? (long)v->pos : -1;
+}
+
+void player_jam_release(Player *p, int voice)
+{
+    if (p->keys_synth) player_jam_off(p, voice);
+}
+
+void player_jam_silence(Player *p)
+{
+    int v;
+    for (v = 0; v < 4; v++) player_jam_off(p, MIX_JAM + v);
+    player_audition_off(p);
 }

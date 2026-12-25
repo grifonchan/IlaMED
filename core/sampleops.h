@@ -35,6 +35,16 @@ int smp_fade(Sample *s, uint32_t a, uint32_t b, int fade_in);
 int smp_dc_remove(Sample *s, uint32_t a, uint32_t b);
 /* change the sample rate (length changes, pitch stays: base_rate follows) */
 int smp_resample(Sample *s, uint32_t new_rate);
+/* A loop for a sustained sound: its end on the last rising zero crossing near the sample's end, its start on the
+ * rising zero crossing whose preceding wave matches the end's best, at least a quarter of the sample back (a seamless
+ * wrap). 0 = not found (too short, silent). Sets nothing: the caller writes loop_start / loop_len. */
+int smp_find_loop(const Sample *s, uint32_t *start, uint32_t *len);
+/* the rising zero crossing after (dir > 0) or before (dir < 0) frame from; from itself when there is none that way */
+uint32_t smp_zero_cross(const Sample *s, uint32_t from, int dir);
+/* A loop point moved from the keyboard or the mouse: which = 0 the start (the end stays), 1 the end; to = the frame.
+ * Kept inside the sample, the loop at least 2 frames long; a loop that did not exist starts as start..end of sample.
+ * Returns 1 when the loop changed. */
+int smp_loop_set(Sample *s, int which, uint32_t to);
 /* reduce to 8 bits (sets bits = 8, with optional TPDF dither) */
 int smp_to_8bit(Sample *s, int dither);
 

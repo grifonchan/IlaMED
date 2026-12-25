@@ -235,3 +235,62 @@ void smp_undo_free(SmpUndo *u)
     free(u->data);
     memset(u, 0, sizeof(*u));
 }
+
+/* ------------------------------------------------------------------ automatic loop */
+static int rising_at(const int16_t *d, uint32_t i) { return d[i - 1] < 0 && d[i] >= 0; }
+
+int smp_find_loop(const Sample *s, uint32_t *start, uint32_t *len)
+{
+    const int16_t *d = s->data;
+    const uint32_t n = s->length;
+    uint32_t end = 0, i, best = 0, from, to, w;
+    uint64_t best_score = ~(uint64_t)0, energy = 0;
+    if (!d || n < 256) return 0;
+    for (i = 0; i < n; i++) energy += (uint64_t)((int32_t)d[i] * d[i]) >> 8;
+    if (energy / n < 4) return 0;                          /* silent */
+    /* the end: the last rising zero crossing, not in the very last frames (the converter's fade-out tail) */
+    for (i = n - 1 - n / 64; i > n / 2; i--) if (rising_at(d, i)) { end = i; break; }
+    if (!end) return 0;
+    w = end / 8 < 512 ? end / 8 : 512;                     /* the stretch of wave compared before each point */
+    if (w < 16) return 0;
+    to = end - (end - w) / 4;                              /* at least a quarter of what is before the end */
+    from = w + 1;
+    for (i = from; i < to; i++) {
+        uint64_t sc = 0;
+        uint32_t k;
+        if (!rising_at(d, i)) continue;
+        for (k = 1; k <= w && sc < best_score; k++) {
+            const int32_t e = (int32_t)d[end - k] - d[i - k];
+            sc += (uint64_t)(e * (int64_t)e) >> 4;
+        }
+        /* a longer loop is better when the match is as good: prefer the earlier point on ties */
+        if (sc < best_score) { best_score = sc; best = i; }
+    }
+    if (!best) return 0;
+    *start = best;
+    *len = end - best;
+    return 1;
+}
+
+uint32_t smp_zero_cross(const Sample *s, uint32_t from, int dir)
+{
+    uint32_t i;
+    if (!s->data || s->length < 2) return from;
+    if (dir > 0) { for (i = from + 1; i < s->length; i++) if (rising_at(s->data, i)) return i; return s->length; }
+    for (i = from > s->length ? s->length - 1 : from; i > 1; ) { i--; if (rising_at(s->data, i)) return i; }
+    return 0;
+}
+
+int smp_loop_set(Sample *s, int which, uint32_t to)
+{
+    uint32_t ls = s->loop_start, le = s->loop_start + s->loop_len;
+    if (!s->length || s->length < 2) return 0;
+    if (!s->loop_len) { ls = 0; le = s->length; }
+    if (to > s->length) to = s->length;
+    if (which == 0) { if (to + 2 > le) to = le - 2; ls = to; }
+    else { if (to < ls + 2) to = ls + 2; le = to; }
+    if (ls == s->loop_start && le - ls == s->loop_len) return 0;
+    s->loop_start = ls;
+    s->loop_len = le - ls;
+    return 1;
+}

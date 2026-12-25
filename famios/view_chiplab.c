@@ -27,16 +27,18 @@ extern struct Library *AslBase;
 
 enum {
     B_CHIP_PREV, B_CHIP_NEXT, B_CLOCK, B_NOTE_PREV, B_NOTE_NEXT, B_RENDER_SET, B_GET, B_DEFAULT, B_RENDER, B_LOAD, B_SAVE,
-    B_PREV, B_NEXT, BUTTON_KINDS
+    B_WSGROM, B_PREV, B_NEXT, BUTTON_KINDS
 };
 static const char *const labels[BUTTON_KINDS] = {
     "Chip -", "Chip +", "Clock...", "Note -", "Note +", "Render settings...", "Get instr", "Default", "Render > Instr",
-    "Load patch...", "Save patch...", "Instr -", "Instr +"};
+    "Load patch...", "Save patch...", "ROM waves...", "Instr -", "Instr +"};
 static const char *const tips[BUTTON_KINDS] = {
     "The previous chip (its default patch)", "The next chip (its default patch)", "The chip's clock in Hz",
     "A semitone lower for the rendering", "A semitone higher for the rendering", "Hold and release time, and the sample rate of the rendering",
     "Take the current instrument's patch into the lab", "The chip's default patch", "Render the patch into the current instrument (Undo brings it back)",
-    "Load a patch (.ilpatch, .tfi...)", "Save the patch (.ilpatch, or .tfi for 4-operator FM)", "The previous instrument", "The next instrument"};
+    "Load a patch (.ilpatch, .tfi...)", "Save the patch (.ilpatch, or .tfi for 4-operator FM)",
+    "The 8 Namco WSG waves of a game (MAME's ROM zip, or its sound PROM) as chip instruments, in the empty slots from this one on",
+    "The previous instrument", "The next instrument"};
 static LONG b_left[BUTTON_KINDS], b_right[BUTTON_KINDS], b_top[BUTTON_KINDS];
 static LONG buttons_tall, area_top, info_top;
 
@@ -172,6 +174,43 @@ static void load_patch(void)
     FreeVec(file);
 }
 
+/* "ROM waves...": the 8 Namco WSG waves of a game's sound PROM (MAME's zip) become chip instruments in the empty
+ * slots from the current one on (each an Undo step); the first goes into the lab */
+static void wsg_rom(void)
+{
+    static char chosen[PATH_BYTES], msg[96], found[80], label[16];
+    static ChipPatch p[8];
+    static int slots[8];
+    const char *b = chosen, *q;
+    char *dot;
+    ULONG size = 0;
+    UBYTE *file;
+    int k, i;
+    if (!AslBase) { say("Loading needs asl.library, which comes with AmigaOS."); return; }
+    if (!asl_ask_file(asking(), "Namco WSG waves: a MAME ROM zip or its sound PROM", chosen, sizeof chosen, 0, NULL, drawer[0] ? drawer : NULL)) return;
+    if (!(file = read_file(chosen, &size))) return;
+    for (q = chosen; *q; q++) if (*q == '/' || *q == ':') b = q + 1;
+    copy_text(label, b, sizeof label);
+    for (dot = label; *dot && *dot != '.'; dot++) ;
+    *dot = 0;
+    k = chiplab_wsg_rom(file, size, label, p, found, sizeof found, msg, sizeof msg);
+    FreeVec(file);
+    if (!k) { say2("ROM waves: ", msg); return; }
+    if (playing()) play_stop();
+    say("Rendering the ROM waves...");
+    audio_lock();
+    k = chiplab_to_song(app.song, app.cur_instr, p, 8, r_note, (int)r_hold, (int)r_rel, (uint32_t)r_rate, slots);
+    chiplab_all_off(&lab);
+    lab.patch = p[0];
+    chiplab_update(&lab);
+    audio_unlock();
+    sel = -1;
+    if (!k) { say("ROM waves: no empty instrument slot from this one on."); return; }
+    for (i = 0; i < k; i++) history_changed(CHANGED_SAMPLE, slots[i]);
+    choose_instrument(slots[0]);
+    say2("ROM waves as WSG instruments, from ", found);
+}
+
 static int write_patch(const char *path, void *data)
 {
     static UBYTE native[ILPT_SIZE], tfi[TFI_SIZE];
@@ -269,6 +308,7 @@ static void act_button(int kind)
     case B_RENDER: if (fam() == CHIPFAM_PCM) codec_on_sample(); else render_to_instr(); break;
     case B_LOAD: load_patch(); break;
     case B_SAVE: save_patch(); break;
+    case B_WSGROM: wsg_rom(); break;
     }
     draw_view();
 }

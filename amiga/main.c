@@ -42,7 +42,7 @@ struct Library *GadToolsBase = NULL, *AslBase = NULL, *KeymapBase = NULL, *Utili
 
 App app;
 
-static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (24.12.2026)";
+static const char version[] = "$VER: IlaMED " ILA_VERSION_AMIGA " (25.12.2026)";
 
 static const char *log_path;
 static struct SignalSemaphore log_sem;
@@ -131,6 +131,17 @@ void app_continue(void)
     app_status("Continuing");
 }
 
+/* the current block in a loop, from the cursor's row (OctaMED's Cont Block) */
+void app_continue_block(void)
+{
+    freeze_chip_instruments();
+    app_lock();
+    song_filter_back();
+    player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, app.cur_row);
+    app_unlock();
+    app_status("Playing block from row %d", app.cur_row);
+}
+
 /* The other audio output at once (prefs.audio_paula): playing stops, the output and the mixer start again (the rate is
  * not the same), the song's mixer settings and the filter are given back. */
 void app_audio_switch(void)
@@ -164,6 +175,7 @@ void app_stop(void)
 {
     app_lock();
     player_stop(&app.player);        /* MIDI messages not sent yet: dropped (their note offs sent) */
+    player_jam_silence(&app.player);     /* the notes of the keys and the audition too: an edit after Stop may free their sample */
     song_filter_back();
     app_unlock();
     midi_stop_notes();
@@ -182,6 +194,7 @@ static void swap_song(Song *n)
     Song *old;
     app_lock();
     player_stop(&app.player);
+    player_jam_silence(&app.player);     /* they may be playing a sample of the song freed below */
     song_filter_back();
     old = app.song;
     app.song = n;
@@ -424,6 +437,7 @@ enum {
     M_WMAIN, M_WTRACKER, M_WINSTR, M_WCHIPLAB, M_WVGM, M_WSEQ, M_WMIXER, M_WSAMPLE, M_WSYNTH,
     M_EXTCOLS, M_PAULA, M_FONT, M_SAVEPREFS, M_SONG_NEXT, M_SONG_PREV, M_SONG_ADD, M_SONG_DEL,
     M_MIDI_IN, M_MIDI_VOL, M_MIDI_KEYUP, M_MIDI_THRU, M_MIDI_KILLCC, M_MIDI_RESET, M_MIDI_FULLRESET, M_WMIDI, M_EXPORT_STREAM, M_EXPORT_STREAM8, M_EXPORT_WAV, M_EXPORT_SPEECH,
+    M_FIT_ONE, M_FIT_ALL, M_KEYSYNTH,
     M_MIDI_CH = 100,        /* + channel 0-16 */
     M_PLUGIN = 200          /* + index */
 };
@@ -463,9 +477,14 @@ static struct NewMenu newmenu[] = {
     { NM_ITEM, (STRPTR)"Mixer", (STRPTR)"7", 0, 0, (APTR)M_WMIXER },
     { NM_ITEM, (STRPTR)"Sample Editor", (STRPTR)"8", 0, 0, (APTR)M_WSAMPLE },
     { NM_ITEM, (STRPTR)"Synth Editor", (STRPTR)"9", 0, 0, (APTR)M_WSYNTH },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, (STRPTR)"Fit to screen", NULL, 0, 0, NULL },
+    { NM_SUB, (STRPTR)"This window", NULL, 0, 0, (APTR)M_FIT_ONE },
+    { NM_SUB, (STRPTR)"All windows", NULL, 0, 0, (APTR)M_FIT_ALL },
     { NM_TITLE, (STRPTR)"Settings", NULL, 0, 0, NULL },
     { NM_ITEM, (STRPTR)"Show 2nd effect + volume columns", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_EXTCOLS },
     { NM_ITEM, (STRPTR)"Use Paula instead of AHI", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_PAULA },
+    { NM_ITEM, (STRPTR)"Keys play like a synth", NULL, CHECKIT | MENUTOGGLE, 0, (APTR)M_KEYSYNTH },
     { NM_ITEM, (STRPTR)"Screen font...", NULL, 0, 0, (APTR)M_FONT },
     { NM_ITEM, (STRPTR)"Save settings", NULL, 0, 0, (APTR)M_SAVEPREFS },
     { NM_TITLE, (STRPTR)"MIDI", NULL, 0, 0, NULL },
@@ -562,9 +581,28 @@ static void load_qsound_rom(void)
     ila_log("QSound DSP ROM: %s", qsound_rom_src ? qsound_rom_src : "not found (approximation)");
 }
 
+/* Save (as_new: Save as): asks the name when it has none, or as_new. TRUE = saved */
+static BOOL save_song_asked(BOOL as_new)
+{
+    char path[512];
+    strcpy(path, app.filename);
+    if (as_new || !path[0] || !strstr(path, ".ilmd")) {
+        if (!path[0]) snprintf(path, sizeof(path), "%s.ilmd", app.song->name);
+        if (!req_file("Save song as", path, sizeof(path), "#?.ilmd", TRUE, app.prefs.song_dir)) return FALSE;
+        if (!strstr(path, ".ilmd") && strlen(path) < sizeof(path) - 6) strcat(path, ".ilmd");
+    }
+    return app_save_song(path);
+}
+
+/* a modified song: Save, Save as, Don't save or Cancel. TRUE = go on */
 static BOOL confirm_discard(void)
 {
-    return !app.modified || req_confirm("IlaMED", "The song has been modified.\nDiscard changes?");
+    LONG c;
+    if (!app.modified) return TRUE;
+    c = req_choice("IlaMED", "Save|Save as...|Don't save|Cancel",
+                   "This song has been modified and has not been saved since.\nDo you want to save it?");
+    if (c == 1 || c == 2) return save_song_asked(c == 2);
+    return c == 3;
 }
 
 static void reopen_screen(void);
@@ -589,17 +627,7 @@ void app_handle_menu(UWORD code)
                 app_load_song(path);
             break;
         }
-        case M_SAVE: case M_SAVEAS: {
-            char path[512];
-            strcpy(path, app.filename);
-            if (id == M_SAVEAS || !path[0] || !strstr(path, ".ilmd")) {
-                if (!path[0]) snprintf(path, sizeof(path), "%s.ilmd", app.song->name);
-                if (!req_file("Save song as", path, sizeof(path), "#?.ilmd", TRUE, app.prefs.song_dir)) break;
-                if (!strstr(path, ".ilmd") && strlen(path) < sizeof(path) - 6) strcat(path, ".ilmd");
-            }
-            app_save_song(path);
-            break;
-        }
+        case M_SAVE: case M_SAVEAS: save_song_asked(id == M_SAVEAS); break;
         case M_VGM_BATCH: {
             static char *files[64];
             int nf = req_files("Import VGM files as songs (Shift-click: several)", files, 64, "#?.(vgm|vgz)", app.prefs.song_dir), q;
@@ -645,6 +673,8 @@ void app_handle_menu(UWORD code)
         case M_WMIXER: winmgr_toggle(&win_mixer); break;
         case M_WSAMPLE: winmgr_toggle(&win_sample); break;
         case M_WSYNTH: winmgr_toggle(&win_synth); break;
+        case M_FIT_ONE: winmgr_fit(winmgr_find(IntuitionBase->ActiveWindow)); break;   /* the window whose menu it was */
+        case M_FIT_ALL: winmgr_fit_all(); break;
         case M_EXTCOLS:
             app.prefs.show_ext_cols = (it->Flags & CHECKED) ? 1 : 0;
             if (app.cur_col >= (app.prefs.show_ext_cols ? 13 : 7)) app.cur_col = 0;
@@ -658,6 +688,10 @@ void app_handle_menu(UWORD code)
         case M_MIDI_RESET: midi_reset(FALSE); app_status("MIDI: pitchbenders centred, presets sent again"); break;
         case M_MIDI_FULLRESET: midi_reset(TRUE); app_status("MIDI: reset ($FF) sent"); break;
         case M_WMIDI: winmgr_toggle(&win_midi); break;
+        case M_KEYSYNTH:                  /* off: a note key let go plays on to its end (or in its loop) until Stop / Esc */
+            app.prefs.keys_synth = (it->Flags & CHECKED) ? 1 : 0;
+            app.player.keys_synth = (uint8_t)app.prefs.keys_synth;
+            break;
         case M_PAULA:
             app.prefs.audio_paula = (it->Flags & CHECKED) ? 1 : 0;
             app_audio_switch();
@@ -668,6 +702,7 @@ void app_handle_menu(UWORD code)
             break;
         case M_SAVEPREFS:
             winmgr_store(&win_main); winmgr_store(&win_tracker); winmgr_store(&win_instr); winmgr_store(&win_chiplab); winmgr_store(&win_vgm); winmgr_store(&win_seq); winmgr_store(&win_mixer); winmgr_store(&win_sample); winmgr_store(&win_synth); winmgr_store(&win_midi);
+            winmgr_check_out(NULL);
             prefs_save(&app.prefs);
             app_status("Settings saved");
             break;
@@ -684,7 +719,7 @@ static BOOL menus_create(void)
         if ((ULONG)newmenu[i].nm_UserData == M_EXTCOLS && app.prefs.show_ext_cols) newmenu[i].nm_Flags |= CHECKED;
         {
             ULONG u = (ULONG)newmenu[i].nm_UserData;
-            BOOL on = (u == M_PAULA && app.prefs.audio_paula) || (u == M_MIDI_IN && app.prefs.midi_in_active) ||
+            BOOL on = (u == M_PAULA && app.prefs.audio_paula) || (u == M_KEYSYNTH && app.prefs.keys_synth) || (u == M_MIDI_IN && app.prefs.midi_in_active) ||
                       (u == M_MIDI_VOL && app.prefs.midi_read_vol) || (u == M_MIDI_KEYUP && app.prefs.midi_read_keyups) ||
                       (u == M_MIDI_THRU && app.prefs.midi_thru) || (u == M_MIDI_KILLCC && app.prefs.midi_kill_cc) ||
                       (u == (ULONG)(M_MIDI_CH + app.prefs.midi_in_ch));
@@ -835,10 +870,10 @@ static void event_loop(void)
             switch (m.Class) {
             case IDCMP_CLOSEWINDOW:
                 if (w == &win_main) { if (confirm_discard()) app.quit = TRUE; }
-                else winmgr_close(w);
+                else { winmgr_check_out(w); winmgr_close(w); }
                 break;
-            case IDCMP_CHANGEWINDOW:
-                winmgr_store(w);
+            case IDCMP_CHANGEWINDOW:          /* moved or resized: snapped to the others (not with Shift) */
+                winmgr_snap(w, m.Qualifier);
                 break;
             case IDCMP_MENUPICK:
                 app_handle_menu(m.Code);
@@ -915,6 +950,8 @@ static int real_main(int argc, char **argv)
     memset(&app, 0, sizeof(app));
     InitSemaphore(&app.lock);
     prefs_load(&app.prefs);
+    app.player.keys_synth = (uint8_t)app.prefs.keys_synth;   /* kept by player_init */
+    winmgr_keep_start();
     filter_found = app_filter_get();
     ila_log("audio filter found %s", filter_found ? "on" : "off");
     app.octave = 2; app.step = 1; app.cur_instr = 1;
@@ -995,6 +1032,7 @@ static int real_main(int argc, char **argv)
     plugins_unload();
     ila_log("exit: audio stopped");
     vgmed_shutdown();
+    if (app.scr) winmgr_check_out(NULL);      /* size gadgets off the screen: save those places or not */
     winmgr_close_all(TRUE);
     ila_log("exit: windows closed");
     prefs_save(&app.prefs);

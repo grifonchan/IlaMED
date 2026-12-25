@@ -16,7 +16,7 @@
 void export_mod_dialog(void);     /* win_export.c */
 
 enum {
-    G_PLAYSONG = 1, G_PLAYBLOCK, G_CONT, G_STOP, G_EDIT, G_OCT, G_STEP,
+    G_PLAYSONG = 1, G_PLAYBLOCK, G_CONT, G_STOP, G_CONTBLOCK, G_EDIT, G_OCT, G_STEP,
     G_SONGNAME, G_TRACKS, G_BPM, G_TPL, G_LPB, G_BLKTRKS,
     G_BLKPREV, G_BLKTXT, G_BLKNEXT, G_BLKNEW, G_BLKDEL, G_BLKROWS, G_BLKNAME,
     G_SEQPREV, G_SEQTXT, G_SEQNEXT, G_SEQBLK, G_SEQINS, G_SEQDEL,
@@ -66,12 +66,19 @@ static BOOL create(IlaWin *w)
     g = CreateContext(&w->glist);
     if (!g) return FALSE;
 
-    /* row 0: transport */
-    x = x0;
-    g = mk(g, BUTTON_KIND, x, y, bw, gh, "Play Song", G_PLAYSONG, PLACETEXT_IN, TAG_END); x += bw + 4;
-    g = mk(g, BUTTON_KIND, x, y, bw + fw, gh, "Play Block", G_PLAYBLOCK, PLACETEXT_IN, TAG_END); x += bw + fw + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "Cont", G_CONT, PLACETEXT_IN, TAG_END); x += fw * 6 + 4;
-    g = mk(g, BUTTON_KIND, x, y, fw * 6, gh, "Stop", G_STOP, PLACETEXT_IN, TAG_END); x += fw * 6 + fw * 6;
+    /* row 0: the transport, a quarter larger than the other gadgets: seen at once */
+    {
+        WORD tw = bw * 5 / 4, th = gh * 5 / 4;
+        x = x0;
+        g = mk(g, BUTTON_KIND, x, y, tw, th, "Play Song", G_PLAYSONG, PLACETEXT_IN, TAG_END); x += tw + 4;
+        g = mk(g, BUTTON_KIND, x, y, tw, th, "Cont Song", G_CONT, PLACETEXT_IN, TAG_END); x += tw + 4;
+        g = mk(g, BUTTON_KIND, x, y, fw * 8, th, "Stop", G_STOP, PLACETEXT_IN, TAG_END); x += fw * 8 + 4;
+        g = mk(g, BUTTON_KIND, x, y, tw + fw, th, "Play Block", G_PLAYBLOCK, PLACETEXT_IN, TAG_END); x += tw + fw + 4;
+        g = mk(g, BUTTON_KIND, x, y, tw + fw, th, "Cont Block", G_CONTBLOCK, PLACETEXT_IN, TAG_END);
+        y += th + 4;
+    }
+    /* row 0b: editing */
+    x = x0 + fw * 5;
     g = mk(g, CHECKBOX_KIND, x, y, 26, gh, "Edit", G_EDIT, PLACETEXT_LEFT, GTCB_Checked, app.edit_mode, GTCB_Scaled, TRUE, TAG_END); x += 26 + fw * 7;
     g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Oct", G_OCT, PLACETEXT_LEFT, GTIN_Number, app.octave, GTIN_MaxChars, 1, TAG_END); x += fw * 4 + fw * 6;
     g = mk(g, INTEGER_KIND, x, y, fw * 4, gh, "Step", G_STEP, PLACETEXT_LEFT, GTIN_Number, app.step, GTIN_MaxChars, 2, TAG_END); x += fw * 4 + fw * 8;
@@ -206,6 +213,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case G_PLAYSONG: app_play(PLAY_SONG); break;
     case G_PLAYBLOCK: app_play(PLAY_BLOCK); break;
     case G_CONT: app_continue(); break;
+    case G_CONTBLOCK: app_continue_block(); break;
     case G_STOP: app_stop(); break;
     case G_EDIT: app.edit_mode = (g->Flags & GFLG_SELECTED) != 0; break;
     case G_FILTER:
@@ -305,7 +313,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
 
 IlaWin win_main = {
     "main", "IlaMED " ILA_VERSION_STR,
-    0, 12, 640, 156, 640, 156, TRUE,     /* every IlaMED window can be resized */
+    0, 12, 640, 178, 640, 178, TRUE,     /* every IlaMED window can be resized */
     0,
     create, NULL, NULL, handle, update,
     NULL, NULL, NULL, NULL

@@ -87,6 +87,25 @@ int main(void)
     CHECK(smp_silence(&s, 0, 10) && s.data[5] == 0, "silence");
     free(s.data); smp_clip_free(&c); smp_undo_free(&u);
     filter_test();
+    {   /* automatic loop: a tone of 50 frames with an attack; the loop is whole periods and wraps without a jump */
+        Sample t;
+        uint32_t ls = 0, ll = 0, i;
+        memset(&t, 0, sizeof t);
+        t.length = 8000; t.base_rate = 22050;
+        t.data = (int16_t *)malloc(t.length * 2);
+        for (i = 0; i < t.length; i++) {
+            double a = i < 1000 ? 1.0 + (1000.0 - i) / 500.0 : 1.0;      /* louder at first, then steady */
+            double ph = 2 * 3.14159265358979 * (double)i / 50.0;
+            t.data[i] = (int16_t)(9000 * a * (sin(ph) + 0.3 * sin(3 * ph)));
+        }
+        CHECK(smp_find_loop(&t, &ls, &ll), "find loop");
+        CHECK(ll % 50 <= 1 || ll % 50 >= 49, "loop is whole periods");
+        CHECK(ls >= 1000 && ll >= 1500, "loop in the steady part, long");
+        CHECK(abs(t.data[ls + ll - 1] - t.data[ls - 1]) < 400, "seamless wrap");
+        memset(t.data, 0, t.length * 2);
+        CHECK(!smp_find_loop(&t, &ls, &ll), "no loop in silence");
+        free(t.data);
+    }
     printf(fails ? "sampleops: %d FAILURES\n" : "sampleops: all ok\n", fails);
     return fails != 0;
 }

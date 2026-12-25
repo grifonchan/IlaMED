@@ -115,10 +115,20 @@ void app_continue(void)
     app_status("Continuing");
 }
 
+/* the current block in a loop, from the cursor's row (OctaMED's Cont Block) */
+void app_continue_block(void)
+{
+    app_lock();
+    player_start(&app.player, PLAY_BLOCK, 0, app.cur_block, app.cur_row);
+    app_unlock();
+    app_status("Playing block from row %d", app.cur_row);
+}
+
 void app_stop(void)
 {
     app_lock();
     player_stop(&app.player);        /* MIDI messages not sent yet: dropped (their note offs sent) */
+    player_jam_silence(&app.player);     /* the notes of the keys and a loop play: an edit may free their frames */
     app_unlock();
     midi_stop_notes();
     app_status("Stopped");
@@ -129,6 +139,7 @@ static void swap_song(Song *n)
     Song *old;
     app_lock();
     player_stop(&app.player);
+    player_jam_silence(&app.player);     /* they may play the old song's frames */
     old = app.song;
     app.song = n;
     player_init(&app.player, app.song, &app.mix);
@@ -269,7 +280,7 @@ int app_save_song(const char *path)
 /* ---------------- file dialogs (callbacks may run on another thread) ---------------- */
 enum { REQ_NONE, REQ_LOAD, REQ_SAVE, REQ_EXPORT, REQ_SAMPLE, REQ_SAMPLE_SAVE, REQ_PATCH_LOAD, REQ_PATCH_SAVE, REQ_VGM_SAVE,
        REQ_MIDIMSG_LOAD, REQ_MIDIMSG_SAVE, REQ_ASSIST, REQ_EXPORT_MED, REQ_VGM_BATCH, REQ_VGM_LOCATE, REQ_EXPORT_ILB, REQ_EXPORT_STREAM, REQ_EXPORT_WAV, REQ_VGM_EXPORT,
-       REQ_SPEECH_IN, REQ_SPEECH_OUT };
+       REQ_SPEECH_IN, REQ_SPEECH_OUT, REQ_WSG_ROM };
 static int med_export_version = 3;
 static SDL_Mutex *req_lock;
 static int  req_kind;
@@ -446,9 +457,11 @@ static const SDL_DialogFileFilter ilmd_filter[] = { { "IlaMED song", "ilmd" } };
 static const SDL_DialogFileFilter mod_filter[] = { { "ProTracker MOD", "mod" } };
 static const SDL_DialogFileFilter smp_filters[] = { { "Samples (WAV, IFF, RAW)", "wav;iff;8svx;raw;smp" }, { "All files", "*" } };
 
-void app_request_load(void) { if (!app_ask_discard()) return; SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_LOAD, window, song_filters, 2, NULL, false); }
+static int after_save;                  /* DISCARD_*: what to do once the save dialog has saved the song */
+void app_request_load(void) { if (!app_ask_discard(DISCARD_LOAD, NULL)) return; SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_LOAD, window, song_filters, 2, NULL, false); }
 void app_request_save(int ask)
 {
+    after_save = 0;                     /* a save of its own: nothing waits for it (a cancelled question's is forgotten) */
     if (!ask && app.filename[0]) {
         size_t n = strlen(app.filename);
         if (n > 5 && !SDL_strcasecmp(app.filename + n - 5, ".ilmd")) { app_save_song(app.filename); return; }
@@ -528,6 +541,8 @@ void app_request_patch(int save)
     if (save) SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_SAVE, window, patch_filters, 1, NULL);
     else SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_PATCH_LOAD, window, patch_filters, 2, NULL, false);
 }
+static const SDL_DialogFileFilter wsg_filters[] = { { "MAME ROM zip, sound PROM", "zip;bin;1m;1d;3m;3l;7n" }, { "All files", "*" } };
+void app_request_wsg_rom(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_WSG_ROM, window, wsg_filters, 2, NULL, false); }
 static const SDL_DialogFileFilter vgm_filter[] = { { "VGM", "vgm" } };
 void app_request_vgm_save(void) { SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_VGM_SAVE, window, vgm_filter, 1, NULL); }
 void app_request_sample(void) { SDL_ShowOpenFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAMPLE, window, smp_filters, 2, NULL, false); }
@@ -674,6 +689,8 @@ static void save_sample(const char *path)
     app_status(ok ? "Saved sample %s" : "Cannot save %s", p);
 }
 
+static void go_on_after_save(int saved);
+
 static void handle_requests(void)
 {
     int k;
@@ -693,12 +710,13 @@ static void handle_requests(void)
     }
     switch (k) {
     case REQ_LOAD: app_load_song(p); break;
-    case REQ_SAVE: app_save_song(p); break;
+    case REQ_SAVE: go_on_after_save(app_save_song(p)); break;
     case REQ_EXPORT: export_mod(p); break;
     case REQ_SAMPLE: load_sample(p); break;
     case REQ_SAMPLE_SAVE: save_sample(p); break;
     case REQ_PATCH_LOAD: chiplab_load_patch(p); break;
     case REQ_PATCH_SAVE: chiplab_save_patch(p); break;
+    case REQ_WSG_ROM: chiplab_wsg_import(p); break;
     case REQ_VGM_SAVE: vgmed_save_file(p); break;
     case REQ_VGM_LOCATE: vgm_located(p); break;
     case REQ_ASSIST: assist_save_mod(p); break;
@@ -751,9 +769,39 @@ int ui_choice(const char *msg, const char *const *labels, int n)
 }
 
 /* New, Load and Quit: a modified song is not lost without asking (as on the Amiga) */
-int app_ask_discard(void)
+static char after_path[1024];
+
+int app_ask_discard(int then, const char *path)
 {
-    return !app.modified || getenv("ILA_SNAPSHOT") || ui_confirm("The song has been modified.\nDiscard changes?");
+    static const char *const b[4] = { "Save", "Save as...", "Don't save", "Cancel" };
+    int c;
+    if (!app.modified || getenv("ILA_SNAPSHOT")) return 1;
+    c = ui_choice("This song has been modified and has not been saved since.\nDo you want to save it?", b, 4);
+    if (c == 2) return 1;
+    if (c < 0) return 0;
+    if (c == 0 && app.filename[0]) {
+        size_t n = strlen(app.filename);
+        if (n > 5 && !SDL_strcasecmp(app.filename + n - 5, ".ilmd")) return app_save_song(app.filename);
+    }
+    after_save = then;                  /* a name is needed: the dialog saves, then it goes on */
+    snprintf(after_path, sizeof after_path, "%s", path ? path : "");
+    SDL_ShowSaveFileDialog(dialog_cb, (void *)(intptr_t)REQ_SAVE, window, ilmd_filter, 1, NULL);
+    return 0;
+}
+
+/* the song saved from that question: what it was asked for */
+static void go_on_after_save(int saved)
+{
+    int then = after_save;
+    after_save = 0;
+    if (!saved) return;
+    switch (then) {
+    case DISCARD_NEW: app_new_song(); break;
+    case DISCARD_QUIT: app.quit = 1; break;
+    case DISCARD_LOAD: app_request_load(); break;
+    case DISCARD_DROP: app_load_song(after_path); break;
+    default: break;
+    }
 }
 
 /* ---------------- settings ---------------- */
@@ -777,8 +825,15 @@ static void prefs_load(void)
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
         if (!strncmp(line, "font=", 5)) app.font = atoi(line + 5);
         else if (!strncmp(line, "zoom=", 5)) app.zoom = atoi(line + 5);
+        else if (!strncmp(line, "window=", 7)) {
+            int x, y, w, h, st;
+            if (sscanf(line + 7, "%d,%d,%d,%d,%d", &x, &y, &w, &h, &st) == 5 && w >= 320 && h >= 200 && w <= 16384 && h <= 16384) {
+                app.win_x = x; app.win_y = y; app.win_w = w; app.win_h = h; app.win_state = st >= 0 && st <= 2 ? st : 0;
+            }
+        }
         else if (!strncmp(line, "ext_columns=", 12)) app.ext_cols = atoi(line + 12);
         else if (!strncmp(line, "follow=", 7)) app.follow = atoi(line + 7);
+        else if (!strncmp(line, "keys_synth=", 11)) app.player.keys_synth = (uint8_t)(atoi(line + 11) != 0);
         else if (!strncmp(line, "interp=", 7)) app.interp = atoi(line + 7);
         else if (!strncmp(line, "midi_in=", 8)) app.midi_in_active = atoi(line + 8);
         else if (!strncmp(line, "midi_read_volume=", 17)) app.midi_read_vol = atoi(line + 17);
@@ -813,8 +868,16 @@ static void prefs_save(void)
     if (!f) return;
     fprintf(f, "# IlaMED desktop settings\nfont=%d\nzoom=%d\next_columns=%d\nfollow=%d\ninterp=%d\n",
             app.font, app.zoom, app.ext_cols, app.follow, app.interp);
+    fprintf(f, "keys_synth=%d\n", app.player.keys_synth);
     fprintf(f, "midi_in=%d\nmidi_read_volume=%d\nmidi_read_keyups=%d\nmidi_thru=%d\nmidi_kill_cc=%d\nmidi_in_channel=%d\n",
             app.midi_in_active, app.midi_read_vol, app.midi_read_keyups, app.midi_thru, app.midi_kill_cc, app.midi_in_ch);
+    if (window) {           /* the program's own window: where it is, its size (the one it has when not maximized) */
+        SDL_WindowFlags fl = SDL_GetWindowFlags(window);
+        int x = app.win_x, y = app.win_y, w = app.win_w, h = app.win_h, st = fl & SDL_WINDOW_FULLSCREEN ? 2 : fl & SDL_WINDOW_MAXIMIZED ? 1 : 0;
+        if (!st && !(fl & SDL_WINDOW_MINIMIZED)) { SDL_GetWindowPosition(window, &x, &y); SDL_GetWindowSize(window, &w, &h); app.win_x = x; app.win_y = y; app.win_w = w; app.win_h = h; }
+        if (w < 320 || h < 200) { SDL_GetWindowSize(window, &w, &h); if (st) { x = SDL_WINDOWPOS_CENTERED; y = SDL_WINDOWPOS_CENTERED; } }
+        if (w >= 320 && h >= 200) fprintf(f, "window=%d,%d,%d,%d,%d\n", x, y, w, h, st);
+    }
     win_save_layout(f);
     fclose(f);
 }
@@ -847,7 +910,7 @@ static void main_draw(DWin *w, Rect r)
 #define NEXT(cw) x += (cw) * fw + 8 + gap
 
     x = r.x + 4; y = r.y + 4;
-    if (ui_button(BTN(6), "New") && app_ask_discard()) app_new_song();
+    if (ui_button(BTN(6), "New") && app_ask_discard(DISCARD_NEW, NULL)) app_new_song();
     NEXT(6);
     if (ui_button(BTN(6), "Load")) app_request_load();
     NEXT(6);
@@ -861,21 +924,32 @@ static void main_draw(DWin *w, Rect r)
     NEXT(8);
 
     x = r.x + 4; y += bh + gap;
-    if (ui_button(BTN(9), "Play Song")) app_play(PLAY_SONG);
-    NEXT(9);
-    if (ui_button(BTN(10), "Play Block")) app_play(PLAY_BLOCK);
-    NEXT(10);
-    if (ui_button(BTN(5), "Cont")) app_continue();
-    NEXT(5);
-    if (ui_button(BTN(5), "Stop")) app_stop();
-    NEXT(5);
-    app.edit_mode = ui_toggle(BTN(5), "Edit", app.edit_mode);
-    NEXT(5);
-    app.follow = ui_toggle(BTN(7), "Follow", app.follow);
-    NEXT(7);
-    app.ext_cols = ui_toggle(BTN(9), "Ext cols", app.ext_cols);
-    if (app.cur_col >= tracker_ncols()) app.cur_col = 0;
-    NEXT(9);
+    {   /* the transport, a quarter larger than the other buttons: seen at once */
+        int tb = bh * 5 / 4, ty = y;
+#define TBTN(cw) ((Rect){ x, ty, ((cw) * fw + 8) * 5 / 4, tb })
+#define TNEXT(cw) x += ((cw) * fw + 8) * 5 / 4 + gap
+        if (ui_button(TBTN(9), "Play Song")) app_play(PLAY_SONG);
+        TNEXT(9);
+        if (ui_button(TBTN(9), "Cont Song")) app_continue();
+        TNEXT(9);
+        if (ui_button(TBTN(5), "Stop")) app_stop();
+        TNEXT(5);
+        if (ui_button(TBTN(10), "Play Block")) app_play(PLAY_BLOCK);
+        TNEXT(10);
+        if (ui_button(TBTN(10), "Cont Block")) app_continue_block();
+        TNEXT(10);
+#undef TBTN
+#undef TNEXT
+        y += (tb - bh) / 2;
+        app.edit_mode = ui_toggle(BTN(5), "Edit", app.edit_mode);
+        NEXT(5);
+        app.follow = ui_toggle(BTN(7), "Follow", app.follow);
+        NEXT(7);
+        app.ext_cols = ui_toggle(BTN(9), "Ext cols", app.ext_cols);
+        if (app.cur_col >= tracker_ncols()) app.cur_col = 0;
+        NEXT(9);
+        y = ty + tb - bh;
+    }
 
     /* song / block parameters */
     x = r.x + 4; y += bh + gap * 2;
@@ -1172,9 +1246,9 @@ static int global_key(const SDL_KeyboardEvent *e)
     switch (e->scancode) {
     case SDL_SCANCODE_O: app_request_load(); return 1;
     case SDL_SCANCODE_S: app_request_save(shift); return 1;
-    case SDL_SCANCODE_N: if (app_ask_discard()) app_new_song(); return 1;
+    case SDL_SCANCODE_N: if (app_ask_discard(DISCARD_NEW, NULL)) app_new_song(); return 1;
     case SDL_SCANCODE_E: win_open(&win_export); return 1;
-    case SDL_SCANCODE_Q: if (app_ask_discard()) app.quit = 1; return 1;
+    case SDL_SCANCODE_Q: if (app_ask_discard(DISCARD_QUIT, NULL)) app.quit = 1; return 1;
     case SDL_SCANCODE_1: win_toggle(&win_main); return 1;
     case SDL_SCANCODE_2: win_toggle(&win_tracker); return 1;
     case SDL_SCANCODE_3: win_toggle(&win_instr); return 1;
@@ -1251,6 +1325,8 @@ static void frame(void)
     menu_mouse();            /* the menus take the mouse before the windows see it */
     win_mouse();
     win_draw_all();
+    /* a right click nobody took stops the notes of the keys and the audition (the song plays on: Stop for it) */
+    if (ui_in.rpressed && !ui_in.consumed) { app_lock(); player_jam_silence(&app.player); app_unlock(); }
     menu_draw();
     present();
     ui_in.pressed = ui_in.released = ui_in.rpressed = 0;
@@ -1280,9 +1356,17 @@ int main(int argc, char **argv)
     app.mix.interp = app.interp;
     player_init(&app.player, app.song, &app.mix);
 
-    if (!SDL_CreateWindowAndRenderer("IlaMED", 1280, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)) {
+    if (!SDL_CreateWindowAndRenderer("IlaMED", app.win_w ? app.win_w : 1280, app.win_h ? app.win_h : 800,
+                                     SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (app.win_state == 1 ? SDL_WINDOW_MAXIMIZED : 0),
+                                     &window, &renderer)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return 1;
+    }
+    if (app.win_w) {        /* where it was at the last exit, if that place is still on a screen */
+        SDL_Point c = { app.win_x + app.win_w / 2, app.win_y + 20 };
+        if (SDL_GetDisplayForPoint(&c)) SDL_SetWindowPosition(window, app.win_x, app.win_y);
+        if (app.win_state == 2) SDL_SetWindowFullscreen(window, 1);
+        SDL_SyncWindow(window);     /* the size it really has, before the windows inside are placed */
     }
     SDL_SetRenderVSync(renderer, 1);
     {
@@ -1304,6 +1388,7 @@ int main(int argc, char **argv)
     win_register(&win_v2s);
     win_register(&win_assist);
     win_register(&win_compact);
+    win_register(&win_finetune);
     win_register(&win_plugins);
     prefs_load_layout();
     if (!win_main.open) win_open(&win_main);
@@ -1348,7 +1433,14 @@ int main(int argc, char **argv)
         int got = SDL_WaitEventTimeout(&ev, 15);
         while (got) {
             switch (ev.type) {
-            case SDL_EVENT_QUIT: if (app_ask_discard()) app.quit = 1; break;
+            case SDL_EVENT_QUIT: if (app_ask_discard(DISCARD_QUIT, NULL)) app.quit = 1; break;
+            case SDL_EVENT_WINDOW_MOVED: case SDL_EVENT_WINDOW_RESIZED:
+                /* the place and size it has when neither maximized nor full screen: the ones saved */
+                if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+                    SDL_GetWindowPosition(window, &app.win_x, &app.win_y);
+                    SDL_GetWindowSize(window, &app.win_w, &app.win_h);
+                }
+                break;
             case SDL_EVENT_MOUSE_MOTION:
                 ui_in.mx = (int)(ev.motion.x * SDL_GetWindowPixelDensity(window) / app.zoom);
                 ui_in.my = (int)(ev.motion.y * SDL_GetWindowPixelDensity(window) / app.zoom);
@@ -1386,7 +1478,7 @@ int main(int argc, char **argv)
                     size_t n = strlen(ev.drop.data);
                     int vgm = n > 4 && (!SDL_strcasecmp(ev.drop.data + n - 4, ".vgm") || !SDL_strcasecmp(ev.drop.data + n - 4, ".vgz") ||
                                         !SDL_strcasecmp(ev.drop.data + n - 4, ".sid"));
-                    if (vgm || app_ask_discard()) app_load_song(ev.drop.data);
+                    if (vgm || app_ask_discard(DISCARD_DROP, ev.drop.data)) app_load_song(ev.drop.data);
                 }
                 break;
             }

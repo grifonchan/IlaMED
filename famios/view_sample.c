@@ -1,6 +1,8 @@
 /* IlaMED for FamiOS - the Sample Editor, as a view (the AmigaOS version's window): the current instrument's waveform
  * with zoom and scroll, a range chosen with the mouse (Shift extends), and the edits of core/sampleops.c: cut, copy,
- * paste, delete, crop, reverse, normalize, fades, silence, DC offset, gain, resample, 8 bits, the loop.
+ * paste, delete, crop, reverse, normalize, fades, silence, DC offset, gain, resample, 8 bits, the loop. Play with Loop
+ * play goes on over and over (core player_audition), as in Audacity: the loop's markers dragged on the wave, Find loop
+ * or the loop's values are heard at once (wave.c).
  *
  * Every edit is a step of the program's own Undo (Ctrl+Z): before the frames change the instrument gets frames of
  * its own (history_own_sample) and afterwards the step is recorded (history_changed, CHANGED_SAMPLE).
@@ -17,41 +19,38 @@
 #include "sampleops.h"
 
 enum {
-    B_PLAY, B_PLAY_RANGE, B_STOP, B_CUT, B_COPY, B_PASTE, B_DELETE, B_CROP, B_REVERSE, B_NORMALIZE, B_FADE_IN, B_FADE_OUT,
-    B_SILENCE, B_DC, B_LOOP_RANGE, B_LOOP_OFF, B_GAIN, B_RESAMPLE, B_TO_8BIT, B_ZOOM_ALL, B_ZOOM_RANGE, B_ZOOM_IN,
+    B_PLAY, B_LOOP_PLAY, B_PLAY_RANGE, B_STOP, B_CUT, B_COPY, B_PASTE, B_DELETE, B_CROP, B_REVERSE, B_NORMALIZE, B_FADE_IN, B_FADE_OUT,
+    B_SILENCE, B_DC, B_LOOP_RANGE, B_LOOP_OFF, B_FIND_LOOP, B_LOOP_SET, B_GAIN, B_RESAMPLE, B_TO_8BIT, B_ZOOM_ALL, B_ZOOM_RANGE, B_ZOOM_IN,
     B_ZOOM_OUT, B_PREV, B_NEXT, BUTTON_KINDS
 };
 static const char *const labels[BUTTON_KINDS] = {
-    "Play", "Play range", "Stop", "Cut", "Copy", "Paste", "Delete", "Crop", "Reverse", "Normalize", "Fade in", "Fade out",
-    "Silence", "DC fix", "Loop = range", "Loop off", "Gain...", "Resample...", "To 8 bits", "Zoom all", "Zoom range",
-    "Zoom in", "Zoom out", "Instr -", "Instr +"};
+    "Play", "Loop play", "Play range", "Stop", "Cut", "Copy", "Paste", "Delete", "Crop", "Reverse", "Normalize", "Fade in", "Fade out",
+    "Silence", "DC fix", "Loop = range", "Loop off", "Find loop", "Loop...", "Gain...", "Resample...", "To 8 bits", "Zoom all", "Zoom range",
+    "Zoom +", "Zoom -", "Instr -", "Instr +"};
 static const char *const tips[BUTTON_KINDS] = {
-    "Hear the whole sample", "Hear the range, once", "Stop the sound", "Cut the range into the clipboard (the whole sample when no range)",
+    "Hear the whole sample", "Play goes on over and over: its loop, or the whole sample without one", "Hear the range, once", "Stop the sound", "Cut the range into the clipboard (the whole sample when no range)",
     "Copy the range into the clipboard", "Put the clipboard at the range's start, or where the click was",
     "Delete the range", "Keep only the range", "Reverse the range", "The range's peak to full scale", "Fade the range in",
     "Fade the range out", "Make the range silent", "Take the range's DC offset away", "The range is the loop",
-    "No loop", "Change the range's volume, 0 to 400 %", "Change the sample rate (the pitch stays)",
-    "Reduce to 8 bits, dithered", "Show the whole sample", "Show the range", "Zoom in", "Zoom out",
+    "No loop", "Look for a loop that joins without a click", "The loop's start and length, in frames", "Change the range's volume, 0 to 400 %", "Change the sample rate (the pitch stays)",
+    "Reduce to 8 bits, dithered", "Show the whole sample", "Show the range", "Zoom in (also the wheel, at the pointer)", "Zoom out",
     "The previous instrument", "The next instrument"};
 enum { BUTTONS_MOST = BUTTON_KINDS };
 static LONG b_left[BUTTONS_MOST], b_right[BUTTONS_MOST], b_top[BUTTONS_MOST];
 static LONG buttons_tall, wave_top, wave_bottom, bar_top, info_top;
 
-static ULONG sa, sb, anchor, vs, vlen;        /* the range's ends, the view's first frame and frames */
-static int dragging, last_instr = -1;
+static ULONG sa, sb, anchor;                  /* the range's ends */
+static ULONG grab_start, grab_len;            /* the loop when its marker was taken */
+static struct WaveView wv;                    /* the frames shown, the wave's place, a marker held */
+static int dragging, loop_play, last_instr = -1;      /* dragging: 1 a range, 2 a loop marker */
 static SmpClip clip;
 static LONG gain_pc = 150, new_rate = 22050;
 static struct Offscreen back;
-static struct ScrollBar bar;
 
 static Instrument *instr(void) { return &app.song->instr[app.cur_instr]; }
 static Sample *smp(void) { return &instr()->smp; }
 
-static void view_all(void)
-{
-    vs = 0;
-    vlen = smp()->length ? smp()->length : 1;
-}
+static void view_all(void) { wave_all(&wv, smp()); }
 
 static void range(ULONG *a, ULONG *b)
 {
@@ -63,7 +62,7 @@ static void range(ULONG *a, ULONG *b)
 static int begin_edit(void)
 {
     Instrument *const in = instr();
-    if (!in->smp.data && !clip.len) return 0;
+    if (!in->smp.data && !clip.len) { say("This instrument has no sample to edit."); return 0; }
     if (playing()) play_stop();
     if (!history_own_sample(app.cur_instr)) { say("There is not enough memory for this edit."); return 0; }
     audio_lock();
@@ -83,7 +82,7 @@ static void end_edit(int ok, const char *what)
     } else say2(what, ": nothing to do.");
     if (sa > smp()->length) sa = smp()->length;
     if (sb > smp()->length) sb = smp()->length;
-    if (vs + vlen > smp()->length) view_all();
+    if (wv.vs + wv.vlen > smp()->length) view_all();
     draw_info();
     draw_view();
 }
@@ -92,11 +91,19 @@ static void preview(int part)
 {
     Sample *const s = smp();
     ULONG a, b;
-    if (!s->data || !s->length) return;
+    if (!s->data || !s->length) { say("This instrument has no sample to play."); return; }
+    if (!part) {                            /* the whole sample: as it plays in the song, or over and over */
+        audio_lock();
+        mixer_stop(&app.mix, MIX_JAM);
+        player_audition(&app.player, instr(), 0, loop_play);
+        audio_unlock();
+        wave_cursor(&wv, instr());
+        return;
+    }
     range(&a, &b);
-    if (!part) a = 0, b = s->length;
     audio_lock();
-    mixer_play(&app.mix, MIX_JAM, s->data + a, b - a, part ? 0 : s->loop_start, part ? 0 : s->loop_len, 0);
+    player_audition_off(&app.player);
+    mixer_play(&app.mix, MIX_JAM, s->data + a, b - a, 0, 0, 0);
     mixer_set_rate(&app.mix, MIX_JAM, (unsigned long long)s->base_rate << 16);
     mixer_set_vol(&app.mix, MIX_JAM, 64, 0);
     audio_unlock();
@@ -143,11 +150,33 @@ static void resample_asked(void)
 
 static void set_loop(ULONG start, ULONG len)
 {
+    const ULONG frames = smp()->length;
+    if (start >= frames) start = 0, len = 0;
+    if (start + len > frames) len = frames - start;
     audio_lock();
     smp()->loop_start = start, smp()->loop_len = len;
+    audition_loop(instr(), loop_play);      /* the sound playing follows it */
     audio_unlock();
     history_changed(CHANGED_INSTRUMENT, app.cur_instr);
     draw_view();
+}
+
+static void draw_wave(void);
+static void draw_info_line(void);
+
+/* a loop point set by a click: heard at once, an Undo step */
+static void loop_point(int which, ULONG frame)
+{
+    if (!wave_loop_point(instr(), which, frame, loop_play)) return;
+    history_changed(CHANGED_INSTRUMENT, app.cur_instr);
+    draw_wave();
+    draw_info_line();
+}
+
+static void loop_asked(void)
+{
+    ULONG start, len;
+    if (loop_values_asked(smp(), &start, &len)) set_loop(start, len);
 }
 
 static void act_button(int kind)
@@ -158,11 +187,22 @@ static void act_button(int kind)
     range(&a, &b);
     switch (kind) {
     case B_PLAY: preview(0); return;
+    case B_LOOP_PLAY:
+        loop_play = !loop_play;
+        audio_lock();
+        audition_loop(instr(), loop_play);
+        audio_unlock();
+        say(loop_play ? "Loop play: Play goes on over and over." : "Loop play off: Play sounds as in the song.");
+        break;
     case B_PLAY_RANGE: preview(1); return;
-    case B_STOP: audio_lock(); mixer_stop(&app.mix, MIX_JAM); audio_unlock(); return;
+    case B_STOP:
+        preview_stop();                     /* the keys' notes and the audition */
+        wave_cursor(&wv, instr());
+        return;
     case B_CUT: if (begin_edit()) { ok = smp_cut(smp(), a, b, &clip); sa = sb = a; end_edit(ok, "Cut"); } return;
     case B_COPY:
         if (smp_copy(s, a, b, &clip)) say2("Copied: ", "the range is in the clipboard.");
+        else say("Nothing to copy.");
         return;
     case B_PASTE:
         if (!clip.len) { say("The clipboard is empty."); return; }
@@ -189,21 +229,25 @@ static void act_button(int kind)
         else set_loop(a, b - a);
         return;
     case B_LOOP_OFF: set_loop(s->loop_start, 0); return;
+    case B_FIND_LOOP: {
+        static char words[SAY_BYTES];
+        uint32_t ls, ll;
+        if (!smp_find_loop(s, &ls, &ll)) { say("No loop found: the sound is too short or silent."); return; }
+        set_loop(ls, ll);
+        add_number(add_text(add_number(add_text(words, "Loop found: from "), ls), ", frames: "), ll);
+        say(words);
+        return;
+    }
+    case B_LOOP_SET: loop_asked(); return;
     case B_GAIN: gain_asked(a, b); return;
     case B_RESAMPLE: resample_asked(); return;
     case B_TO_8BIT: if (begin_edit()) end_edit(smp_to_8bit(smp(), 1), "Reduced to 8 bits (dithered)"); return;
     case B_ZOOM_ALL: view_all(); break;
-    case B_ZOOM_RANGE: if (sa != sb) { vs = a; vlen = b - a; } break;
-    case B_ZOOM_IN: case B_ZOOM_OUT: {
-        ULONG nl = kind == B_ZOOM_IN ? vlen / 2 : vlen * 2;
-        const ULONG centre = vs + vlen / 2;
-        if (nl < 32) nl = 32;
-        if (s->length && nl > s->length) nl = s->length;
-        vs = centre > nl / 2 ? centre - nl / 2 : 0;
-        vlen = nl;
-        if (s->length && vs + vlen > s->length) vs = s->length - vlen;
+    case B_ZOOM_RANGE:
+        if (sa == sb) { say("Choose a range first."); return; }
+        wv.vs = a, wv.vlen = b - a;
         break;
-    }
+    case B_ZOOM_IN: case B_ZOOM_OUT: wave_zoom(&wv, s, kind == B_ZOOM_IN, -1); break;
     case B_PREV: choose_instrument(app.cur_instr - 1); return;
     case B_NEXT: choose_instrument(app.cur_instr + 1); return;
     }
@@ -226,6 +270,7 @@ static void layout(void)
     info_top = app.bottom - ui_tall(22) + 1;
     bar_top = info_top - ui_tall(14) - ui_gap(2);
     wave_bottom = bar_top - ui_gap(3);
+    wv.left = app.left, wv.right = app.right, wv.top = wave_top, wv.bottom = wave_bottom;
 }
 
 void sample_place(void)
@@ -234,80 +279,14 @@ void sample_place(void)
     layout();
 }
 
-static LONG column_of(ULONG frame, LONG wide)
-{
-    if (frame <= vs) return 0;
-    return (LONG)((unsigned long long)(frame - vs) * wide / (vlen ? vlen : 1));
-}
-
-static ULONG frame_of_x(LONG x)
-{
-    const LONG wide = app.right - app.left + 1;
-    long long f;
-    if (x < app.left) x = app.left;
-    if (x > app.right) x = app.right;
-    f = (long long)vs + (long long)(x - app.left) * vlen / (wide ? wide : 1);
-    if (f > (long long)smp()->length) f = smp()->length;
-    return (ULONG)f;
-}
+static ULONG frame_of_x(LONG x) { return wave_frame(&wv, smp(), x); }
 
 static void draw_wave(void)
 {
-    const Sample *const s = smp();
-    const LONG left = app.left, right = app.right, top = wave_top, bottom = wave_bottom;
-    const LONG wide = right - left + 1, mid = (top + bottom) / 2, half = (bottom - top) / 2 - 1;
-    const int off = offscreen_fit(&back, app.window, right + 1, bottom + 1);
-    struct RastPort *const rp = off ? offscreen_port(&back) : app.rp;
-    ULONG a = sa < sb ? sa : sb, b = sa < sb ? sb : sa;
-    LONG i, prev = mid;
-    if (bottom - top < 16 || wide < 16) return;
-    draw_fill(rp, left, top, right, bottom, pen_shade);
-    if (a != b) {
-        LONG x0 = left + column_of(a, wide), x1 = left + column_of(b, wide);
-        if (x1 > right) x1 = right;
-        if (x1 >= x0) draw_fill(rp, x0, top, x1, bottom, pen_line);
-    }
-    draw_rule(rp, left, mid, right, mid, pen_dim);
-    if (s->data && s->length) {
-        for (i = 0; i < wide; ++i) {
-            ULONG f0 = vs + (ULONG)((unsigned long long)vlen * i / wide), f1 = vs + (ULONG)((unsigned long long)vlen * (i + 1) / wide), k, step;
-            LONG low = 32767, high = -32768, y0, y1;
-            if (f1 <= f0) f1 = f0 + 1;
-            if (f0 >= s->length) break;
-            if (f1 > s->length) f1 = s->length;
-            step = f1 - f0 > 256 ? (f1 - f0) / 256 : 1;
-            for (k = f0; k < f1; k += step) {
-                const LONG v = s->data[k];
-                if (v < low) low = v;
-                if (v > high) high = v;
-            }
-            y0 = mid - high * half / 32768, y1 = mid - low * half / 32768;
-            if (i) { if (prev < y0) y0 = prev; if (prev > y1) y1 = prev; }
-            prev = mid - s->data[f1 - 1] * half / 32768;
-            draw_rule(rp, left + i, y0, left + i, y1, pen_accent);
-        }
-        if (s->loop_len) {
-            const LONG lx = left + column_of(s->loop_start, wide), rx = left + column_of(s->loop_start + s->loop_len, wide) - 1;
-            if (lx >= left && lx <= right) draw_rule(rp, lx, top, lx, bottom, theme_warning());
-            if (rx >= left && rx <= right) draw_rule(rp, rx, top, rx, bottom, theme_warning());
-        }
-    } else {
-        if (rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
-        SetDrMd(rp, JAM1);
-        draw_text(rp, "No sample: load one into this instrument (File > Load a sample...), or paste.", left + ui_gap(8), top, bottom - top + 1,
-                  wide - ui_gap(16), pen_dim);
-    }
-    if (off) offscreen_show(&back, app.window, left, top, right, bottom);
+    wave_draw(&wv, &back, instr(), sa, sb, "No sample: load one into this instrument (File > Load a sample...), or paste.");
 }
 
-static void draw_bar(void)
-{
-    const Sample *const s = smp();
-    bar.left = app.left, bar.right = app.right, bar.top = bar_top, bar.bottom = bar_top + ui_tall(14) - 1, bar.down = 0;
-    bar.total = s->length ? s->length : 1, bar.shown = vlen > bar.total ? bar.total : vlen, bar.first = vs;
-    draw_fill(app.rp, bar.left, bar.top, bar.right, bar.bottom, pen_back);
-    scrollbar_draw(app.rp, &bar);
-}
+static void draw_bar(void) { wave_bar_draw(&wv, smp(), bar_top, bar_top + ui_tall(14) - 1); }
 
 static void draw_info_line(void)
 {
@@ -337,13 +316,14 @@ void sample_draw(void)
     if (!app.window || app.view != VIEW_SAMPLE) return;
     layout();
     if (app.cur_instr != last_instr) { last_instr = app.cur_instr; sa = sb = 0; view_all(); }
-    if (vlen == 0 || vs + vlen > (smp()->length ? smp()->length : 1)) view_all();
+    if (wv.vlen == 0 || wv.vs + wv.vlen > (smp()->length ? smp()->length : 1)) view_all();
     draw_fill(app.rp, app.left, app.top, app.right, wave_top - 1, pen_back);
     for (i = 0; i < BUTTON_KINDS; ++i) {
         int style = TOOL_PLAIN;
         if (i == B_PASTE && !clip.len) style = TOOL_OFF;
         if (i >= B_CUT && i <= B_DC && i != B_COPY && i != B_PASTE && !(smp()->data && smp()->length)) style = TOOL_OFF;
-        if ((i == B_PLAY || i == B_PLAY_RANGE) && !(smp()->data && smp()->length)) style = TOOL_OFF;
+        if ((i == B_PLAY || i == B_PLAY_RANGE || i == B_FIND_LOOP || i == B_LOOP_SET) && !(smp()->data && smp()->length)) style = TOOL_OFF;
+        if (i == B_LOOP_PLAY && loop_play) style = TOOL_STRONG;
         if (b_right[i] <= app.right + 1)
             tool_button(app.rp, labels[i], b_left[i], b_top[i], b_right[i] - b_left[i] + 1, buttons_tall, ui_gap(8), style);
     }
@@ -365,11 +345,16 @@ int sample_press(LONG x, LONG y, UWORD qualifier)
         return 1;
     }
     if (y >= bar_top && y < info_top) {
-        if (scrollbar_hit(&bar, x, y) && scrollbar_press(&bar, x, y)) {
-            vs = bar.first;
-            if (vs + vlen > smp()->length) vs = smp()->length - vlen;
-            draw_view();
-        }
+        if (wave_bar_press(&wv, smp(), x, y)) { draw_wave(); draw_bar(); }
+        return 1;
+    }
+    if (y <= wave_bottom && smp()->length && (qualifier & IEQUALIFIER_CONTROL)) {     /* Ctrl + click: the loop's start */
+        loop_point(0, frame_of_x(x));
+        return 1;
+    }
+    if (y <= wave_bottom && wave_grab(&wv, smp(), x, y)) {      /* a loop marker: dragged, the sound follows */
+        grab_start = smp()->loop_start, grab_len = smp()->loop_len;
+        dragging = 2;
         return 1;
     }
     if (y <= wave_bottom && smp()->length) {
@@ -385,13 +370,19 @@ int sample_press(LONG x, LONG y, UWORD qualifier)
 
 void sample_move(LONG x, LONG y)
 {
-    if (bar.dragging) {
-        if (scrollbar_drag(&bar, x, y)) {
-            vs = bar.first;
-            if (vs + vlen > smp()->length) vs = smp()->length - vlen;
-            draw_wave();
-            draw_bar();
-        }
+    if (wv.bar.dragging) {
+        if (wave_bar_drag(&wv, smp(), x, y)) { draw_wave(); draw_bar(); }
+        return;
+    }
+    if (dragging == 2) {
+        int moved;
+        audio_lock();
+        moved = wave_drag(&wv, smp(), x);
+        if (moved) audition_loop(instr(), loop_play);
+        audio_unlock();
+        if (!moved) return;
+        draw_wave();
+        draw_info_line();
         return;
     }
     if (!dragging) return;
@@ -402,16 +393,41 @@ void sample_move(LONG x, LONG y)
 
 void sample_release(void)
 {
+    if (dragging == 2 && (smp()->loop_start != grab_start || smp()->loop_len != grab_len))
+        history_changed(CHANGED_INSTRUMENT, app.cur_instr);     /* the drag is one step */
+    wv.drag = 0;
     dragging = 0;
-    scrollbar_release(&bar);
+    scrollbar_release(&wv.bar);
 }
 
-void sample_wheel(int down) { act_button(down ? B_ZOOM_OUT : B_ZOOM_IN); }
+void sample_wheel(int down)
+{
+    if (!smp()->length) return;
+    wave_zoom(&wv, smp(), !down, app.window ? app.window->MouseX : -1);
+    draw_wave();
+    draw_bar();
+}
+
+int sample_right_wanted(LONG x, LONG y) { return smp()->length && x >= wv.left && x <= wv.right && y >= wv.top && y <= wv.bottom; }
+
+void sample_right_press(LONG x, LONG y)
+{
+    if (sample_right_wanted(x, y)) loop_point(1, x >= wv.right ? wv.vs + wv.vlen : frame_of_x(x));
+}
 
 int sample_key(UWORD code, UWORD qualifier)
 {
-    (void)qualifier;
+    int r;
     if (code == RAW_DELETE) { act_button(B_DELETE); return 1; }
+    if ((r = wave_loop_key(instr(), code, qualifier, loop_play))) {
+        if (r == 2) {       /* a key held down is one Undo step */
+            if (qualifier & IEQUALIFIER_REPEAT) history_settle(CHANGED_INSTRUMENT, app.cur_instr);
+            else history_changed(CHANGED_INSTRUMENT, app.cur_instr);
+            draw_wave();
+            draw_info_line();
+        }
+        return 1;
+    }
     if (code == RAW_WHEEL_UP || code == RAW_WHEEL_DOWN) { sample_wheel(code == RAW_WHEEL_DOWN); return 1; }
     return 0;           /* the other keys play the instrument, as everywhere */
 }
@@ -421,9 +437,16 @@ const char *sample_tip(LONG x, LONG y)
     LONG i;
     for (i = 0; i < BUTTON_KINDS; ++i)
         if (y >= b_top[i] && y < b_top[i] + buttons_tall && x >= b_left[i] && x <= b_right[i]) return tips[i];
-    if (y >= wave_top && y <= wave_bottom) return "Drag to choose a range, Shift and click to extend it; the wheel zooms";
-    if (y >= bar_top && y < info_top) return "The part of the sample in view: drag to scroll";
+    if (y >= wave_top && y <= wave_bottom)
+        return "Drag: a range (Shift extends). Ctrl+click: loop start, right click: loop end, or drag the markers. Left/Right: start, Shift: end, Ctrl: zero crossing";
+    if (y >= bar_top && y < info_top) return "The part of the sample in view: drag to scroll; the wheel zooms";
     return NULL;
+}
+
+void sample_tick(ULONG seconds, ULONG micros)
+{
+    (void)seconds, (void)micros;
+    if (app.view == VIEW_SAMPLE) wave_cursor(&wv, instr());
 }
 
 void sample_end(void)

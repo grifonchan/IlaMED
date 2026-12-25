@@ -73,6 +73,7 @@ static void parse_line(IlaPrefs *p, char *line)
     else if (!strcmp(line, "mix_rate")) p->mix_rate = strtoul(v, NULL, 10);
     else if (!strcmp(line, "buffer_frames")) p->buffer_frames = (UWORD)strtoul(v, NULL, 10);
     else if (!strcmp(line, "audio_paula")) p->audio_paula = (BYTE)atoi(v);
+    else if (!strcmp(line, "keys_synth")) p->keys_synth = (BYTE)(atoi(v) != 0);
     else if (!strcmp(line, "ext_columns")) p->show_ext_cols = (BYTE)atoi(v);
     else if (!strcmp(line, "mix_interp")) p->mix_interp = (BYTE)atoi(v);
     else if (!strcmp(line, "audio_filter")) p->audio_filter = (BYTE)(atoi(v) < 0 ? -1 : atoi(v) != 0);
@@ -140,6 +141,7 @@ static void write_to(const IlaPrefs *p, const char *path)
     fprintf(f, "mix_rate=%lu\n", (unsigned long)p->mix_rate);
     fprintf(f, "buffer_frames=%u\n", p->buffer_frames);
     fprintf(f, "audio_paula=%d\n", p->audio_paula);
+    fprintf(f, "keys_synth=%d\n", p->keys_synth);
     fprintf(f, "ext_columns=%d\n", p->show_ext_cols);
     fprintf(f, "mix_interp=%d\n", p->mix_interp);
     fprintf(f, "audio_filter=%d\n", p->audio_filter);

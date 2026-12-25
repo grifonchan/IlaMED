@@ -314,6 +314,37 @@ int v2s_source_keep(Song *s, int vgm, int keep, const char *project_path)
     return v->data != NULL;
 }
 
+int v2s_take_instruments(Song *dst, Song *src, int keep, const char *project_path, int *left)
+{
+    int map[MAX_VSRC + 1];
+    int i, j = 1, n = 0, out = 0;
+    memset(map, 0, sizeof map);
+    for (i = 1; i <= MAX_INSTR; i++) {
+        Instrument *in = &src->instr[i];
+        if (in->type == INST_EMPTY) continue;
+        while (j <= MAX_INSTR && dst->instr[j].type != INST_EMPTY) j++;
+        if (j > MAX_INSTR) { out++; continue; }
+        if (in->src.vgm) {                     /* its VGM goes along, once for all the instruments from it */
+            const int sv = in->src.vgm;
+            if (sv <= src->nvsrc && !map[sv]) {
+                uint32_t size = 0;
+                uint8_t *b = v2s_source_load(src, sv, project_path, &size);
+                map[sv] = b ? v2s_source_add(dst, src->vsrc[sv - 1].path, b, size, keep) : -1;
+                if (map[sv] == 0) map[sv] = -1;
+                free(b);
+            }
+            in->src.vgm = sv <= src->nvsrc && map[sv] > 0 ? (uint8_t)map[sv] : 0;
+        }
+        instr_clear(&dst->instr[j]);
+        dst->instr[j] = *in;                    /* the data now belongs to dst */
+        memset(in, 0, sizeof *in);
+        instr_clear(in);
+        n++; j++;
+    }
+    if (left) *left = out;
+    return n;
+}
+
 int v2s_resample(Song *s, int ix, uint32_t rate, const uint8_t *vgm, uint32_t vgm_size, char *msg, int msglen)
 {
     Instrument *in;

@@ -701,6 +701,44 @@ static void convert(void)
     app_status("Converted: %s", rr.msg);
 }
 
+/* Instrument fine tune: the conversion made as Convert does, its VGM copied in it for now, and its instruments shown
+ * one by one (win_finetune.c) before anything goes into the song */
+static void finetune_open(void)
+{
+    V2SOptions o;
+    V2SReport rr;
+    Song *n;
+    int i, keep;
+    if (!loaded) return;
+    if (!picked()) { app_status("Choose at least one channel"); return; }
+    v2s_defaults(&o);
+    if (ab_only) vgmed_marks(&o.start, &o.end);
+    o.row_samples = row_of_field();
+    o.render_rate = (uint32_t)conv_rate;
+    o.quality = conv_quality;
+    o.src_vgm = 1;
+    o.use_pick = 1;
+    for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
+    n = song_new();
+    if (!n) return;
+    o.progress = progress;
+    if (!vgm_to_song(&vf, &o, n, &rr)) { song_free(n); app_status("Conversion failed: %s", rr.msg); return; }
+    keep = conv_keep_vgm || !src_data || src_edited || vgm_is_sid(src_data, src_size);
+    if (src_data && !src_edited) v2s_source_add(n, src_path, src_data, src_size, 1);
+    else {
+        uint32_t len = 0;
+        uint8_t *v = vgmed_serialise(&len);
+        if (v) { v2s_source_add(n, src_path, v, len, 1); free(v); }
+    }
+    song_check_sources(n);
+    {
+        uint32_t len = 0;
+        uint8_t *v = vgmed_serialise(&len);       /* the VGM stays in the project, as with Convert */
+        if (v) { free(n->vgm_data); n->vgm_data = v; n->vgm_size = len; }
+    }
+    finetune_begin(n, keep);
+}
+
 /* ---------------- assisted conversion: propose, let the user limit, convert and save a MOD ---------------- */
 static Song      *as_song;             /* the proposed (later the limited) conversion */
 static V2SOptions as_opts;
@@ -995,6 +1033,8 @@ static void v2s_draw(DWin *w, Rect r)
         if (ui_button(b, "Convert")) convert();
         b.x += b.w + gap * 2; b.w = 24 * fw;
         if (ui_button(b, "Assisted conversion")) assist_open();
+        b.x += b.w + gap * 2; b.w = 24 * fw;
+        if (ui_button(b, "Instrument fine tune")) finetune_open();
         b.x += b.w + gap * 2; b.w = 10 * fw;
         if (ui_button(b, "Compact...")) compact_open();
         b.x += b.w + gap * 2; b.w = 20 * fw;

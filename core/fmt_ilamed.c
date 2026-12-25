@@ -144,6 +144,11 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
             buf_be32(b, in->chip_rate);
             chunk_end(b, c);
         }
+        if (in->steps) {                     /* played in steps, no interpolation (after its INST) */
+            c = chunk_begin(b, "ISTP");
+            buf_u8(b, (uint8_t)i); buf_u8(b, 1);
+            chunk_end(b, c);
+        }
         if (in->wave_step) {                 /* a moving loop (after its INST) */
             c = chunk_begin(b, "IWAV");
             buf_u8(b, (uint8_t)i);
@@ -184,6 +189,11 @@ int ilmd_save_mem(const Song *s, IlaBuf *b)
     for (i = 0; i < s->nvsrc; i++) {             /* the VGM files the instruments came from */
         const VgmSource *v = &s->vsrc[i];
         uint16_t pl = (uint16_t)strlen(v->path);
+        int k, used = 0;
+        /* only those an instrument still comes from: a link nobody asked to keep (its instruments deleted, an
+         * Undo of their import) does not stay in the project. Its number stays free: the loader leaves it empty */
+        for (k = 1; k <= MAX_INSTR && !used; k++) used = s->instr[k].src.vgm == i + 1;
+        if (!used || !v->size) continue;
         /* the VGM of the VGM Editor (VGMD below) is not stored twice: the loader finds it there */
         const int copy = v->data && !(s->vgm_data && s->vgm_size == v->size && !memcmp(s->vgm_data, v->data, v->size));
         c = chunk_begin(b, "VSRC");
@@ -378,6 +388,8 @@ int ilmd_load_mem(Song *s, const uint8_t *d, uint32_t size, char *err, int errle
                 uint32_t r = rd_be32(p + 1);
                 s->instr[p[0]].chip_rate = r >= 4000 && r <= 96000 ? r : 0;
             }
+        } else if (!memcmp(id, "ISTP", 4)) {
+            if (len >= 2 && p[0] >= 1) s->instr[p[0]].steps = p[1] & 1;
         } else if (!memcmp(id, "IWAV", 4)) {
             if (len >= 8 && p[0] >= 1) {
                 Instrument *in = &s->instr[p[0]];

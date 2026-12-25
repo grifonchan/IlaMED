@@ -264,3 +264,28 @@ uint8_t *ila_zip_extract(const uint8_t *zip, uint32_t len, const char *name, uin
     }
     return NULL;
 }
+
+int ila_zip_entry(const uint8_t *zip, uint32_t len, int idx, char *name, int nlen, uint32_t *crc, uint32_t *size)
+{
+    uint32_t pos = 0;
+    while (pos + 30 <= len && rd_le32(zip + pos) == 0x04034b50) {
+        uint32_t flags = zip[pos + 6] | (zip[pos + 7] << 8);
+        uint32_t csize = rd_le32(zip + pos + 18);
+        uint32_t nl = zip[pos + 26] | (zip[pos + 27] << 8), xl = zip[pos + 28] | (zip[pos + 29] << 8);
+        uint32_t data = pos + 30 + nl + xl, i, b = 0;
+        if ((flags & 8) || data + csize > len) return 0;
+        if (!idx--) {
+            for (i = 0; i < nl; i++) if (zip[pos + 30 + i] == '/' || zip[pos + 30 + i] == '\\') b = i + 1;
+            if (nlen > 0) {
+                int k = 0;
+                for (i = b; i < nl && k < nlen - 1; i++) name[k++] = (char)zip[pos + 30 + i];
+                name[k] = 0;
+            }
+            *crc = rd_le32(zip + pos + 14);
+            *size = rd_le32(zip + pos + 22);
+            return 1;
+        }
+        pos = data + csize;
+    }
+    return 0;
+}

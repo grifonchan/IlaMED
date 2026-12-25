@@ -23,6 +23,7 @@ public:
     ChipRom rom[3];
     ChipRom ram;                 /* OPL4 */
     uint32_t ram_cap = 0;
+    bool adpcm_ram = false;      /* YM2608: the CPU can write its ADPCM memory */
     IlaYmIntf() { memset(rom, 0, sizeof(rom)); memset(&ram, 0, sizeof ram); }
     ~IlaYmIntf() { for (int i = 0; i < 3; i++) chiprom_free(&rom[i]); chiprom_free(&ram); }
     uint32_t ram_base() const { return rom[CHIPROM_MAIN].size > 0x200000 ? rom[CHIPROM_MAIN].size : 0x200000; }
@@ -57,6 +58,12 @@ public:
         uint32_t b = ram_base();
         uint8_t *p;
         if (type == ymfm::ACCESS_PCM && address >= b && (p = ram_at(address - b)) != NULL) *p = data;
+        /* YM2608: its ADPCM RAM written through the registers (port 1, 0x08), grown in 64 KB steps, up to 2 MB */
+        if (type == ymfm::ACCESS_ADPCM_B && adpcm_ram && address < 0x200000) {
+            ChipRom *r = &rom[CHIPROM_ADPCM_B];
+            if (address >= r->size) chiprom_write(r, (address | 0xFFFF) + 1, 0, NULL, 0);
+            if (address < r->size) r->data[address] = data;
+        }
     }
 };
 
@@ -140,14 +147,13 @@ void YmChip<ymfm::ym2608>::render(int16_t *out, uint32_t frames)
         *out++ = c16(o.data[1] + ssg);
     }
 }
-/* the rhythm voices play from a ROM inside the chip, which IlaMED does not have, and the ADPCM
- * channel is not supported: their key-on / control writes are dropped */
+/* the rhythm voices play from a ROM inside the chip (8 KB), which IlaMED does not have: their key-ons are dropped
+ * (an empty ROM would not be silent). The ADPCM voice plays from the RAM the VGM loads (block 0x81, or the registers) */
 template <>
 void YmChip<ymfm::ym2608>::write(int port, uint32_t reg, uint32_t val)
 {
     uint32_t base = port ? 2 : 0;
     if (!port && reg == 0x10) return;
-    if (port && reg == 0x00) return;
     chip.write(base + 0, (uint8_t)reg);
     chip.write(base + 1, (uint8_t)val);
 }
@@ -323,7 +329,7 @@ extern "C" void *ymfm_create(ChipType t, uint32_t clock, uint32_t *rate, const C
     case CHIP_COUNT + 2: { auto *c = new (std::nothrow) Opl3(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 3: { auto *c = new (std::nothrow) YmChip<ymfm::y8950>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_COUNT + 4: { auto *c = new (std::nothrow) Opl3Bank(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
-    case CHIP_COUNT + 1: { auto *c = new (std::nothrow) YmChip<ymfm::ym2608>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
+    case CHIP_COUNT + 1: { auto *c = new (std::nothrow) YmChip<ymfm::ym2608>(); if (c) { c->intf.adpcm_ram = true; c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2151: { auto *c = new (std::nothrow) YmChip<ymfm::ym2151>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2612: { auto *c = new (std::nothrow) YmChip<ymfm::ym2612>(); if (c) { c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }
     case CHIP_YM2203: { auto *c = new (std::nothrow) YmChip<ymfm::ym2203>(); if (c) { c->chip.set_fidelity(ymfm::OPN_FIDELITY_MIN); c->reset(); *rate = c->chip.sample_rate(clock); } b = c; break; }

@@ -25,7 +25,7 @@ enum {
 };
 
 /* ---------------- preferences ---------------- */
-#define MAX_WINPREFS 12
+#define MAX_WINPREFS 24          /* the program has 14 windows: with 12 the last was never remembered */
 typedef struct {
     char  id[16];
     WORD  l, t, w, h;
@@ -43,6 +43,7 @@ typedef struct {
     BYTE    show_ext_cols;  /* 2nd effect + volume column in the editor */
     BYTE    mix_interp;     /* mixer interpolation MIX_INTERP_* (default sinc) */
     BYTE    audio_filter;   /* Amiga low-pass (LED) filter: 1 on, 0 off, -1 leave as found */
+    BYTE    keys_synth;     /* Keys play like a synth: a note key let go stops its note (else it plays on until Stop) */
     /* MIDI menu (OctaMED's names) */
     BYTE    midi_in_active; /* Input Active: notes from MIDI in are played / entered */
     BYTE    midi_read_vol;  /* Read Volume: velocity entered as 0C */
@@ -83,6 +84,7 @@ struct IlaWin {
     struct Gadget   *glist;
     struct Menu     *menu;
     APTR             data;
+    BYTE             forget;         /* its place is not to be saved (its size gadget was off the screen) */
 };
 
 BOOL winmgr_open(IlaWin *w);
@@ -93,6 +95,11 @@ void winmgr_rebuild(IlaWin *w);          /* re-create gadgets (after resize) */
 void winmgr_update_all(void);
 IlaWin *winmgr_find(struct Window *win);
 void winmgr_close_all(BOOL remember_open);
+void winmgr_snap(IlaWin *w, UWORD qualifier);   /* moved or resized: against the others and the screen's edges (not with Shift) */
+void winmgr_fit(IlaWin *w);              /* Fit to screen: as large as the free room around it lets it be */
+void winmgr_fit_all(void);
+void winmgr_keep_start(void);            /* the places read from the prefs, for winmgr_check_out */
+BOOL winmgr_check_out(IlaWin *only);     /* size gadgets outside the screen: ask, and forget those places; FALSE = cancelled */
 
 /* ---------------- application state ---------------- */
 typedef struct {
@@ -137,7 +144,8 @@ extern struct Menu *app_menu;
 /* windows (defined in gui/ *.c) */
 void tracker_follow(void);      /* win_tracker.c: the play position moved, only what changed is drawn */
 void tracker_release(void);     /* win_tracker.c: frees what belongs to the screen, before it closes */
-extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_assist, win_compact, win_seq, win_mixer, win_sample, win_synth, win_midi;
+extern IlaWin win_main, win_tracker, win_instr, win_chiplab, win_vgm, win_v2s, win_assist, win_compact, win_seq, win_mixer, win_sample, win_synth, win_midi, win_finetune;
+void finetune_begin(Song *pending, int keep);   /* gui/win_finetune.c: a conversion's instruments, one by one */
 void mixer_win_vu(void);                     /* gui/win_mixer.c */
 
 /* plugins (plugins.c) */
@@ -172,6 +180,7 @@ void editor_midi_note(int note, int vol, BOOL on);   /* editor.c: a note from MI
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name);
 void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n);   /* the file the VGM came from */
 void vgmed_link_source(Song *n, int keep);    /* a conversion's samples linked to it (o.src_vgm was 1) */
+int  vgmed_link_copy(Song *n, int keep);      /* linked as a copy (fine tune): TRUE = the copy stays at Commit */
 void vgmed_song_changed(void);
 void vgmed_store_to_song(void);
 void vgmed_follow(void);
@@ -200,6 +209,7 @@ BOOL app_save_song(const char *path);
 void app_play(PlayMode mode);
 void app_stop(void);
 void app_continue(void);
+void app_continue_block(void);        /* the block in a loop from the cursor row (Cont Block) */
 void app_handle_key(struct IntuiMessage *m);   /* global OctaMED-style keys (editor.c) */
 void app_handle_menu(UWORD code);              /* main.c */
 void editor_key_up(UWORD code);                /* key release: stop jam */

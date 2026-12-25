@@ -17,17 +17,20 @@
 #define ROW_TALL ui_tall(28)
 #define ITEM_TALL ui_tall(24)
 #define STATUS_TALL ui_tall(22)
+/* the transport (row 0) is a quarter larger than the rest: seen at once */
+#define BIG_TALL (ITEM_TALL * 5 / 4)
+#define BIG_EXTRA (BIG_TALL - ITEM_TALL)
 
 enum { P_BUTTON, P_CHECK, P_SHOWN, P_NUMBER, P_WORDS };      /* P_SHOWN only shows; a number and words are edited */
 enum {
-    I_PLAY_SONG, I_PLAY_BLOCK, I_CONTINUE, I_STOP, I_EDIT, I_OCTAVE, I_STEP, I_FILTER,
+    I_PLAY_SONG, I_CONTINUE, I_STOP, I_PLAY_BLOCK, I_CONT_BLOCK, I_EDIT, I_OCTAVE, I_STEP, I_FILTER,
     I_SONG, I_TRACKS, I_BPM, I_TPL, I_LPB,
     I_BLOCK_PREV, I_BLOCK, I_BLOCK_NEXT, I_BLOCK_NEW, I_BLOCK_DEL, I_ROWS, I_BLOCK_TRACKS, I_BLOCK_NAME,
     I_SEQ_PREV, I_SEQ, I_SEQ_NEXT, I_SEQ_BLOCK, I_SEQ_INS, I_SEQ_DEL,
     I_INS_PREV, I_INS, I_INS_NEXT, I_INS_NAME, I_INS_WINDOW,
     I_LOAD, I_SAVE, I_SAVE_AS, I_EXPORT, I_EDITOR, I_CHIPLAB, I_VGM, ITEMS
 };
-enum { ROWS = 6 };
+enum { ROWS = 7 };
 static const struct PanelItem {
     UBYTE row, kind, chars, gap;            /* chars: a field's width in digits; gap: more room before it */
     const char *label;                      /* a button's words, or those before a field */
@@ -35,45 +38,46 @@ static const struct PanelItem {
     const char *tip;
 } items[ITEMS] = {
     {0, P_BUTTON, 0, 0, "Play Song", A_PLAY_SONG, "Play the song (F6)"},
-    {0, P_BUTTON, 0, 0, "Play Block", A_PLAY_BLOCK, "Play the block in a loop (F7)"},
-    {0, P_BUTTON, 0, 0, "Cont", A_CONTINUE, "Continue where it stopped (F8)"},
+    {0, P_BUTTON, 0, 0, "Cont Song", A_CONTINUE, "Continue the song where it stopped (F8)"},
     {0, P_BUTTON, 0, 0, "Stop", A_STOP, "Stop (F9)"},
-    {0, P_CHECK, 0, 1, "Edit", A_EDIT_MODE, "Edit mode: the keys write notes (Space)"},
-    {0, P_NUMBER, 2, 1, "Oct", 0, "The keyboard's octave, 1 to 8 (F1 to F5, with Shift 6 to 8)"},
-    {0, P_NUMBER, 3, 1, "Step", 0, "Rows the cursor goes down after a note, 0 to 64"},
-    {0, P_CHECK, 0, 1, "Filter", A_FILTER, "The Amiga's audio filter (low-pass)"},
-    {1, P_WORDS, 34, 0, "Song", 0, "The song's name: click to change it"},
-    {1, P_NUMBER, 3, 1, "Trks", 0, "The song's tracks, 1 to 64"},
-    {1, P_NUMBER, 4, 1, "BPM", 0, "The tempo in beats per minute"},
-    {1, P_NUMBER, 3, 1, "TPL", 0, "Ticks per line, 1 to 32: the effects act on each tick"},
-    {1, P_NUMBER, 3, 1, "LPB", 0, "Lines per beat, 1 to 32: only to mark the beats in the editor"},
-    {2, P_BUTTON, 0, 0, "<", 0, "The block before (Ctrl+Up)"},
-    {2, P_SHOWN, 8, 0, NULL, 0, "The block in the editor, and the last one"},
-    {2, P_BUTTON, 0, 0, ">", 0, "The next block (Ctrl+Down)"},
-    {2, P_BUTTON, 0, 0, "New", A_BLOCK_NEW, "A new block at the end"},
-    {2, P_BUTTON, 0, 0, "Del", A_BLOCK_DELETE, "Delete the block"},
-    {2, P_NUMBER, 4, 1, "Rows", 0, "The block's rows, 1 to 256"},
-    {2, P_NUMBER, 3, 1, "Trks", 0, "The block's own tracks, from the first"},
-    {2, P_WORDS, 18, 1, "Name", 0, "The block's name: click to change it"},
-    {3, P_BUTTON, 0, 0, "<", 0, "The position before in the playing sequence"},
-    {3, P_SHOWN, 8, 0, NULL, 0, "The position in the playing sequence, and the last one"},
-    {3, P_BUTTON, 0, 0, ">", 0, "The next position"},
-    {3, P_NUMBER, 4, 1, "Blk", 0, "The block this position plays"},
-    {3, P_BUTTON, 0, 0, "Ins", A_SEQ_INSERT, "Insert the editor's block after this position"},
-    {3, P_BUTTON, 0, 0, "Del", A_SEQ_DELETE, "Take this position out of the sequence"},
-    {4, P_BUTTON, 0, 0, "<", 0, "The instrument before (Ctrl+Left)"},
-    {4, P_SHOWN, 8, 0, NULL, 0, "The current instrument"},
-    {4, P_BUTTON, 0, 0, ">", 0, "The next instrument (Ctrl+Right)"},
-    {4, P_WORDS, 34, 0, NULL, 0, "The instrument's name: click to change it"},
-    {4, P_BUTTON, 0, 0, "Instruments...", 0, "The Instruments window (Ctrl+3)"},
-    {5, P_BUTTON, 0, 0, "Load", A_OPEN, "Open a song, a VGM, an SPC or a SID (Ctrl+O)"},
-    {5, P_BUTTON, 0, 0, "Save", A_SAVE, "Save the song (Ctrl+S)"},
-    {5, P_BUTTON, 0, 0, "Save As", A_SAVE_AS, "Save the song with another name (Ctrl+Shift+S)"},
-    {5, P_BUTTON, 0, 0, "Export MOD", A_EXPORT, "Save a ProTracker module (Ctrl+E)"},
-    {5, P_BUTTON, 0, 0, "Block Editor", 0, "The Block Editor window (Ctrl+1)"},
-    {5, P_BUTTON, 0, 0, "Chip Lab", 0, "The Chip Sample Lab window (Ctrl+9)"},
-    {5, P_BUTTON, 0, 0, "VGM", 0, "The VGM Editor window (Ctrl+5)"}};
-static const char *const row_names[ROWS] = {NULL, NULL, "Block", "Seq", "Instr", NULL};
+    {0, P_BUTTON, 0, 0, "Play Block", A_PLAY_BLOCK, "Play the block in a loop (F7)"},
+    {0, P_BUTTON, 0, 0, "Cont Block", A_CONT_BLOCK, "Play the block in a loop from the cursor's row"},
+    {1, P_CHECK, 0, 1, "Edit", A_EDIT_MODE, "Edit mode: the keys write notes (Space)"},
+    {1, P_NUMBER, 2, 1, "Oct", 0, "The keyboard's octave, 1 to 8 (F1 to F5, with Shift 6 to 8)"},
+    {1, P_NUMBER, 3, 1, "Step", 0, "Rows the cursor goes down after a note, 0 to 64"},
+    {1, P_CHECK, 0, 1, "Filter", A_FILTER, "The Amiga's audio filter (low-pass)"},
+    {2, P_WORDS, 34, 0, "Song", 0, "The song's name: click to change it"},
+    {2, P_NUMBER, 3, 1, "Trks", 0, "The song's tracks, 1 to 64"},
+    {2, P_NUMBER, 4, 1, "BPM", 0, "The tempo in beats per minute"},
+    {2, P_NUMBER, 3, 1, "TPL", 0, "Ticks per line, 1 to 32: the effects act on each tick"},
+    {2, P_NUMBER, 3, 1, "LPB", 0, "Lines per beat, 1 to 32: only to mark the beats in the editor"},
+    {3, P_BUTTON, 0, 0, "<", 0, "The block before (Ctrl+Up)"},
+    {3, P_SHOWN, 8, 0, NULL, 0, "The block in the editor, and the last one"},
+    {3, P_BUTTON, 0, 0, ">", 0, "The next block (Ctrl+Down)"},
+    {3, P_BUTTON, 0, 0, "New", A_BLOCK_NEW, "A new block at the end"},
+    {3, P_BUTTON, 0, 0, "Del", A_BLOCK_DELETE, "Delete the block"},
+    {3, P_NUMBER, 4, 1, "Rows", 0, "The block's rows, 1 to 256"},
+    {3, P_NUMBER, 3, 1, "Trks", 0, "The block's own tracks, from the first"},
+    {3, P_WORDS, 18, 1, "Name", 0, "The block's name: click to change it"},
+    {4, P_BUTTON, 0, 0, "<", 0, "The position before in the playing sequence"},
+    {4, P_SHOWN, 8, 0, NULL, 0, "The position in the playing sequence, and the last one"},
+    {4, P_BUTTON, 0, 0, ">", 0, "The next position"},
+    {4, P_NUMBER, 4, 1, "Blk", 0, "The block this position plays"},
+    {4, P_BUTTON, 0, 0, "Ins", A_SEQ_INSERT, "Insert the editor's block after this position"},
+    {4, P_BUTTON, 0, 0, "Del", A_SEQ_DELETE, "Take this position out of the sequence"},
+    {5, P_BUTTON, 0, 0, "<", 0, "The instrument before (Ctrl+Left)"},
+    {5, P_SHOWN, 8, 0, NULL, 0, "The current instrument"},
+    {5, P_BUTTON, 0, 0, ">", 0, "The next instrument (Ctrl+Right)"},
+    {5, P_WORDS, 34, 0, NULL, 0, "The instrument's name: click to change it"},
+    {5, P_BUTTON, 0, 0, "Instruments...", 0, "The Instruments window (Ctrl+3)"},
+    {6, P_BUTTON, 0, 0, "Load", A_OPEN, "Open a song, a VGM, an SPC or a SID (Ctrl+O)"},
+    {6, P_BUTTON, 0, 0, "Save", A_SAVE, "Save the song (Ctrl+S)"},
+    {6, P_BUTTON, 0, 0, "Save As", A_SAVE_AS, "Save the song with another name (Ctrl+Shift+S)"},
+    {6, P_BUTTON, 0, 0, "Export MOD", A_EXPORT, "Save a ProTracker module (Ctrl+E)"},
+    {6, P_BUTTON, 0, 0, "Block Editor", 0, "The Block Editor window (Ctrl+1)"},
+    {6, P_BUTTON, 0, 0, "Chip Lab", 0, "The Chip Sample Lab window (Ctrl+9)"},
+    {6, P_BUTTON, 0, 0, "VGM", 0, "The VGM Editor window (Ctrl+5)"}};
+static const char *const row_names[ROWS] = {NULL, NULL, NULL, "Block", "Seq", "Instr", NULL};
 
 static LONG left[ITEMS], right[ITEMS], label_left[ITEMS];
 static LONG inner_left, inner_top, inner_right, inner_bottom, status_top, panel_wide;
@@ -97,7 +101,7 @@ static LONG place_items(struct RastPort *rp, LONG x0)
         label_left[i] = x;
         if (it->kind >= P_SHOWN && it->label) x += i == I_SONG ? names : wide_of(rp, it->label) + ui_gap(5);
         left[i] = x;
-        x += it->kind == P_BUTTON ? tool_wide(rp, it->label, ui_gap(8))
+        x += it->kind == P_BUTTON ? (it->row == 0 ? tool_wide(rp, it->label, ui_gap(8)) * 5 / 4 : tool_wide(rp, it->label, ui_gap(8)))
            : it->kind == P_CHECK ? CONTROL_CHECK_SIZE + ui_gap(6) + wide_of(rp, it->label) + ui_gap(4)
                                  : it->chars * digit + 2 * ui_gap(5);
         right[i] = x - 1;
@@ -114,7 +118,7 @@ void panel_size(LONG *wide, LONG *tall)
     SetFont(&rp, app.info->dri_Font);
     panel_wide = place_items(&rp, 0);
     *wide = panel_wide + 2 * PAD;
-    *tall = MENUBAR_TALL + PAD + ROWS * ROW_TALL + PAD + STATUS_TALL;
+    *tall = MENUBAR_TALL + PAD + ROWS * ROW_TALL + BIG_EXTRA + PAD + STATUS_TALL;
 }
 
 void panel_layout(void)
@@ -129,7 +133,9 @@ void panel_layout(void)
     if (rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
     place_items(rp, inner_left + PAD);
 }
-static LONG item_top(LONG i) { return inner_top + PAD + items[i].row * ROW_TALL; }
+static LONG row_top(LONG row) { return inner_top + PAD + row * ROW_TALL + (row > 0 ? BIG_EXTRA : 0); }
+static LONG item_top(LONG i) { return row_top(items[i].row); }
+static LONG item_tall(LONG i) { return items[i].row == 0 ? BIG_TALL : ITEM_TALL; }
 
 /* ---------------------------------------------------------------- drawing */
 static void item_words(LONG i, char *to)
@@ -185,10 +191,10 @@ static void ui_text(struct RastPort *rp, const char *text, LONG x, LONG top, LON
 static void draw_item(struct RastPort *rp, LONG i)
 {
     const struct PanelItem *const it = &items[i];
-    const LONG top = item_top(i);
-    if (right[i] > inner_right || top + ITEM_TALL > status_top) return;
+    const LONG top = item_top(i), tall = item_tall(i);
+    if (right[i] > inner_right || top + tall > status_top) return;
     if (rp->Font != app.info->dri_Font) SetFont(rp, app.info->dri_Font);
-    if (it->kind == P_BUTTON) tool_button(rp, it->label, left[i], top, right[i] - left[i] + 1, ITEM_TALL, ui_gap(8), shown_state[i]);
+    if (it->kind == P_BUTTON) tool_button(rp, it->label, left[i], top, right[i] - left[i] + 1, tall, ui_gap(8), shown_state[i]);
     else if (it->kind == P_CHECK) {
         struct CoreCheck c;
         c.left = left[i], c.top = top + (ITEM_TALL - CONTROL_CHECK_SIZE) / 2, c.right = right[i], c.label = it->label, c.on = shown_state[i], c.off = 0;
@@ -257,7 +263,7 @@ void panel_draw(void)
     menubar_draw(app.main);
     draw_fill(rp, inner_left, inner_top, inner_right, status_top - 1, pen_back);
     for (i = 0; i < ROWS; ++i)
-        if (row_names[i]) ui_text(rp, row_names[i], inner_left + PAD, inner_top + PAD + i * ROW_TALL, ITEM_TALL, 200, pen_dim);
+        if (row_names[i]) ui_text(rp, row_names[i], inner_left + PAD, row_top(i), ITEM_TALL, 200, pen_dim);
     for (i = 0; i < ITEMS; ++i)
         if (items[i].kind >= P_SHOWN && items[i].label) ui_text(rp, items[i].label, label_left[i], item_top(i), ITEM_TALL, 200, pen_dim);
     draw_items(1);
@@ -355,7 +361,7 @@ static LONG item_at(LONG x, LONG y)
     LONG i;
     if (y < inner_top || y >= status_top) return -1;
     for (i = 0; i < ITEMS; ++i)
-        if (x >= left[i] && x <= right[i] && y >= item_top(i) && y < item_top(i) + ITEM_TALL && right[i] <= inner_right) return i;
+        if (x >= left[i] && x <= right[i] && y >= item_top(i) && y < item_top(i) + item_tall(i) && right[i] <= inner_right) return i;
     return -1;
 }
 const char *panel_tip(LONG x, LONG y)

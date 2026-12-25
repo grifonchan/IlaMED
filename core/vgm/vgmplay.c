@@ -50,6 +50,8 @@ static void load_blocks(VgmPlayer *p)
         case 0x94: vc = VC_K007232; break;
         case 0x84: vc = VC_YMF278B; break;
         case 0x87: vc = VC_YMF278B; rt = CHIPROM_RAM; break;
+        case 0xBE: vc = VC_NAMCO52XX; break;            /* IlaMED's (tools/wsg): the 52XX's ROM */
+        case 0xBF: vc = VC_NAMCO54XX; break;            /* and the 54XX's sounds recorded from MAME */
         default: break;
         }
         if (vc != VC_NONE && size >= 8 && p->chip[vc][inst].core)
@@ -63,6 +65,7 @@ static void chip_setup(VgmPlayer *p, VgmChip c, int inst)
     if (!core) return;
     if (c == VC_SEGAPCM) chip_write(core, 1, 0, p->v->segapcm_intf);
     if (c == VC_OKIM6295) chip_write(core, 0, 0x0C, p->v->clkflag[c] & 1);
+    if (c == VC_OKIM6258) chip_write(core, 1, 0, p->v->header_len > 0x94 ? p->v->header[0x94] : 0);   /* divider, DAC bits */
 }
 
 /* Mixing levels, calibrated against libvgm (the vgmrips reference player)
@@ -90,6 +93,14 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
     /* K007232  */ { 256, 0x100, 0x100 },     /* and the extra header's volume (gain_of) */
     /* YMF278B  */ { 102, 0x100, 0x100 },     /* libvgm on six packs, its header volume (0x7C) left out as for every chip */
+    /* NES      */ { 248, 0x100, 0x200 },     /* calibrated against libvgm (docs/CONVERSIONI.md) */
+    /* GameBoy  */ { 192, 0xC0,  0x400 },     /* libvgm (SameBoy core) on six packs */
+    /* HuC6280  */ { 256, 0x100, 0x100 },
+    /* OKIM6258 */ { 448, 0x1C0, 0x200 },
+    /* NamcoWSG */ { 226, 0x100, 0x100 },     /* MAME: Pac-Man +1.0 dB, Mappy +1.1 at 256 (Galaga boards mix it 6 dB lower); 8 voices: 3/8 */
+    /* Namco52XX */ { 272, 0, 0x100 },        /* as MAME puts it against the WSG of the board: Bosconian, its 52XX at 256 is 0.5 dB under */
+    /* Namco54XX */ { 237, 0, 0x100 },        /* its sounds (MAME's own level) at 256 are 0.7 dB over the WSG: Bosconian, Galaga. Both */
+                                              /* left out of libvgm's estimate (0): the WSG plays as loud as on a board without them */
 };
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
@@ -113,9 +124,8 @@ static double overall_factor(const VgmFile *v)
     {
         static const struct { uint8_t off; uint16_t vol, pb; } other[] = {
             { 0x40, 0xB0, 0x100 },  /* RF5C68 */   { 0x6C, 0x80, 0x200 },  /* RF5C164 */
-            { 0x70, 0xE0, 0x100 },  /* PWM */      { 0x80, 0xC0, 0x400 },  /* GB DMG */
-            { 0x84, 0x100, 0x200 }, /* NES APU */  { 0x88, 0x40, 0x400 },  /* MultiPCM */
-            { 0x8C, 0x11E, 0x100 }, /* uPD7759 */  { 0x90, 0x1C0, 0x200 }, /* OKIM6258 */
+            { 0x70, 0xE0, 0x100 },  /* PWM */      { 0x88, 0x40, 0x400 },  /* MultiPCM */
+            { 0x8C, 0x11E, 0x100 }, /* uPD7759 */
         };
         unsigned k;
         for (k = 0; k < sizeof(other) / sizeof(other[0]); k++)
@@ -164,6 +174,7 @@ static int gain_of(const VgmFile *v, int c, int inst, double norm)
     /* K007232, extra header (chip 0x2A). A relative volume is the board's level of each chip against the full
      * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
      * YM2151. An absolute one replaces the chip's 0x100 */
+    if (c == VC_NAMCOWSG && (v->clkflag[c] & 1)) g = g * 3 / 8;     /* the 15XX mixes 8 voices at 1/8 each */
     if (c == VC_K007232) {
         int hv = header_volume(v, 0x2A, inst);
         if (hv >= 0 && (hv & 0x8000)) g = chip_lvl[c].base * norm * (hv & 0x7FFF) / 256.0;
@@ -197,7 +208,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
             /* OKIM6295: pin 7; SID: the 8580 */
             if (vgm_is_opl3(v, c)) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
-            else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
+            else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413 || c == VC_GAMEBOY || c == VC_NES || c == VC_NAMCO52XX) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
@@ -206,6 +217,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
         }
     }
     load_blocks(p);
+    p->ss = vgm_streams_new(v);
     return 1;
 }
 
@@ -218,6 +230,7 @@ void vgmplay_close(VgmPlayer *p)
             free(p->chip[c][i].st);
         }
     free(p->pcm);
+    vgm_streams_free(p->ss);
     memset(p, 0, sizeof(*p));
 }
 
@@ -241,6 +254,7 @@ static int filter_write(const VgmPlayChip *pc, const VgmEvent *e, uint32_t *val)
             return 1;
         }
         if (e->chip == VC_YM2610 && e->port == 0 && e->reg == 0x10 && (m & (1u << 15))) *val &= ~0x80u;   /* ADPCM-B */
+        if (e->chip == VC_YM2608 && e->port == 1 && e->reg == 0x00 && (m & (1u << 15))) *val &= ~0x80u;   /* its ADPCM */
         return 1;
     case VC_YM2151:
         if (e->reg == 0x08 && (m & (1u << (*val & 7)))) *val &= 7;
@@ -325,6 +339,31 @@ static void do_raw(VgmPlayer *p, const VgmEvent *e, int replay)
         r = vgm_raw(p->v, e);
         p->pcm_pos = rd_le32(r + 1);
     }
+    if (e->op == 0x67) {
+        /* NES: the DMC's memory, at its CPU address. Drivers switch banks while they play: in the stream's order */
+        uint32_t size;
+        VgmPlayChip *pc;
+        r = vgm_raw(p->v, e);
+        size = rd_le32(r + 3);
+        pc = &p->chip[VC_NES][size >> 31];
+        size &= 0x7fffffff;
+        if (r[2] == 0xC2 && size > 2 && pc->core) chip_write_rom(pc->core, CHIPROM_RAM, 0, (uint32_t)(r[7] | (r[8] << 8)), r + 9, size - 2);
+    }
+}
+
+/* a write of a DAC stream, as the file's own writes are made */
+static void do_stream(VgmPlayer *p, const VgmStreamWrite *w)
+{
+    VgmEvent e;
+    vgm_stream_event(w, &e);
+    if (e.chip == VC_YM2612 && e.reg == 0x2A && (p->chip[VC_YM2612][e.inst & 1].mute & (1u << 5))) e.val = 0x80;
+    do_write(p, &e);
+}
+
+static void streams_until(VgmPlayer *p, uint32_t until)
+{
+    VgmStreamWrite w;
+    while (vgm_streams_next(p->ss, until, &w)) do_stream(p, &w);
 }
 
 static void do_event(VgmPlayer *p, const VgmEvent *e, int replay)
@@ -349,6 +388,13 @@ void vgmplay_seek(VgmPlayer *p, uint32_t time)
     p->idx = 0;
     while (p->idx < v->nev && v->ev[p->idx].time < time) do_event(p, &v->ev[p->idx++], 1);
     p->pos = (uint64_t)time << 16;
+    if (p->ss) {
+        VgmStreamWrite w;
+        int k = 0;
+        vgm_streams_seek(p->ss, time);
+        /* a DAC holds the level it was last given; the OKIM6258 queues its bytes (one more would be heard) */
+        while (vgm_streams_held(p->ss, &k, &w)) if (w.chip != VC_OKIM6258) do_stream(p, &w);
+    }
     p->sid_idx = p->idx;
     sid_time_is(p, time);
 }
@@ -424,6 +470,7 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
             sid_ahead(p, now + (uint32_t)(((uint64_t)CHUNK * p->step) >> 16) + behind + 16);
         }
         while (p->idx < p->end_idx && v->ev[p->idx].time <= now) do_event(p, &v->ev[p->idx++], 0);
+        if (p->ss) streams_until(p, now + 1);   /* after the commands of this time */
         if (p->idx >= p->end_idx) {
             /* end of the stream or of the played range */
             uint32_t back = (uint32_t)-1;
@@ -437,6 +484,7 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
                 if (p->loop_range) vgmplay_seek(p, v->ev[back].time);
                 else {
                     p->idx = p->sid_idx = back; p->pos = ((uint64_t)v->ev[back].time << 16) | (p->pos & 0xffff);
+                    if (p->ss) vgm_streams_seek(p->ss, v->ev[back].time);
                     if (v->clock[VC_SID]) sid_time_is(p, v->ev[back].time);
                 }
                 continue;
@@ -445,7 +493,9 @@ void vgmplay_mix(void *ud, int32_t *acc, uint32_t frames)
         {
             uint32_t next = p->idx < p->end_idx ? v->ev[p->idx].time
                           : (p->end_idx < v->nev ? v->ev[p->end_idx].time : v->total_samples);
-            uint64_t target = (uint64_t)next << 16;
+            uint64_t target;
+            if (p->ss) { uint32_t sw = vgm_streams_when(p->ss); if (sw < next) next = sw; }
+            target = (uint64_t)next << 16;
             if (target > p->pos) {
                 uint64_t need = (target - p->pos + p->step - 1) / p->step;
                 if (need < n) n = (uint32_t)need;

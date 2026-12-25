@@ -238,6 +238,14 @@ void vgmed_link_source(Song *n, int keep)
     song_check_sources(n);                /* not registered (no memory): no links */
 }
 
+/* the fine tune window's conversion: its VGM linked as a copy for now; TRUE = the copy stays at Commit */
+int vgmed_link_copy(Song *n, int keep)
+{
+    int must = keep || !src_data || src_edited || vgm_is_sid(src_data, src_size);
+    vgmed_link_source(n, 1);
+    return must;
+}
+
 /* called with an image of a VGM/VGZ (file or project chunk) */
 BOOL vgmed_load_mem(const uint8_t *d, uint32_t n, const char *name)
 {
