@@ -14,6 +14,16 @@ o misurato. Le lezioni nuove si aggiungono qui.
 3. **Il gioco usa un canale per gli effetti?** Su quello va la parte che torna più presto, spesso il basso.
 4. **Che formato?** Per i giochi ILBK (più piccolo, ha tutti i volumi). Il MOD serve ad ascoltare o per altri programmi.
 
+### Volume dell'intestazione (0x7C), dal 25-12-2026
+
+Il byte 0x7C dei VGM 1.60 e successivi è il volume del file: 2^(n/32), n con segno (0xC1 = -63), 0,188 dB per unità. Chi
+registra lo mette dove un chip esce basso (Gimmick!, 50 = +9,4 dB, per il Sunsoft 5B). IlaMED lo applica dal 25-12-2026
+(`header_gain` in `vgmplay.c`), a ogni chip, nell'ascolto e nella conversione: prima no, per scelta, e i brani che lo
+hanno suonavano fino a 12 dB lontani da `vgm2wav` (chiesto dall'utente). Lo hanno circa il 6% dei brani NES (quasi tutti
+con un chip in più). **Saturazione**: su 60 brani presi fra quelli con il valore più alto, 6 toccano il massimo, e i due
+che lo fanno davvero (Slam Dunk, YM2610, 0,11% dei campioni; Jim Power, YM2612 + YM3812, 0,007%) erano già più forti di
+libvgm di 6 e 4,9 dB: è la taratura di quei chip, non il volume del file. Il modulo ha margine (Gimmick: picco -10 dB).
+
 ## 2. Modulo compatto: la ricetta
 
 1. **Ascoltare e guardare il brano intero**, non il primo minuto, e capire le parti: basso, accordi, melodia, percussioni.
@@ -510,8 +520,9 @@ Asura Blade e Asura Buster).
   (correlazione 0,97-0,98).
 - Le wave sotto la 384 dei brani MSX stanno nella ROM della MoonSound, che nel VGM non c'è: mute nell'ascolto e nella conversione.
 - **Altezza**: 22050 Hz × 2^ottava × (1024 + F-number) / 1024 (ottava 0, F-number 0 = metà della frequenza del chip).
-- **Livello**: 102 nella tabella di `vgmplay.c`, misurato con libvgm su quattro raccolte arcade. IlaMED non applica il
-  volume dell'intestazione (0x7C), per nessun chip: contro `vgm2wav` la differenza è 0,188 dB per unità di quel valore.
+- **Livello**: 102 nella tabella di `vgmplay.c`, misurato con libvgm su quattro raccolte arcade. Il volume
+  dell'intestazione (0x7C, 0,188 dB per unità) dal 25-12-2026 IlaMED lo applica, come libvgm (vedi sotto, «Volume
+  dell'intestazione»): le tarature dei chip sono state misurate sui brani con 0x7C = 0 e restano valide.
 - **Il suono di una wave si prende dal chip** (`opl4_sample`): una voce suonata con l'ottava e l'F-number della prima nota
   che la usa (la velocità dell'inviluppo ne dipende), con l'inviluppo e l'LFO dell'intestazione, fino al silenzio o a 6 s. Il
   campione crudo con il loop teneva le note ferme dove il chip le fa decadere (inviluppo 0,70 contro 0,95).
@@ -603,8 +614,8 @@ convertivano solo FM e SSG. Ora si sente e si converte anche la voce ADPCM; la b
 (registro = indirizzo - 0xFF10, RAM d'onda a 0x20-0x2F), clock 4194304 a 0x80 (bit 30 secondo chip, bit 31 Game Boy Color).
 
 - **Riferimento d'ascolto**: `/usr/bin/vgm2wav` usa il core di SameBoy. Livello: 192 nella tabella di `vgmplay.c` (0 dB
-  contro vgm2wav su 11 raccolte). Due differenze volute: IlaMED non applica il volume dell'intestazione (Mega Man II ha
-  0x7C = 243 e esce 2,1 dB più forte di vgm2wav, Pokémon 252 e 0,75 dB), e il rumore molto acuto (NR43 0x00, 0x01, 0x08)
+  contro vgm2wav su 11 raccolte). Il volume dell'intestazione si applica dal 25-12 (Mega Man II, 0x7C = 243: da +2,1 a
+  -0,3 dB contro vgm2wav; Pokémon 252: da +0,9 a +0,1). Una differenza voluta: il rumore molto acuto (NR43 0x00, 0x01, 0x08)
   è 3-6 dB sotto, perché il core integra il segnale su ogni campione invece di prenderne un punto: sopra i 22 kHz non
   ripiega niente (lo spettro del rumore di Super Mario Land e Mega Man II ne risente).
 - **Il bit 31 (GBC) è raro**: quasi tutti i brani del Game Boy Color sono registrati senza (lo hanno Bob the Builder,
@@ -670,7 +681,10 @@ modulazione, inviluppi). Il riferimento è `vgm2wav` (libvgm, che usa il core di
   registrazione dello strumento, salvato nel file): senza, il giro d'onda a 44,1 kHz era più acuto del chip (24-12-2026: spettro
   del canale FDS da solo 0,927 -> 0,970 in Dracula II, 0,963 -> 0,979 in Metroid; livello FDS alzato da +1,8 a +3,0 dB, ora
   -0,2 dB in tutti e due). Il taglio è giusto alla nota registrata, e si sposta con la nota dentro l'intervallo di uno strumento. libvgm non toglie la continua dell'FDS: a ogni attacco ha un tonfo a 50 Hz che IlaMED non ha.
-- **Volume dell'intestazione** (0x7C) non applicato, come per tutti i chip: Gimmick (valore 50) in `vgm2wav` è 9,4 dB più forte.
+- **Volume dell'intestazione** (0x7C) applicato dal 25-12-2026: Gimmick (valore 50, +9,4 dB) da -11,7 a -2,3 dB contro
+  `vgm2wav`; il resto è il mixer del DMC (sopra). L'utente l'aveva sentito «più basso di volume».
+- **I livelli contro `vgm2wav` si misurano dopo un passa-alto a 40 Hz**: libvgm lascia la continua del NES e i gradini di
+  $4011, IlaMED li toglie. Senza il filtro sembra che tutto il NES sia 8 dB sotto (successo il 25-12).
 - **Il rumore di libvgm parte a caso** (LFSR casuale al reset): il rumore si confronta solo per livello e spettro.
 
 Conversione (`vgm2song.c`):
@@ -756,7 +770,7 @@ TurboGrafx-16, PC Engine, SuperGrafx e la parte PSG dei CD-ROM² (4210 brani in 
   periodo contato come frequenza - 1, passi di volume di 1,09 dB e lo zero del DDA spostato (un DC). La correlazione d'onda
   esce negativa senza che niente sia sbagliato: si giudica con inviluppo e spettrogramma, dopo un passa-alto a 20 Hz (senza, il
   DC del riferimento falsa l'inviluppo: Fighting Run -14 contro -18 dB). Il volume dell'intestazione (0x7C, 0,188 dB per
-  unità) lo applica solo `vgm2wav`: Street Fighter II' (22) e Hana Taaka Daka (19) suonano 4 dB sotto.
+  unità) dal 25-12 lo applica anche IlaMED: prima Street Fighter II' (22) e Hana Taaka Daka (19) suonavano 4 dB sotto.
 - **Livello** (`chip_lvl` 256 in `vgmplay.c`): contro `vgm2wav`, sui dieci brani misurati con 0x7C = 0, fra -2,2
   (Parodius 07) e +0,9 dB (Splatterhouse 02); Ys -1,2. Perché Parodius e Ys stiano sotto non l'ho visto.
 - **Il volume**: 1,5 dB a passo; il volume della voce (5 bit) e i due bilanciamenti (generale, registro 1, e della voce,
@@ -838,8 +852,8 @@ Una voce ADPCM a 4 bit accanto allo YM2151 (3062 brani in 161 raccolte di VGMRip
   Akumajo Dracula 14 0,975 / 0,997 / -0,4 dB; Asuka 120% 10 0,999 / 0,986 / +0,9; Bosconian 10 0,998 / 0,987 / +0,3;
   TwinBee 09 0,967 / 0,994 / -0,3; Fantasy Zone 30 1,000 / 0,976; Final Fight 13 0,998 / 0,999 / +0,9; Galaga '88 20
   0,998 / 0,998 / +0,9; Garou Densetsu 2 12 0,998 / 0,975 / -0,8; Genocide 2 54 0,998 / 0,984; Gradius II 12 0,986 / 1,000.
-  Fantasy Zone -6,1, Genocide 2 +6,9 e Gradius II +4,0 dB sono il volume dell'intestazione (0x7C = 32, -32, -19), che IlaMED
-  non applica. Brani interi con lo YM2151: da 0,959 / 0,982 a 0,999 / 1,000 (Fantasy Zone 0,886 / 0,919, il suo volume).
+  Fantasy Zone -6,1, Genocide 2 +6,9 e Gradius II +4,0 dB erano il volume dell'intestazione (0x7C = 32, -32, -19), che IlaMED
+  applica dal 25-12-2026 (questi numeri sono di prima). Brani interi con lo YM2151: da 0,959 / 0,982 a 0,999 / 1,000 (Fantasy Zone 0,886 / 0,919, il suo volume).
   I driver (MXDRV, ZMUSIC, MCDRV...) non sono scritti nei txt delle raccolte e non sono stati verificati: le dieci sono
   giochi di case diverse.
 - **Conversione**: una frase va dal play allo stop; la chiudono anche un altro play (il decodificatore riparte), un nuovo

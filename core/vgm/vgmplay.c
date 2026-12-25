@@ -4,6 +4,7 @@
  */
 #include "vgmplay.h"
 #include "inflate.h"
+#include "ila_math.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -92,7 +93,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* QSound   */ { 256, 0x100, 0x100 },
     /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
     /* K007232  */ { 256, 0x100, 0x100 },     /* and the extra header's volume (gain_of) */
-    /* YMF278B  */ { 102, 0x100, 0x100 },     /* libvgm on six packs, its header volume (0x7C) left out as for every chip */
+    /* YMF278B  */ { 102, 0x100, 0x100 },     /* libvgm on six packs (with 0x7C = 0; header_gain adds the file's own) */
     /* NES      */ { 248, 0x100, 0x200 },     /* calibrated against libvgm (docs/CONVERSIONI.md) */
     /* GameBoy  */ { 192, 0xC0,  0x400 },     /* libvgm (SameBoy core) on six packs */
     /* HuC6280  */ { 256, 0x100, 0x100 },
@@ -102,6 +103,18 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* Namco54XX */ { 237, 0, 0x100 },        /* its sounds (MAME's own level) at 256 are 0.7 dB over the WSG: Bosconian, Galaga. Both */
                                               /* left out of libvgm's estimate (0): the WSG plays as loud as on a board without them */
 };
+
+/* The file's own volume (header 0x7C, VGM 1.60 on), as libvgm applies it: 2^(n/32), n signed (0xC1 = -63). Rippers
+ * set it where a chip comes out low (Gimmick!: 50, +9.4 dB, for its Sunsoft 5B); every chip gets it. */
+static double header_gain(const VgmFile *v)
+{
+    int n;
+    if (v->version < 0x160 || v->header_len <= 0x7C) return 1.0;
+    n = v->header[0x7C];
+    if (n == 0xC1) n = 0xC0 - 0x100 + 1;
+    else if (n > 0xC0) n -= 0x100;
+    return n ? ila_exp2(n / 32.0) : 1.0;
+}
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
 static double overall_factor(const VgmFile *v)
@@ -135,7 +148,7 @@ static double overall_factor(const VgmFile *v)
     if (!tot) return 1.0;
     if (tot <= 0x180) while (tot <= 0x180) { tot *= 2; f *= 2; }
     else while (tot > 0x300) { tot /= 2; f /= 2; }
-    return f;
+    return f * header_gain(v);
 }
 
 /* The chip volume the extra header (VGM 1.70) gives instance inst of chip id, as written (bit 15: relative,
