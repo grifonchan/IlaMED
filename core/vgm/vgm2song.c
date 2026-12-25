@@ -5028,12 +5028,18 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
     snprintf(song->author, sizeof(song->author), "%s", v->author);
     song_set_tracks(song, tracks);
     balance_tracks(v, x, chan_track, song);
-    if (panned) for (ci = 0; ci < x->nchan; ci++) if (chan_track[ci] >= 0) {
-        TrackSettings *t = &song->track[chan_track[ci]];
-        int vol = (t->volume * pgain[ci] + 32) / 64;
-        t->pan = pan0[ci];
-        t->volume = (int8_t)(vol < 1 ? 1 : vol);
+    if (panned) {
+        for (ci = 0; ci < x->nchan; ci++) if (chan_track[ci] >= 0) {
+            TrackSettings *t = &song->track[chan_track[ci]];
+            int vol = (t->volume * pgain[ci] + 32) / 64;
+            t->pan = pan0[ci];
+            t->volume = (int8_t)(vol < 1 ? 1 : vol);
+        }
     }
+    /* a song whose chips move nothing: every track in the middle, as the chip's voices are. The new song's Amiga layout
+     * (left, right, right, left, at half) made a mono chip stereo (NES Metroid: FDS, triangle and noise left, the
+     * pulses right, +3.2 / -3.9 dB). no_pan (a ProTracker MOD, which has the Amiga's fixed sides) keeps that layout */
+    else if (!o->no_pan) for (k = 0; k < tracks; k++) song->track[k].pan = 0;
     song->lpb = o->lpb > 0 ? o->lpb : 4;
     /* tempo: tick = 2.5 / BPM s, row = TPL ticks; pick the TPL whose BPM is closest to an integer */
     row_sec = u / 44100.0;

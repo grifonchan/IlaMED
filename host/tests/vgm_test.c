@@ -205,7 +205,7 @@ static int pan_test(void)
             if (tr < 0) { printf("pan: a channel without a track FAIL\n"); fails++; continue; }
             cur = s->track[tr].pan;
             if (mode >= 2) {
-                int want = (tr & 3) == 0 || (tr & 3) == 3 ? -8 : 8;
+                int want = mode == 3 ? ((tr & 3) == 0 || (tr & 3) == 3 ? -8 : 8) : 0;   /* the middle, as the chip; no_pan: the Amiga's sides */
                 for (sq = 0; sq < s->seq_len; sq++) for (row = 0; row < s->blocks[s->seq[sq]]->rows; row++) {
                     const Cell *c = block_cell(s->blocks[s->seq[sq]], row, tr);
                     if (c->cmd == 0x2E || c->cmd2 == 0x2E) bad++;

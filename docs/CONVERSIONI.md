@@ -24,6 +24,17 @@ con un chip in più). **Saturazione**: su 60 brani presi fra quelli con il valor
 che lo fanno davvero (Slam Dunk, YM2610, 0,11% dei campioni; Jim Power, YM2612 + YM3812, 0,007%) erano già più forti di
 libvgm di 6 e 4,9 dB: è la taratura di quei chip, non il volume del file. Il modulo ha margine (Gimmick: picco -10 dB).
 
+### Chip mono: tracce al centro (25-12-2026)
+
+Un brano nuovo ha le tracce alternate come i canali dell'Amiga (sinistra, destra, destra, sinistra, a metà corsa), e la
+conversione cambiava il pan solo per i chip che ne hanno uno. Un chip mono (NES, AY, SCC, WSG, SN76489 senza lo stereo del
+Game Gear...) diventava stereo: Metroid FDS, con FDS, triangolo e rumore a sinistra e le quadre a destra, usciva +3,2 dB a
+sinistra e -3,9 a destra, e l'utente lo sentiva «ancora un po' diverso» con ogni canale al livello giusto da solo. Ora un
+brano in cui nessun chip sposta le voci ha tutte le tracce al centro (`vgm_to_song`); `no_pan` (il MOD dell'assistita)
+tiene i lati dell'Amiga. **Controllo**: confrontare modulo e chip **su tutti e due i lati**, non su uno solo o sulla media
+(`v2s_ab.py` fa la media: non lo vede). Prova sbagliata della stessa giornata: stimare la compressione del mixer del NES
+(il chip intero contro la somma dei canali da soli in Metroid fa -0,1 dB: non è quella).
+
 ## 2. Modulo compatto: la ricetta
 
 1. **Ascoltare e guardare il brano intero**, non il primo minuto, e capire le parti: basso, accordi, melodia, percussioni.

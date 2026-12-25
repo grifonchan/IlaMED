@@ -674,8 +674,8 @@ La **batteria interna** dello YM2608 (sei suoni: cassa, rullante, piatto, charle
 - Vale per YM2612 (DAC compreso), YM2151, YM2608, YM2610 (FM e ADPCM), SegaPCM, QSound, K007232, HuC6280, Game Boy (NR51), OKIM6258 e lo stereo del Game Gear. I chip mono (AY, SSG, YM2203, SCC, OKI...) vanno al centro.
 - Ogni traccia prende come pan quello che la sua voce usa più a lungo; i cambi, anche a metà nota, diventano comandi **2E**.
 - Una voce su un lato solo ha il volume dimezzato: il mixer di IlaMED fa suonare una traccia tutta a sinistra o a destra al doppio su quel lato, il chip no.
-- Se il brano non sposta niente, le tracce restano alternate a sinistra e a destra come sull'Amiga.
-- La conversione assistita in MOD non segue il pan: ProTracker ha i lati fissi e un solo effetto per cella.
+- Se il brano non sposta niente (tutti i chip mono: NES, AY, SCC, WSG...), tutte le tracce stanno al centro, come le voci del chip. Prima restavano alternate a sinistra e a destra come sull'Amiga, e un brano mono diventava stereo.
+- La conversione assistita in MOD non segue il pan e lascia le tracce alternate: ProTracker ha i lati fissi e un solo effetto per cella.
 
 Se il VGM ha un **punto di loop**, il modulo ricomincia da lì: un blocco inizia su quella riga e alla fine del brano c'è il salto **0B**.
 3. Ricava gli **strumenti**:
