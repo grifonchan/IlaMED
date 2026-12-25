@@ -176,4 +176,9 @@ int  chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len);
 }
 #endif
 
+/* The chip an instrument's patch sounds like, for its "Chip: ..." line: a wave patch (the K051649's engine) converted
+ * from a NES, Game Boy, PC Engine or Namco VGM carries that chip in its name ("HuC6280 3"): the name without its
+ * number; other patches: the chip's own name. buf: at least 24 bytes. */
+const char *chippatch_label(const ChipPatch *p, char *buf, int n);
+
 #endif

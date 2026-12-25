@@ -316,9 +316,12 @@ static void resample(void)
     snprintf(note, sizeof note, "%s", msg);
 }
 
+static int sounding;                      /* Play started a sound that the ticks have not yet seen end */
+
 static void play(Instrument *in)
 {
     if (!in) return;
+    sounding = 1;
     read_fields();
     app_lock(); player_audition(&app.player, in, 0, looping); app_unlock();
     snprintf(note, sizeof note, looping ? "Playing over and over: move the loop, the sound follows. Stop or Space ends it." : "Playing once.");
@@ -340,10 +343,17 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     switch (m->Class) {
     case IDCMP_NEWSIZE: read_fields(); winmgr_rebuild(w); return;
     case IDCMP_INACTIVEWINDOW: wv.drag = 0; wave_rmb(w->win, &wv, -1, -1); return;    /* the menus back on the right button */
-    case IDCMP_INTUITICKS:
+    case IDCMP_INTUITICKS: {
+        const long pos = in ? wave_play_pos(&in->smp) : -1;
         wave_rmb(w->win, &wv, m->MouseX, m->MouseY);
-        if (in) wave_cursor(w->win->RPort, &wv, wave_play_pos(&in->smp));
+        if (in) wave_cursor(w->win->RPort, &wv, pos);
+        if (sounding && pos < 0) {                      /* it ended, or Esc / Stop / Space stopped it: the line says so */
+            sounding = 0;
+            snprintf(note, sizeof note, "Stopped.");
+            fields(w);
+        }
         return;
+    }
     case IDCMP_RAWKEY:
         if (m->Code == 0x40) {                          /* Space: Play / Stop */
             if (in && wave_play_pos(&in->smp) < 0) { play(in); fields(w); }

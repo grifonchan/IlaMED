@@ -199,7 +199,7 @@ static void update(IlaWin *w)
     GT_SetGadgetAttrs(gad[I_LIST], win, NULL, GTLV_Labels, (ULONG)&ilist, GTLV_Selected, app.cur_instr - 1,
                       GTLV_MakeVisible, app.cur_instr - 1, TAG_END);
     if (in->midi_ch) snprintf(type_txt, sizeof(type_txt), "MIDI, channel %d", in->midi_ch);
-    else if (in->type == INST_CHIP) snprintf(type_txt, sizeof(type_txt), "Chip: %s", chip_info(in->patch.chip)->name);
+    else if (in->type == INST_CHIP) { char cb[24]; snprintf(type_txt, sizeof(type_txt), "Chip: %s", chippatch_label(&in->patch, cb, sizeof cb)); }
     else if (in->synth) snprintf(type_txt, sizeof(type_txt), "MED %s, %d waves", in->synth->hybrid ? "hybrid" : "synth", in->synth->nwaves);
     else if (in->type == INST_SAMPLE) snprintf(type_txt, sizeof(type_txt), "Sample %lu fr, %d bit", (unsigned long)in->smp.length, in->smp.bits);
     else strcpy(type_txt, "Empty");

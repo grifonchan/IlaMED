@@ -116,8 +116,8 @@ static void type_words(const Instrument *in, char *to)
 {
     char *p;
     if (in->type == INST_CHIP) {
-        const ChipInfo *const chip = chip_info(in->patch.chip);
-        add_text(add_text(to, "Chip: "), chip ? chip->name : "?");
+        char label[24];
+        add_text(add_text(to, "Chip: "), chippatch_label(&in->patch, label, sizeof label));
     } else if (in->synth) {
         p = add_text(to, in->synth->hybrid ? "OctaMED hybrid, " : "OctaMED synth, ");
         add_text(add_number(p, in->synth->nwaves), " waveforms");

@@ -963,3 +963,16 @@ int chippatch_deserialize(ChipPatch *p, const uint8_t *in, uint32_t len)
     memcpy(p->macro.arp, in + 178, MACRO_LEN);
     return 1;
 }
+
+const char *chippatch_label(const ChipPatch *p, char *buf, int n)
+{
+    int k = 0, end;
+    if (p->chip != CHIP_K051649 || !p->name[0] || n < 2) return chip_info(p->chip)->name;
+    while (k < n - 1 && k < (int)sizeof p->name && p->name[k]) { buf[k] = p->name[k]; k++; }
+    buf[k] = 0;
+    end = k;
+    while (end > 0 && buf[end - 1] >= '0' && buf[end - 1] <= '9') end--;
+    if (end == k || end < 2 || buf[end - 1] != ' ') return chip_info(p->chip)->name;   /* not "<chip> <n>" */
+    buf[end - 1] = 0;
+    return buf;
+}

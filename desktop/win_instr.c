@@ -73,7 +73,7 @@ static void instr_draw(DWin *w, Rect r)
         if (ui_text_field((Rect){ x + lab, y, fwid, bh }, &name_id, in->name, 39)) app_set_modified(1);
         y += bh + gap;
         if (in->midi_ch) snprintf(buf, sizeof(buf), "MIDI, channel %d%s", in->midi_ch, midi_active() ? "" : " (no MIDI plugin)");
-        else if (in->type == INST_CHIP) snprintf(buf, sizeof(buf), "Chip: %s", chip_info(in->patch.chip)->name);
+        else if (in->type == INST_CHIP) { char cb[24]; snprintf(buf, sizeof(buf), "Chip: %s", chippatch_label(&in->patch, cb, sizeof cb)); }
         else if (in->synth) snprintf(buf, sizeof(buf), "OctaMED %s, %d waveforms", in->synth->hybrid ? "hybrid" : "synth", in->synth->nwaves);
         else if (in->type == INST_SAMPLE) snprintf(buf, sizeof(buf), "Sample, %lu frames, %d bit", (unsigned long)in->smp.length, in->smp.bits);
         else snprintf(buf, sizeof(buf), "Empty");
