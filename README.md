@@ -6,34 +6,46 @@ chips of classic arcade boards into instruments.
 
 ![Block editor on an RTG screen](docs/screenshots/rtg_playing.png)
 
-Also available for **Linux and Windows** (SDL3): the same engine and the
-same windows, drawn in the same style (see the manual, section 19).
+Also available for **Linux and Windows** (SDL3) and for **FamiOS**: the
+same engine and the same windows, drawn in the same style (see the manual,
+section 19).
+
+## Download
+
+Ready-made packages are on the [Releases](https://github.com/grifonchan/IlaMED/releases) page:
+AmigaOS 3.x (`.lha`), FamiOS (`.zip`), Linux x86-64 (`.tar.gz`, needs the
+system SDL3) and Windows 64-bit (`.zip`). Each one contains the manual and the
+complete source of that version.
 
 ## Features (work in progress)
 
-- **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Windows can be moved, and their positions are remembered.
+- **Screen and windows**: its own public screen. RTG (P96/CGX) is preferred; native AGA and ECS also work. Every window can be moved and resized; neighbouring windows snap together (Shift to stop it), *Fit to screen* grows them without covering the others, and positions and sizes are saved on exit.
 - **Editing**: up to 64 tracks and blocks of 1–256 rows. Keys and effect commands follow OctaMED.
 - **OctaMED import**: MMD0–MMD3 modules (MED, OctaMED, OctaMED SoundStudio), with tempo modes, echo, 16-bit and stereo samples, and synth/hybrid instruments (waveforms and volume/waveform tables).
 - **Audio output**: AHI, or Paula (8-bit) when AHI is not available. A **Filter** button switches the Amiga's low-pass filter.
 - **Formats**:
   - The native format `.ilmd` is an IFF `FORM ILMD` file.
-  - MOD files can be imported.
-  - ProTracker export offers M.K. with 4 channels or multichannel (6CHN … 32CH), with a report of what was lost in the conversion.
+  - MOD files can be imported; ProTracker commands follow the original (E0x–EFx, 9xx, Paula's periods).
+  - **Export** menu: WAV; MOD (M.K. with 4 channels or multichannel 6CHN … 32CH, with a report of what was lost); `.ilastream`, a streamed recording for games, optionally compressed.
+- **Players for games** (`player/`): a song is baked into a compact ILBK file and played by a C player or by assembler players for the 68020 and the 68000 (Amiga 500, up to 8 tracks mixed onto Paula's 4 channels). A streaming player plays `.ilastream` from disk and can load other files or play speech on a free channel while the music goes on. See [player/README.md](player/README.md).
 - **Chip Sample Lab**: chip patches can be edited and played live, then frozen into samples.
   - Yamaha FM: YM2151, YM2612, YM2203, YM2610, YM3812.
   - SID 6581/8580 (played, no editor).
   - PSG: AY-3-8910, SN76489.
   - Wavetable: Namco WSG, Konami SCC.
-  - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232, YMF278B (OPL4, FM e wavetable).
+  - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232, YMF278B (OPL4, FM and wavetable).
   - The full list is in `docs/chip_supportati.md`, written by the build.
   - Patches are saved as `.ilpatch`; TFI files can be imported and exported.
-- **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores.
+- **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores. Besides the Yamaha, PSG and PCM chips above it plays the NES APU (with the Famicom Disk System), Game Boy and Game Boy Color, HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), YM2413, YM2608, YMF262 and YMF278B; Namco WSG music and the 52XX/54XX voices come from MAME recordings (`tools/wsg/`).
   - Unmodified files are saved byte-identical.
   - Mix levels are calibrated against libvgm, the vgmrips reference player.
 - **VGM → module conversion**:
-  - Notes and FM/PSG voices become chip instruments.
-  - PCM samples (DAC, OKI, SegaPCM, QSound, ADPCM) are extracted as sample instruments.
+  - Notes and FM/PSG/wavetable voices become chip instruments; pitch slides, vibratos, volumes and the chips' pan follow the original.
+  - PCM samples (DAC, OKI, SegaPCM, QSound, ADPCM, the NES DMC, the PC Engine DDA) are extracted as sample instruments.
+  - Quality levels, compact modules for the Amiga 500, assisted conversion to a chosen number of channels, batch import.
+  - **Instrument fine tune**: preview of the samples a conversion would import (waveform, loop finder, play/stop, resample, delete), then import the whole module or the instruments only.
   - Up to 255 instruments.
+- **SID music**: PSID files are played with reSID and can be converted to modules or ProTracker MODs.
 - **Plugins**: a plugin API with MIDI drivers (camd.library on the Amiga, ALSA on Linux, winmm on Windows); see [docs/PLUGINS.md](docs/PLUGINS.md).
 - **MIDI**: MIDI instruments, OctaMED's MIDI commands, MIDI input.
 
