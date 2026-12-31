@@ -41,6 +41,7 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
 | `files.c` | open (requester, drop, second start), Save / Save as through `core_saveas` and `save_whole`, samples, MOD export |
 | `panels.c` | the values set in `params_ask` panels: song, block rows, instrument, mix, export |
 | `view_block.c` | the block editor, OctaMED's keys, the clipboard as text |
+| `clipsound.c` | samples on the shared clipboard: AIFF and 8SVX out, AIFF, 8SVX or a FamiFiles sound file in |
 | `view_sequence.c` | the playing sequence and the blocks (`core_list`, names renamed in place) |
 | `view_instruments.c` | the instruments, their values and waveform |
 | `view_mixer.c` | tracks' volume, pan, mute, solo, meters; master, gain, stereo |
@@ -120,6 +121,11 @@ it says why and ends (machine_refuse never refuses on an RTG Workbench).
   mode, follow, the second effect and volume columns, mute by clicking a track's name, meters, beats marked, the play
   row marked; tracks scrolled with a scroll bar. Copy, cut and paste of a track or a block as text on the shared
   clipboard (pasting checks the text and refuses what is not IlaMED's).
+- Sample editor: Cut and Copy put the range on the shared clipboard as AIFF (16 bits) and 8SVX (8 bits) in one copy
+  (`clip_put_parts`); Paste takes AIFF, then 8SVX, then the first sound file copied in FamiFiles (FAMF), read by the
+  SDK's `audio_file` (compiled from `include/audio/`, with `audio_track`; `clipsound.c` gives them `audio_alloc`,
+  `audio_free` and `audio_progress`), resampled to the sample's rate. The Edit menu's Cut, Copy and Paste act there
+  when the sample window is the one in use.
 - Transport: play song, play block, continue (with the tempo where it stopped), stop; keyboard preview of the current
   instrument (also of synth instruments' scripts, by the core).
 - Sequence and blocks: insert, remove, move up and down, set a position's block, play from a position; new, clone,

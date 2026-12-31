@@ -69,7 +69,7 @@ ILA_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips -I$(ROOT)/third_party/emu2149
 CORE_INCLUDE := -I$(ROOT)/core -I$(ROOT)/core/chips
 
 # The program's own files: the one with PROGRAM() first.
-APP_SRC := ilamed.c windows.c panel.c audio.c history.c files.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c view_finetune.c wave.c
+APP_SRC := ilamed.c windows.c panel.c audio.c history.c files.c clipsound.c panels.c convert.c view_vgm.c view_sample.c view_synth.c midi.c view_midi.c plugins.c view_chiplab.c view_block.c view_sequence.c view_instruments.c view_mixer.c view_finetune.c wave.c
 # Every header the core and the third-party code can include: a change in any of them recompiles every file (coarse, but
 # make cannot know the real includes of a file compiled to assembly; this is what once left the version number stale).
 CORE_HDR := $(wildcard $(ROOT)/core/*.h $(ROOT)/core/*/*.h $(ROOT)/third_party/emu2149/*.h $(ROOT)/third_party/emu76489/*.h \
@@ -85,6 +85,8 @@ ILA_SRC := core/ila_buf.c core/winsnap.c core/midiq.c core/song.c core/mixer.c c
            third_party/emu2149/emu2149.c third_party/emu76489/emu76489.c
 # The whole FamiOS core, as build.ps1 compiles it; the link keeps only what is used.
 SDK_CORE := $(sort $(wildcard $(SDK)/include/core/*.c))
+# And from its audio part only the sound files in memory (WAV, AIFF, 8SVX) with their track: the clipboard's sound forms.
+SDK_AUDIO := $(SDK)/include/audio/audio_file.c $(SDK)/include/audio/audio_track.c
 
 asm_name = $(A)/$(1)_$(subst /,_,$(basename $(2))).s
 APP_ASM := $(foreach f,$(APP_SRC),$(call asm_name,app,$(f)))
@@ -102,7 +104,7 @@ CXX_SRC := core/chips/chip_ymfm.cpp $(addprefix third_party/ymfm/src/,ymfm_opm.c
            core/chips/chip_sid.cpp $(addprefix third_party/resid/,sid.cpp voice.cpp wave.cpp envelope.cpp filter.cpp dac.cpp \
            extfilt.cpp pot.cpp version.cpp)
 CXX_ASM := $(foreach f,$(CXX_SRC),$(call asm_name,cxx,$(f))) $(A)/cxx_run.s
-SDK_ASM := $(foreach f,$(SDK_CORE),$(A)/sdk_$(notdir $(basename $(f))).s)
+SDK_ASM := $(foreach f,$(SDK_CORE),$(A)/sdk_$(notdir $(basename $(f))).s) $(foreach f,$(SDK_AUDIO),$(A)/sdka_$(notdir $(basename $(f))).s)
 ALL_ASM := $(APP_ASM) $(RUNTIME_ASM) $(ILA_ASM) $(CXX_ASM) $(SDK_ASM)
 
 .PHONY: all conform check-relocs lint clean distclean chipdoc
@@ -148,6 +150,8 @@ $(A)/cxx_run.s: ila_cxx.cpp $(wildcard cxx/*) $(CORE_HDR) | $(A) $(B)/wine-run
 	@mv $@.tmp $@
 
 $(A)/sdk_%.s: $(SDK)/include/core/%.c | $(A) $(B)/wine-run
+	$(call compile,$<,$(PROGRAM_INCLUDE))
+$(A)/sdka_%.s: $(SDK)/include/audio/%.c | $(A) $(B)/wine-run
 	$(call compile,$<,$(PROGRAM_INCLUDE))
 
 # The link, from a response file as build.ps1 does (long command lines); the program's file first.

@@ -376,7 +376,7 @@ Modifica il sample dello strumento corrente. Se modifichi uno strumento chip, di
 | Bottone | Azione |
 |---|---|
 | **Play / Play rng / Stop** | Ascolta il sample (con il loop) o solo la selezione; Space ferma. |
-| **Cut / Copy / Paste** | Appunti dei sample. Paste inserisce alla selezione, sostituendola se c'è. |
+| **Cut / Copy / Paste** | Appunti dei sample. Paste inserisce alla selezione, sostituendola se c'è. Nella versione FamiOS sono gli appunti di tutto l'Amiga: la selezione va come AIFF a 16 bit e 8SVX a 8 bit insieme, e Paste prende un suono copiato in qualunque programma (o un file di suono copiato in FamiFiles), ricampionato alla frequenza del sample. |
 | **Delete** | Toglie la selezione. |
 | **Crop** | Tiene solo la selezione. |
 | **Reverse** | Inverte. |

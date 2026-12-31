@@ -362,6 +362,7 @@ void sample_move(LONG x, LONG y);
 void sample_release(void);
 int  sample_key(UWORD code, UWORD qualifier);
 void sample_wheel(int down);
+void sample_clip(int what);                  /* view_sample.c: 0 Cut, 1 Copy, 2 Paste, on the shared clipboard */
 const char *sample_tip(LONG x, LONG y);
 int  sample_right_wanted(LONG x, LONG y);
 void sample_right_press(LONG x, LONG y);

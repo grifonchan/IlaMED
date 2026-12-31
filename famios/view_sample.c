@@ -17,6 +17,9 @@
 #include "core/core_scrollbar.h"
 #include "ilamed.h"
 #include "sampleops.h"
+#include "resample.h"
+#include "clipsound.h"
+#include "ila_libc.h"
 
 enum {
     B_PLAY, B_LOOP_PLAY, B_PLAY_RANGE, B_STOP, B_CUT, B_COPY, B_PASTE, B_DELETE, B_CROP, B_REVERSE, B_NORMALIZE, B_FADE_IN, B_FADE_OUT,
@@ -43,7 +46,7 @@ static ULONG sa, sb, anchor;                  /* the range's ends */
 static ULONG grab_start, grab_len;            /* the loop when its marker was taken */
 static struct WaveView wv;                    /* the frames shown, the wave's place, a marker held */
 static int dragging, loop_play, last_instr = -1;      /* dragging: 1 a range, 2 a loop marker */
-static SmpClip clip;
+static int pasting;        /* a paste may go into an instrument with no sample yet */
 static LONG gain_pc = 150, new_rate = 22050;
 static struct Offscreen back;
 
@@ -62,7 +65,7 @@ static void range(ULONG *a, ULONG *b)
 static int begin_edit(void)
 {
     Instrument *const in = instr();
-    if (!in->smp.data && !clip.len) { say("This instrument has no sample to edit."); return 0; }
+    if (!in->smp.data && !pasting) { say("This instrument has no sample to edit."); return 0; }
     if (playing()) play_stop();
     if (!history_own_sample(app.cur_instr)) { say("There is not enough memory for this edit."); return 0; }
     audio_lock();
@@ -179,9 +182,44 @@ static void loop_asked(void)
     if (loop_values_asked(smp(), &start, &len)) set_loop(start, len);
 }
 
+/* The clipboard's sound put at the range's start (or the cursor), at this sample's rate: a sound of another rate is
+ * resampled so that it keeps its pitch; into an empty instrument it comes with its own rate. */
+static void paste_sound(ULONG a)
+{
+    ULONG n = 0, got_rate = 0, at, rate;
+    int16_t *const got = clipsound_take(&n, &got_rate);
+    int16_t *frames = got, *fit = NULL;
+    int ok;
+    if (!got) return;
+    rate = smp()->base_rate;
+    if (smp()->data && rate && got_rate != rate) {
+        const ULONG m = (ULONG)((uint64_t)n * rate / got_rate);
+        fit = m ? (int16_t *)ila_alloc((unsigned long)m * sizeof(int16_t)) : NULL;
+        if (!fit || !ila_downsample(got, n, 0, 0, ((uint64_t)got_rate << 16) / rate, fit, m)) {
+            ila_free(fit); ila_free(got);
+            say("There is not enough memory to bring the sound to this sample's rate.");
+            return;
+        }
+        frames = fit, n = m;
+    }
+    pasting = 1;
+    if (begin_edit()) {
+        at = sa != sb ? a : sa;
+        if (!smp()->data || !smp()->base_rate) smp()->base_rate = got_rate;
+        ok = smp_insert(smp(), at, frames, n);
+        sa = at, sb = at + n;
+        end_edit(ok, "Paste");
+        view_all();
+        draw_view();
+    }
+    pasting = 0;
+    ila_free(fit);
+    ila_free(got);
+}
+
 static void act_button(int kind)
 {
-    ULONG a, b, at;
+    ULONG a, b;
     int ok;
     Sample *const s = smp();
     range(&a, &b);
@@ -199,23 +237,17 @@ static void act_button(int kind)
         preview_stop();                     /* the keys' notes and the audition */
         wave_cursor(&wv, instr());
         return;
-    case B_CUT: if (begin_edit()) { ok = smp_cut(smp(), a, b, &clip); sa = sb = a; end_edit(ok, "Cut"); } return;
+    case B_CUT:          /* on the clipboard every program shares (AIFF and 8SVX), then out of the sample */
+        if (!(s->data && b > a)) { say("Nothing to cut."); return; }
+        if (!clipsound_put(s, a, b)) { say("The clipboard could not take the sound: memory may be short. Nothing was cut."); return; }
+        if (begin_edit()) { ok = smp_delete(smp(), a, b); sa = sb = a; end_edit(ok, "Cut"); }
+        return;
     case B_COPY:
-        if (smp_copy(s, a, b, &clip)) say2("Copied: ", "the range is in the clipboard.");
-        else say("Nothing to copy.");
+        if (!(s->data && b > a)) say("Nothing to copy.");
+        else if (clipsound_put(s, a, b)) say2("Copied: ", "the range is on the clipboard, for any sound program too.");
+        else say("The clipboard could not take the sound: memory may be short.");
         return;
-    case B_PASTE:
-        if (!clip.len) { say("The clipboard is empty."); return; }
-        if (begin_edit()) {
-            at = sa != sb ? a : sa;
-            if (!smp()->base_rate) smp()->base_rate = 22050;
-            ok = smp_insert(smp(), at, clip.data, clip.len);
-            sa = at, sb = at + clip.len;
-            end_edit(ok, "Paste");
-            view_all();
-            draw_view();
-        }
-        return;
+    case B_PASTE: paste_sound(a); return;
     case B_DELETE: if (begin_edit()) { ok = smp_delete(smp(), a, b); sa = sb = a; end_edit(ok, "Delete"); } return;
     case B_CROP: if (begin_edit()) { ok = smp_crop(smp(), a, b); sa = sb = 0; end_edit(ok, "Crop"); view_all(); draw_view(); } return;
     case B_REVERSE: if (begin_edit()) end_edit(smp_reverse(smp(), a, b), "Reverse"); return;
@@ -320,7 +352,6 @@ void sample_draw(void)
     draw_fill(app.rp, app.left, app.top, app.right, wave_top - 1, pen_back);
     for (i = 0; i < BUTTON_KINDS; ++i) {
         int style = TOOL_PLAIN;
-        if (i == B_PASTE && !clip.len) style = TOOL_OFF;
         if (i >= B_CUT && i <= B_DC && i != B_COPY && i != B_PASTE && !(smp()->data && smp()->length)) style = TOOL_OFF;
         if ((i == B_PLAY || i == B_PLAY_RANGE || i == B_FIND_LOOP || i == B_LOOP_SET) && !(smp()->data && smp()->length)) style = TOOL_OFF;
         if (i == B_LOOP_PLAY && loop_play) style = TOOL_STRONG;
@@ -443,6 +474,14 @@ const char *sample_tip(LONG x, LONG y)
     return NULL;
 }
 
+/* Cut, Copy and Paste of the Edit menu when the sample window is the one in use */
+void sample_clip(int what)
+{
+    const int was = view_bind(VIEW_SAMPLE);
+    if (app.window) act_button(what == 0 ? B_CUT : what == 1 ? B_COPY : B_PASTE);
+    view_unbind(was);
+}
+
 void sample_tick(ULONG seconds, ULONG micros)
 {
     (void)seconds, (void)micros;
@@ -452,5 +491,4 @@ void sample_tick(ULONG seconds, ULONG micros)
 void sample_end(void)
 {
     offscreen_free(&back);
-    smp_clip_free(&clip);
 }

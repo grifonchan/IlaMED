@@ -114,6 +114,13 @@ sezione 6 del manuale.
   cancellati. Prima c'era solo nel Sample Editor.
 - **Appunti condivisi**: una traccia o un blocco copiati diventano testo, con la riga `IlaMED cells`. Si possono
   incollare in un editor di testo e reincollare da lì. Un testo che non è di IlaMED viene rifiutato, con un messaggio.
+- **Suoni sugli appunti condivisi**: nel Sample Editor Cut e Copy (bottoni, o Edit > Cut / Copy / Paste e Amiga+X, C, V
+  quando la finestra dei sample è quella in uso) mettono la selezione sugli appunti di tutto l'Amiga in due forme
+  insieme: **AIFF a 16 bit**, che i programmi FamiOS (FamiSoundDesign) prendono interi, e **8SVX a 8 bit**, che legge
+  ogni programma di suono Amiga. Paste prende il suono migliore che trova: AIFF, poi 8SVX, poi il primo file di suono
+  (WAV, AIFF, 8SVX) copiato in FamiFiles. Un suono con un'altra frequenza viene ricampionato alla frequenza del sample,
+  così l'altezza resta giusta; in uno strumento vuoto arriva con la sua frequenza. Se gli appunti non hanno un suono,
+  Paste lo dice e non cambia nulla.
 - **Trascinare un file** sulla finestra: un brano viene aperto, un sample va nello strumento corrente.
 - I nomi di **blocchi** e **strumenti** si rinominano nella lista: secondo clic lento sul nome, oppure F2.
 - **Solo**, nel Mixer, serve solo per ascoltare. Le tracce in mute del brano restano quelle salvate. Salvando, il solo

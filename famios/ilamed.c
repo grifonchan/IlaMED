@@ -468,9 +468,9 @@ int act(LONG action)
         if (history_undo()) { say("Undone."); draw_info(); views_draw(); } else say("There is nothing to undo."); break;
     case A_REDO: if (vgm_focus() && vged_can_redo()) { vged_redo(); break; }
         if (history_redo()) { say("Redone."); draw_info(); views_draw(); } else say("There is nothing to redo."); break;
-    case A_CUT: block_copy(0, 1); break;
-    case A_COPY: block_copy(0, 0); break;
-    case A_PASTE: block_paste(); break;
+    case A_CUT: if (app.focus == VIEW_SAMPLE) sample_clip(0); else block_copy(0, 1); break;
+    case A_COPY: if (app.focus == VIEW_SAMPLE) sample_clip(1); else block_copy(0, 0); break;
+    case A_PASTE: if (app.focus == VIEW_SAMPLE) sample_clip(2); else block_paste(); break;
     case A_CUT_BLOCK: block_copy(1, 1); break;
     case A_COPY_BLOCK: block_copy(1, 0); break;
     case A_INSERT_ROW: block_insert_row(0); break;

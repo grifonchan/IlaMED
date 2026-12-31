@@ -164,7 +164,7 @@ static void layout(void)
     if (app.rp->Font != app.info->dri_Font) SetFont(app.rp, app.info->dri_Font);
     buttons_tall = ui_tall(24);
     row_tall = app.rp->TxHeight + ui_gap(2);
-    char_wide = TextLength(app.rp, "0", 1);
+    char_wide = TextLength(app.rp, (CONST_STRPTR)"0", 1);
     for (i = 0; i < BUTTON_KINDS; ++i) {
         const LONG wide = tool_wide(app.rp, labels[i], ui_gap(8));
         if (x + wide - 1 > app.right && x > app.left) x = app.left, y += buttons_tall + ui_gap(3);
