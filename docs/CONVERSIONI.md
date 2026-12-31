@@ -832,6 +832,31 @@ TurboGrafx-16, PC Engine, SuperGrafx e la parte PSG dei CD-ROM² (4210 brani in 
   l'interpolazione li lisciava e sopra 4 kHz non restava niente. Ora lo strumento ha `steps` = 1 (chunk `ISTP` nel `.ilmd`) e il
   mixer suona quella voce senza interpolazione. Spettro del canale DDA da solo contro il chip: Fighting Run 0,935 -> 0,982,
   Detana 0,897 -> 0,992; nessun byte in più. Scartato: ripetere ogni valore 3 o 6 volte (Fighting Run da 1,1 a 2,1 / 3,5 MB).
+- **Un cambio d'altezza non è una nota nuova (25-12-2026)**: «Detana TwinBee è meno frizzantino dell'originale» (Fighting
+  Run approvato). Spettro del brano intero uguale entro 1 dB in ogni banda: il difetto era nel tempo. La voce 5 è un glissato
+  che scende di circa un semitono ogni 17 ms; la regola dei PSG (più di mezzo semitono = nota nuova) ne faceva una nota a ogni
+  passo, con l'onda ripartita da capo e lo strumento cambiato a metà (intonazione 0,29). L'onda dell'HuC6280 non riparte mai
+  per una frequenza nuova: ora una voce a onda è una nota nuova solo quando si accende (bit 7 del registro 4) o dopo un
+  silenzio, gli altri salti sono 0FFD. Detana voce 5: intonazione 0,29 -> 0,94, spettro 0,925 -> 0,982, 52 -> 19 strumenti;
+  intonazione meglio o uguale in tutti i 12 brani. In Gradius 03 le «riprese» della voce 5 (una nota sola che si gonfia di
+  volume) prima erano note inventate, ora sono cambi di volume, come sul chip: l'inviluppo scende da 0,988 a 0,955, perché un
+  volume cade a inizio riga e una nota anche a metà.
+- **Il rumore a gradini (25-12-2026; HuC6280, NES, Game Boy)**: «gli acuti di TwinBee sono ancora tarpati rispetto al vgm2wav».
+  Banda per banda contro il riferimento il modulo era uguale fino a 16 kHz e sotto di 2,6 dB in media sopra (fino a -18 a
+  17,5 s). Voce per voce: i piatti, il rumore della voce 5, hanno sul chip il 25% dell'energia sopra i 16 kHz, nel modulo il 4%
+  (-9 dB). Il sample del rumore è registrato alla sua velocità, ma la nota più vicina e il fine-tune non la danno mai giusta, e
+  il mixer interpolava fra i valori: su un rumore bianco l'interpolazione lineare toglie la cima. Ora anche i rumori hanno
+  `steps` = 1, come il DDA: sopra i 16 kHz Detana -9,0 -> +0,2 dB, Game Boy Beatmania -8,1 -> +0,7, NES SMB3 -10,2 -> -0,7,
+  Mega Man 2 -11,1 -> -2,9; sotto non cambia niente. Le voci a onda perdono ancora 1-2,6 dB sopra i 16 kHz (interpolate, per
+  non avere aliasing alle note lontane da quella registrata). **Controllo**: un difetto negli acuti si cerca voce per voce,
+  per bande; il brano intero lo diluisce (Detana: -0,6 dB sopra i 16 kHz nel mix contro -9 nel rumore da solo).
+- **La trasposizione segue anche le altezze a cui scivolano le note** (tutti i chip): la gamma di uno strumento si prendeva solo
+  dalle note d'attacco, e un cambio d'altezza sotto il C-1 del tracker si buttava (`note < 1`). Splatterhouse 02, voce 1: una
+  nota sola il cui basso scende di 14 semitoni restava ferma sulla nota più bassa (intonazione 0,69); ora 0,95.
+- **`v2s_ab.py` con le tracce unite**: suona da sola la traccia in cui comincia un canale, ma il convertitore può spostare un
+  pezzo del canale su un'altra traccia libera. Detana voce 1 dava 0,68 di spettro e il 26% di silenzio, con il brano intero
+  identico campione per campione a quello con una traccia per canale (`ILA_V2S_KEEP=1`). Un canale che sembra rotto si
+  riguarda con `ILA_V2S_KEEP=1` prima di cercare il difetto.
 
 ### OKI MSM6258 (Sharp X68000) e flussi DAC, 24-12-2026
 

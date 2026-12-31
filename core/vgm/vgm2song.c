@@ -3778,10 +3778,12 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         else if (!s->on) { if (!fm) start_note(x, ci, t, &ev); }
         else if (!fm && ev.hz > 1 && s->hz > 1 && (ev.hz / s->hz > 1.029 || s->hz / ev.hz > 1.029)
                  && !(chip == VC_NES && (!x->nes_pw[x->info[ci].inst][x->info[ci].ch % 6] || x->info[ci].ch == 2))
-                 && !(chip == VC_HUC6280 && !x->info[ci].ch && hu_lfo_on(x, x->info[ci].inst))) start_note(x, ci, t, &ev);
+                 && !(chip == VC_HUC6280 && x->info[ci].ch < 6)) start_note(x, ci, t, &ev);
                  /* NES: a pitch that moves with no period written is the sweep unit or the FDS modulation: a slide;
                   * the triangle never restarts its wave while it sounds;
-                  * HuC6280: the LFO moves the pitch */
+                  * HuC6280: a wave voice never restarts its wave for a new frequency (the LFO moves it too): only switched
+                  * on (bit 7 of register 4) or after a silence is it a new note. A glide written a semitone a frame became a
+                  * new note every 17 ms, the wave restarted each time (Detana TwinBee 17, voice 5: «less fizzy») */
         else if (!fm && x->notes[s->note].ins >= 0 && ev.p.chip == CHIP_NAMCO_WSG &&
                  memcmp(ev.p.u.wave.wave, x->pat[x->notes[s->note].ins].u.wave.wave, 32)) start_note(x, ci, t, &ev);   /* another wave */
         else if (chip == VC_NES && x->notes[s->note].ins >= 0 && memcmp(ev.p.u.wave.wave, x->pat[x->notes[s->note].ins].u.wave.wave, 32))
@@ -5187,6 +5189,11 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                 /* the DDA's values stay until the next one (about 7 kHz): those steps are its highs (over 4 kHz: 1% of
                  * the sound, nothing once smoothed). Played in steps, as the chip: no bytes more */
                 if (sp->chip == VC_HUC6280 && sp->param == HU_DDA) in->steps = 1;
+                /* the noise too: recorded at its rate but played at the nearest note and finetune, never quite that rate,
+                 * so the mixer smoothed it between its values, and a white noise loses its top (Detana TwinBee 17, the
+                 * cymbals: 25% of the noise over 16 kHz on the chip, 4% in the module, «highs clipped») */
+                if ((sp->chip == VC_HUC6280 && (sp->param & 0xFF00) == 0x4E00) || (sp->chip == VC_NES && sp->start >= 0x10000u) ||
+                    (sp->chip == VC_GAMEBOY && sp->param < 0x100)) in->steps = 1;      /* NES, Game Boy: their noise too */
                 snprintf(in->name, sizeof(in->name), "%s smp %d", vgm_chip_name(sp->chip), k - MAX_INSTR + 1);
                 if (o->src_vgm > 0 && o->src_vgm <= MAX_VSRC && !(sp->param & SMP_CAP)) {      /* how to make it again from the VGM */
                     InstrSrc *q = &in->src;
@@ -5198,7 +5205,18 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
             }
             /* tracker range C-1..B-8 = MIDI 36..131: transpose low instruments */
             tr = 0;
-            while ((k < MAX_INSTR ? lo : pat_min[k]) - 35 + tr < 1 && tr < 48) tr += 12;
+            {   /* and the pitches its notes move to: below the tracker's C-1 a pitch change was dropped (Splatterhouse 02,
+                 * voice 1: one note whose bass goes 14 semitones down, held at the lowest note) */
+                int low = k < MAX_INSTR ? lo : pat_min[k];
+                uint32_t q;
+                if (k < MAX_INSTR)
+                    for (q = 0; q < (uint32_t)x->npits; q++) {
+                        const Note *m = &x->notes[x->pits[q].note];
+                        int pm = (int)ila_floor(x->pits[q].fp + 0.5);
+                        if (pm < low && chan_track[m->chan] >= 0 && CAND(m) == k && m->midi >= lo && m->midi <= hi) low = pm;
+                    }
+                while (low - 35 + tr < 1 && tr < 48) tr += 12;
+            }
             in->transpose = (int8_t)-tr;
             if (k < MAX_INSTR) {
                 uint32_t rmax = o->render_rate ? o->render_rate : 22050;
