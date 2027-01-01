@@ -483,6 +483,7 @@ static int cmd_vgm2ilmd(const char *in, const char *out, int maxtr, uint32_t row
     if (getenv("ILA_V2S_MAXINSTR")) o.max_instr = atoi(getenv("ILA_V2S_MAXINSTR"));   /* 31: for a ProTracker MOD */
     if (getenv("ILA_V2S_OLDGRID")) o.old_grid = 1;
     if (getenv("ILA_V2S_NOPAN")) o.no_pan = 1;
+    if (getenv("ILA_V2S_SHORTPCM")) o.short_pcm = 1;
     if (getenv("ILA_V2S_BEAT")) o.beat_rows = 1;
     if (getenv("ILA_V2S_LOOPS")) sscanf(getenv("ILA_V2S_LOOPS"), "%d,%d,%d", &o.loop_ms, &o.loop_rate, &o.max_bytes);
     if (getenv("ILA_V2S_REL")) o.rel_ms = atoi(getenv("ILA_V2S_REL"));

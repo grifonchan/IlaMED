@@ -36,6 +36,7 @@ static uint8_t  *src_data;
 static uint32_t  src_size;
 static int src_edited;                 /* changed since it was loaded from or saved to its file */
 static int       conv_keep_vgm;       /* a copy of the VGM in the project */
+static int       conv_short_pcm;      /* OKIM6295 phrases as samples of at most 10 s (else 30 s) */
 
 void vgmed_set_source(const char *path, const uint8_t *d, uint32_t n)
 {
@@ -683,6 +684,7 @@ static void convert(void)
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
     o.quality = conv_quality;
+    o.short_pcm = conv_short_pcm;
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
@@ -716,6 +718,7 @@ static void finetune_open(void)
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
     o.quality = conv_quality;
+    o.short_pcm = conv_short_pcm;
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
@@ -1026,7 +1029,8 @@ static void v2s_draw(DWin *w, Rect r)
         conv_keep_vgm = ui_toggle(b, "Keep VGM", conv_keep_vgm);
     }
     y += bh + gap;
-    ui_text(x, y + 3, PEN_BLACK, -1, cinfo);
+    conv_short_pcm = ui_toggle((Rect){ x, y, 11 * fw, bh }, "OKI 10 s", conv_short_pcm);
+    ui_text(x + 11 * fw + gap * 2, y + 3, PEN_BLACK, -1, cinfo);
     y += bh + gap;
     {
         Rect b = { x, y, 14 * fw, bh };

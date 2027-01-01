@@ -252,6 +252,10 @@ con Keep VGM = Copied, per un SID o un VGM modificato); spento:
 Commit mette l'intero modulo al posto del brano, come Convert (chiedendo prima se ci sono modifiche non salvate). **Cancel** o
 la chiusura della finestra buttano via la conversione.
 
+Nelle opzioni della conversione il campo **OKI phrases** dice quanto può durare un sample fatto da una frase dell'OKIM6295:
+*30 s* (di norma: B.Rap Boys suona la musica come frasi di 15-17 secondi, ma il modulo pesa 1,5 MB) o *10 s* (modulo più
+piccolo, le frasi lunghe si interrompono). La qualità Compact e il modulo compatto usano sempre 10 secondi.
+
 Nel Mixer la casella **E** manda la traccia all'echo. Scegliendo l'echo **SNES** in Song > Mix settings...,
 un secondo pannello chiede Level e Feedback.
 

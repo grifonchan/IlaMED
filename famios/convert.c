@@ -428,6 +428,7 @@ void convert_vgm_batch(char (*paths)[PATH_BYTES], int n)
     v2s_defaults(&options);
     options.quality = (int)vgm_conv_quality;
     options.keep_vgm = (int)vgm_conv_keep;
+    options.short_pcm = (int)vgm_conv_short;
     options.progress = batch_percent;
     audio_select_song(app.song->cur_song);      /* the player stops (and starts again on the same song) */
     progress_work_begin(app.screen, app.info, "Converting the VGM files");

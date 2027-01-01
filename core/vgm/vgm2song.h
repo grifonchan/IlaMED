@@ -62,6 +62,8 @@ typedef struct {
     int      max_bytes;       /* with loop_ms: the most the chip voices' samples may take together (8-bit), 0 = no limit: over
                                * it they get shorter attacks, loops and lower rates, the least heard for their size first */
     int      no_pan;          /* 1: the chips' left and right are not followed (a ProTracker MOD has the Amiga's fixed sides) */
+    int      short_pcm;       /* 1: an OKIM6295 phrase becomes a sample of at most 10 s (else 30 s: B.Rap Boys' music is phrases
+                               * of 15-17 s, 1.5 MB). Always 10 s with quality 2, loop_ms (the small module) and a MOD */
     /* called with 0..100, only when the value grows (the conversion takes a while on 68k) */
     void   (*progress)(void *ud, int percent);
     void    *progress_ud;

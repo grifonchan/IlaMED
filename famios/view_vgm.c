@@ -49,6 +49,7 @@ static int begun, keep_next;
 static V2SReport rep;
 static UBYTE pick[V2S_MAX_CHAN];
 static LONG row_ms10, conv_rate = 22050, auto_ms10;
+LONG vgm_conv_short;                    /* V2SOptions.short_pcm: OKIM6295 phrases of at most 10 s */
 LONG vgm_conv_quality;                  /* V2SOptions.quality: 0 faithful, 1 balanced, 2 compact (also for the batch) */
 LONG vgm_conv_keep;                     /* 1: a copy of the VGM in the project (else linked by its path) */
 static char src_path[PATH_BYTES];       /* the file loaded: a conversion links its samples to it */
@@ -728,12 +729,16 @@ static void options_asked(void)
     panel.fields[3].name = "Keep VGM", panel.fields[3].unit = "|Linked|Copied";
     panel.fields[3].help = "Linked: the samples remember the VGM's file (found beside the project too); Copied: the VGM goes into the project (larger), for Resample";
     panel.fields[3].least = 0, panel.fields[3].most = 1, panel.fields[3].first = 0, panel.fields[3].value = vgm_conv_keep;
-    panel.count = 4;
+    panel.fields[4].name = "OKI phrases", panel.fields[4].unit = "|30 s|10 s";
+    panel.fields[4].help = "The longest sample an OKIM6295 phrase becomes: 30 s for music played as long phrases (B.Rap Boys), 10 s for a smaller module. The compact conversions always take 10 s";
+    panel.fields[4].least = 0, panel.fields[4].most = 1, panel.fields[4].first = 0, panel.fields[4].value = vgm_conv_short;
+    panel.count = 5;
     if (!params_ask(app.screen, app.info, &panel)) return;
     row_ms10 = panel.fields[0].value;
     conv_rate = panel.fields[1].value;
     vgm_conv_quality = panel.fields[2].value;
     vgm_conv_keep = panel.fields[3].value;
+    vgm_conv_short = panel.fields[4].value;
     analyse(1);
 }
 
@@ -750,6 +755,7 @@ static Song *convert_picked(int assisted_way, int copy, int *must_keep)
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)conv_rate;
     o.quality = (int)vgm_conv_quality;
+    o.short_pcm = (int)vgm_conv_short;
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; ++i) o.pick[i] = pick[i];

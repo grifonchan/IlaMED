@@ -25,7 +25,7 @@ const VgmFile *vgmed_file(void);       /* gui/win_vgm.c */
 #include <string.h>
 #include <stdarg.h>
 
-enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COMPACT, C_FINETUNE, C_COUNT };
+enum { C_LIST = 1, C_ROWMS, C_DETECT, C_AB, C_RATE, C_INFO, C_CONVERT, C_CLOSE, C_ASSIST, C_QUALITY, C_KEEP, C_COMPACT, C_FINETUNE, C_SHORT, C_COUNT };
 
 static struct Gadget *gad[C_COUNT];
 static void assist_drop(void);
@@ -46,6 +46,7 @@ static uint32_t row_of_field(void)
 }
 static long rate = 22050;
 static long quality;
+static BOOL short_pcm;                 /* OKIM6295 phrases as samples of at most 10 s (else 30 s) */
 static BOOL keep_vgm;                  /* a copy of the VGM in the project */                   /* V2SOptions.quality: 0 faithful, 1 balanced, 2 compact */
 static STRPTR quality_labels[] = { (STRPTR)"Faithful", (STRPTR)"Balanced", (STRPTR)"Compact", NULL };
 static BOOL ab_only;
@@ -162,6 +163,7 @@ static BOOL create(IlaWin *w)
     g = mk(g, BUTTON_KIND, right - fw * 10, y, fw * 10, gh, "Close", C_CLOSE, PLACETEXT_IN, TAG_END);
     y += gh + 4;
     g = mk(g, BUTTON_KIND, x0, y, fw * 22, gh, "Instrument fine tune", C_FINETUNE, PLACETEXT_IN, TAG_END);
+    g = mk(g, CHECKBOX_KIND, x0 + fw * 24, y, 26, gh, "OKI 10 s", C_SHORT, PLACETEXT_RIGHT, GTCB_Checked, short_pcm, GTCB_Scaled, TRUE, TAG_END);
     ila_log("v2s: gadgets %s", g ? "ok" : "FAILED");
     return g != NULL;
 }
@@ -214,6 +216,7 @@ static void convert(IlaWin *w)
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)rate;
     o.quality = (int)quality;
+    o.short_pcm = short_pcm;
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
@@ -250,6 +253,7 @@ static void finetune_open(IlaWin *w)
     o.row_samples = row_of_field();
     o.render_rate = (uint32_t)rate;
     o.quality = (int)quality;
+    o.short_pcm = short_pcm;
     o.src_vgm = 1;
     o.use_pick = 1;
     for (i = 0; i < rep.nchan; i++) o.pick[i] = pick[i];
@@ -682,6 +686,7 @@ static void handle(IlaWin *w, struct IntuiMessage *m)
     case C_RATE: rate = ((struct StringInfo *)g->SpecialInfo)->LongInt; if (rate < 4000) rate = 4000; if (rate > 48000) rate = 48000; break;
     case C_QUALITY: quality = m->Code; break;
     case C_KEEP: keep_vgm = (g->Flags & GFLG_SELECTED) != 0; break;
+    case C_SHORT: short_pcm = (g->Flags & GFLG_SELECTED) != 0; break;
     case C_CONVERT: read_fields(); convert(w); break;
     case C_ASSIST: read_fields(); assist_open(w); break;
     case C_COMPACT: read_fields(); compact_open(); break;

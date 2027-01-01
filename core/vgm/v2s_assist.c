@@ -23,6 +23,7 @@ static V2SOptions mod_options(const V2SOptions *o)
 {
     V2SOptions m = *o;
     m.no_pan = 1;
+    m.short_pcm = 1;
     if (m.max_instr <= 0 || m.max_instr > 31) m.max_instr = 31;
     return m;
 }

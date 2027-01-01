@@ -3690,8 +3690,12 @@ static void extract_pcm(Ctx *x)
         case VC_OKIM6295:
             p->data = render_core(CHIP_OKIM6295, v->clock[VC_OKIM6295] | ((v->clkflag[VC_OKIM6295] & 1) ? 0x80000000u : 0),
                                   &x->rom_oki[p->inst], CHIPROM_MAIN, setup_oki, p, n * 2 + 64, &p->srate);
-            /* up to 30 s: B.Rap Boys plays its music as phrases of 15-17 s across two NMK112 banks */
-            p->len = p->data ? (n * 2 + 64 < p->srate * 30 ? n * 2 + 64 : p->srate * 30) : 0;
+            /* up to 30 s: B.Rap Boys plays its music as phrases of 15-17 s across two NMK112 banks. 10 s when asked and in
+             * the compact conversions: a module for a game has no room for them */
+            {
+                uint32_t sec = (x->opt->short_pcm || x->opt->quality >= 2 || x->opt->loop_ms > 0) ? 10 : 30;
+                p->len = p->data ? (n * 2 + 64 < p->srate * sec ? n * 2 + 64 : p->srate * sec) : 0;
+            }
             break;
         case VC_YM3812: case VC_YM3526:
             p->data = render_core(vgm_is_opl3(v, p->chip) ? CHIP_CORE_OPL3BANK : CHIP_YM3812, v->clock[p->chip] * (vgm_is_opl3(v, p->chip) ? 4 : 1),
