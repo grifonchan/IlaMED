@@ -286,7 +286,14 @@ update_output (PSG * psg)
   for (i = 0; i < 3; i++)
   {
     psg->count[i] += incr;
-    if (psg->count[i] >= psg->freq[i])
+    if (psg->freq[i] <= 1)
+    {
+      /* IlaMED (as libvgm's emu2149): period 0 or 1 is a 125 kHz tone, heard as a steady level. Toggled at the output
+       * rate it was a whistle at half the rate: Atari ST drivers play their samples with the volume over it */
+      psg->edge[i] = 1;
+      psg->count[i] = 0;
+    }
+    else if (psg->count[i] >= psg->freq[i])
     {
       psg->edge[i] = !psg->edge[i];
 

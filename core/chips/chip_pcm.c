@@ -61,7 +61,10 @@ typedef struct {
     uint32_t clock;
     int      pin7;
     uint32_t mute;
+    uint8_t  nmk, bank[4];    /* NMK112 (registers 0x0E, 0x10-0x13) */
+    uint32_t base;            /* register 0x0F << 18 */
 } OkiImpl;
+static uint8_t oki_rd(const OkiImpl *o, uint32_t off) { return chiprom_rd(&o->rom, ila_oki_map(off, o->nmk, o->base, o->bank)); }
 
 /* the difference a nibble makes at a step: an eighth of the step, plus a quarter, a half and the whole step for
  * bits 0, 1 and 2, bit 3 the sign; the step then moves down one place or up 2, 4, 6, 8 (0..48) */
@@ -106,14 +109,15 @@ static void oki_reset(void *p)
     OkiImpl *o = (OkiImpl *)p;
     memset(o->v, 0, sizeof(o->v));
     o->cmd = -1;
+    o->nmk = 0; o->base = 0; memset(o->bank, 0, sizeof(o->bank));
 }
 static void oki_command(OkiImpl *o, uint8_t d)
 {
     int i;
     if (o->cmd >= 0) {
         uint32_t base = (uint32_t)o->cmd * 8;
-        uint32_t start = ((chiprom_rd(&o->rom, base) << 16) | (chiprom_rd(&o->rom, base + 1) << 8) | chiprom_rd(&o->rom, base + 2)) & 0x3ffff;
-        uint32_t end = ((chiprom_rd(&o->rom, base + 3) << 16) | (chiprom_rd(&o->rom, base + 4) << 8) | chiprom_rd(&o->rom, base + 5)) & 0x3ffff;
+        uint32_t start = (((uint32_t)oki_rd(o, base) << 16) | (oki_rd(o, base + 1) << 8) | oki_rd(o, base + 2)) & 0x3ffff;
+        uint32_t end = (((uint32_t)oki_rd(o, base + 3) << 16) | (oki_rd(o, base + 4) << 8) | oki_rd(o, base + 5)) & 0x3ffff;
         for (i = 0; i < 4; i++) {
             if ((d >> (4 + i)) & 1) {
                 OkiVoice *v = &o->v[i];
@@ -145,6 +149,9 @@ static void oki_write(void *p, int port, uint32_t reg, uint32_t val)
     case 0x0A: o->clock = (o->clock & 0xff00ffff) | (val << 16); break;
     case 0x0B: o->clock = (o->clock & 0x00ffffff) | (val << 24); break;
     case 0x0C: o->pin7 = val & 1; break;
+    case 0x0E: o->nmk = (uint8_t)val; break;
+    case 0x0F: o->base = (val & 0xff) << 18; break;
+    case 0x10: case 0x11: case 0x12: case 0x13: o->bank[reg & 3] = (uint8_t)val; break;
     }
 }
 static void oki_render(void *p, int16_t *out, uint32_t frames)
@@ -157,7 +164,7 @@ static void oki_render(void *p, int16_t *out, uint32_t frames)
             OkiVoice *v = &o->v[i];
             if (!v->playing) continue;
             {
-                uint8_t b = chiprom_rd(&o->rom, v->addr >> 1);
+                uint8_t b = oki_rd(o, v->addr >> 1);
                 int nib = (v->addr & 1) ? (b & 15) : (b >> 4);
                 int16_t s = ila_oki_decode_nibble(&v->signal, &v->step, nib);
                 if (!((o->mute >> i) & 1)) m += s * v->vol;

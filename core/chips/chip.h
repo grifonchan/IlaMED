@@ -218,6 +218,15 @@ static inline int ila_k007232_keyon(uint32_t reg, uint32_t val)
 
 /* OKI / Dialogic ADPCM: the difference a nibble makes at this step, and the step it leaves (chip_pcm.c) */
 int     ila_oki_diff(int *step, int nib);
+/* OKIM6295: where the chip's address 'off' is in the ROM. Register 0x0F (base = value << 18) moves the whole 256 KB;
+ * 0x0E != 0 switches on the NMK112 (Kaneko, NMK boards): each 64 KB quarter takes the bank of 0x10-0x13, and with
+ * bit 7 the phrase table too, 256 bytes per quarter. As libvgm and MAME */
+static inline uint32_t ila_oki_map(uint32_t off, uint8_t nmk, uint32_t base, const uint8_t bank[4])
+{
+    if (!nmk) return base | off;
+    if (off < 0x400 && (nmk & 0x80)) return ((uint32_t)bank[(off >> 8) & 3] << 16) | off;
+    return ((uint32_t)bank[(off >> 16) & 3] << 16) | (off & 0xffff);
+}
 /* MSM6258: n bytes of ADPCM (low nibble first) as the chip plays them from rest, 2n samples (12 bits << 4) at
  * 'rate' (the chip's: clock / divider), through the same 10 Hz high pass as the core; bits10: the 10-bit output
  * of the chip's own DAC */

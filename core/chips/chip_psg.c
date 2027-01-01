@@ -94,9 +94,10 @@ void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, 
     if (t == CHIP_AY8910) {
         AyImpl *a = (AyImpl *)calloc(1, sizeof(*a));
         if (!a) return NULL;
-        a->psg = PSG_new(clock, out_rate);
+        /* clock bit 30: a YM2149 (the VGM header's type 0x10 and up), with its own 32-step volume curve */
+        a->psg = PSG_new(clock & 0x3fffffff, out_rate);
         if (!a->psg) { free(a); return NULL; }
-        PSG_setVolumeMode(a->psg, 2);
+        PSG_setVolumeMode(a->psg, (clock & 0x40000000) ? 1 : 2);
         PSG_setQuality(a->psg, 0);
         PSG_reset(a->psg);
         *rate = out_rate; *vt = &ay_vt;

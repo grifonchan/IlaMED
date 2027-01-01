@@ -40,9 +40,20 @@ libvgm di 6 e 4,9 dB: è la taratura di quei chip, non il volume del file. Il mo
   togliendo dal file una parte: senza le scritture di volume dell'SSG (registri 8-10) resta l'FM, senza i key-on (0x28) l'SSG.
   Super Othello, Ark Area, Butasan, Witch, Extermination -5,9 -> +0,2; Terra Cresta, solo SSG, 0,0 prima e dopo. I moduli
   seguono (modulo contro chip entro ±0,8 dB; Super Othello +6 dB nel modulo).
-- **Da fare**: l'OKIM6295 da solo è 7,3 dB sotto `vgm2wav` (Bonk's Adventure, 11e Rallye, Midnight Resistance), con o senza
-  volume esteso; i Kaneko che scrivono i registri di banco 0x0E-0x13 (NMK112) sono muti (B.Rap Boys, Explosive Breaker); lo
-  YM2149 di Jim Power (Atari ST) +2,0 dB; il C140 di Valkyrie no Densetsu -7,5.
+- **OKIM6295 7,3 dB sotto** (1-1-2027), da solo e accanto all'FM: si vede togliendo dal file le scritture dell'FM (o dell'OKI)
+  e misurando la parte che resta. `base` da 220 a 510: Aero Fighters, Nitro Ball, Seibu Cup Soccer, Bonk's Adventure, 11e
+  Rallye, Midnight Resistance tutti a 0,0.
+- **Banchi dell'OKIM6295**: registro 0x0F (base << 18) e NMK112 (0x0E acceso, 0x10-0x13 un banco da 64 KB per quarto, con bit
+  7 anche la tabella delle frasi), `ila_oki_map`, nel chip e nel convertitore. B.Rap Boys ed Explosive Breaker erano muti, ora
+  0,0. Nel convertitore un campione si riconosce da dove sta nella ROM (la stessa frase con altri banchi è un altro suono) e si
+  ricava con i banchi di quel momento. **Campioni OKI fino a 30 s** (prima 10): B.Rap Boys suona la musica come frasi di 15-17 s;
+  il suo modulo pesa 1,5 MB. Cresce solo chi ha campioni più lunghi di 10 s.
+- **YM2149** (tipo 0x10 e oltre nell'intestazione: Atari ST): curva di volume sua, più bassa nei valori di mezzo (emu2149 modo 1,
+  come libvgm), nel chip e nel convertitore (`ym_curve`). After Burner da -8,8 a 0,0, Jim Power da +2,0 a +0,3.
+- **AY, periodo 0 o 1 = livello fisso** (`third_party/emu2149`, come l'emu2149 di libvgm): i driver dell'ST lasciano il tono acceso
+  a periodo 0 e suonano i campioni col volume. A 44,1 kHz il tono si girava a ogni campione: un fischio a 22 kHz con il 95%
+  dell'energia (Jim Power, Title Theme +4,6 -> +0,2; Burger Time +2,6 -> +0,2). Si trova guardando lo spettro per bande.
+- **Da fare**: il Namco C140 (Valkyrie no Densetsu, -7,5 dB: è la sua parte PCM che manca, IlaMED non lo emula).
 - **NES, mixer del DMC** (31-12): il modulo è già al livello di `vgm2wav` (da -1,4 a +0,5 dB su otto brani); è il nostro chip, con
   la formula di nesdev, a stare 1,8-3,4 dB sotto nei brani con molto DMC. Non si cambia.
 

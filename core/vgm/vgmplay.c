@@ -88,7 +88,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* Y8950    */ { 250, 0x100, 0x200 },
     /* YMF262   */ { 256, 0x100, 0x200 },
     /* AY8910   */ { 262, 0x100, 0x200 },
-    /* OKIM6295 */ { 220, 0x100, 0x200 },
+    /* OKIM6295 */ { 510, 0x100, 0x200 },     /* was 220: 7.3 dB under libvgm alone and beside FM (Aero Fighters, Nitro Ball, Seibu Cup Soccer) */
     /* K051649  */ {  63, 0x100, 0x100 },     /* libvgm: 0xA0 * 8/5 */
     /* QSound   */ { 256, 0x100, 0x100 },
     /* SID      */ { 192, 0x200, 0x100 },     /* reSID (amplified 1x 6581, 1.67x 8580; not a VGM chip) */
@@ -263,6 +263,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
             /* OKIM6295: pin 7; SID: the 8580 */
             if (vgm_is_opl3(v, c)) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
+            else if (c == VC_AY8910) pc->core = chip_create(t, v->clock[c] | ((v->ay_type & 0xF0) ? 0x40000000u : 0), out_rate);
             else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413 || c == VC_GAMEBOY || c == VC_NES || c == VC_NAMCO52XX) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }

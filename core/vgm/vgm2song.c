@@ -130,6 +130,8 @@ typedef struct {
     uint8_t  oki_phrase[2];          /* 0x80 | phrase while a phrase byte is pending */
     uint8_t  oki_pending[2][4];      /* phrase to start, att in high nibble */
     uint8_t  oki_att[2][4];
+    uint8_t  oki_nmk[2], oki_bank[2][4];    /* the OKIM6295's banks (ila_oki_map) */
+    uint32_t oki_base[2];
     uint8_t *dac; uint32_t dac_len, dac_pos;
     uint8_t  opl_bd[4];              /* last rhythm register */
     uint8_t  y8950[2][32];           /* the Y8950's ADPCM registers */
@@ -930,6 +932,9 @@ static void on_write(Ctx *x, const VgmEvent *e)
         }
         break;
     case VC_OKIM6295:
+        if (r == 0x0E) x->oki_nmk[in] = (uint8_t)val;
+        else if (r == 0x0F) x->oki_base[in] = (val & 0xff) << 18;
+        else if (r >= 0x10 && r <= 0x13) x->oki_bank[in][r & 3] = (uint8_t)val;
         if (r == 0) {
             if (x->oki_phrase[in]) {
                 int k;
@@ -1189,7 +1194,14 @@ static int vol_moved(int a, int b) { int d = a > b ? a - b : b - a; return d >= 
 static const uint8_t ay_curve[16] = { 0, 3, 4, 6, 9, 13, 18, 29, 34, 55, 77, 98, 130, 166, 208, 255 };
 static const uint16_t ssg_curve[16] = { 0, 141, 222, 306, 441, 585, 836, 1112, 1595, 2146, 3081, 4135, 6006, 8155, 11976, 16382 };
 
-static double psg_level(VgmChip chip, int v) { return chip == VC_AY8910 ? ay_curve[v] / 255.0 : ssg_curve[v] / 16382.0; }
+/* a YM2149 (header type 0x10 and up: Atari ST, MSX2+...) has its own curve, lower in the middle: as emu2149 and libvgm.
+ * The instrument is still rendered on the AY curve (psg_vol's p) */
+static const uint8_t ym_curve[16] = { 0, 1, 2, 3, 5, 7, 11, 15, 22, 31, 45, 63, 90, 127, 180, 255 };
+static int g_ym2149;
+static double psg_level(VgmChip chip, int v)
+{
+    return chip == VC_AY8910 ? (g_ym2149 ? ym_curve[v] : ay_curve[v]) / 255.0 : ssg_curve[v] / 16382.0;
+}
 
 /* level 0..1 of the hardware envelope dt samples after its restart. A shape that repeats
  * faster than a row is heard as a buzz: its mean level stands for it */
@@ -2850,11 +2862,21 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         static const int8_t att_db[16] = { 0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45 };
         uint32_t a, b;
         const ChipRom *r = &x->rom_oki[in];
+        const uint8_t nmk = x->oki_nmk[in], *bk = x->oki_bank[in];
+        const uint32_t ob = x->oki_base[in];
+#define OKI_RD(o) chiprom_rd(r, ila_oki_map((uint32_t)(o), nmk, ob, bk))
         if (!st->keyon) return;
-        a = ((chiprom_rd(r, ph * 8) & 3u) << 16) | (chiprom_rd(r, ph * 8 + 1) << 8) | chiprom_rd(r, ph * 8 + 2);
-        b = ((chiprom_rd(r, ph * 8 + 3) & 3u) << 16) | (chiprom_rd(r, ph * 8 + 4) << 8) | chiprom_rd(r, ph * 8 + 5);
+        a = ((OKI_RD(ph * 8) & 3u) << 16) | (OKI_RD(ph * 8 + 1) << 8) | OKI_RD(ph * 8 + 2);
+        b = ((OKI_RD(ph * 8 + 3) & 3u) << 16) | (OKI_RD(ph * 8 + 4) << 8) | OKI_RD(ph * 8 + 5);
+#undef OKI_RD
         rate = (v->clock[VC_OKIM6295] & 0x3fffffff) / ((v->clkflag[VC_OKIM6295] & 1) ? 132.0 : 165.0);
-        if (b > a) si = find_smp(x, VC_OKIM6295, in, a, b + 1, ~0u, (uint32_t)ph, rate);
+        /* the sample by where it is in the ROM (banks switched, the same phrase is another sound); the render plays
+         * it with the banks of now, kept in regs */
+        if (b > a) si = find_smp(x, VC_OKIM6295, in, ila_oki_map(a, nmk & 0x7f, ob, bk), ila_oki_map(a, nmk & 0x7f, ob, bk) + (b + 1 - a), ~0u, (uint32_t)ph, rate);
+        if (si >= 0 && x->smp[si].uses == 1) {
+            PcmSmp *p = &x->smp[si];
+            p->regs[0] = nmk; memcpy(p->regs + 1, bk, 4); p->regs[5] = (uint8_t)(ob >> 18);
+        }
         k = x->oki_att[in][c] & 15;
         vol = (int)(64.0 * ila_exp2(-att_db[k] / 6.0206) + 0.5);
         break;
@@ -3272,7 +3294,7 @@ static int16_t *render_core(ChipType t, uint32_t clock, ChipRom *rom, ChipRomTyp
     if (!c) return NULL;
     if (rom->data) chip_write_rom(c, rt, rom->size, 0, rom->data, rom->size);
     setup(c, p);
-    if (frames > chip_rate(c) * 10) frames = chip_rate(c) * 10;
+    if (frames > chip_rate(c) * 30) frames = chip_rate(c) * 30;     /* callers cap their own lengths (10 s, the OKIM6295 30) */
     st = (int16_t *)malloc((size_t)frames * 4);
     mono = (int16_t *)malloc((size_t)frames * 2);
     if (!st || !mono) { free(st); free(mono); chip_destroy(c); return NULL; }
@@ -3284,7 +3306,13 @@ static int16_t *render_core(ChipType t, uint32_t clock, ChipRom *rom, ChipRomTyp
     return mono;
 }
 static void setup_n52(ChipCore *c, const PcmSmp *p) { chip_write(c, 0, 0, p->param & 15); }
-static void setup_oki(ChipCore *c, const PcmSmp *p) { chip_write(c, 0, 0, 0x80 | (p->param & 0x7f)); chip_write(c, 0, 0, 0x10); }
+static void setup_oki(ChipCore *c, const PcmSmp *p)
+{
+    int k;
+    chip_write(c, 0, 0x0E, p->regs[0]); chip_write(c, 0, 0x0F, p->regs[5]);
+    for (k = 0; k < 4; k++) chip_write(c, 0, 0x10 + k, p->regs[1 + k]);
+    chip_write(c, 0, 0, 0x80 | (p->param & 0x7f)); chip_write(c, 0, 0, 0x10);
+}
 static void setup_adpa(ChipCore *c, const PcmSmp *p)
 {
     chip_write(c, 1, 0x01, 0x3F); chip_write(c, 1, 0x08, 0xDF);
@@ -3593,7 +3621,8 @@ static void extract_pcm(Ctx *x)
         case VC_OKIM6295:
             p->data = render_core(CHIP_OKIM6295, v->clock[VC_OKIM6295] | ((v->clkflag[VC_OKIM6295] & 1) ? 0x80000000u : 0),
                                   &x->rom_oki[p->inst], CHIPROM_MAIN, setup_oki, p, n * 2 + 64, &p->srate);
-            p->len = p->data ? (n * 2 + 64 < p->srate * 10 ? n * 2 + 64 : p->srate * 10) : 0;
+            /* up to 30 s: B.Rap Boys plays its music as phrases of 15-17 s across two NMK112 banks */
+            p->len = p->data ? (n * 2 + 64 < p->srate * 30 ? n * 2 + 64 : p->srate * 30) : 0;
             break;
         case VC_YM3812: case VC_YM3526:
             p->data = render_core(vgm_is_opl3(v, p->chip) ? CHIP_CORE_OPL3BANK : CHIP_YM3812, v->clock[p->chip] * (vgm_is_opl3(v, p->chip) ? 4 : 1),
@@ -4225,7 +4254,7 @@ static int extract_view(const VgmFile *v, const InstrSrc *q, Sample *out)
     PcmSmp *p;
     int ok = 0;
     if (!x) return 0;
-    x->v = v;
+    x->v = v; g_ym2149 = (v->ay_type & 0xF0) != 0;
     load_blocks(x);
     p = &x->smp[0];
     p->chip = (VgmChip)q->chip; p->inst = q->inst;
@@ -4691,7 +4720,7 @@ static int analyse_view(const VgmFile *v, const V2SOptions *o, V2SReport *r)
     uint32_t s, e;
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
-    x->v = v; x->info = r->chan; x->opt = o;
+    x->v = v; g_ym2149 = (v->ay_type & 0xF0) != 0; x->info = r->chan; x->opt = o;
     range_of(v, o, &s, &e);
     collect(x, v, s, e);
     r->nchan = x->nchan;
@@ -4936,7 +4965,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
     double row_sec;
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
-    x->v = v; x->info = r->chan;
+    x->v = v; g_ym2149 = (v->ay_type & 0xF0) != 0; x->info = r->chan;
     x->opt = o; x->percent = -1;
     report(x, 0);
     range_of(v, o, &s, &e);
@@ -5890,7 +5919,7 @@ static int notes_view(const VgmFile *v, const V2SOptions *o, V2SReport *r, V2SNo
     memset(out, 0, sizeof *out);
     if (!x) return 0;
     memset(r, 0, sizeof(*r));
-    x->v = v; x->info = r->chan; x->opt = o; x->percent = -1;
+    x->v = v; g_ym2149 = (v->ay_type & 0xF0) != 0; x->info = r->chan; x->opt = o; x->percent = -1;
     range_of(v, o, &s, &e);
     collect(x, v, s, e);
     r->nchan = x->nchan; r->notes = x->nnotes;
