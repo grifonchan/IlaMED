@@ -52,6 +52,7 @@ vengono dal codice; macchine, conversione e limiti da `tools/chipdoc.ini`.
 | OKIM6258 | OKI MSM6258, una voce ADPCM a 4 bit | 1 | Sharp X68000 (accanto allo YM2151) | i dati arrivano quasi sempre dai flussi DAC (comandi 0x90-0x95), che IlaMED trasforma nelle scritture al chip mentre il brano suona | sì: ogni frase (dal play allo stop, o da un nuovo inizio del flusso) è un campione decodificato dai dati, uno solo per le frasi uguali, con il pan e i cambi di frequenza come altezza | no | il decodificatore è quello della scheda tecnica, senza il ritorno verso lo zero di XM6 e libvgm (sotto i 150 Hz i due differiscono); l'ADPCM a 3 bit non c'è (come in libvgm) |
 | Namco52XX | Namco 52XX, campioni a 4 bit (voce) | 1 | arcade Namco: Bosconian, Pole Position | sì, da registrazioni di MAME (tools/wsg/capture.sh: comando 0xD9 di IlaMED e la ROM dei campioni del gioco, blocco 0xBE); i campioni li decodifica IlaMED | sì, un campione per numero di campione | no | il programma interno del chip (un MCU Fujitsu) non è emulato: si suona quello che fa (tabella, nibble basso prima, 4000 Hz, filtro della scheda), trovato confrontando MAME con la ROM |
 | Namco54XX | Namco 54XX, rumori (esplosioni, spari) | 3 | arcade Namco: Galaga, Bosconian, Xevious | sì: i suoi suoni sono registrati da MAME (tools/wsg/capture.sh, un suono per comando, blocco 0xBF) e risuonati ai suoi comandi (comando 0xDA) | sì, un campione per suono registrato | no | non è un'emulazione: un MCU con filtri analogici, niente da leggere da una ROM; i parametri cambiati mentre un suono suona (Pole Position, freni e motore) non si seguono |
+| C140 | Namco C140, 24 voci di campioni a 8 bit lineari o mu-law; e l'ASIC 219 (16 voci, anche rumore) | 24 | arcade Namco System 2 e System 21 (accanto allo YM2151); NA-1 e NA-2 (ASIC 219) | sì, come libvgm e MAME: i tre tipi di banco della scheda (intestazione 0x96) | sì: ogni campione (banco, inizio, fine, loop, lineare o mu-law) diventa uno strumento sample; volume sinistro e destro come volume e pan, la frequenza come altezza | no | il rumore dell'ASIC 219 si sente ma non diventa uno strumento del modulo |
 
 ## Commodore 64
 
@@ -74,7 +75,6 @@ della conversione li elenca. I chip che non compaiono in questa pagina non vengo
 | MultiPCM | PCM | Sega Model 1, System Multi 32 | — |
 | uPD7759 | ADPCM | Sega System 16B, arcade Konami | — |
 | K054539 | PCM | arcade Konami (Mystic Warriors, Konami GX) | — |
-| C140 | PCM | Namco System 2 e 21 | — |
 | K053260 | PCM / ADPCM | arcade Konami (The Simpsons) | — |
 | Pokey | PSG | computer Atari a 8 bit, arcade Atari | — |
 | WonderSwan | wavetable | Bandai WonderSwan | — |

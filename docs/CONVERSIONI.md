@@ -53,7 +53,19 @@ libvgm di 6 e 4,9 dB: è la taratura di quei chip, non il volume del file. Il mo
 - **AY, periodo 0 o 1 = livello fisso** (`third_party/emu2149`, come l'emu2149 di libvgm): i driver dell'ST lasciano il tono acceso
   a periodo 0 e suonano i campioni col volume. A 44,1 kHz il tono si girava a ogni campione: un fischio a 22 kHz con il 95%
   dell'energia (Jim Power, Title Theme +4,6 -> +0,2; Burger Time +2,6 -> +0,2). Si trova guardando lo spettro per bande.
-- **Da fare**: il Namco C140 (Valkyrie no Densetsu, -7,5 dB: è la sua parte PCM che manca, IlaMED non lo emula).
+- **Namco C140 e ASIC 219** (1-1-2027, chip nuovo `VC_C140`, core `CHIP_CORE_C140`): 37 giochi di VGMRips (System 2, System 21,
+  NA-1 / NA-2). Il tipo della scheda (0x96) va nei bit 30-31 del clock, perché il 219 scambia i byte della ROM a coppie e il
+  tipo deve esserci prima dei blocchi 0x8D. Clock dei VGM vecchi (la frequenza scritta al posto del clock): come libvgm.
+  Ascolto contro `vgm2wav`: 36 brani su 37 a 0,0 ±0,1 dB (Final Lap 2, un jingle di 3 s, +1,5).
+  - **libvgm porta il volume del C140 a 2/3 dopo l'intestazione estesa** (come il K051649 a 8/5), e quel valore entra nella
+    stima del livello complessivo: con il C140 a 0x80 (Valkyrie, Assault) la stima scende sotto 0x180 e libvgm raddoppia tutto
+    il brano. Tarato su Valkyrie senza saperlo, i brani 1.61 uscivano 6 dB sopra. `lv_vol` 0xAB e `xhdr_factor` ne tiene conto.
+  - **Nei moduli il volume della nota è la somma dei due lati** (come SegaPCM e K007232): `pan_settle` tiene la quota del pan a
+    64. Senza, il volume contava due volte e l'errore seguiva il volume più alto del brano (Final Lap 3 -9 dB, Assault +3,7).
+    Moduli contro chip, 37 brani: da -0,6 a +1,8 dB prima della taratura finale (db 5,8). Le note prendono il 64 dal volume
+    più alto che il brano scrive (`c140_top`).
+  - File d'ascolto: `build/ascolto-c140/` (0 riferimento, 1 chip, 2 modulo; i VGM in `vgm/`).
+  - Il codice del chip segue MAME e libvgm (accettato dall'utente citando la fonte: `third_party/mame/LICENSE`).
 - **NES, mixer del DMC** (31-12): il modulo è già al livello di `vgm2wav` (da -1,4 a +0,5 dB su otto brani); è il nostro chip, con
   la formula di nesdev, a stare 1,8-3,4 dB sotto nei brani con molto DMC. Non si cambia.
 

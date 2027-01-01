@@ -971,6 +971,150 @@ static void n54_mute(void *p, uint32_t m) { ((N54Impl *)p)->mute = m; }
 static void n54_destroy(void *p) { chiprom_free(&((N54Impl *)p)->rom); free(p); }
 static const ChipVTable n54_vt = { n54_destroy, n54_reset, n54_write, n54_render, n54_rom, n54_mute, NULL };
 
+/* ------------------------------------------------------------------ */
+/* After MAME's c140.cpp (R. Belmont) and libvgm's c219.c (R. Belmont, superctr, Valley Bell), BSD-3-Clause:     */
+/* third_party/mame/LICENSE                                                                                        */
+/* Namco C140: 24 voices, 16 registers each (volume right, left, frequency MSB, LSB, bank, mode, start, end, loop    */
+/* MSB/LSB). Mode: bit 7 key on, bit 4 loop, bit 3 mu-law. Played as MAME / libvgm: linear between the sample bytes, */
+/* each voice (value << 8) * volume >> 9 on its side                                                                */
+/* ------------------------------------------------------------------ */
+typedef struct { uint32_t frac, pos, start, end, loop; int32_t prev, last; uint8_t key; } C140Voice;
+typedef struct {
+    ChipRom   rom;
+    uint8_t   reg[0x200];
+    C140Voice v[24];
+    int       type;           /* 0 System 2, 1 System 21, 2 the ASIC 219 */
+    uint16_t  rnd;            /* 219: its noise */
+    uint32_t  rate, mute;
+} C140Impl;
+
+static void c140_reset(void *p)
+{
+    C140Impl *k = (C140Impl *)p;
+    memset(k->reg, 0, sizeof(k->reg)); memset(k->v, 0, sizeof(k->v));
+    k->rnd = 0x1234;
+}
+/* the ASIC 219 (libvgm's c219.c): word addresses, a fetch each time the 16-bit phase wraps */
+static void c219_write(C140Impl *k, uint32_t reg, uint32_t val)
+{
+    if (reg >= 0x1f8 && (reg & 1)) reg &= ~8u;
+    k->reg[reg] = (uint8_t)val;
+    if (reg < 0x100 && (reg & 15) == 5) {
+        C140Voice *v = &k->v[reg >> 4];
+        const uint8_t *R = k->reg + (reg & 0x1f0);
+        if (val & 0x80) {
+            v->loop = (uint32_t)(R[10] << 8 | R[11]) * 2; v->start = (uint32_t)(R[6] << 8 | R[7]) * 2;
+            v->end = (uint32_t)(R[8] << 8 | R[9]) * 2;
+            v->key = 1; v->pos = v->start; v->frac = 0xffff; v->prev = v->last = 0;
+        } else v->key = 0;
+    }
+}
+static void c219_render(C140Impl *k, int16_t *out, uint32_t frames)
+{
+    uint32_t j;
+    for (j = 0; j < frames; j++) {
+        int32_t l = 0, r = 0;
+        int i;
+        for (i = 0; i < 16; i++) {
+            C140Voice *v = &k->v[i];
+            const uint8_t *R = k->reg + i * 16;
+            uint32_t nf;
+            int32_t s;
+            if (!v->key) continue;
+            nf = v->frac + (uint32_t)(R[2] << 8 | R[3]);
+            v->frac = nf & 0xffff;
+            if (nf & 0x10000) {
+                v->prev = v->last;
+                if (R[5] & 0x04) { k->rnd = (uint16_t)((k->rnd >> 1) ^ ((-(k->rnd & 1)) & 0xfff6)); v->last = (int16_t)k->rnd; }
+                else {
+                    uint8_t b = chiprom_rd(&k->rom, ila_c219_addr(k->reg, i, v->pos));
+                    v->last = (R[5] & 0x01) ? ila_c219_mulaw(b) : (int32_t)(int8_t)b * 256;
+                    if (++v->pos == v->end) {
+                        if (R[5] & 0x10) v->pos = v->loop;
+                        else { v->key = 0; v->last = 0; }
+                    }
+                }
+            }
+            if ((k->mute >> i) & 1) continue;
+            s = v->prev + (int32_t)(((int64_t)v->frac * (v->last - v->prev)) >> 16);
+            if (R[5] & 0x40) s = -s;
+            l += ((R[5] & 0x40) ? -s : s) * R[1];           /* as libvgm: the left side inverted twice */
+            r += s * R[0];
+        }
+        *out++ = clip16(l >> 9); *out++ = clip16(r >> 9);
+    }
+}
+static void c140_write(void *p, int port, uint32_t reg, uint32_t val)
+{
+    C140Impl *k = (C140Impl *)p;
+    if (port == 1) return;
+    reg &= 0x1ff;
+    if (k->type == 2) { c219_write(k, reg, val); return; }
+    k->reg[reg] = (uint8_t)val;
+    if (reg < 0x180 && (reg & 15) == 5) {
+        C140Voice *v = &k->v[reg >> 4];
+        const uint8_t *R = k->reg + (reg & 0x1f0);
+        if (val & 0x80) {
+            v->key = 1; v->frac = 0; v->pos = 0; v->prev = v->last = 0;
+            v->start = (uint32_t)(R[6] << 8 | R[7]); v->end = (uint32_t)(R[8] << 8 | R[9]); v->loop = (uint32_t)(R[10] << 8 | R[11]);
+        } else v->key = 0;
+    }
+}
+static void c140_render(void *p, int16_t *out, uint32_t frames)
+{
+    C140Impl *k = (C140Impl *)p;
+    uint32_t j;
+    if (k->type == 2) { c219_render(k, out, frames); return; }
+    for (j = 0; j < frames; j++) {
+        int32_t l = 0, r = 0;
+        int i;
+        for (i = 0; i < 24; i++) {
+            C140Voice *v = &k->v[i];
+            const uint8_t *R = k->reg + i * 16;
+            uint32_t f = (uint32_t)(R[2] << 8 | R[3]), cnt, sz;
+            int32_t dt;
+            if (!v->key || !f) continue;
+            sz = v->end - v->start;
+            v->frac += f;
+            cnt = (v->frac >> 16) & 0x7fff;
+            v->frac &= 0xffff;
+            v->pos += cnt;
+            if (v->pos >= sz) {
+                if (R[5] & 0x10) v->pos = v->loop - v->start;
+                else { v->key = 0; continue; }
+            }
+            if (cnt) {
+                uint8_t b = chiprom_rd(&k->rom, ila_c140_addr(k->type, R[4], v->start) + v->pos);
+                v->prev = v->last;
+                v->last = (R[5] & 0x08) ? ila_c140_mulaw(b) : (int32_t)(int8_t)b * 256;
+            }
+            if ((k->mute >> i) & 1) continue;
+            dt = v->prev + (int32_t)(((int64_t)(v->last - v->prev) * (int32_t)v->frac) >> 16);
+            l += (dt * R[1]) >> 9; r += (dt * R[0]) >> 9;
+        }
+        *out++ = clip16(l); *out++ = clip16(r);
+    }
+}
+static void c140_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint8_t *d, uint32_t l)
+{
+    C140Impl *k = (C140Impl *)p;
+    (void)rt;
+    if (k->type == 2) {                     /* the 219's ROM: its bytes swapped in pairs (as libvgm) */
+        uint8_t *sw = (uint8_t *)malloc(l + 1);
+        uint32_t i;
+        if (!sw) return;
+        l &= ~1u;
+        for (i = 0; i < l; i += 2) { sw[i] = d[i + 1]; sw[i + 1] = d[i]; }
+        chiprom_write(&k->rom, rs, st, sw, l);
+        free(sw);
+        return;
+    }
+    chiprom_write(&k->rom, rs, st, d, l);
+}
+static void c140_mute(void *p, uint32_t m) { ((C140Impl *)p)->mute = m; }
+static void c140_destroy(void *p) { chiprom_free(&((C140Impl *)p)->rom); free(p); }
+static const ChipVTable c140_vt = { c140_destroy, c140_reset, c140_write, c140_render, c140_rom, c140_mute, NULL };
+
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {
     if (t == CHIP_CORE_NAMCO52XX) {
@@ -985,6 +1129,16 @@ void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, 
         n52_reset(n);
         *rate = out_rate; *vt = &n52_vt;
         return n;
+    }
+    if (t == CHIP_CORE_C140) {
+        C140Impl *k = (C140Impl *)calloc(1, sizeof(*k));
+        if (!k) return NULL;
+        k->type = (int)(clock >> 30);
+        k->rate = ila_c140_clock(clock & 0x3fffffff, k->type) / 288;
+        if (!k->rate) k->rate = 42667;
+        c140_reset(k);
+        *rate = k->rate; *vt = &c140_vt;
+        return k;
     }
     if (t == CHIP_CORE_NAMCO54XX) {
         N54Impl *n = (N54Impl *)calloc(1, sizeof(*n));

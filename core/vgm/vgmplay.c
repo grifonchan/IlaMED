@@ -48,6 +48,7 @@ static void load_blocks(VgmPlayer *p)
         case 0x88: vc = VC_Y8950; rt = CHIPROM_ADPCM_B; break;
         case 0x8B: vc = VC_OKIM6295; break;
         case 0x8F: vc = VC_QSOUND; break;
+        case 0x8D: vc = VC_C140; break;
         case 0x94: vc = VC_K007232; break;
         case 0x84: vc = VC_YMF278B; break;
         case 0x87: vc = VC_YMF278B; rt = CHIPROM_RAM; break;
@@ -102,6 +103,7 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
     /* Namco52XX */ { 272, 0, 0x100 },        /* as MAME puts it against the WSG of the board: Bosconian, its 52XX at 256 is 0.5 dB under */
     /* Namco54XX */ { 237, 0, 0x100 },        /* its sounds (MAME's own level) at 256 are 0.7 dB over the WSG: Bosconian, Galaga. Both */
                                               /* left out of libvgm's estimate (0): the WSG plays as loud as on a board without them */
+    /* C140     */ { 170, 0xAB,  0x180 },     /* libvgm: 0x100 * 2/3 (after the extra header); Final Lap 3, the same wave */
 };
 
 /* The file's own volume (header 0x7C), as libvgm applies it: 2^(n/32), n signed (0xC1 = -63). Rippers
@@ -142,6 +144,7 @@ static const int8_t lvgm_id[VC_COUNT] = {
     0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,     /* SN76489 .. YMF262 */
     0x12, 0x18, 0x19, 0x1F,                                                     /* AY8910, OKIM6295, K051649, QSound */
     -1, -1, 0x0D, 0x14, 0x13, 0x1B, 0x17, -1, -1, -1,                           /* SID, K007232, YMF278B .. Namco */
+    0x1C,                                                                       /* C140 */
 };
 
 /* What the extra header's volume does to one part of a chip, as libvgm's GetChipVolume: a relative one multiplies its
@@ -153,6 +156,7 @@ static double xhdr_factor(const VgmFile *v, int c, int linked, int inst, uint32_
     hv = header_volume(v, lvgm_id[c] | (linked ? 0x80 : 0), inst);
     if (hv < 0) return 1.0;
     if (c == VC_K051649) vol = vol * 5 / 8;     /* libvgm's 0xA0, which it raises by 8/5 after the extra header */
+    if (c == VC_C140) vol = vol * 3 / 2;        /* libvgm's 0x100, which it lowers to 2/3 after the extra header */
     return (hv & 0x8000) ? (hv & 0x7FFF) / 256.0 : hv / (double)vol;
 }
 
@@ -263,6 +267,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             /* OKIM6295: clock bit 31 = pin 7 (sample rate divider 132 vs 165) */
             /* OKIM6295: pin 7; SID: the 8580 */
             if (vgm_is_opl3(v, c)) pc->core = chip_create(CHIP_CORE_OPL3BANK, v->clock[c] * 4, out_rate);
+            else if (c == VC_C140) pc->core = chip_create(t, v->clock[c] | ((uint32_t)(v->c140_type & 3) << 30), out_rate);
             else if (c == VC_AY8910) pc->core = chip_create(t, v->clock[c] | ((v->ay_type & 0xF0) ? 0x40000000u : 0), out_rate);
             else pc->core = chip_create(t, v->clock[c] | ((c == VC_OKIM6295 || c == VC_SID || c == VC_YM2413 || c == VC_GAMEBOY || c == VC_NES || c == VC_NAMCO52XX) && (v->clkflag[c] & 1) ? 0x80000000u : 0), out_rate);
             pc->st = (ChipStream *)malloc(sizeof(ChipStream));

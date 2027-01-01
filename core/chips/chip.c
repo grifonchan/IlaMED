@@ -45,11 +45,12 @@ ChipCore *chip_create(ChipType t, uint32_t clock, uint32_t out_rate)
     static const ChipInfo m58 = { CHIP_CORE_OKIM6258, CHIPFAM_PCM, "OKIM6258", "OKI 1-voice 4-bit ADPCM", 8000000, 1 };
     static const ChipInfo n52 = { CHIP_CORE_NAMCO52XX, CHIPFAM_PCM, "Namco52XX", "Namco 52XX speech samples", 1536000, 1 };
     static const ChipInfo n54 = { CHIP_CORE_NAMCO54XX, CHIPFAM_PCM, "Namco54XX", "Namco 54XX noise (recorded)", 1536000, 3 };
+    static const ChipInfo c140 = { CHIP_CORE_C140, CHIPFAM_PCM, "C140", "Namco C140: 24 PCM voices", 12288000, 24 };
     const ChipInfo *ci = t == CHIP_CORE_YM2608 ? &opna : t == CHIP_CORE_YMF262 ? &opl3 : t == CHIP_CORE_Y8950 ? &opla :
                          t == CHIP_CORE_OPL3BANK ? &bank : t == CHIP_CORE_YM2413 ? &opll : t == CHIP_CORE_YMF278B ? &opl4 :
                          t == CHIP_CORE_GAMEBOY ? &dmg : t == CHIP_CORE_NES ? &nes : t == CHIP_CORE_HUC6280 ? &huc :
                          t == CHIP_CORE_OKIM6258 ? &m58 :
-                         t == CHIP_CORE_NAMCO52XX ? &n52 : t == CHIP_CORE_NAMCO54XX ? &n54 : chip_info(t);
+                         t == CHIP_CORE_NAMCO52XX ? &n52 : t == CHIP_CORE_NAMCO54XX ? &n54 : t == CHIP_CORE_C140 ? &c140 : chip_info(t);
     if (t == CHIP_CORE_NES) {           /* its own create (not a PSG of chip_psg.c) */
         c = (ChipCore *)calloc(1, sizeof(*c));
         if (!c) return NULL;

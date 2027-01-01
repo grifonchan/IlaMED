@@ -61,6 +61,10 @@ typedef enum {
  * from MAME), beside the WSG of Bosconian, Galaga, Xevious, Pole Position (chip_pcm.c) */
 #define CHIP_CORE_NAMCO52XX ((ChipType)(CHIP_COUNT + 11))
 #define CHIP_CORE_NAMCO54XX ((ChipType)(CHIP_COUNT + 12))
+/* the Namco C140 (System 2, System 21): 24 voices of 8-bit or mu-law samples, at clock / 288. Port 0: its registers
+ * 0x000-0x1FF. Clock bits 30-31: the VGM header's 0x96, the board's banking (0 System 2, 1 System 21) or 2, the ASIC
+ * 219 of the NA-1 / NA-2 boards (16 voices, banks in registers 0x1F1-0x1F7, its ROM bytes swapped in pairs) */
+#define CHIP_CORE_C140      ((ChipType)(CHIP_COUNT + 13))
 
 typedef enum {
     CHIPFAM_FM = 0, CHIPFAM_PSG, CHIPFAM_WAVE, CHIPFAM_PCM, CHIPFAM_SID
@@ -218,7 +222,8 @@ static inline int ila_k007232_keyon(uint32_t reg, uint32_t val)
 
 /* OKI / Dialogic ADPCM: the difference a nibble makes at this step, and the step it leaves (chip_pcm.c) */
 int     ila_oki_diff(int *step, int nib);
-/* OKIM6295: where the chip's address 'off' is in the ROM. Register 0x0F (base = value << 18) moves the whole 256 KB;
+/* OKIM6295: where the chip's address 'off' is in the ROM (after MAME's okim6295.cpp, Mirko Buffoni and Aaron Giles,
+ * BSD-3-Clause: third_party/mame/LICENSE). Register 0x0F (base = value << 18) moves the whole 256 KB;
  * 0x0E != 0 switches on the NMK112 (Kaneko, NMK boards): each 64 KB quarter takes the bank of 0x10-0x13, and with
  * bit 7 the phrase table too, 256 bytes per quarter. As libvgm and MAME */
 static inline uint32_t ila_oki_map(uint32_t off, uint8_t nmk, uint32_t base, const uint8_t bank[4])
@@ -237,6 +242,44 @@ static inline uint32_t ila_m58_rate(uint32_t clock, int divsel)
     static const uint16_t dv[4] = { 1024, 768, 512, 512 };
     uint32_t d = dv[divsel & 3];
     return (clock + d / 2) / d;
+}
+
+/* C140 and ASIC 219 helpers below: after MAME's c140.cpp (R. Belmont) and libvgm's c219.c (R. Belmont, superctr,
+ * Valley Bell), BSD-3-Clause: third_party/mame/LICENSE */
+/* C140: where bank:address is in the ROM, for the board's banking type (as MAME and libvgm) */
+static inline uint32_t ila_c140_addr(int type, uint8_t bank, uint32_t adrs)
+{
+    adrs += (uint32_t)bank << 16;
+    if (type == 0) return ((adrs & 0x200000) >> 2) | (adrs & 0x7ffff);
+    if (type == 1) return ((adrs & 0x300000) >> 1) + (adrs & 0x7ffff);
+    return adrs;
+}
+/* C140 / 219: the clock of old VGM logs, which wrote the sample rate there (as libvgm) */
+static inline uint32_t ila_c140_clock(uint32_t clock, int type)
+{
+    if (type == 2 && clock == 44100) return 25056500;
+    if (type != 2 && clock == 21390) return 12288000;
+    return clock < 1000000 ? clock * 576 : clock;
+}
+/* ASIC 219: a mu-law byte as it plays it */
+static inline int16_t ila_c219_mulaw(uint8_t i)
+{
+    int k, j = 0;
+    for (k = 0; k < (i & 0x7f); k++) j += k < 16 ? 1 : k < 24 ? 2 : k < 48 ? 4 : k < 100 ? 8 : 16;
+    return (int16_t)(i & 0x80 ? ~(j << 5) & ~0x1f : j << 5);
+}
+/* ASIC 219: where the voice's word address is (its bank register per four voices) */
+static inline uint32_t ila_c219_addr(const uint8_t *reg, int voice, uint32_t adrs)
+{
+    static const uint16_t bk[4] = { 0x1f7, 0x1f1, 0x1f3, 0x1f5 };
+    return ((uint32_t)reg[bk[(voice >> 2) & 3]] << 17) | adrs;
+}
+/* C140: a mu-law byte as the chip plays it (16 bits) */
+static inline int16_t ila_c140_mulaw(uint8_t i)
+{
+    int sh = (int8_t)i >> 3, s1 = i & 7, s2 = (sh < 0 ? -sh : sh) & 0x1f;
+    int v = ((0x80 << s1) & 0xff00) + (s2 << (s1 ? s1 + 3 : 4));
+    return (int16_t)(i & 0x80 ? -v : v);
 }
 
 /* Growable ROM helper shared by PCM backends */

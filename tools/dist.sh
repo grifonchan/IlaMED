@@ -26,6 +26,9 @@ git archive --format=tar --prefix="IlaMED-$VER-src/" HEAD | gzip -9 > "$OUT/$SRC
 docs() {   # $1 = destination folder
     mkdir -p "$1/docs" "$1/source"
     cp README.md COPYING "$1/"
+    mkdir -p "$1/licenses"      # BSD-3 code in the binaries: its notice travels with them
+    cp third_party/mame/LICENSE "$1/licenses/MAME-LICENSE.txt"
+    cp third_party/ymfm/LICENSE "$1/licenses/ymfm-LICENSE.txt"
     cp docs/MANUAL.md docs/PLUGINS.md docs/chip_supportati.md "$1/docs/"
     cp "$OUT/$SRC" "$1/source/"
 }

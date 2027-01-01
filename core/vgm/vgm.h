@@ -40,6 +40,8 @@ typedef enum {
                          * its command), its ROM in block 0xBE; clock at 0x108 of the IWSG header (bit 31: Pole Position) */
     VC_NAMCO54XX,       /* the Namco 54XX (noise: Galaga, Bosconian, Xevious), command 0xDA (port 0 reg 0-2 = its sound
                          * types A, B, C: sound n + 1, 0 = stop), its sounds recorded from MAME in block 0xBF; clock at 0x10C */
+    VC_C140,            /* Namco C140 (System 2, System 21; VGM 1.61): command 0xD4 (reg = 16-bit address, bit 15 of the
+                         * command's address the second chip), ROM block 0x8D, clock at 0xA8, banking type at 0x96. Appended */
     VC_COUNT,
     VC_NONE = 0xff
 } VgmChip;
@@ -79,6 +81,7 @@ typedef struct VgmFile {
     uint16_t  fm4_gain;            /* in a view of an OPL4's FM: its level against the OPL3 that stands for it, 256 = the same */
     uint32_t  segapcm_intf;
     uint8_t   ay_type;
+    uint8_t   c140_type;           /* header 0x96: 0 System 2, 1 System 21, 2 linear (ASIC 219) */
     uint32_t  rate;
     /* stream */
     VgmEvent *ev;

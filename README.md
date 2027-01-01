@@ -114,6 +114,8 @@ Test VGMs and ROMs go in `testdata/`, which is ignored by git.
 
 - [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles, BSD-3-Clause.
 - emu2149 and emu76489 by Mitsutaka Okazaki, MIT.
+- The Namco C140 and ASIC 219 and the OKIM6295 banking follow MAME's cores as libvgm carries them (R. Belmont,
+  superctr, Valley Bell, Mirko Buffoni, Aaron Giles), BSD-3-Clause: `third_party/mame/LICENSE`.
 - snes_spc by Shay Green (blargg), LGPL-2.1-or-later, with the small changes listed in
   `third_party/snes_spc/ILAMED.txt`.
 - Desktop version: [SDL3](https://libsdl.org) (zlib license), linked dynamically. The Windows
@@ -252,6 +254,7 @@ I guadagni di ogni chip in `core/vgm/vgmplay.c` vengono da queste misure. I VGM 
 
 - [ymfm](https://github.com/aaronsgiles/ymfm) di Aaron Giles, BSD-3-Clause.
 - emu2149 ed emu76489 di Mitsutaka Okazaki, MIT.
+- Il Namco C140 e l'ASIC 219 e i banchi dell'OKIM6295 seguono i core di MAME come li porta libvgm (R. Belmont, superctr, Valley Bell, Mirko Buffoni, Aaron Giles), BSD-3-Clause: `third_party/mame/LICENSE`.
 - snes_spc di Shay Green (blargg), LGPL-2.1-or-later, con le piccole modifiche elencate in `third_party/snes_spc/ILAMED.txt`.
 - Versione per PC: [SDL3](https://libsdl.org) (licenza zlib), collegata dinamicamente. Il pacchetto Windows contiene anche `SDL3.dll` e `libwinpthread-1.dll` (licenza del runtime MinGW-w64); i testi delle licenze sono nella cartella `licenses` del pacchetto.
 - I font interni della versione per PC sono i font bitmap X11 «misc-fixed», di pubblico dominio.

@@ -107,6 +107,8 @@ typedef struct {
     uint8_t  spcm_ram[2][256];
     uint16_t spcm_newaddr[2];        /* channels whose play address was written since their last start */
     uint16_t qs_reg[256], qs_bank[16];
+    uint8_t  c140[2][0x200];        /* the C140's registers (the 219's too) */
+    ChipRom  rom_c140[2];
     ChipRom  rom_k7[2];
     ChipRom  rom_n52[2], rom_n54[2];     /* Namco 52XX: its sample ROM; 54XX: the bank of its sounds recorded from MAME */
     uint8_t  n52_cmd[2], n54_snd[2][3];  /* the sample asked for; the sound (+ 1) of each 54XX type */
@@ -137,6 +139,7 @@ typedef struct {
     uint8_t  y8950[2][32];           /* the Y8950's ADPCM registers */
     uint8_t  fm_top[VC_COUNT];       /* FM: the attenuation (0.75 dB steps) of the loudest voice of the song: the notes' 64 */
     uint8_t  psg_top[VC_COUNT];      /* AY, SSG: the highest volume the song uses */
+    uint8_t  c140_top;               /* C140: the highest side volume the song writes: the notes' 64 (balance_tracks) */
     double   bd_over;                /* OPL bass drum: its loudest level over a melodic voice's, if above 1 */
     uint8_t  opn_pre[2];             /* YM2203 prescaler (and the YM2608 ADPCM rate): 0 = /6 (reset), 3, 2 */
     /* HuC6280: its registers, and the DDA sound being written to each voice (a "run": one note) */
@@ -1151,6 +1154,20 @@ static void on_write(Ctx *x, const VgmEvent *e)
         } else if (r < 0x100) { x->qs_reg[r] = (uint16_t)e->val; if (r < 0x90) mark_pan(x, VC_QSOUND, 0, r & 15); }
         break;
     case VC_OKIM6258: m58_write(x, e); break;
+    case VC_C140: {
+        const int c219 = x->v->c140_type == 2;
+        uint32_t a = r & 0x1ff;
+        if (c219 && a >= 0x1f8 && (a & 1)) a &= ~8u;
+        x->c140[in][a] = (uint8_t)e->val;
+        if (a < (c219 ? 0x100u : 0x180u)) {
+            int c = (int)(a >> 4), k = (int)(a & 15), i = x->key[VC_C140][in][c] - 1;
+            if (k == 5) {
+                if (e->val & 0x80) mark(x, VC_C140, in, c, 1);
+                else if (i >= 0) { x->st[i].dirty = 1; x->st[i].keyon = -1; }
+            } else if (k < 4 && i >= 0) { x->st[i].dirty = 1; if (k < 2) mark_pan(x, VC_C140, in, c); }
+        }
+        break;
+    }
     default: break;
     }
 }
@@ -2372,6 +2389,11 @@ static void pan_levels(const Ctx *x, const V2SChannel *ch, double *l, double *r)
     case VC_OKIM6258:                    /* bit 1 the left side off, bit 0 the right (the X68000's PPI port) */
         *l = x->m58[in].pan & 2 ? 0 : 64; *r = x->m58[in].pan & 1 ? 0 : 64;
         break;
+    case VC_C140: {                      /* the two sides' volumes against the louder one (the note's volume is their sum) */
+        const int vl = x->c140[in][c * 16 + 1], vr = x->c140[in][c * 16], mx = vl > vr ? vl : vr;
+        if (mx) { *l = vl * 64.0 / mx; *r = vr * 64.0 / mx; }
+        break;
+    }
     case VC_QSOUND: {                    /* a constant power pan of 33 places; the second table is the same without effect */
         static const uint8_t lv[33] = { 91, 90, 90, 90, 89, 88, 87, 85, 84, 82, 80, 78, 75, 73, 70, 67, 64,
                                         61, 57, 54, 50, 47, 43, 39, 35, 30, 26, 22, 18, 13, 9, 4, 0 };
@@ -2394,7 +2416,7 @@ static void pan_settle(Ctx *x, int ci, uint32_t t)
     pan_levels(x, &x->info[ci], &l, &r);
     if (l + r < 1) return;               /* off on both sides (drivers do that between notes): the pan stays */
     pan = (int)ila_floor(16.0 * (r - l) / (l + r) + 0.5);
-    pg = x->info[ci].chip == VC_SEGAPCM || x->info[ci].chip == VC_K007232 ? 64 : (int)((l + r) / 2 + 0.5);      /* its volume already is both sides' sum */
+    pg = x->info[ci].chip == VC_SEGAPCM || x->info[ci].chip == VC_K007232 || x->info[ci].chip == VC_C140 ? 64 : (int)((l + r) / 2 + 0.5);      /* its volume already is both sides' sum */
     if (pan != s->pan) {
         PanEv *pe = x->npans ? &x->pans[x->npans - 1] : NULL;
         if (!pe || pe->chan != ci || t - pe->t > 64) {       /* left and right written one after the other: one change */
@@ -2460,7 +2482,7 @@ static int is_pcm_chan(const V2SChannel *c)
 {
     return c->chip == VC_Y8950 || c->chip == VC_OKIM6295 || c->chip == VC_SEGAPCM || c->chip == VC_QSOUND || c->chip == VC_K007232 ||
            c->chip == VC_YMF278B || c->chip == VC_OKIM6258 || (c->chip == VC_GAMEBOY && c->ch == 3) || (c->chip == VC_NES && (c->ch == 3 || c->ch == 4)) ||
-           (c->chip == VC_HUC6280 && c->ch >= 6) || c->chip == VC_NAMCO52XX || c->chip == VC_NAMCO54XX ||
+           (c->chip == VC_HUC6280 && c->ch >= 6) || c->chip == VC_NAMCO52XX || c->chip == VC_NAMCO54XX || c->chip == VC_C140 ||
            (c->chip == VC_YM2610 && c->ch >= 9) || (c->chip == VC_YM2612 && c->ch == 6) || (c->chip == VC_YM2608 && c->ch == 15) ||
            (IS_OPL(c->chip) && c->ch > 9);        /* the bass drum is an FM voice */
 }
@@ -2912,6 +2934,27 @@ static void pcm_settle(Ctx *x, int ci, uint32_t t)
         vol = nv;
         break;
     }
+    case VC_C140: {
+        /* the sample by where it is in the ROM (param bit 0 mu-law, bit 1 the 219's table); 44.1 kHz of the chip's
+         * clock / 288 steps of freq / 65536 */
+        const uint8_t *R = x->c140[in] + c * 16;
+        const int c219 = v->c140_type == 2;
+        uint32_t f = (uint32_t)(R[2] << 8 | R[3]), s0, e0, l0, a, b, lp;
+        const int top = x->c140_top ? x->c140_top : 255;
+        int nv = (R[0] + R[1]) * 64 / (2 * top);
+        rate = f * (ila_c140_clock(v->clock[VC_C140], v->c140_type) / 288.0) / 65536.0;
+        if (st->keyon != 1) {
+            if (f) add_pitch(x, ci, t, rate);
+            pcm_vol(x, ci, t, nv); return;
+        }
+        if (!f || (c219 && (R[5] & 0x04))) return;          /* no rate yet; the 219's noise is not a sample */
+        s0 = (uint32_t)(R[6] << 8 | R[7]); e0 = (uint32_t)(R[8] << 8 | R[9]); l0 = (uint32_t)(R[10] << 8 | R[11]);
+        if (c219) { a = ila_c219_addr(x->c140[in], c, s0 * 2); b = a + (e0 - s0) * 2; lp = (R[5] & 0x10) ? a + (l0 - s0) * 2 : ~0u; }
+        else { a = ila_c140_addr(v->c140_type, R[4], s0); b = a + (e0 - s0); lp = (R[5] & 0x10) ? a + (l0 - s0) : ~0u; }
+        if (b > a) si = find_smp(x, VC_C140, in, a, b, lp, (uint32_t)((c219 ? R[5] & 0x01 : (R[5] >> 3) & 1) | (c219 << 1)), rate);
+        vol = nv;
+        break;
+    }
     case VC_K007232: {
         const uint8_t *R = x->k7[in];
         uint32_t a, b, lp;
@@ -3272,6 +3315,19 @@ static void load_blocks(Ctx *x)
         case 0x81: rom = &x->ram_opna[inst]; break;
         case 0x8B: rom = &x->rom_oki[inst]; break;
         case 0x8F: rom = &x->rom_qs; break;
+        case 0x8D:                      /* the ASIC 219's bytes are swapped in pairs (as libvgm) */
+            if (v->c140_type == 2 && size >= 8) {
+                uint8_t *sw = (uint8_t *)malloc(size);
+                uint32_t k, n = (size - 8) & ~1u;
+                if (sw) {
+                    for (k = 0; k < n; k += 2) { sw[k] = r[15 + k + 1]; sw[k + 1] = r[15 + k]; }
+                    chiprom_write(&x->rom_c140[inst], rd_le32(r + 7), rd_le32(r + 11), sw, n);
+                    free(sw);
+                }
+                continue;
+            }
+            rom = &x->rom_c140[inst];
+            break;
         case 0x94: rom = &x->rom_k7[inst]; break;
         case 0xBE: rom = &x->rom_n52[inst]; break;
         case 0xBF: rom = &x->rom_n54[inst]; break;
@@ -3533,6 +3589,19 @@ static void extract_pcm(Ctx *x)
             ila_m58_decode(x->cap + p->start, n, p->data, (int)(p->param & 1), p->srate);
             p->len = n * 2;
             break;
+        case VC_C140: {
+            const ChipRom *r = &x->rom_c140[p->inst];
+            p->data = (int16_t *)malloc((size_t)n * 2);
+            if (!p->data) break;
+            for (k = 0; k < n; k++) {
+                uint8_t b = chiprom_rd(r, p->start + k);
+                p->data[k] = !(p->param & 1) ? (int16_t)((int8_t)b << 8) : (p->param & 2) ? ila_c219_mulaw(b) : ila_c140_mulaw(b);
+            }
+            p->len = n;
+            p->srate = (uint32_t)(p->rate + 0.5);
+            if (p->loop != ~0u && p->loop >= p->start && p->loop < p->end) { p->lstart = p->loop - p->start; p->llen = n - p->lstart; }
+            break;
+        }
         case VC_SEGAPCM: case VC_QSOUND: case VC_YM2612: {
             const ChipRom *r = p->chip == VC_SEGAPCM ? &x->rom_spcm[p->inst] : &x->rom_qs;
             p->data = (int16_t *)malloc((size_t)n * 2);
@@ -3714,7 +3783,7 @@ static void settle(Ctx *x, uint32_t t, int pcm)
         int fm;
         VgmChip chip = x->info[ci].chip;
         if ((chip == VC_OKIM6295 || chip == VC_SEGAPCM || chip == VC_QSOUND || chip == VC_K007232 || chip == VC_YMF278B ||
-             chip == VC_NAMCO52XX || chip == VC_NAMCO54XX) != pcm) continue;
+             chip == VC_NAMCO52XX || chip == VC_NAMCO54XX || chip == VC_C140) != pcm) continue;
         if (s->pdirty) pan_settle(x, ci, t);
         if (!s->dirty) continue;
         s->dirty = 0;
@@ -3915,7 +3984,9 @@ static void find_tops(Ctx *x, const VgmFile *v, uint32_t start, uint32_t end)
         VgmChip c = (VgmChip)e->chip;
         if (e->time >= end) break;
         if (e->kind != VE_WRITE) continue;
-        if ((c == VC_AY8910 || ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && !e->port)) && e->reg >= 8 && e->reg <= 10) {
+        if (c == VC_C140 && (e->reg & 15) < 2 && e->reg < (v->c140_type == 2 ? 0x100 : 0x180)) {
+            if (e->val > x->c140_top) x->c140_top = (uint8_t)e->val;
+        } else if ((c == VC_AY8910 || ((c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) && !e->port)) && e->reg >= 8 && e->reg <= 10) {
             int l = e->val & 0x10 ? 15 : e->val & 15;
             if (l > x->psg_top[c]) x->psg_top[c] = (uint8_t)l;
         } else if (c == VC_YM3812 || c == VC_YM3526) {
@@ -4169,6 +4240,7 @@ static double channel_gain(const VgmFile *v, const V2SChannel *c)
     case VC_NES:      db = nes_db[c->ch < 6 ? c->ch : 0]; break;
     case VC_OKIM6295: db = 5.8; break;
     case VC_OKIM6258: db = 11.2; break;
+    case VC_C140:     db = 5.8; break;      /* the note volume is both sides' sum: 37 songs of System 2, 21 and NA-1 / NA-2 */
     case VC_NAMCO52XX: db = 6.6; break;     /* the samples as the core renders them: Bosconian -0.7 dB, Pole Position +0.2 against the listening */
     case VC_NAMCO54XX: db = 12.2; break;    /* the recorded sounds as they are: Bosconian, Galaga */
     case VC_YM2612:   if (c->ch == 6) db = 3.1; break;                   /* DAC */
@@ -4190,6 +4262,7 @@ static void balance_tracks(const VgmFile *v, const Ctx *x, const int *chan_track
         if (chan_track[ci] < 0) continue;
         g[ci] = channel_gain(v, &x->info[ci]);
         if (IS_OPL(x->info[ci].chip) && x->info[ci].ch == 9) g[ci] *= x->bd_over;
+        else if (x->info[ci].chip == VC_C140) g[ci] *= (x->c140_top ? x->c140_top : 255) / 255.0;
         else if (x->info[ci].chip == VC_YM2151 || x->info[ci].ch < (IS_OPL(x->info[ci].chip) ? 9 : x->info[ci].chip == VC_YM2203 ? 3 : 6))
             g[ci] *= ila_exp2(-(x->fm_top[x->info[ci].chip] * 0.75) / 6.0206);      /* 0 for the other chips */
         if (g[ci] > top) top = g[ci];
@@ -4234,7 +4307,7 @@ static void ctx_free(Ctx *x)
     free(x->wrun[0]); free(x->wrun[1]); x->wrun[0] = x->wrun[1] = NULL;
     free(x->notes); free(x->vols); free(x->pits); free(x->pans);
     for (i = 0; i < x->nsmp; i++) free(x->smp[i].data);
-    for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); }
+    for (i = 0; i < 2; i++) { chiprom_free(&x->rom_oki[i]); chiprom_free(&x->rom_spcm[i]); chiprom_free(&x->rom_c140[i]); }
     chiprom_free(&x->rom_k7[0]); chiprom_free(&x->rom_k7[1]);
     free(x->hu_dda);
     for (i = 0; i < 12; i++) free(x->hu_run[i / 6][i % 6].buf);
@@ -5213,6 +5286,7 @@ static int to_song_view(const VgmFile *v, const V2SOptions *o, Song *song, V2SRe
                 in->type = INST_SAMPLE;
                 instr_set_sample(in, sp->data, sp->len, sp->srate);
                 in->smp.bits = (sp->chip == VC_SEGAPCM || sp->chip == VC_QSOUND || sp->chip == VC_YM2612 || sp->chip == VC_K007232 ||
+                               (sp->chip == VC_C140 && !(sp->param & 1)) ||
                                (sp->chip == VC_HUC6280 && sp->param == HU_DDA)) ? 8 : 16;
                 if (sp->llen && sp->lstart + sp->llen <= sp->len) { in->smp.loop_start = sp->lstart; in->smp.loop_len = sp->llen; }
                 /* the DDA's values stay until the next one (about 7 kHz): those steps are its highs (over 4 kHz: 1% of
