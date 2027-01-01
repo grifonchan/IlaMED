@@ -175,7 +175,7 @@ static void oki_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uin
 }
 static void oki_mute(void *p, uint32_t m) { ((OkiImpl *)p)->mute = m; }
 static void oki_destroy(void *p) { chiprom_free(&((OkiImpl *)p)->rom); free(p); }
-static const ChipVTable oki_vt = { oki_destroy, oki_reset, oki_write, oki_render, oki_rom, oki_mute };
+static const ChipVTable oki_vt = { oki_destroy, oki_reset, oki_write, oki_render, oki_rom, oki_mute, NULL };
 
 /* ================= SegaPCM ================= */
 typedef struct {
@@ -256,7 +256,7 @@ static void spcm_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const ui
 }
 static void spcm_mute(void *p, uint32_t m) { ((SpcmImpl *)p)->mute = m; }
 static void spcm_destroy(void *p) { chiprom_free(&((SpcmImpl *)p)->rom); free(p); }
-static const ChipVTable spcm_vt = { spcm_destroy, spcm_reset, spcm_write, spcm_render, spcm_rom, spcm_mute };
+static const ChipVTable spcm_vt = { spcm_destroy, spcm_reset, spcm_write, spcm_render, spcm_rom, spcm_mute, NULL };
 
 /* ================= QSound (HLE) =================
  * Port of the DL-1425 high-level emulation by superctr and Valley Bell
@@ -593,7 +593,7 @@ static void qs_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint
 }
 static void qs_mute(void *p, uint32_t m) { ((QsImpl *)p)->mute = m; }
 static void qs_destroy(void *p) { chiprom_free(&((QsImpl *)p)->rom); free(p); }
-static const ChipVTable qs_vt = { qs_destroy, qs_reset, qs_write, qs_render, qs_rom, qs_mute };
+static const ChipVTable qs_vt = { qs_destroy, qs_reset, qs_write, qs_render, qs_rom, qs_mute, NULL };
 
 /* ================= Konami K007232 ================= */
 typedef struct {
@@ -687,7 +687,7 @@ static void k7_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uint
 }
 static void k7_mute(void *p, uint32_t m) { ((K7Impl *)p)->mute = m; }
 static void k7_destroy(void *p) { chiprom_free(&((K7Impl *)p)->rom); free(p); }
-static const ChipVTable k7_vt = { k7_destroy, k7_reset, k7_write, k7_render, k7_rom, k7_mute };
+static const ChipVTable k7_vt = { k7_destroy, k7_reset, k7_write, k7_render, k7_rom, k7_mute, NULL };
 
 
 /* ================= OKI MSM6258 ================= */
@@ -823,7 +823,7 @@ void ila_m58_decode(const uint8_t *in, uint32_t n, int16_t *out, int bits10, uin
 
 static void m58_mute(void *p, uint32_t m) { ((M58Impl *)p)->mute = (uint8_t)(m & 1); }
 static void m58_destroy(void *p) { free(p); }
-static const ChipVTable m58_vt = { m58_destroy, m58_reset, m58_write, m58_render, NULL, m58_mute };
+static const ChipVTable m58_vt = { m58_destroy, m58_reset, m58_write, m58_render, NULL, m58_mute, NULL };
 
 /* ================= Namco 52XX ================= */
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } Biquad;
@@ -908,7 +908,7 @@ static void n52_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uin
 }
 static void n52_mute(void *p, uint32_t m) { ((N52Impl *)p)->mute = m; }
 static void n52_destroy(void *p) { chiprom_free(&((N52Impl *)p)->rom); free(p); }
-static const ChipVTable n52_vt = { n52_destroy, n52_reset, n52_write, n52_render, n52_rom, n52_mute };
+static const ChipVTable n52_vt = { n52_destroy, n52_reset, n52_write, n52_render, n52_rom, n52_mute, NULL };
 
 /* ================= Namco 54XX ================= */
 typedef struct {
@@ -962,7 +962,7 @@ static void n54_rom(void *p, ChipRomType rt, uint32_t rs, uint32_t st, const uin
 }
 static void n54_mute(void *p, uint32_t m) { ((N54Impl *)p)->mute = m; }
 static void n54_destroy(void *p) { chiprom_free(&((N54Impl *)p)->rom); free(p); }
-static const ChipVTable n54_vt = { n54_destroy, n54_reset, n54_write, n54_render, n54_rom, n54_mute };
+static const ChipVTable n54_vt = { n54_destroy, n54_reset, n54_write, n54_render, n54_rom, n54_mute, NULL };
 
 void *pcm_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

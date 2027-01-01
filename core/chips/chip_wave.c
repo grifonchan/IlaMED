@@ -100,7 +100,7 @@ static void scc_render(void *p, int16_t *out, uint32_t frames)
 }
 static void scc_mute(void *p, uint32_t m) { ((SccImpl *)p)->mute = m; }
 static void scc_destroy(void *p) { free(p); }
-static const ChipVTable scc_vt = { scc_destroy, scc_reset, scc_write, scc_render, NULL, scc_mute };
+static const ChipVTable scc_vt = { scc_destroy, scc_reset, scc_write, scc_render, NULL, scc_mute, NULL };
 
 /* ---------------- Namco WSG ---------------- */
 typedef struct {
@@ -189,7 +189,7 @@ static void wsg_render(void *p, int16_t *out, uint32_t frames)
 }
 static void wsg_mute(void *p, uint32_t m) { ((WsgImpl *)p)->mute = m; }
 static void wsg_destroy(void *p) { free(p); }
-static const ChipVTable wsg_vt = { wsg_destroy, wsg_reset, wsg_write, wsg_render, NULL, wsg_mute };
+static const ChipVTable wsg_vt = { wsg_destroy, wsg_reset, wsg_write, wsg_render, NULL, wsg_mute, NULL };
 
 void *wave_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

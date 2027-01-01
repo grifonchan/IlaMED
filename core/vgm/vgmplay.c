@@ -104,16 +104,56 @@ static const struct { uint16_t base, lv_vol, lv_pb; } chip_lvl[VC_COUNT] = {
                                               /* left out of libvgm's estimate (0): the WSG plays as loud as on a board without them */
 };
 
-/* The file's own volume (header 0x7C, VGM 1.60 on), as libvgm applies it: 2^(n/32), n signed (0xC1 = -63). Rippers
- * set it where a chip comes out low (Gimmick!: 50, +9.4 dB, for its Sunsoft 5B); every chip gets it. */
+/* The file's own volume (header 0x7C), as libvgm applies it: 2^(n/32), n signed (0xC1 = -63). Rippers
+ * set it where a chip comes out low (Gimmick!: 50, +9.4 dB, for its Sunsoft 5B); every chip gets it. libvgm reads it
+ * whenever the header reaches it, whatever the version: 3 Count Bout (VGM 1.51, 18) was 3.3 dB under it. */
 static double header_gain(const VgmFile *v)
 {
     int n;
-    if (v->version < 0x160 || v->header_len <= 0x7C) return 1.0;
+    if (v->header_len <= 0x7C) return 1.0;
     n = v->header[0x7C];
     if (n == 0xC1) n = 0xC0 - 0x100 + 1;
     else if (n > 0xC0) n -= 0x100;
     return n ? ila_exp2(n / 32.0) : 1.0;
+}
+
+/* The chip volume the extra header (VGM 1.70) gives instance inst of chip id, as written (bit 15: relative,
+ * 0x100 = 1; else absolute, on the chip's own scale), -1 = none; id with bit 7: the chip's linked part (the SSG of a
+ * YM2203, YM2608, YM2610). libvgm reads it when the header reaches 0xC0, whatever the version. */
+static int header_volume(const VgmFile *v, int id, int inst)
+{
+    const uint8_t *h = v->header;
+    uint32_t len = v->header_len, ext, at, vo, k, n;
+    if (len < 0xC0 || !rd_le32(h + 0xBC)) return -1;
+    ext = 0xBC + rd_le32(h + 0xBC);
+    if (ext > len || len - ext < 12 || rd_le32(h + ext) < 12) return -1;
+    vo = rd_le32(h + ext + 8);
+    if (!vo || vo > len) return -1;
+    at = ext + 8 + vo;
+    if (at >= len) return -1;
+    for (n = h[at], k = 0, at++; k < n && at + 4 <= len; k++, at += 4)
+        if (h[at] == id && (h[at + 1] & 1) == inst) return h[at + 2] | (h[at + 3] << 8);
+    return -1;
+}
+
+/* libvgm's number of each chip (its order of the clocks in the header), -1 = not a VGM chip of its own. The K007232
+ * keeps its own reading (gain_of). */
+static const int8_t lvgm_id[VC_COUNT] = {
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,     /* SN76489 .. YMF262 */
+    0x12, 0x18, 0x19, 0x1F,                                                     /* AY8910, OKIM6295, K051649, QSound */
+    -1, -1, 0x0D, 0x14, 0x13, 0x1B, 0x17, -1, -1, -1,                           /* SID, K007232, YMF278B .. Namco */
+};
+
+/* What the extra header's volume does to one part of a chip, as libvgm's GetChipVolume: a relative one multiplies its
+ * volume, an absolute one (on libvgm's scale, after the share of two chips) replaces it. 1 when there is none. */
+static double xhdr_factor(const VgmFile *v, int c, int linked, int inst, uint32_t vol)
+{
+    int hv;
+    if (c >= VC_COUNT || lvgm_id[c] < 0 || c == VC_K007232 || !vol) return 1.0;
+    hv = header_volume(v, lvgm_id[c] | (linked ? 0x80 : 0), inst);
+    if (hv < 0) return 1.0;
+    if (c == VC_K051649) vol = vol * 5 / 8;     /* libvgm's 0xA0, which it raises by 8/5 after the extra header */
+    return (hv & 0x8000) ? (hv & 0x7FFF) / 256.0 : hv / (double)vol;
 }
 
 /* libvgm's EstimateOverallVolume + NormalizeOverallVolume, as a factor */
@@ -125,13 +165,19 @@ static double overall_factor(const VgmFile *v)
     if (v->orig) v = v->orig;
     for (c = 0; c < VC_COUNT; c++) {
         uint32_t per;
-        int n;
+        int n, i;
         if (!v->clock[c]) continue;
         n = v->dual[c] ? 2 : 1;
         per = chip_lvl[c].lv_vol / n;
-        tot += (uint32_t)n * (per * chip_lvl[c].lv_pb / 256);
-        if (c == VC_YM2203) tot += (uint32_t)n * ((per / 2) * chip_lvl[c].lv_pb / 256);   /* linked SSG */
-        if (c == VC_YM2608 || c == VC_YM2610) tot += (uint32_t)n * (per * chip_lvl[c].lv_pb / 256);
+        for (i = 0; i < n; i++) {
+            /* the extra header's volume counts: Slam Dunk's SSG at 2.5x takes the sum past 0x300, and libvgm halves the
+             * whole song (it was 6 dB over libvgm and clipped before) */
+            tot += (uint32_t)(per * xhdr_factor(v, c, 0, i, per)) * chip_lvl[c].lv_pb / 256;
+            if (c == VC_YM2203 || c == VC_YM2608 || c == VC_YM2610) {                         /* linked SSG */
+                const uint32_t ssg = c == VC_YM2203 ? per / 2 : per;
+                tot += (uint32_t)(ssg * xhdr_factor(v, c, 1, i, ssg)) * chip_lvl[c].lv_pb / 256;
+            }
+        }
     }
     /* chips IlaMED does not emulate still count in libvgm's estimate */
     {
@@ -149,25 +195,6 @@ static double overall_factor(const VgmFile *v)
     if (tot <= 0x180) while (tot <= 0x180) { tot *= 2; f *= 2; }
     else while (tot > 0x300) { tot /= 2; f /= 2; }
     return f * header_gain(v);
-}
-
-/* The chip volume the extra header (VGM 1.70) gives instance inst of chip id, as written (bit 15: relative,
- * 0x100 = 1; else absolute, on the chip's own scale), -1 = none. Only read for the K007232: the other chips
- * play as they always have. */
-static int header_volume(const VgmFile *v, int id, int inst)
-{
-    const uint8_t *h = v->header;
-    uint32_t len = v->header_len, ext, at, vo, k, n;
-    if (v->version < 0x170 || len < 0xC0 || !rd_le32(h + 0xBC)) return -1;
-    ext = 0xBC + rd_le32(h + 0xBC);
-    if (ext > len || len - ext < 12 || rd_le32(h + ext) < 12) return -1;
-    vo = rd_le32(h + ext + 8);
-    if (!vo || vo > len) return -1;
-    at = ext + 8 + vo;
-    if (at >= len) return -1;
-    for (n = h[at], k = 0, at++; k < n && at + 4 <= len; k++, at += 4)
-        if (h[at] == id && (h[at + 1] & 1) == inst) return h[at + 2] | (h[at + 3] << 8);
-    return -1;
 }
 
 static int gain_of(const VgmFile *v, int c, int inst, double norm)
@@ -188,12 +215,27 @@ static int gain_of(const VgmFile *v, int c, int inst, double norm)
      * chip, not shared between two: 0.4 for Chequered Flag, where MAME and the arcade have it against the
      * YM2151. An absolute one replaces the chip's 0x100 */
     if (c == VC_NAMCOWSG && (v->clkflag[c] & 1)) g = g * 3 / 8;     /* the 15XX mixes 8 voices at 1/8 each */
+    g *= xhdr_factor(v, c, 0, inst, chip_lvl[c].lv_vol / (v->dual[c] ? 2 : 1));     /* libvgm: its extra header volume */
     if (c == VC_K007232) {
         int hv = header_volume(v, 0x2A, inst);
         if (hv >= 0 && (hv & 0x8000)) g = chip_lvl[c].base * norm * (hv & 0x7FFF) / 256.0;
         else if (hv >= 0) g = g * hv / 256.0;
     }
     return (int)(g + 0.5);
+}
+
+/* The SSG of a YM2203, YM2608 or YM2610 against its FM, 256 = as calibrated: libvgm gives each part the extra header's
+ * volume of its own, and gain_of already put the FM's on the whole chip. */
+static int ssg_gain_of(const VgmFile *v, int c, int inst)
+{
+    double fm, ssg;
+    uint32_t per;
+    if (v->orig) v = v->orig;
+    if (c != VC_YM2203 && c != VC_YM2608 && c != VC_YM2610) return 256;
+    per = chip_lvl[c].lv_vol / (v->dual[c] ? 2 : 1);
+    fm = xhdr_factor(v, c, 0, inst, per);
+    ssg = xhdr_factor(v, c, 1, inst, c == VC_YM2203 ? per / 2 : per);
+    return fm > 0 ? (int)(256.0 * ssg / fm + 0.5) : 256;
 }
 
 int vgmplay_chip_gain(const VgmFile *v, VgmChip c, int inst)
@@ -226,6 +268,7 @@ int vgmplay_open(VgmPlayer *p, const VgmFile *v, uint32_t out_rate)
             if (!pc->core || !pc->st) { vgmplay_close(p); return 0; }
             chip_stream_init(pc->st, pc->core, out_rate);
             pc->gain = gain_of(v, c, i, norm);
+            chip_set_part_gain(pc->core, 1, ssg_gain_of(v, c, i));
             chip_setup(p, (VgmChip)c, i);
         }
     }

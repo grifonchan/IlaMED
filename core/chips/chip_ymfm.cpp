@@ -70,6 +70,7 @@ public:
 struct YmBase {
     ChipType type;
     IlaYmIntf intf;
+    int32_t ssg_gain = 256;     /* the OPN's SSG against its FM (chip_set_part_gain), 256 = as calibrated */
     virtual ~YmBase() {}
     virtual void reset() = 0;
     virtual void write(int port, uint32_t reg, uint32_t val) = 0;
@@ -120,7 +121,9 @@ void YmChip<ymfm::ym2203>::render(int16_t *out, uint32_t frames)
     ymfm::ym2203::output_data o;
     for (uint32_t i = 0; i < frames; i++) {
         chip.generate(&o, 1);
-        int32_t m = o.data[0] + (o.data[1] + o.data[2] + o.data[3]) / 2;
+        /* FM at twice ymfm's output: alone against libvgm it was 5.9 dB under (Super Othello, Ark Area, Butasan, Witch,
+         * Extermination), the SSG alone exact (Terra Cresta), 31-12-2026 */
+        int32_t m = o.data[0] * 2 + (o.data[1] + o.data[2] + o.data[3]) * ssg_gain / 512;
         int16_t s = c16(m);
         *out++ = s; *out++ = s;
     }
@@ -131,7 +134,7 @@ void YmChip<ymfm::ym2610>::render(int16_t *out, uint32_t frames)
     ymfm::ym2610::output_data o;
     for (uint32_t i = 0; i < frames; i++) {
         chip.generate(&o, 1);
-        int32_t ssg = (o.data[2] * 89) >> 8;    /* SSG level vs FM, calibrated on libvgm */
+        int32_t ssg = (o.data[2] * 89 * ssg_gain) >> 16;    /* SSG level vs FM, calibrated on libvgm */
         *out++ = c16(o.data[0] + ssg);
         *out++ = c16(o.data[1] + ssg);
     }
@@ -142,7 +145,7 @@ void YmChip<ymfm::ym2608>::render(int16_t *out, uint32_t frames)
     ymfm::ym2608::output_data o;
     for (uint32_t i = 0; i < frames; i++) {
         chip.generate(&o, 1);
-        int32_t ssg = (o.data[2] * 89) >> 8;    /* as the YM2610 */
+        int32_t ssg = (o.data[2] * 89 * ssg_gain) >> 16;    /* as the YM2610 */
         *out++ = c16(o.data[0] + ssg);
         *out++ = c16(o.data[1] + ssg);
     }
@@ -311,7 +314,9 @@ void v_write_rom(void *p, ChipRomType rt, uint32_t rom_size, uint32_t start, con
     else if (rt == CHIPROM_RAM && len && start < OPL4_MEM && b->intf.ram_at(start + len - 1)) memcpy(b->intf.ram.data + start, data, len);
 }
 
-const ChipVTable g_vt = { v_destroy, v_reset, v_write, v_render, v_write_rom, NULL };
+void v_set_part_gain(void *p, int part, int gain) { if (part == 1) static_cast<YmBase *>(p)->ssg_gain = gain; }
+
+const ChipVTable g_vt = { v_destroy, v_reset, v_write, v_render, v_write_rom, NULL, v_set_part_gain };
 
 } // namespace
 

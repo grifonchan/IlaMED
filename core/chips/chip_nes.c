@@ -472,7 +472,7 @@ static void nes_write_rom(void *impl, ChipRomType rt, uint32_t rom_size, uint32_
 }
 static void nes_mute(void *impl, uint32_t m) { ((NesApu *)impl)->mute = m; }
 static void nes_destroy(void *impl) { free(impl); }
-static const ChipVTable nes_vt = { nes_destroy, nes_reset, nes_write, nes_render, nes_write_rom, nes_mute };
+static const ChipVTable nes_vt = { nes_destroy, nes_reset, nes_write, nes_render, nes_write_rom, nes_mute, NULL };
 
 /* 1 - e^(-2 pi fc / fs), in 16.16, without libm: e^-x by its series (x is small here) */
 static int32_t one_pole(double fc, double fs)

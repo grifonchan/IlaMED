@@ -24,6 +24,28 @@ con un chip in più). **Saturazione**: su 60 brani presi fra quelli con il valor
 che lo fanno davvero (Slam Dunk, YM2610, 0,11% dei campioni; Jim Power, YM2612 + YM3812, 0,007%) erano già più forti di
 libvgm di 6 e 4,9 dB: è la taratura di quei chip, non il volume del file. Il modulo ha margine (Gimmick: picco -10 dB).
 
+### Volumi dell'intestazione estesa e YM2203 (31-12-2026)
+
+- **Il volume 0x7C si legge a ogni versione**, come libvgm (basta che l'intestazione ci arrivi): 8238 file di VGMRips sotto la
+  1.60 lo hanno. Ginga NinkyouDen (1.51, 80) era -15,2 dB contro `vgm2wav`, 3 Count Bout (18) -3,3: ora 0.
+- **I volumi dell'intestazione estesa valgono per ogni chip** (`xhdr_factor`, come `GetChipVolume` di libvgm; prima solo il
+  K007232): 10798 file su 74697. Il chip ha il numero di libvgm (l'ordine dei clock), bit 7 = la parte accoppiata, cioè l'SSG di
+  YM2203 / YM2608 / YM2610; bit 15 del valore = relativo (0x100 = 1), altrimenti assoluto sulla scala di libvgm. **Contano anche
+  nella stima del livello complessivo**: Slam Dunk (YM2610, SSG a 2,5x) passava 0x300 e libvgm dimezza tutto il brano. IlaMED no:
+  +6,0 dB e saturazione fino al 2,2% su tutti i 15 brani, ora 0,0. Neo Turf Masters da +5,6 a -0,3, Diet Go Go da +5,7 a -0,3,
+  Sorcerian (AY a 2x) da +6,0 a +0,5.
+- **L'SSG degli OPN ha un guadagno suo** (`chip_set_part_gain`, parte 1): libvgm lo suona come un dispositivo a parte.
+  Il volume della parte principale va solo all'FM.
+- **YM2203: l'FM usciva 5,9 dB sotto libvgm** da sempre (la riga di mix era quella del primo commit), l'SSG esatto. Si vede
+  togliendo dal file una parte: senza le scritture di volume dell'SSG (registri 8-10) resta l'FM, senza i key-on (0x28) l'SSG.
+  Super Othello, Ark Area, Butasan, Witch, Extermination -5,9 -> +0,2; Terra Cresta, solo SSG, 0,0 prima e dopo. I moduli
+  seguono (modulo contro chip entro ±0,8 dB; Super Othello +6 dB nel modulo).
+- **Da fare**: l'OKIM6295 da solo è 7,3 dB sotto `vgm2wav` (Bonk's Adventure, 11e Rallye, Midnight Resistance), con o senza
+  volume esteso; i Kaneko che scrivono i registri di banco 0x0E-0x13 (NMK112) sono muti (B.Rap Boys, Explosive Breaker); lo
+  YM2149 di Jim Power (Atari ST) +2,0 dB; il C140 di Valkyrie no Densetsu -7,5.
+- **NES, mixer del DMC** (31-12): il modulo è già al livello di `vgm2wav` (da -1,4 a +0,5 dB su otto brani); è il nostro chip, con
+  la formula di nesdev, a stare 1,8-3,4 dB sotto nei brani con molto DMC. Non si cambia.
+
 ### Chip mono: tracce al centro (25-12-2026)
 
 Un brano nuovo ha le tracce alternate come i canali dell'Amiga (sinistra, destra, destra, sinistra, a metà corsa), e la

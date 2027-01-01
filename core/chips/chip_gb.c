@@ -332,7 +332,7 @@ static void gb_reset(void *p) { apu_reset((GbApu *)p); }
 static void gb_write(void *p, int port, uint32_t reg, uint32_t val) { (void)port; apu_write((GbApu *)p, (int)reg, (int)val); }
 static void gb_mute(void *p, uint32_t m) { ((GbApu *)p)->mute = m; }
 static void gb_destroy(void *p) { free(p); }
-static const ChipVTable gb_vt = { gb_destroy, gb_reset, gb_write, gb_render, NULL, gb_mute };
+static const ChipVTable gb_vt = { gb_destroy, gb_reset, gb_write, gb_render, NULL, gb_mute, NULL };
 
 void *gb_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

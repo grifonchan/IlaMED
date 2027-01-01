@@ -190,7 +190,7 @@ static void hu_mute(void *p, uint32_t m)
     ((HuImpl *)p)->mute = m;
 }
 static void hu_destroy(void *p) { free(p); }
-static const ChipVTable hu_vt = { hu_destroy, hu_reset, hu_write, hu_render, NULL, hu_mute };
+static const ChipVTable hu_vt = { hu_destroy, hu_reset, hu_write, hu_render, NULL, hu_mute, NULL };
 
 void *huc6280_create(uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

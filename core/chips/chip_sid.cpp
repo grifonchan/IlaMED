@@ -114,7 +114,7 @@ static void sid_render(void *p, int16_t *out, uint32_t frames)
 /* bit 3 of reSID's mask is EXT IN, off as in reSID's own default */
 static void sid_mute(void *p, uint32_t mask) { ((SidCore *)p)->sid.set_voice_mask((reSID::reg4)(~mask & 0x07)); }
 
-static const ChipVTable sid_vt = { sid_destroy, sid_reset, sid_write, sid_render, NULL, sid_mute };
+static const ChipVTable sid_vt = { sid_destroy, sid_reset, sid_write, sid_render, NULL, sid_mute, NULL };
 
 } // namespace
 

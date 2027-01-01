@@ -37,7 +37,7 @@ static void ay_render(void *p, int16_t *out, uint32_t frames)
     }
 }
 static void ay_mute(void *p, uint32_t mask) { PSG_setMask(((AyImpl *)p)->psg, mask & 7); }
-static const ChipVTable ay_vt = { ay_destroy, ay_reset, ay_write, ay_render, NULL, ay_mute };
+static const ChipVTable ay_vt = { ay_destroy, ay_reset, ay_write, ay_render, NULL, ay_mute, NULL };
 
 /* ---------------- SN76489 ---------------- */
 typedef struct {
@@ -87,7 +87,7 @@ static void sn_mute(void *p, uint32_t mask)
     /* the player applies mutes between events, never between a latch and
      * its data byte, so the latch we leave behind does not matter */
 }
-static const ChipVTable sn_vt = { sn_destroy, sn_reset, sn_write, sn_render, NULL, sn_mute };
+static const ChipVTable sn_vt = { sn_destroy, sn_reset, sn_write, sn_render, NULL, sn_mute, NULL };
 
 void *psg_create(ChipType t, uint32_t clock, uint32_t out_rate, uint32_t *rate, const ChipVTable **vt)
 {

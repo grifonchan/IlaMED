@@ -104,6 +104,9 @@ ChipType  chip_type(const ChipCore *c);
 void      chip_write_rom(ChipCore *c, ChipRomType rt, uint32_t rom_size, uint32_t start,
                          const uint8_t *data, uint32_t len);
 void      chip_set_mute(ChipCore *c, uint32_t mask); /* bit n = mute voice n (best effort) */
+/* The level of a part of the chip against the rest, 256 = as calibrated. Part 1: the SSG of a YM2203, YM2608 or YM2610,
+ * which libvgm plays as a device of its own with its own volume (a VGM's extra header sets it in 14% of VGMRips). */
+void      chip_set_part_gain(ChipCore *c, int part, int gain);
 /* QSound DSP internal ROM (dl-1425.bin, little-endian words): pan tables and
  * the Q1 filters. Optional, process-wide. Returns 1 if accepted. */
 int       chip_qsound_set_dsp_rom(const uint8_t *data, uint32_t len);
@@ -132,6 +135,7 @@ typedef struct ChipVTable {
     void     (*render)(void *impl, int16_t *out, uint32_t frames);
     void     (*write_rom)(void *impl, ChipRomType rt, uint32_t rom_size, uint32_t start, const uint8_t *data, uint32_t len);
     void     (*set_mute)(void *impl, uint32_t mask);
+    void     (*set_part_gain)(void *impl, int part, int gain);   /* NULL in the chips without a linked part */
 } ChipVTable;
 
 struct ChipCore {

@@ -90,6 +90,7 @@ void chip_write_rom(ChipCore *c, ChipRomType rt, uint32_t rom_size, uint32_t sta
     if (c->vt->write_rom) c->vt->write_rom(c->impl, rt, rom_size, start, data, len);
 }
 void chip_set_mute(ChipCore *c, uint32_t mask) { if (c->vt->set_mute) c->vt->set_mute(c->impl, mask); }
+void chip_set_part_gain(ChipCore *c, int part, int gain) { if (c && c->vt->set_part_gain) c->vt->set_part_gain(c->impl, part, gain); }
 
 /* ---- ROM helper ---- */
 void chiprom_write(ChipRom *r, uint32_t rom_size, uint32_t start, const uint8_t *data, uint32_t len)
