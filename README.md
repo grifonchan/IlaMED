@@ -38,7 +38,7 @@ complete source of that version.
   - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232, YMF278B (OPL4, FM and wavetable).
   - The full list is in `docs/chip_supportati.md`, written by the build.
   - Patches are saved as `.ilpatch`; TFI files can be imported and exported.
-- **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores. Besides the Yamaha, PSG and PCM chips above it plays the NES APU (with the Famicom Disk System), Game Boy and Game Boy Color, HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), YM2413, YM2608, YMF262 and YMF278B; Namco WSG music and the 52XX/54XX voices come from MAME recordings (`tools/wsg/`).
+- **VGM/VGZ**: native VGM editor, with playback through IlaMED's own chip cores. Besides the Yamaha, PSG and PCM chips above it plays the NES APU (with the Famicom Disk System), Game Boy and Game Boy Color, HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), Namco C140 and ASIC 219 (Namco System 2, System 21, NA-1/NA-2), YM2413, YM2608, YMF262 and YMF278B; Namco WSG music and the 52XX/54XX voices come from MAME recordings (`tools/wsg/`).
   - Unmodified files are saved byte-identical.
   - Mix levels are calibrated against libvgm, the vgmrips reference player.
 - **VGM → module conversion**:
@@ -182,7 +182,7 @@ contiene il manuale e i sorgenti completi di quella versione.
   - PCM: OKI MSM6295, SegaPCM, QSound, Konami K007232, YMF278B (OPL4, FM e wavetable).
   - L'elenco completo è in `docs/chip_supportati.md`, scritto dalla build.
   - Le patch si salvano come `.ilpatch`; i file TFI si importano e si esportano.
-- **VGM/VGZ**: editor VGM nativo, che suona con i core dei chip di IlaMED. Oltre ai chip Yamaha, PSG e PCM qui sopra suona l'APU del NES (con il Famicom Disk System), Game Boy e Game Boy Color, HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), YM2413, YM2608, YMF262 e YMF278B; la musica del Namco WSG e le voci 52XX/54XX vengono da registrazioni di MAME (`tools/wsg/`).
+- **VGM/VGZ**: editor VGM nativo, che suona con i core dei chip di IlaMED. Oltre ai chip Yamaha, PSG e PCM qui sopra suona l'APU del NES (con il Famicom Disk System), Game Boy e Game Boy Color, HuC6280 (PC Engine), OKI MSM6258 (Sharp X68000), Namco C140 e ASIC 219 (Namco System 2, System 21, NA-1/NA-2), YM2413, YM2608, YMF262 e YMF278B; la musica del Namco WSG e le voci 52XX/54XX vengono da registrazioni di MAME (`tools/wsg/`).
   - I file non modificati si salvano identici, byte per byte.
   - I livelli del mix sono tarati su libvgm, il player di riferimento di vgmrips.
 - **Conversione da VGM a modulo**:
